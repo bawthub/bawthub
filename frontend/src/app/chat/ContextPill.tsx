@@ -1,12 +1,12 @@
 "use client";
 
-import { isClaudeAccountId } from "@/app/providers/useProviders";
+import { isClaudeAccountId, splitNumbered } from "@/app/providers/useProviders";
 import React, { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
 import type { Message } from "./useChatStore";
-import { balanceWithheld, canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
+import { balanceWithheld, canSetManualBalance, providerReportedTotal, reportName, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import ProviderIcon from "../models/ProviderIcon";
 import ClaudeUsageReconnect from "./ClaudeUsageReconnect";
@@ -34,6 +34,7 @@ import { exceedsPricingThreshold, pricingThresholdNote, usePricingThreshold } fr
 import type { TurnAccessPath, TurnRequestTotals } from "./messageTypes";
 import { formatTokens as fmt } from "@/lib/format";
 import { emitAppEvent } from "@/lib/appEvents";
+import { busyClick } from "@/lib/pressFeedback";
 
 type Usage = NonNullable<Message["tokenUsage"]>;
 
@@ -305,11 +306,11 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-caption font-medium text-white/80">
           {withIcon && <ProviderIcon provider={iconProvider} className="h-4 w-4 shrink-0 text-white/90" />}
-          <span className="truncate">{data?.provider === "unavailable" ? "Account" : data?.display_name ?? "Account"} {data?.kind === "spend" || data?.kind === "balance" ? "balance" : "usage"}</span>
+          <span className="truncate">{data?.provider === "unavailable" ? "Account" : data ? reportName(data) : "Account"} {data?.kind === "spend" || data?.kind === "balance" ? "balance" : "usage"}</span>
         </span>
         <button
           type="button"
-          onClick={() => void refresh()}
+          onClick={(event) => busyClick(event, () => refresh())}
           className="shrink-0 rounded px-2 py-1 text-caption text-white/60 transition-colors hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300"
         >
           {loading ? "…" : "refresh"}
@@ -323,10 +324,10 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
       )}
       {(data?.status === "stale" || data?.status === "unauthorized") && !isClaudeAccountId(data?.provider) && (
         <a
-          href={data?.provider === "anthropic_api" ? "/settings/models" : "/ops/usage"}
+          href={splitNumbered(data?.provider ?? "").base === "anthropic_api" ? "/settings/models" : "/ops/usage"}
           className="inline-block text-caption font-medium leading-snug text-cyan-300/80 underline-offset-2 hover:underline"
         >
-          {data?.provider === "anthropic_api" ? "Connect usage reporting key" : `Reconnect ${data?.provider === "codex" ? "ChatGPT" : "provider"}`} →
+          {splitNumbered(data?.provider ?? "").base === "anthropic_api" ? "Connect usage reporting key" : `Reconnect ${data?.provider === "codex" ? "ChatGPT" : "provider"}`} →
         </a>
       )}
       {data?.kind === "spend" || data?.kind === "balance" ? <>
@@ -351,7 +352,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
                 <ProviderBalanceControl provider={data} compact focusOnMount={withIcon} onSaved={onBalanceSaved} />}
               <a href={`/ops/usage#balance-${encodeURIComponent(data.provider)}`}
                 className="mt-3 inline-flex min-h-11 items-center text-caption text-cyan-300 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-cyan-300">
-                Manage balance in Quotas →
+                Manage balance in Limits →
               </a>
             </div>
           : <p className="text-caption text-amber-300">API balance needs the llm-bawt update.</p>}

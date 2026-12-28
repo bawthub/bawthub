@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
-import { FLIP, HOLD, IN, OUT, HaloClock, haloPose, nameRows } from "./haloMotion";
+import { FLIP, HOLD, IN, OUT, HaloClock, arrowLow, bandTop, clearOfBar, haloPose, nameRows, overEyes, underControls } from "./haloMotion";
 import { haloPalette, svgOf } from "./haloModel";
 import { measureHead } from "./measureHead";
 
@@ -140,4 +140,81 @@ test("the bot's own colour and drawing are used", () => {
   assert.match(svgOf(`data:image/svg+xml,${encodeURIComponent("<svg/>")}`)!, /^<svg/);
   assert.match(svgOf(`data:image/svg+xml;base64,${btoa("<svg/>")}`)!, /^<svg/);
   assert.equal(svgOf("/pictures/a.png"), null);
+});
+
+test("under a toolbar the whole band, picture included, stays just below it", () => {
+  const camera = new THREE.PerspectiveCamera(44, 1, 0.01, 1e5);
+  const seen = new THREE.Vector3();
+  for (const [height, limit, unit] of [[844, 289, 0.93], [470, 120, 0.75], [900, 380, 1.4]]) {
+    const focal = height / 2 / Math.tan(THREE.MathUtils.degToRad(22)), r = 98;
+    const y = bandTop(limit, r, unit, focal);
+    const { tilt } = haloPose({ kind: "hold", t: 0, still: true }, 0);
+    let top = -Infinity;
+    for (let turn = 0; turn < 64; turn++) {
+      seen.set(0, 24, r).applyAxisAngle(new THREE.Vector3(0, 1, 0), (turn / 32) * Math.PI)
+        .applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt).multiplyScalar(unit);
+      seen.y += y;
+      seen.z -= focal;
+      top = Math.max(top, (seen.applyMatrix4(camera.projectionMatrix).y * height) / 2);
+    }
+    assert.ok(top < limit + 3 && top > limit - 12, `${height}: ${top} against ${limit}`);
+  }
+});
+
+test("it stays under the controls the whole time it moves, wherever it rests", () => {
+  const seen = new THREE.Vector3(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+  const r = 98;
+  for (const [height, limit, unit] of [[844, 289, 0.93], [470, 120, 0.75], [900, 380, 1.4]]) {
+    const focal = height / 2 / Math.tan(THREE.MathUtils.degToRad(22)), grown = Math.max(1, unit);
+    for (const below of [0, 20, 90, 300]) {
+      const rest = bandTop(limit, r, unit, focal) - below;
+      let top = -Infinity;
+      for (const [kind, long] of [["in", IN], ["hold", HOLD], ["flip", FLIP + 0.3], ["out", OUT]] as const) {
+        for (let t = 0; t < long; t += DT) {
+          const p = underControls(haloPose({ kind, t, still: false }, t), rest, grown, limit, r, unit, focal);
+          for (let turn = 0; turn < 32; turn++) {
+            seen.set(0, 24, r).applyAxisAngle(Y, (turn / 16) * Math.PI).applyAxisAngle(X, p.tilt).multiplyScalar(unit * p.scale);
+            top = Math.max(top, ((seen.y + rest + p.up * grown) * focal) / (focal - seen.z));
+          }
+        }
+      }
+      // A few pixels for the resting sway; the picture itself has a rim to spare.
+      assert.ok(top < limit + 5, `${height}, ${below} below: ${top} against ${limit}`);
+    }
+  }
+});
+
+test("the arrow goes only where it would reach the eyes", () => {
+  // Measured on the page: where the band rests, its radius and size, the
+  // camera, and the head's middle and half sizes.
+  for (const [where, tucked, y, r, unit, focal, headY, hh, hd] of [
+    ["phone, Full", false, 275, 98, 0.93, 1044.5, 224, 52.1, 58.4],
+    ["phone, Full, a big creature", false, 210.4, 166, 0.93, 1044.5, 129.1, 82.9, 85],
+    ["phone, Upper", false, 288.1, 166, 0.93, 1044.5, 180.4, 110.7, 124],
+    ["keyboard up, Full", true, 114.9, 98, 0.746, 581.6, 93.2, 22.2, 24.9],
+    ["keyboard up, Upper", true, 117, 122.6, 0.746, 581.6, 99.7, 61.6, 69.1],
+    ["keyboard up, Face", false, 74.3, 205.5, 0.746, 581.6, -30, 106.4, 119.3],
+    ["browser, Upper", false, 302.3, 122.7, 1.43, 1113.8, 186.4, 119.5, 133.9],
+  ] as const) assert.equal(overEyes(y, arrowLow(-40), r, unit, focal, { y: headY, hh, hd }), tucked, where);
+});
+
+test("a floating bar never hides the picture or name", () => {
+  // The idle-clip bar at 1024x768, 8 to 548 px across and 105 to 165 down.
+  const at = (w: number, h: number) => ({ left: 8 - w / 2, right: 548 - w / 2, top: h / 2 - 105, bottom: h / 2 - 165 });
+  const small = { x: 0, y: 194, hw: 51, hh: 45.5, hd: 51 }, big = { x: 0, y: 151.8, hw: 113.1, hh: 100.9, hd: 113.1 };
+  assert.deepEqual(clearOfBar(at(1024, 768), 0, 245.7, 70, 470, 122.9, 1.22, 950.4, big), { limit: 217 }, "under it, above her eyes");
+  const beside = clearOfBar(at(1024, 768), 0, 238.6, 70, 470, 98, 1.22, 950.4, small);
+  assert.ok(beside?.x !== undefined && beside.limit === undefined && beside.x > 36 + 70 * 1.22, "beside it when her eyes are right there");
+  // 820x900: the band's whole rim goes between her head and the bot bar, on the side she leaves free.
+  const at820 = (headX: number) => clearOfBar(at(820, 900), headX, 279, 70, 368, 98, 1.43, 1113.8, { x: headX, y: 227, hw: 60, hh: 53, hd: 60 });
+  for (const [headX, side] of [[-30, 1], [30, -1]] as const) {
+    const past = at820(headX);
+    assert.ok(past?.x !== undefined && past.limit === 283, "under it and beside her when there's no room beside the bar");
+    const rim = 98 * 1.43;
+    assert.ok(side * (past.x - headX) - rim > 60, "clear of her head");
+    assert.ok(Math.abs(past.x) + rim < 368, "and of the bot bar");
+  }
+  assert.deepEqual(clearOfBar(at(1024, 768), 0, 238.6, 70, 200, 98, 1.22, 950.4, small), { limit: 217 }, "under it when there's no room beside");
+  assert.equal(clearOfBar(at(1440, 900), 0, 302.3, 70, 678, 122.7, 1.43, 1113.8, { x: 0, y: 186.4, hw: 133.9, hh: 119.5, hd: 133.9 }), null, "a bar over only bare rim");
+  assert.equal(clearOfBar(at(1024, 768), 0, 60, 70, 470, 122.9, 1.22, 950.4, big), null, "a band well below it");
 });

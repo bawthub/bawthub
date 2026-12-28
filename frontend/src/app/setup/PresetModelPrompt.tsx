@@ -2,8 +2,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 
 import { AddModelDialog } from "@/app/models/AddModelDialog";
-import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
-import { isInferenceAccount } from "@/app/providers/useProviders";
 
 import { TENANT_AGENT_BACKEND } from "./api";
 
@@ -40,7 +38,6 @@ export function PresetModelPrompt({ accessKey, onAdded, open, onOpenChange }: {
         suggestedAgentBackend={TENANT_AGENT_BACKEND}
         suggestedAccessKey={accessKey || undefined}
         requireUsableRoute
-        connectionSetup={<ProviderAccountsPanel include={isInferenceAccount} />}
         targetLabel="your bots"
         onAdded={async () => {
           await queryClient.invalidateQueries({ queryKey: ["model-catalog"] });

@@ -32,6 +32,7 @@ export interface BotEditorForm {
   agent_backend: string;
   agent_session_key: string;
   agent_timeout: string;
+  agent_compact_size: string;
   agent_effort: string;
   agent_max_turns: string;
   agent_subagent_model: string;

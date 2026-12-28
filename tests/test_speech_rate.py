@@ -1,17 +1,21 @@
-"""TASK-2788: the call's speech speed reaches only providers that honour it."""
+"""TASK-4523: a bot's own speech speed reaches its voice, on calls and in chat."""
 
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pydantic
 import pytest
+from starlette.datastructures import QueryParams
 
 import bawthub.handler as handler_mod
 import bawthub.openai_realtime_api_events as ora
 from bawthub.handler import BawtHubHandler
 from bawthub.tts.azure_provider import AzureTTSProvider, speech_rate_attr
+from bawthub.tts.moshi_provider import MoshiTTSProvider
+from bawthub.tts.voice_speed import asked_speech_rate
 from tests.call_reply import start_reply
 
 
@@ -22,15 +26,34 @@ def test_rate_attr_is_relative_percent() -> None:
     assert speech_rate_attr(0.8) == "-20%"
 
 
-def test_session_bounds_speech_rate() -> None:
-    assert ora.SessionConfig(speech_rate=1.3).speech_rate == 1.3
+def test_session_bounds_the_speed() -> None:
+    assert ora.SessionConfig(bot_speed=1.3).bot_speed == 1.3
     with pytest.raises(pydantic.ValidationError):
-        ora.SessionConfig(speech_rate=5)
+        ora.SessionConfig(bot_speed=5)
+
+
+@pytest.mark.parametrize(
+    ("query", "rate"),
+    [("bot_speed=1.2", 1.2), ("", None), ("bot_speed=fast", None)]
+    + [(f"bot_speed={bad}", None) for bad in ("9", "nan")],
+)
+def test_chat_voice_url_names_the_speed(query: str, rate: float | None) -> None:
+    socket = SimpleNamespace(query_params=QueryParams(query))
+    assert asked_speech_rate(socket) == rate
+    assert asked_speech_rate(SimpleNamespace()) is None
+
+
+def test_a_bots_speed_beats_the_moshi_voices_own() -> None:
+    template = MoshiTTSProvider()
+    spoken = [
+        vars(template.new_session(voice="a.wav", speech_rate=rate))["_speed"]
+        for rate in (1.2, None)
+    ]
+    assert spoken == [1.2, None], "None reads the voice's saved speed"
 
 
 def test_azure_session_carries_the_rate() -> None:
     template = AzureTTSProvider(speech_key="k", speech_region="r")
-    assert template.supports_speech_rate is True
     session = template.new_session(voice="en-US-SampleNeural", speech_rate=1.15)
     assert vars(session)["_speech_rate"] == 1.15
 
@@ -44,9 +67,9 @@ class _Session:
 
 
 class _Template:
-    def __init__(self, name: str, supports: bool) -> None:
-        self.provider_name = name
-        self.supports_speech_rate = supports
+    provider_name = "sample"
+
+    def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
     def resolve_voice(self, voice_id: str) -> str:
@@ -73,42 +96,30 @@ class _Registry:
         return self.template
 
 
-async def _kwargs_for(
-    monkeypatch: pytest.MonkeyPatch, template: _Template
-) -> dict[str, Any]:
+@pytest.mark.asyncio
+async def test_a_call_speaks_at_its_bots_speed(monkeypatch: pytest.MonkeyPatch) -> None:
+    template = _Template()
     monkeypatch.setattr(handler_mod, "get_registry", lambda: _Registry(template))
     handler = BawtHubHandler()
     handler.tts_voice = "sample-voice"
-    await handler.update_session(ora.SessionConfig(speech_rate=1.3))
-    assert handler.speech_rate == 1.3
 
     async def idle_loop(*_: Any) -> None:
         await asyncio.sleep(0)
 
     handler._tts_loop = idle_loop  # type: ignore[method-assign]
+    updates: list[dict[str, Any]] = [
+        {"bot_speed": 1.3},
+        {"voice_filter": True},  # Says nothing about speed: it stays.
+        {"speech_rate": 1.0},  # What older apps always send.
+        {"bot_speed": None},  # Follow the voice again.
+    ]
     async with handler.quest_manager:
-        reply = start_reply(handler)
-        reply.answer_ready.set()
-        quest = await handler.start_up_tts(reply)
-        assert quest is not None
-        for _ in range(50):
-            if template.calls:
-                break
-            await asyncio.sleep(0.01)
-    return template.calls[0]
-
-
-@pytest.mark.asyncio
-async def test_rate_goes_to_a_supporting_provider(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    kwargs = await _kwargs_for(monkeypatch, _Template("azure", True))
-    assert kwargs["speech_rate"] == 1.3
-
-
-@pytest.mark.asyncio
-async def test_rate_is_withheld_from_other_providers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    kwargs = await _kwargs_for(monkeypatch, _Template("pocket", False))
-    assert "speech_rate" not in kwargs
+        for n, update in enumerate(updates, 1):
+            await handler.update_session(ora.SessionConfig.model_validate(update))
+            reply = start_reply(handler)
+            reply.answer_ready.set()
+            assert await handler.start_up_tts(reply) is not None
+            async with asyncio.timeout(2):
+                while len(template.calls) < n:
+                    await asyncio.sleep(0.01)
+    assert [c["speech_rate"] for c in template.calls] == [1.3, 1.3, 1.3, None]

@@ -10,6 +10,7 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
 import { useKeepTextWhenDeleted } from "@/lib/unsavedText";
+import { busyClick } from "@/lib/pressFeedback";
 import { ReviewFindings } from "./ReviewFindings";
 import TaskHistoryDisclosure from "./TaskHistoryDisclosure";
 
@@ -173,7 +174,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
         Review history{total > 0 && <span className="normal-case tracking-normal text-white/50"> · {total} review{total === 1 ? "" : "s"}</span>}
       </h4>
       {reviewsQuery.isPending ? <p className="text-caption text-white/55">Loading reviews…</p> :
-        reviewsQuery.isError ? <div role="alert" className="text-caption text-red-300">Reviews unavailable. <button type="button" onClick={() => void reviewsQuery.refetch()} className="underline focus-visible:ring-2 focus-visible:ring-white/70">Retry</button></div> :
+        reviewsQuery.isError ? <div role="alert" className="text-caption text-red-300">Reviews unavailable. <button type="button" onClick={(event) => busyClick(event, () => reviewsQuery.refetch())} className="underline focus-visible:ring-2 focus-visible:ring-white/70">Retry</button></div> :
         reviews.length === 0 ? <p className="text-caption text-white/50">No recorded reviews yet. Older task responses are not automatically classified as reviews.</p> : (
           <>
             <div className="space-y-2">{visible.map((review) => <ReviewEntry key={review.id} review={review} actorBot={actorBotFor(review)} />)}</div>

@@ -8,7 +8,13 @@ from logging import getLogger
 from typing import TYPE_CHECKING
 
 from bawthub.constants import SPEECH_RESUMED_PREDICTION
-from bawthub.echo_match import LAG_AFTER_REPLY_SEC, OVER_ECHO_DB, EchoMatcher
+from bawthub.echo_match import (
+    LAG_AFTER_REPLY_SEC,
+    OVER_ECHO_DB,
+    RUN_GAP_SEC,
+    EchoMatcher,
+    tokens,
+)
 from bawthub.reply import Reply
 from bawthub.speaker_level_gate import WORD_WINDOW_AFTER_SEC, WORD_WINDOW_BEFORE_SEC
 from bawthub.stt.speech_to_text import SpeechToText
@@ -52,9 +58,23 @@ OVER_ECHO_THRESHOLD = 0.15
 # cut-ins scoring under 0.30 ("Wait", "No") were 20 dB or more over it.
 FAR_OVER_ECHO_DB = 12.0
 NEAR_ECHO_THRESHOLD = 0.3
-# With no voice to compare, words that don't match but are no louder than the
-# echo are usually the echo misheard. More than this many in a row are a person.
+# With no voice to compare, or only a weak likeness, words that don't match but
+# are no louder than the echo are usually the echo misheard. More than this many
+# in a row, or in one result, are a person (in 519 results of echo alone, one had
+# two words unlike the reply's and none had more).
 MISHEARD_MAX = 2
+# TASK-4566: a caller's first word over the reply is judged when little of their
+# voice is in yet, and scores like the bot. Once their next word lands, it is
+# scored again on the sound around it and right at it. Mixing 26 speakers, this
+# kept 87% of such words, with 0-3% of the bot's words before the caller and 11%
+# of those under them.
+LATE_WORD_SEC = 1.5
+LATE_WORD_THRESHOLD = 0.3
+LATE_CLOSE_THRESHOLD = 0.1
+LATE_CLOSE_BEFORE_SEC = 0.3
+LATE_CLOSE_AFTER_SEC = 0.4
+# The longest wait for the rest of that sound.
+LATE_WAIT_SEC = 0.6
 
 
 class BargeIn:
@@ -78,6 +98,13 @@ class BargeIn:
         self._missed_tasks: set[asyncio.Task[None]] = set()
         self._last_loud_sec = float("-inf")
         self._held_since: float | None = None
+        # Short words that may be the caller's or the bot's, and when they came;
+        # the next word tells (TASK-4566).
+        self._unsure_words = ("", 0.0)
+        # Words turned away on voice alone or along with the bot's, and when
+        # they were said.
+        self._turned_away: list[tuple[str, float]] = []
+        self._voice_only = False
 
     def watch(self, stt: SpeechToText, amplitude: float, n_samples: int) -> None:
         """Judge one mic frame."""
@@ -363,8 +390,108 @@ class BargeIn:
             0.0, self._call.audio_received_sec() - input_sec
         )
 
+    async def callers_words(
+        self, text: str, word_sec: float
+    ) -> tuple[str, float, float]:
+        """The part of a recognizer result that is the caller's, or "".
+
+        With words of theirs that were held or turned away just before it. Then
+        when the first of all these was said, and when this result's own were,
+        which is later than ``word_sec`` if it began with the bot's.
+        """
+        # TASK-4566: a word's voice window reaches into what follows it, so the
+        # bot's last words before a caller cuts in can score as the caller's.
+        heard_at = self._heard_at(word_sec)
+        rest, unsure = self.echo.after_own_words(text, heard_at)
+        ran_on = unsure or rest != text
+        tail, tail_after = self.echo.after_echo(text, heard_at)
+        is_caller = await self.heard_is_caller(text, word_sec)
+        held, held_at = self._unsure_words
+        if ran_on and (rest != text or not is_caller):
+            held = ""  # the bot went on, so those were its words too
+        elif heard_at - held_at > RUN_GAP_SEC:
+            held = ""
+        self._unsure_words = held, held_at
+        if not is_caller:
+            # TASK-4569: the caller may have cut in partway through a result that
+            # began with the bot's words. Until their voice is known, loudness or
+            # too many words that aren't the reply's tell; then their next word does.
+            said = tail or ("" if self._voice_only else text)
+            said_sec = word_sec + tail_after
+            if not self._call.voice_filter.confirmed and (
+                self.echo.unlike_reply(said) > MISHEARD_MAX
+                or tail
+                and self._over_echo(
+                    said_sec - WORD_WINDOW_BEFORE_SEC, said_sec + WORD_WINDOW_AFTER_SEC
+                )
+            ):
+                logger.info("Not the reply misheard, so kept: %s", said)
+                self._misheard = 0
+                self._unsure_words = "", heard_at
+                return await self._after_late_words(said, word_sec, said_sec)
+            if tail:
+                self._turned_away.append((tail, said_sec))
+            elif self._voice_only and rest:
+                self._turned_away.append((rest, word_sec))
+            return "", word_sec, word_sec
+        if rest != text:
+            logger.info("Dropped the bot's own words from: %s; left: %s", text, rest)
+        self.echo.judged(echo_words=len(tokens(text)) if unsure or not rest else 0)
+        rest = f"{held} {rest}".strip()
+        self._unsure_words = (rest, heard_at) if unsure else ("", heard_at)
+        if unsure or not rest:
+            return "", word_sec, word_sec
+        after_bots = ran_on and tail and rest.endswith(tail)
+        return await self._after_late_words(
+            rest, word_sec, word_sec + tail_after if after_bots else word_sec
+        )
+
+    async def _after_late_words(
+        self, text: str, word_sec: float, said_sec: float
+    ) -> tuple[str, float, float]:
+        late, late_sec = await self._late_words(word_sec)
+        return f"{late} {text}".strip(), late_sec if late else said_sec, said_sec
+
+    async def _late_words(self, word_sec: float) -> tuple[str, float]:
+        """Words turned away just before this one that were the caller's too."""
+        turned_away, self._turned_away = self._turned_away, []
+        kept: list[tuple[str, float]] = []
+        for text, said_sec in turned_away:
+            sec = min(said_sec, word_sec)
+            if not max(word_sec - LATE_WORD_SEC, self._call.start_over_sec) <= sec:
+                continue
+            deadline = time.monotonic() + LATE_WAIT_SEC
+            while (
+                self._call.chatbot.conversation_state() != "bot_speaking"
+                and self._call.audio_received_sec() < sec + WORD_AFTER_SEC
+                and time.monotonic() < deadline
+            ):
+                await asyncio.sleep(0.05)
+            around = await self._playback_score(
+                sec - WORD_BEFORE_SEC, sec + WORD_AFTER_SEC
+            )
+            close = await self._playback_score(
+                sec - LATE_CLOSE_BEFORE_SEC, sec + LATE_CLOSE_AFTER_SEC
+            )
+            if around is None or close is None:
+                continue
+            keep = around >= LATE_WORD_THRESHOLD and close >= LATE_CLOSE_THRESHOLD
+            logger.info(
+                "Turned-away word %s after all: %s, score %.2f, right at it %.2f",
+                "is the caller's" if keep else "is not the caller's",
+                text,
+                around,
+                close,
+            )
+            if keep:
+                kept.append((text, sec))
+        if not kept:
+            return "", word_sec
+        return " ".join(text for text, _ in kept), kept[0][1]
+
     async def heard_is_caller(self, text: str, word_sec: float) -> bool:
         """TASK-3782: whether a word heard around the reply is the caller's."""
+        self._voice_only = False
         heard_at = self._heard_at(word_sec)
         if not self.echo.playing(heard_at):
             return await self._voice_filter_accepts(word_sec)
@@ -385,6 +512,7 @@ class BargeIn:
                 )
                 return True
             self._misheard = 0
+            self.echo.judged(echo_words=len(echo))
             self.echo.heard_echo(
                 self._call.playback_clock(),
                 self._call.speaker_gate.word_level_db(word_sec),
@@ -392,32 +520,51 @@ class BargeIn:
             )
             logger.info("Ignoring the bot's own words: %s, score %s", echo, shown)
             return False
-        if score is None or not self._call.voice_filter.confirmed:
+        no_voice = score is None or not self._call.voice_filter.confirmed
+        if score is None or no_voice or score >= OVER_PLAYBACK_THRESHOLD:
+            # TASK-4565: 3-7% of the bot's own words, heard back, score between
+            # this and the caller's threshold. Right after other echo, such a
+            # word needs more to go on.
+            unsure = (
+                score is None or no_voice or score < self._call.voice_filter.threshold
+            )
+            echo_around = self.echo.echo_recently(self._call.playback_clock()) or (
+                no_voice and self.echo.level_db is not None
+            )
             if (
                 command is None
-                and (
-                    self.echo.level_db is not None
-                    or self.echo.echo_recently(self._call.playback_clock())
-                )
+                and unsure
+                and echo_around
                 and self._misheard < MISHEARD_MAX
+                # TASK-4569: echo of a reply that was cut or ended is soon gone.
+                and self.reply_playing_at(word_sec)
+                # And once a word of theirs is kept, a quiet one after it is too.
+                and self._call.chatbot.conversation_state() != "user_speaking"
                 and not self._over_echo(
                     word_sec - WORD_WINDOW_BEFORE_SEC, word_sec + WORD_WINDOW_AFTER_SEC
                 )
             ):
                 self._misheard += 1
-                logger.info("Ignoring a word no louder than the echo around it")
+                logger.info(
+                    "Ignoring a word no louder than the echo around it: %s, score %s",
+                    text,
+                    shown,
+                )
                 return False
-            return True
-        if score >= OVER_PLAYBACK_THRESHOLD:
+            logger.info(
+                "Word over the reply is the caller's: %s, score %s", text, shown
+            )
             return True
         if command is not None:
             logger.info("Cut-in word kept over the reply: %s, score %s", command, shown)
             return True
         logger.info(
-            "Ignoring another voice over the reply: score %s < %.2f",
+            "Ignoring another voice over the reply: %s, score %s < %.2f",
+            text,
             shown,
             OVER_PLAYBACK_THRESHOLD,
         )
+        self._voice_only = True
         return False
 
     async def partial_over_reply(self, text: str) -> None:

@@ -10,7 +10,7 @@ import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBotColors } from "@/lib/bots/useBotColors";
 
-export type CallLight = "connecting" | "reconnecting" | "listening" | "talking" | "review" | "thinking" | "speaking" | "muted" | "paused" | "stalled";
+export type CallLight = "connecting" | "reconnecting" | "listening" | "talking" | "review" | "thinking" | "speaking" | "muted" | "paused" | "stalled" | "ending" | "ended" | "endFailed";
 
 export function callLight({ starting, reconnecting = false, muted, phase, hearing, paused = false, stalled = false }: { starting: boolean; reconnecting?: boolean; muted: boolean; phase: ConversationPhase; hearing: boolean; paused?: boolean; stalled?: boolean }): CallLight {
   if (starting) return "connecting";
@@ -36,6 +36,12 @@ export function callLight({ starting, reconnecting = false, muted, phase, hearin
 /** The state in words, for screen readers and first-time users. */
 export function callPlaceholder(light: CallLight, bot: string, keyword?: string, keywordOff = false): string {
   switch (light) {
+    case "ending":
+      return "Ending the call…";
+    case "ended":
+      return "Call ended";
+    case "endFailed":
+      return "Mic off. Tap End to retry.";
     case "connecting":
       return "Connecting…";
     case "reconnecting":
@@ -58,9 +64,11 @@ export function callPlaceholder(light: CallLight, bot: string, keyword?: string,
   }
 }
 
-/** The light and placeholder for `bot`'s composer, or null when its call isn't live. */
+/** The light and placeholder for `bot`'s composer, or null when its call isn't on screen. */
 export function useCallLight(bot: string): { light: CallLight; placeholder: string } | null {
   const controls = useVoiceCallControls((s) => s.controls);
+  const ending = useVoiceCallControls((s) => s.ending);
+  const hangUpFailed = useVoiceCallControls((s) => s.hangUpFailed);
   const requested = useVoiceCallControls((s) => s.startRequested && s.requestedBot === bot);
   const hearing = useVoiceCallControls((s) => !!s.liveUserText);
   const keyword = useVoiceCallControls((s) => s.pendingSubmit?.keyword);
@@ -70,7 +78,12 @@ export function useCallLight(bot: string): { light: CallLight; placeholder: stri
   const phaseNow = controls?.conversationPhase;
   const [mark, setMark] = useState({ phase: phaseNow, at: controls?.callDuration ?? 0 });
   if (mark.phase !== phaseNow) setMark({ phase: phaseNow, at: controls?.callDuration ?? 0 });
+  if (ending?.controls.callBot === bot) {
+    const light = ending.over ? "ended" : "ending";
+    return { light, placeholder: callPlaceholder(light, bot) };
+  }
   if (!controls || !mine || (!controls.inCall && !controls.isStarting && !requested)) return null;
+  if (hangUpFailed) return { light: "endFailed", placeholder: callPlaceholder("endFailed", bot) };
   const label = controls.botLabel || bot;
   const inPhase = Math.max(0, controls.callDuration - mark.at);
   const stall = controls.inCall ? callStallNotice(controls.conversationPhase, inPhase, label) : null;

@@ -133,9 +133,22 @@ export function seeAllLabel(connection: { provider_id: string; billing: Connecti
   }
 }
 
+/** Why these jobs could use another connection. Plans are kept for the bots; a local model takes them on once a bot uses it. */
 export function smallJobsText(billing: ConnectionBilling): string {
-  const what = billing === "claude-plan" ? "A Claude plan" : billing === "chatgpt-plan" ? "A ChatGPT plan" : "This connection";
-  return `${what} can’t run these small jobs, so they need a second connection. Chat works without it, and you can add it later in Settings.`;
+  if (billing === "local") {
+    return "The model you picked does these too, but it may be slow. An OpenRouter key can do them faster, though your chat text is then sent online. You can skip this and add one later in Settings.";
+  }
+  const plan = billing === "claude-plan" ? "Claude" : billing === "chatgpt-plan" ? "ChatGPT" : null;
+  return plan
+    ? `BawtHub uses your ${plan} plan only for your bots’ own work, so these small extra jobs need a second connection, like an OpenRouter key. Chat works without it, and you can add it later in Settings.`
+    : "We couldn’t find a model for these jobs on this connection. Chat still works. You can add an OpenRouter key now or later in Settings.";
+}
+
+const aboutMinutes = (minutes: number) => `about ${minutes === 1 ? "a minute" : `${minutes} minutes`}`;
+
+/** Shown while a model's test message is out. `minutes` is the estimate the person accepted, if there was one. */
+export function waitingText(sending: string, minutes?: number): string {
+  return minutes ? `Waiting for the first reply. This can take ${aboutMinutes(minutes)} on this computer.` : sending;
 }
 
 /** What went wrong, and what to do about it. */
@@ -149,6 +162,8 @@ export interface Problem {
   linuxStep?: { about: string; command: string };
   /** A warning, not a failure: this model can be used anyway. */
   useAnyway?: string;
+  /** With `useAnyway`: about how long its first reply takes, when it's slow. */
+  minutes?: number;
 }
 
 const isPlan = (provider: string) => ["claude", "claude-setup-token", "codex", "chatgpt-app"].includes(provider);
@@ -185,7 +200,7 @@ export function addressProblem(messages: string[]): Problem {
 }
 
 /** Why a check connected nothing. `inUse` names the model the bots keep meanwhile, when they have one. */
-export function checkProblem({ status, provider_id, detail, model_id, minutes, can_continue }: FailedConnection, inUse?: string): Problem {
+export function checkProblem({ status, provider_id, detail, model_id, minutes, can_continue, small }: FailedConnection, inUse?: string): Problem {
   const name = connectionName(provider_id);
   const plan = isPlan(provider_id);
   const local = provider_id === "ollama" || provider_id === "llama-server";
@@ -201,13 +216,25 @@ export function checkProblem({ status, provider_id, detail, model_id, minutes, c
       : { title: `${name} is connected, but it offers no model your bots can use.`, help: "Change your answer to use something else." };
   }
   const kept = `Your bots still use ${inUse}.`;
-  if (status === "too_slow") {
-    const time = minutes === 1 ? "a minute" : `${minutes} minutes`;
-    return can_continue
-      ? { title: `${model_id} may be slow on this computer.`, useAnyway: model_id,
-        help: `The first reply may take about ${time} to start. Later replies may be faster. ${inUse ? kept : "Choose Use it anyway or Change answer."}` }
-      : { title: `${model_id} is too slow for this setup.`,
-        help: `The first reply may take about ${time} to start. Your bot could time out before then. ${inUse ? kept : "Try a smaller model, or press Change answer to connect something else."}` };
+  if (status === "too_slow" || status === "very_small") {
+    const slow = status === "too_slow";
+    const time = `The first reply may take ${aboutMinutes(minutes ?? 1)} to start.`;
+    if (!can_continue) {
+      return { title: `${model_id} is too slow for this setup.`,
+        help: `${time} Your bot could time out before then. ${inUse ? kept : small ? "Press Change answer to connect something else." : "Try a smaller model, or press Change answer to connect something else."}` };
+    }
+    // A larger model would be slower still, so a slow computer is only pointed online.
+    const better = slow ? "An online model may work better." : "A larger model on this computer or an online model may work better.";
+    // `detail` is what this very model got wrong when it was measured, if it was.
+    const quality = small && ["It may get simple questions wrong or fail to complete tasks.", detail, better].filter(Boolean).join(" ");
+    const rest = [
+      slow && `${time} Later replies may be faster.`,
+      inUse ? kept : small ? "For other ways to connect, choose Change answer." : "Choose Use it anyway or Change answer.",
+    ].filter(Boolean).join(" ");
+    return {
+      title: small ? `${model_id} is a very small model${slow ? " and may be slow on this computer" : ""}.` : `${model_id} may be slow on this computer.`,
+      help: quality ? `${quality}${slow ? "\n\n" : " "}${rest}` : rest, useAnyway: model_id, minutes,
+    };
   }
   if (status === "no_room") {
     return { title: `${model_id} can’t run your bots here.`, help: `${detail ?? ""}\n\n${inUse ? kept : "You can also try a smaller model, or press Change answer to connect something else."}`.trim() };

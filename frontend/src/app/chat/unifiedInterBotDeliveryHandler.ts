@@ -9,7 +9,7 @@ import { isModelFailureReason } from "./modelFailure";
 import type { RelayPhase } from "@/lib/notifications/useNotificationStore";
 import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
 import { emitAppEvent } from "@/lib/appEvents";
-import { senderName } from "@/lib/bots/senderName";
+import { senderKind, senderName } from "@/lib/bots/senderName";
 
 const RELAY_PHASE: Record<InterBotDeliveryEvent["status"], RelayPhase> = {
   QUEUED: "queued",
@@ -268,6 +268,9 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
   const attempt = event.attempt_count > 1 ? ` Attempt ${event.attempt_count}.` : "";
   const detail = event.last_error ? ` Reason: ${event.last_error}` : "";
   const modelSwitch = event.message_kind === "MODEL_SWITCH_CONTINUE";
+  // The app's own messages (receipts, notices) show in the chat they go to; a
+  // pill for each would bury the bots' relays (TASK-4542).
+  if (event.sender_bot_id && senderKind(event.sender_bot_id) === "system" && !modelSwitch) return;
   // An async send has finished its exchange once the target accepts a turn.
   // Only a waited send holds this graphic open for the target's final reply.
   const asyncHandoff = event.status === "DISPATCHING" && event.reply_mode === "async" && !modelSwitch;

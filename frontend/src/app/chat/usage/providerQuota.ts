@@ -11,11 +11,13 @@ export function uncountedTurnsNote(balance: UsageBalance): string | null {
   return n > 0 ? `${n} turn${n === 1 ? "" : "s"} uncounted` : null;
 }
 
-/** "$52.60 left", or "≈ $52.60 left · 1 turn uncounted" when uncounted turns
- * make the remainder an upper estimate. One wording for every balance surface. */
+/** "$52.60", or "≈ $52.60" when uncounted turns make the balance an estimate. */
+export function balanceAmount(balance: UsageBalance, amount = balance.remaining_usd): string {
+  return `${uncountedTurns(balance) > 0 ? "≈ " : ""}${formatUsd(amount)}`;
+}
+
 export function balanceLeftText(balance: UsageBalance): string {
-  const note = uncountedTurnsNote(balance);
-  return note ? `≈ ${formatUsd(balance.remaining_usd)} left · ${note}` : `${formatUsd(balance.remaining_usd)} left`;
+  return `${balanceAmount(balance)} left`;
 }
 
 /** Popover/details caveat explaining what uncounted turns mean, or null. */

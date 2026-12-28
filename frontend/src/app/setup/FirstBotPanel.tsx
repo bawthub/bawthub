@@ -14,8 +14,6 @@ import { type EndpointScope, harnessForPick } from "@/app/models/endpointOptions
 import { ModelSelect } from "@/app/models/ModelSelect";
 import { fetchModelEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
 import type { ModelEndpointRow } from "@/lib/api-types";
-import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
-import { isInferenceAccount } from "@/app/providers/useProviders";
 
 import { TENANT_AGENT_BACKEND, selectAddedEndpoint } from "./api";
 import { isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
@@ -188,7 +186,6 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
           suggestedProvider={current?.access_vendor}
           suggestedAccessKey={current?.access_path_key ?? draft.accessKey}
           requireUsableRoute
-          connectionSetup={<ProviderAccountsPanel include={isInferenceAccount} />}
           targetLabel="your first bot"
           onAdded={onModelAdded}
         />

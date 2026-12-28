@@ -1,4 +1,4 @@
-// TASK-2752: Weekly Retro filters. All state lives in the URL so the page
+// TASK-2752: Usage page filters. All state lives in the URL so the page
 // header row (TasksToolbar) and the page read the same view, and a filtered
 // view reloads and shares. Dates are whole UTC days, `to` inclusive.
 import { useCallback, useMemo } from "react";

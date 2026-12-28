@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PopupShell } from "@/lib/ui";
 import { Check, Copy, Download, Loader2, WrapText, X } from "lucide-react";
 import { copyToClipboard } from "@/lib/clipboard";
+import { busyClick } from "@/lib/pressFeedback";
 import {
   copyCompleteToolResult,
   fetchToolResultPage,
@@ -207,7 +208,7 @@ export default function ToolResultInspector({
           ) : error && !content ? (
             <div className="mx-auto mt-10 max-w-lg text-center">
               <p className="text-body text-rose-200/85">{error}</p>
-              <button type="button" onClick={() => void loadPage(0)} className="mt-4 min-h-8 py-1 rounded-lg border border-white/15 px-4 text-body text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">Retry</button>
+              <button type="button" onClick={(event) => busyClick(event, () => loadPage(0))} className="mt-4 min-h-8 py-1 rounded-lg border border-white/15 px-4 text-body text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">Retry</button>
             </div>
           ) : content ? (
             <pre className={`${MONO} min-w-full text-body leading-6 text-white/80 ${wrap ? "whitespace-pre-wrap break-words [overflow-wrap:anywhere]" : "whitespace-pre"}`}>{shown}</pre>

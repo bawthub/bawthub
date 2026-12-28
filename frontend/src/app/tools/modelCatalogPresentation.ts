@@ -137,12 +137,13 @@ export function botRouteSummary(
   route: (RouteLike & { access_path_key?: string }) | null | undefined,
   /** The route's provider-owned billing capability; only "metered" is highlighted. */
   billingMode?: "subscription" | "metered" | "unknown",
-  /** Which subscription account the route signs in as, when there can be several (TASK-3103). */
+  /** Which account or API key the route uses, when there can be several (TASK-3103). */
   accountLabel?: string,
 ): { label: string; metered: boolean } {
   const harness = harnessName(bot);
   if (!route) return { label: harness, metered: false };
   const provider = providerDisplayName(route.access_vendor);
+  const account = accountLabel ? ` · ${accountLabel}` : "";
   let credential: string;
   let metered = false;
   if (route.engine_kind) credential = `${LOCAL_ENGINES[route.engine_kind] ?? route.engine_kind} (local)`;
@@ -150,10 +151,10 @@ export function botRouteSummary(
   else if (route.access_path_key === LLAMA_SERVER_ACCESS) credential = "llama.cpp (local)";
   else if (route.access_path_key === "openai-oauth") credential = "Codex subscription";
   else if (route.access_path_key === "openai-chatgpt-app") credential = "ChatGPT app sign-in";
-  else if (route.auth_mechanism === "oauth") credential = accountLabel ? `${provider} subscription · ${accountLabel}` : `${provider} subscription`;
+  else if (route.auth_mechanism === "oauth") credential = `${provider} subscription${account}`;
   else if (route.auth_mechanism === "none") credential = `${provider}, no key`;
-  else if (billingMode === "subscription") credential = `${provider} plan key`;
-  else { credential = `${provider} API key`; metered = billingMode === "metered"; }
+  else if (billingMode === "subscription") credential = `${provider} plan key${account}`;
+  else { credential = `${provider} API key${account}`; metered = billingMode === "metered"; }
   return { label: credential.startsWith(`${harness} `) ? credential : `${harness} · ${credential}`, metered };
 }
 

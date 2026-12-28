@@ -7,6 +7,7 @@ import type { InterBotDeliveryEvent, TurnStartEvent } from "../unifiedEventTypes
 import { handleInterBotDelivery, resetInterBotDeliveryTracking } from "../unifiedInterBotDeliveryHandler";
 import { handleSteerMessage } from "../unifiedSteerMessageHandler";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
+import { resolveRecentHistory } from "../history/rebaseRecentTail";
 import { useChatStore } from "../useChatStore";
 import { splitHeldSends } from "./heldRowsLast";
 import { hydrateOrdinaryQueuedDeliveries } from "./hydrateOrdinaryQueuedDeliveries";
@@ -67,6 +68,18 @@ test("a queued bot message shows at once, below the running turn, and settles wh
   turnStart();
   assert.deepEqual(messages().map((m) => m.id), ["prompt", "ahead", MESSAGE]);
   assert.ok(!row()?.unsent);
+});
+
+test("TASK-4542: a system message settles live in the chat, without a pill", () => {
+  reset();
+  handleInterBotDelivery(event("QUEUED", { sender_bot_id: "system" }));
+  assert.deepEqual(tail(), [MESSAGE]);
+  handleInterBotDelivery(event("DISPATCHING", { sender_bot_id: "system" }));
+  turnStart();
+  handleInterBotDelivery(event("DELIVERED", { sender_bot_id: "system", delivery_mode: "turn" }));
+  assert.equal(entry(), undefined);
+  assert.ok(row() && !row()?.unsent);
+  assert.equal(useNotificationStore.getState().notifications.length, 0);
 });
 
 test("a steered bot message is labelled in its place inside the turn, until it goes in", () => {
@@ -135,6 +148,28 @@ test("on an idle bot only the first waiting message counts as starting, and a la
   handleInterBotDelivery(event("QUEUED", { next_retry_at: new Date(Date.now() + 60_000).toISOString() }));
   assert.deepEqual(starting(), ["message-2"]);
 });
+
+for (const authoritativeTail of [true, false]) {
+  test(`TASK-4542: a message delivered while the page was disconnected settles in its place (${authoritativeTail ? "reconnect" : "background sync"})`, async () => {
+    reset();
+    handleInterBotDelivery(event("QUEUED"));
+    // Missed: DISPATCHING, turn_start and DELIVERED. History has the saved copy.
+    const user = (id: string, timestamp: number) => ({ id, role: "user" as const, content: id === MESSAGE ? text : id, timestamp });
+    const { messages: merged } = resolveRecentHistory({
+      existing: messages(), tail: [user("ahead", 250), user(MESSAGE, 300), user("after", 350)],
+      authoritativeTail, showLoading: false, scopeMatches: true, hasMore: true, oldest: 250,
+      previousHasMore: false, previousOldest: 100,
+      isPendingLocal: (message) => !!message.id && !!useOrdinaryQueuedDeliveries.getState().messages[message.id],
+    });
+    useChatStore.getState().setMessages(BOT, merged);
+    await hydrateOrdinaryQueuedDeliveries(BOT, "operator",
+      (async () => Response.json({ deliveries: [] })) as unknown as typeof fetch);
+    assert.deepEqual(messages().map((m) => m.id), ["prompt", "ahead", MESSAGE, "after"]);
+    assert.ok(!row()?.unsent);
+    assert.equal(entry(), undefined);
+    assert.deepEqual(tail(), []);
+  });
+}
 
 test("a reload rebuilds both kinds, and drops a bubble the server no longer holds", async () => {
   reset();

@@ -24,7 +24,7 @@ import { removeDeletedBotRows } from "../lib/deletedBotRows";
 import { noStore, refuse } from "../lib/systemRoutes";
 
 /** llm-bawt's `is_canonical_bot_slug`: stripped, lower-case, bounded. */
-const isBotSlug = (v: string) => v.length > 0 && v.length <= 128 && v === v.trim() && v === v.toLowerCase() && !v.includes("\0");
+export const isBotSlug = (v: string) => v.length > 0 && v.length <= 128 && v === v.trim() && v === v.toLowerCase() && !v.includes("\0");
 
 const MAX_CLOCK_SKEW_MS = 60_000;
 

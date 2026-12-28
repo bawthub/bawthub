@@ -3,6 +3,7 @@ import { isArchivable } from "@/lib/taskArchive";
 import { clearsFocus } from "@/lib/taskFocus";
 import { parseCheckLinks, readCheckLinks, type CheckLink } from "@/lib/taskCheckLinks";
 import { TASK_STATUSES, TASK_WAITING_ON, type TaskPriority, type TaskStatus, type TaskWaitingOn } from "@/lib/taskStatuses";
+import type { Actor } from "./agentActivity";
 import { normalizeStatus } from "./statusValidation";
 
 export { TASK_STATUSES, type TaskStatus };
@@ -117,6 +118,20 @@ export function resolveBlockedReason(
     return { ok: false, error: `blockedReason must be at most ${BLOCKED_REASON_MAX} characters` };
   }
   return { ok: true, blockedReason: reason };
+}
+
+// ── Owner of started work (TASK-4591) ──────────────────────────────────────
+// QUEUED and REFINED are not started: bots file unassigned cards on purpose.
+const STARTED_STATUSES = new Set(["PLANNING", "IN_PROGRESS", "WAITING", "REVIEW"]);
+
+/**
+ * The bot that owns a card nobody owns once this write puts it in a started
+ * status: the bot making the write. Undefined when the write names an owner
+ * (null = explicitly none), a person makes it, or the status isn't started.
+ */
+export function startingBot(actor: Actor, status: string | undefined, agentBotId: string | null | undefined): string | undefined {
+  if (agentBotId !== undefined || actor.actorType !== "bot" || !actor.actorId) return undefined;
+  return status && STARTED_STATUSES.has(status) ? actor.actorId : undefined;
 }
 
 // ── Status entry rules ─────────────────────────────────────────────────────

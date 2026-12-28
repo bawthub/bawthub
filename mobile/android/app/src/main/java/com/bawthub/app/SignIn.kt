@@ -29,6 +29,10 @@ internal fun isSignedOut(status: Int): Boolean = status == 401 || status == 403 
  * activity result. The app then posts the code with its PKCE verifier from
  * native code and stores the returned session cookies in the WebView. See
  * frontend/server/routes/shellHandoff.ts.
+ *
+ * Chrome looks for the Digital Asset Links on port 443 only, so on a server with
+ * another port the redirect is an app-only LINK_SCHEME link instead, which the
+ * Auth Tab returns to the app that opened it.
  */
 class SignIn(
     private val activity: ComponentActivity,
@@ -40,6 +44,7 @@ class SignIn(
     companion object {
         private const val TAG = "BawtHubSignIn"
         const val DONE_PATH = "/api/shell/handoff/done"
+        private const val LINK_SCHEME = "bawthub-app"
         private const val UNFINISHED = "Sign-in didn't finish. Try again."
 
         private fun b64(bytes: ByteArray): String =
@@ -90,12 +95,14 @@ class SignIn(
         verifier = v
         startedAt = System.currentTimeMillis()
         val base = server()
+        val otherPort = base.port > 0 && base.port != 443
         val start = base.buildUpon().path("/api/shell/handoff/start").clearQuery()
-            .appendQueryParameter("challenge", challenge).build()
+            .appendQueryParameter("challenge", if (otherPort) "$challenge.android" else challenge).build()
         val tab = AuthTabIntent.Builder().build()
         // Pin the browser that supports Auth Tab, even when the default browser doesn't.
         tab.intent.setPackage(browser)
-        tab.launch(launcher, start, base.host!!, DONE_PATH)
+        if (otherPort) tab.launch(launcher, start, LINK_SCHEME)
+        else tab.launch(launcher, start, base.host!!, DONE_PATH)
     }
 
     /** Installed browsers that offer Custom Tabs (needs the <queries> entry on Android 11+). */

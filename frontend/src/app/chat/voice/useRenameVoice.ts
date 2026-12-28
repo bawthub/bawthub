@@ -150,8 +150,21 @@ export function speakingRow(voices: MoshiRows, path: string) {
   return rows.find((v) => v.enabled) ?? rows[0] ?? null;
 }
 
+/** The saved voice a reply on this recording uses, with its speed; null when nobody saved it. */
+async function readMoshiSpeed(backendServerUrl: string, path: string): Promise<{ id: string; name: string; speed: number } | null> {
+  const row = speakingRow((await createTtsSettingsApi(backendServerUrl).getConfig()).providers.moshi.voices, path);
+  return row && { id: row.id, name: row.name, speed: row.config.speed ?? 1 };
+}
+
+/** A voice's own speed, for a bot with none of its own: only a Moshi voice saves one. Null when it can't be read. */
+export async function voiceOwnSpeed(backendServerUrl: string | null, moshiPath: string | undefined): Promise<number | null> {
+  if (!moshiPath) return 1;
+  if (!backendServerUrl) return null;
+  return readMoshiSpeed(backendServerUrl, moshiPath).then((saved) => saved?.speed ?? 1, () => null);
+}
+
 /** Save one voice's speed over its latest saved row, so a rename made meanwhile is kept. */
-export async function saveMoshiSpeed(backendServerUrl: string, savedId: string, speed: number) {
+async function saveMoshiSpeed(backendServerUrl: string, savedId: string, speed: number) {
   const api = createTtsSettingsApi(backendServerUrl);
   const rows = (await api.getConfig()).providers.moshi.voices;
   const row = rows.find((v) => v.id === savedId);

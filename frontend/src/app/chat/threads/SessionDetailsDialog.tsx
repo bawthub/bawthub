@@ -10,6 +10,7 @@ import { asBotSlug } from "@/lib/botSlug";
 import { BotChip } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
+import { busyClick } from "@/lib/pressFeedback";
 import { continuityStatusLabel, fetchSessionDetails, sessionDetailsUrl, sessionRecordPresentation, type SessionDetails } from "./sessionDetailsApi";
 import { SessionContinuityTranscript } from "./SessionContinuityTranscript";
 import { sessionDateLabel } from "./sessionDetailsPresentation";
@@ -78,7 +79,7 @@ function SessionDetailsContent({ sessionId, botId, userId, onClose }: SessionDet
         </header>
         <div ref={scroller} id={panelId} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-2 sm:px-5">
           {query.isPending ? <p role="status" className="py-10 text-reading text-white/65">Loading session…</p> : null}
-          {query.isError ? <div role="alert" className="space-y-3 py-4"><p>{query.error.message}</p><button className={ACTION} onClick={() => void query.refetch()}><RotateCcw className="size-4" />Try again</button></div> : null}
+          {query.isError ? <div role="alert" className="space-y-3 py-4"><p>{query.error.message}</p><button className={ACTION} onClick={(event) => busyClick(event, () => query.refetch())}><RotateCcw className="size-4" />Try again</button></div> : null}
           {data && !query.isError ? <div className="mx-auto max-w-3xl">
             {view === "record" ? <SessionRecord data={data} openConversation={openConversation} /> : <section aria-label="Continuity">
               {!data.continuity ? <div className="py-8"><h3 className="text-title font-semibold">No saved context record</h3><p className="mt-2 text-reading leading-relaxed text-white/70">Restored-message details weren’t recorded for this session.</p><p className="mt-2 text-body text-white/65">You can still view its session details or open the conversation.</p></div> : <>

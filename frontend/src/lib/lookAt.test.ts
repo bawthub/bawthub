@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isLookAtLink, isReviewItemId, lookAtTaskRef, lookAtWhere, parseLookAtInput, reviewLookAtItems } from "./lookAt";
+import { askFromSteps, isLookAtLink, isReviewItemId, lookAtFullText, lookAtTaskRef, parseLookAtInput, reviewLookAtItems } from "./lookAt";
 import { parseLookAtChanged } from "./lookAtLive";
 import { HOME_WIDGETS, widgetOn } from "./homeWidgets";
 
@@ -18,7 +18,10 @@ test("the list is capped at 4 items (TASK-3335)", () => {
 });
 
 test("items need short text and an in-app link", () => {
-  assert.deepEqual(parseLookAtInput([{ text: "  two\n lines ", link: "" }]), { items: [{ text: "two lines", link: null }] });
+  assert.deepEqual(parseLookAtInput([{ text: "  two\n lines ", link: "" }]), { items: [{ text: "two lines", ask: null, link: null }] });
+  assert.deepEqual(parseLookAtInput([{ text: "Menu", ask: " Which\none? " }]), { items: [{ text: "Menu", ask: "Which one?", link: null }] });
+  assert.match(error([{ text: "Menu", ask: "x".repeat(241) }]), /ask over 240/);
+  assert.match(error([{ text: "Menu", ask: 7 }]), /ask must be text/);
   assert.match(error([{ text: " " }]), /text is required/);
   assert.match(error([{ text: "x".repeat(161) }]), /over 160/);
   for (const link of ["https://example.test", "//example.test", "tasks", "/a\\b", 7]) {
@@ -28,14 +31,17 @@ test("items need short text and an in-app link", () => {
   assert.ok(isLookAtLink("/tasks/tasks/TASK-12?x=1"));
 });
 
-test("the caption says where an item opens", () => {
-  const names = (slug: string) => (slug === "nova" ? "Nova" : slug);
-  assert.equal(lookAtWhere("/tasks/tasks/task-12", names), "Card · TASK-12");
-  assert.equal(lookAtWhere("/bots/playground?open=pg_1", names), "Playground");
-  assert.equal(lookAtWhere("/chat/nova?message=m1", names), "Chat · Nova");
-  assert.equal(lookAtWhere("/settings/navigation", names), "Settings");
-  assert.equal(lookAtWhere("/campus", names), "Open");
-  assert.equal(lookAtWhere(null, names), null);
+test("TASK-4469: a review row asks its card's last question, or shows its longest step", () => {
+  assert.equal(askFromSteps(["Open it at phone width.", "Keep the blue one? Or the green one?", "Say yes, or what to change"]), "Or the green one?");
+  assert.equal(askFromSteps(["Compare the two\nmenus side by side", "Say yes"]), "Compare the two menus side by side");
+  for (const none of [null, [], [" ", 7]]) assert.equal(askFromSteps(none), null);
+  assert.equal(askFromSteps(["x".repeat(400)])?.length, 240);
+});
+
+test("an item reads as one string where its parts aren't shown apart", () => {
+  assert.equal(lookAtFullText({ text: "Menu", ask: "Which one?" }), "Menu: Which one?");
+  assert.equal(lookAtFullText({ text: "Menu" }), "Menu");
+  assert.equal(lookAtFullText(null), "");
 });
 
 test("only a card link opens the task popup in place", () => {
@@ -66,13 +72,13 @@ const reviewCard = (checkLinks: unknown) => ({ shortId: "TASK-7", title: "Pose e
 
 test("TASK-3630: review items come only from Playground item links, labelled by the link", () => {
   const items = reviewLookAtItems([reviewCard([
-    { label: "Mockup", path: "/bots/playground?open=pg_01ABC", steps: [] },
+    { label: "Mockup", path: "/bots/playground?open=pg_01ABC", steps: ["Is this it?"] },
     { label: "Tasks", path: "/tasks/tasks/TASK-7", steps: [] },
     { label: "", path: "/bots/playground?x=1&open=pg_02DEF", steps: [] },
   ])]);
-  assert.deepEqual(items.map((i) => [i.text, i.link]), [
-    ["Mockup", "/bots/playground?open=pg_01ABC"],
-    ["Pose editor", "/bots/playground?x=1&open=pg_02DEF"],
+  assert.deepEqual(items.map((i) => [i.text, i.ask, i.task, i.link]), [
+    ["Mockup", "Is this it?", "TASK-7", "/bots/playground?open=pg_01ABC"],
+    ["Pose editor", null, "TASK-7", "/bots/playground?x=1&open=pg_02DEF"],
   ]);
   assert.ok(items.every((i) => isReviewItemId(i.id)));
 });

@@ -42,7 +42,7 @@ export async function moveToPhoneCall(route: RoutePref): Promise<void> {
   callStopNote("to-phone-call", { route });
   callComposerKeepOnHangUp();
   useVoiceCallControls.setState({ movingCall: controls });
-  controls.toggleCall();
+  controls.hangUp();
   await ended;
   const s = useVoiceCallControls.getState();
   // Its private conversation ended meanwhile, or something else already started a call.

@@ -4,6 +4,7 @@ import { useState, type KeyboardEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, File, Folder, Link } from "lucide-react";
 import { fetchDirectory, type FileTreeEntry } from "./api";
+import { busyClick } from "@/lib/pressFeedback";
 
 type Props = { path: string; depth: number; selected: string | null; onSelect: (path: string) => void };
 
@@ -21,7 +22,7 @@ function Directory({ path, depth, selected, onSelect }: Props) {
       <Entry key={entry.path} entry={entry} depth={depth} selected={selected} onSelect={onSelect} />)}
     {query.isPending && <li role="none" className="p-3 text-body text-white/50">Loading directory…</li>}
     {query.isError && <li role="none" className="p-3 text-body text-rose-200">{query.error.message}
-      <button type="button" className="min-h-11 px-2 underline" onClick={() => void query.refetch()}>Retry</button>
+      <button type="button" className="min-h-11 px-2 underline" onClick={(event) => busyClick(event, () => query.refetch())}>Retry</button>
     </li>}
     {query.hasNextPage && <li role="none"><button type="button" disabled={query.isFetchingNextPage}
       className="min-h-11 px-3 text-body text-sky-200 hover:underline focus-visible:ring-2 focus-visible:ring-sky-400"

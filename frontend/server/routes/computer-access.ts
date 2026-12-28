@@ -1,10 +1,12 @@
 /**
  * Whether bots may use this computer (TASK-4073).
  *
- * GET /api/computer-access  → {allowed, canManage}
- * PUT /api/computer-access  {allowed} → the same
+ * GET  /api/computer-access                  → {allowed, requests, canManage}
+ * PUT  /api/computer-access {allowed}        → the same
+ * POST /api/computer-access/dismiss {turnId} → the same, and {dismissed}: whether a request was put off
  *
  * Only a signed-in admin may change it; a bot can ask in chat, never press it.
+ * Anyone signed in can say "Not now" to what a bot asked them.
  */
 
 import { Hono, type Context } from "hono";
@@ -24,7 +26,8 @@ async function answer(c: Context<AppEnv>, run: () => Promise<LlmServiceReply>): 
     const access = reply.status === 200 ? parseComputerAccess(reply.body) : null;
     if (!access) throw new ComputerAccessUnavailable("computer_access_bad_response", `HTTP ${reply.status}`);
     noStore(c);
-    return c.json({ ...access, canManage: mayUse(c, "PUT", PATH) });
+    const dismissed = isRecord(reply.body) && typeof reply.body.dismissed === "boolean" ? { dismissed: reply.body.dismissed } : {};
+    return c.json({ ...access, ...dismissed, canManage: mayUse(c, "PUT", PATH) });
   } catch (err) {
     if (!(err instanceof ComputerAccessUnavailable)) throw err;
     console.error(`[computer-access] ${c.req.method}: ${err.code}: ${err.message}`);
@@ -43,6 +46,13 @@ export function createComputerAccessRoutes(client: ComputerAccessClient = comput
     }
     const { allowed } = body;
     return answer(c, () => client.set(allowed, actor));
+  });
+  routes.post(`${PATH}/dismiss`, async (c) => {
+    const actor = guardedUser(c);
+    const body = await readJsonBody(c);
+    const turnId = isRecord(body) && Object.keys(body).length === 1 && typeof body.turnId === "string" ? body.turnId.trim() : "";
+    if (!turnId) return refuse(c, 400, "invalid_request", "Send {turnId}");
+    return answer(c, () => client.dismiss(turnId, actor));
   });
   return routes;
 }

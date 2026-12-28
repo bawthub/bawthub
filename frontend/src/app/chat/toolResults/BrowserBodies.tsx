@@ -18,6 +18,7 @@ import {
 import { asRecord, clip, num, plural, str, toolArgs } from "./parse";
 import { normalizeToolName } from "../toolPresentation";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
+import { ResultFold, useShowAll } from "../toolFullView";
 
 const MONO = "font-mono text-tool leading-[1.45] text-white/80 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
 const LINK = "text-cyan-200/85 underline decoration-cyan-200/30 underline-offset-2 hover:text-cyan-100 break-all";
@@ -204,12 +205,12 @@ function TreeNode({ node, depth }: { node: SnapshotNode; depth: number }) {
   if (node.children.length === 0) return <li className="text-tool">{line}</li>;
   return (
     <li className="text-tool">
-      <details open={depth < 2} onClick={(event) => event.stopPropagation()}>
+      <ResultFold className="" defaultOpen={depth < 2}>
         <summary className="cursor-pointer marker:text-white/35">{line}<span className="ml-1 text-caption text-white/35">{node.children.length}</span></summary>
         <ul className="min-w-0 space-y-px border-l border-white/[0.06] pl-3">
           {node.children.map((child, index) => <TreeNode key={index} node={child} depth={depth + 1} />)}
         </ul>
-      </details>
+      </ResultFold>
     </li>
   );
 }
@@ -219,14 +220,14 @@ const CONTROLS_SHOWN = 12;
 function Snapshot({ yaml }: { yaml: string }) {
   const tree = parseSnapshot(yaml);
   const digest = snapshotDigest(yaml);
-  const [allControls, setAllControls] = React.useState(false);
+  const { all: allControls, fixed, toggle } = useShowAll();
   const controls = allControls ? digest.controls : digest.controls.slice(0, CONTROLS_SHOWN);
   return (
     <>
       {digest.text.length > 0 && (
         <section className="min-w-0 space-y-0.5" data-snapshot-text="1">
-          {digest.text.slice(0, 8).map((item, index) => (
-            <p key={index} className={`${TEXT} line-clamp-2 ${item.heading ? "font-medium text-white/90" : "text-white/70"}`}>{item.line}</p>
+          {(fixed ? digest.text : digest.text.slice(0, 8)).map((item, index) => (
+            <p key={index} className={`${TEXT} ${fixed ? "" : "line-clamp-2"} ${item.heading ? "font-medium text-white/90" : "text-white/70"}`}>{item.line}</p>
           ))}
         </section>
       )}
@@ -235,13 +236,13 @@ function Snapshot({ yaml }: { yaml: string }) {
           <h4 className={LABEL}>Controls <span className="tabular-nums text-white/35">{digest.controls.length}</span></h4>
           <ul className="flex min-w-0 flex-wrap gap-1">
             {controls.map((control, index) => (
-              <li key={index} className="min-w-0 max-w-full truncate rounded border border-white/10 bg-white/[0.04] px-1.5 text-caption text-white/80" title={`${control.role} “${control.name}”`}>
+              <li key={index} className={`min-w-0 max-w-full ${fixed ? "break-words" : "truncate"} rounded border border-white/10 bg-white/[0.04] px-1.5 text-caption text-white/80`} title={`${control.role} “${control.name}”`}>
                 <span className="text-white/40">{control.role}</span> {control.name}
               </li>
             ))}
-            {digest.controls.length > CONTROLS_SHOWN && (
+            {!fixed && digest.controls.length > CONTROLS_SHOWN && (
               <li>
-                <button type="button" onClick={(event) => { event.stopPropagation(); setAllControls(!allControls); }}
+                <button type="button" onClick={(event) => { event.stopPropagation(); toggle(); }}
                   className={`${TOOL_DISCLOSURE_TARGET} rounded px-1 text-caption text-cyan-300/80 hover:text-cyan-200`}>
                   {allControls ? "Show fewer" : `Show ${digest.controls.length - CONTROLS_SHOWN} more`}
                 </button>
@@ -250,13 +251,13 @@ function Snapshot({ yaml }: { yaml: string }) {
           </ul>
         </section>
       )}
-      <details className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+      <ResultFold>
         <summary className={`${TOOL_DISCLOSURE_TARGET} flex cursor-pointer list-none items-center gap-1 ${LABEL} [&::-webkit-details-marker]:hidden`}>
           <span aria-hidden className="transition-transform group-open:rotate-90">›</span>Page structure · {plural(tree.total, "element")}
         </summary>
         <ul className="min-w-0 space-y-px">{tree.roots.map((node, index) => <TreeNode key={index} node={node} depth={0} />)}</ul>
         {tree.dropped > 0 && <p className="text-caption text-white/45">{plural(tree.dropped, "more element")} not shown; Raw has the full tree.</p>}
-      </details>
+      </ResultFold>
     </>
   );
 }
@@ -303,12 +304,12 @@ function BrowserResult({ tool, view, stamped, args }: { tool: string; view: Brow
       {body}
       {!body && !extra.length && !view.snapshot && !view.pageUrl && <p className={TEXT} data-browser-outcome="1">{actionOutcome(tool, args)}</p>}
       {action && (
-        <details className="group min-w-0">
+        <ResultFold>
           <summary className="cursor-pointer list-none text-caption text-white/55 [&::-webkit-details-marker]:hidden">
             <span aria-hidden className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>Ran code
           </summary>
           <pre className={`${MONO} rounded bg-white/[0.03] px-1.5 py-1 text-white/65`}>{action}</pre>
-        </details>
+        </ResultFold>
       )}
       {extra.map(([name, text]) => (
         <section key={name} className="min-w-0 space-y-0.5">

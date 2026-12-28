@@ -4,6 +4,9 @@ import { before, beforeEach, mock, test } from "node:test";
 /** TASK-4144: approving a Playground item drops every Look at line that opens it. */
 let stored = "";
 let cards: { shortId: string; title: string; checkLinks: unknown; updatedAt: Date; agentBotId: string | null }[] = [];
+/** Cards whose spec or check links name a Playground item, and the card an item was sent with. */
+let naming: { shortId: string; status: string; specArtifacts: unknown; checkLinks: unknown }[] = [];
+let sentWith: string | null = null;
 const published: { at: number; items: { text: string }[] }[] = [];
 const userPreference = {
   findUnique: async () => ({ value: stored }),
@@ -13,12 +16,13 @@ const userPreference = {
 mock.module("./prisma", { namedExports: { prisma: {
   userPreference,
   agentTask: { findMany: async () => cards },
+  $queryRaw: async () => naming,
   $transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ userPreference, $executeRaw: async () => 0 }),
 } } });
 mock.module("./taskWrites/publish", { namedExports: { publishLookAtChanged: async (body: never) => { published.push(body); } } });
 /** What llm-bawt says when asked for the item on this user's behalf. */
 let playground: (path: string) => number | Promise<number> = () => 200;
-mock.module("./llmFetch", { namedExports: { llmFetch: async (_c: unknown, path: string) => ({ status: await playground(path) }) } });
+mock.module("./llmFetch", { namedExports: { llmFetch: async (_c: unknown, path: string) => ({ status: await playground(path), json: async () => ({ task_id: sentWith }) }) } });
 let store: typeof import("./lookAtStore");
 before(async () => { store = await import("./lookAtStore"); });
 
@@ -39,6 +43,29 @@ test("the coordinator's line and the review line behind it both go", async () =>
   await store.dismissLookAtArtifact("test-user", ID);
   assert.deepEqual(await texts(), ["Something else"]);
   assert.deepEqual(published.map((body) => body.items.map((item) => item.text)), [["Something else"]]);
+});
+
+test("TASK-4469: a coordinator's line names its card: the one it links to, the item's own, or one naming the item", async () => {
+  cards = [];
+  const tasks = async () => (await store.readActiveLookAt("test-user")).items.map((item) => item.task);
+  stored = JSON.stringify({ items: [line("1", "Card", "/tasks/tasks/TASK-12"), line("2", "Mockup", LINK), line("3", "Plain", null)] });
+  assert.deepEqual(await tasks(), ["TASK-12", null, null]);
+  naming = [{ shortId: "TASK-8", status: "REVIEW", specArtifacts: [{ id: ID, revision: 1 }], checkLinks: [] }];
+  assert.deepEqual(await tasks(), ["TASK-12", "TASK-8", null]);
+  sentWith = "TASK-9";
+  assert.deepEqual(await tasks(), ["TASK-12", "TASK-9", null]);
+  naming = [];
+  sentWith = null;
+});
+
+test("TASK-4469: an item keeps its id until what it says changes, and stores no derived card", async () => {
+  cards = [];
+  const set = async (ask?: string) => (await store.replaceLookAt("test-user", [{ text: "Menu", ask, link: "/tasks/tasks/TASK-12" }], "examplebot")).items[0];
+  const first = await set("Which one?");
+  assert.deepEqual([first.ask, first.task], ["Which one?", "TASK-12"]);
+  assert.equal((await set("Which one?")).id, first.id);
+  assert.notEqual((await set("Neither?")).id, first.id);
+  assert.doesNotMatch(stored, /"task"/);
 });
 
 test("an item nobody listed changes nothing", async () => {

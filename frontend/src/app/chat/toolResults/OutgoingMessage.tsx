@@ -2,12 +2,13 @@
 
 import React from "react";
 import { LABEL, TEXT } from "./ResultBodyParts";
+import { useShowAll } from "../toolFullView";
 
 const PREVIEW_CHARS = 800;
 
 /** The recorded argument, never a receipt, summary or reconstructed reply. */
 export default function OutgoingMessage({ message }: { message: string | undefined }) {
-  const [showFull, setShowFull] = React.useState(false);
+  const { all: showFull, fixed, toggle } = useShowAll();
   const preview = message?.slice(0, PREVIEW_CHARS).split("\n").slice(0, 8).join("\n");
   const long = message !== undefined && preview !== message;
   return (
@@ -21,8 +22,8 @@ export default function OutgoingMessage({ message }: { message: string | undefin
           : <p className={`${TEXT} whitespace-pre-wrap`} data-outgoing-message-text="1">
             {long && !showFull ? preview : message}
           </p>}
-      {long && <button type="button" aria-expanded={showFull}
-        onClick={(event) => { event.stopPropagation(); setShowFull((v) => !v); }}
+      {long && !fixed && <button type="button" aria-expanded={showFull}
+        onClick={(event) => { event.stopPropagation(); toggle(); }}
         className="inline-flex min-h-11 items-center rounded-md px-2 text-tool text-cyan-200 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-300">
         {showFull ? "Show less message" : `Show full message (${message.length.toLocaleString()} characters)`}
       </button>}

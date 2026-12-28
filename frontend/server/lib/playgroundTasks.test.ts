@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCards, type CardRow } from "./playgroundTasks";
+import { applyCards, settledBy, type CardRow } from "./playgroundTasks";
 
 const ID = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
 const card = (over: Partial<CardRow>): CardRow => ({ shortId: "TASK-1", status: "IN_PROGRESS", specArtifacts: [], checkLinks: [], ...over });
@@ -22,6 +22,20 @@ test("a design spec on a card approves exactly the revision it names", () => {
 test("a draft spec whose card still asks about it is not approved", () => {
   const item = filled({}, card({ status: "REVIEW", specArtifacts: [{ id: ID, revision: 3 }], checkLinks: link }));
   assert.deepEqual([item.card_state, item.approved_revisions], ["needs_you", []]);
+});
+
+test("a card write settles a spec it attaches, and one it stops asking about", () => {
+  const spec = (revision?: number) => [{ id: ID, revision }];
+  assert.deepEqual(settledBy(null, card({ specArtifacts: spec(3) })), [ID], "created with the spec");
+  assert.deepEqual(settledBy(card({}), card({ specArtifacts: spec(3) })), [ID]);
+  assert.deepEqual(settledBy(card({ specArtifacts: spec(2) }), card({ specArtifacts: spec(3) })), [ID]);
+  assert.deepEqual(settledBy(card({ specArtifacts: spec(3) }), card({ status: "COMPLETED", specArtifacts: spec(3) })), [],
+    "an unrelated change leaves an item moved back to the Inbox alone");
+  assert.deepEqual(settledBy(card({}), card({ specArtifacts: spec() })), [], "no revision named, nothing approved");
+  const asking = card({ status: "REVIEW", specArtifacts: spec(3), checkLinks: link });
+  assert.deepEqual(settledBy(asking, { ...asking, status: "IN_PROGRESS" }), [ID]);
+  assert.deepEqual(settledBy(asking, { ...asking, checkLinks: [] }), [ID]);
+  assert.deepEqual(settledBy(asking, asking), []);
 });
 
 test("needs you only when a card in review links to this item", () => {

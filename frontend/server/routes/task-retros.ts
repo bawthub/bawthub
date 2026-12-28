@@ -58,6 +58,6 @@ export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro })
 function failure(c: import("hono").Context<AppEnv>, e: unknown) {
   if (e instanceof TaskRetroReadError) return c.json({ error: e.message }, e.status);
   console.error("Task retro read failed:", e instanceof Error ? e.message : "Unknown error");
-  return c.json({ error: "Task retro temporarily unavailable." }, 503);
+  return c.json({ error: "Usage is temporarily unavailable." }, 503);
 }
 export const taskRetroRoutes = createTaskRetroRoutes();

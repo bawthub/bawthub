@@ -18,7 +18,7 @@ const path = (key: string, auth: string) => ({ id: key.length, key, vendor: "ant
   auth_mechanism: auth, engine_kind: null, billing_mode: auth === "oauth" ? "subscription" as const : "metered" as const, system_prompt_overrides: {} });
 
 const LISTED = [
-  { id: "claude-sample-5-1", name: "Claude Sample 5.1", description: "", context_length: 1_000_000, aliases: ["claude-sample-5-1[1m]"] },
+  { id: "claude-sample-5-1", name: "Claude Sample 5.1", description: "", context_length: 1_000_000 },
   { id: "claude-sample-5", name: "Claude Sample 5", description: "The one before.", context_length: 200_000 },
   { id: "claude-mystery", name: "Claude Mystery", description: "" },
   { id: "claude-shared", name: "Claude Shared", description: "" },
@@ -28,14 +28,14 @@ const LISTED = [
 /** In the library from another account, with every shared value set by hand. */
 const TUNED = { key: "claude-tuned", display_name: "My tuned model", description: "Mine", default_context_window: 128_000, default_tool_support: "native" };
 
-/** The window on one account, over a library that has the first model under its [1m] id and "claude-shared" on another account. */
+/** The window on one account, over a library that has the first model under another name and "claude-shared" on another account. */
 async function openWindow(t: TestContext) {
   const saved: unknown[] = [];
   const bodies: Record<string, unknown>[] = [];
   t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: [path("sample-api", "api-key"), path("sample-oauth", "oauth")] }));
   t.mock.method(toolsApi, "getCatalogModels", async () => ({ models: [{ key: "claude-shared", display_name: "My shared model", description: "Mine", default_context_window: 400_000 }, TUNED] as never }));
   t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: [
-    { id: 1, access_path_key: "sample-oauth", upstream_model_id: "claude-sample-5-1[1m]", model_key: "claude-sample-5-1-1m" },
+    { id: 1, access_path_key: "sample-oauth", upstream_model_id: "claude-sample-5-1", model_key: "my-sample" },
     { id: 2, access_path_key: "sample-api", upstream_model_id: "claude-shared", model_key: "claude-shared" },
   ] as never }));
   t.mock.method(providersApi, "list", async () => []);
@@ -66,7 +66,7 @@ async function openWindow(t: TestContext) {
   };
 }
 
-test("rows show a name, what's known about the model, and Added under either of its ids (TASK-4234)", async t => {
+test("rows show a name, what's known about the model, and Added under any name (TASK-4234)", async t => {
   const w = await openWindow(t);
   try {
     assert.deepEqual(w.rows().map(row => row.textContent), [

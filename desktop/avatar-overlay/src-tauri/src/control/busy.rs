@@ -16,6 +16,11 @@ impl Busy {
     }
 }
 
+/// The screen is asleep, or covered by a screen saver.
+pub use os::screen_dark;
+/// Wake the screen where moving the pointer doesn't.
+pub use os::wake;
+
 #[cfg(target_os = "macos")]
 mod os {
     use core_foundation::base::TCFType;
@@ -35,6 +40,16 @@ mod os {
 
     fn name() -> CFString {
         CFString::from_static_string("A bot is using this computer")
+    }
+
+    pub fn screen_dark() -> bool {
+        use core_graphics::display::{CGDisplayIsAsleep, CGMainDisplayID};
+        unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+    }
+
+    pub fn wake() {
+        let mut ends_itself = 0;
+        unsafe { IOPMAssertionDeclareUserActivity(name().as_concrete_TypeRef(), USER_ACTIVE_LOCAL, &mut ends_itself) };
     }
 
     pub fn ding() {
@@ -58,11 +73,8 @@ mod os {
         fn drop(&mut self) {
             // Without the first, a screen left alone for longer than the user's
             // setting would go off at once. macOS ends it by itself.
-            let mut ends_itself = 0;
-            unsafe {
-                IOPMAssertionDeclareUserActivity(name().as_concrete_TypeRef(), USER_ACTIVE_LOCAL, &mut ends_itself);
-                IOPMAssertionRelease(self.0);
-            }
+            wake();
+            unsafe { IOPMAssertionRelease(self.0) };
         }
     }
 }
@@ -76,6 +88,44 @@ mod os {
         PowerCreateRequest, PowerRequestDisplayRequired, PowerSetRequest, SetThreadExecutionState, ES_DISPLAY_REQUIRED,
     };
     use windows_sys::Win32::System::Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0};
+
+    pub fn screen_dark() -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETSCREENSAVERRUNNING};
+        let mut running = 0i32;
+        unsafe { SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, (&mut running as *mut i32).cast(), 0) != 0 && running != 0 }
+    }
+
+    /// Windows shows a screen saver on a desktop of its own, which input from
+    /// this one never reaches, so its windows are asked to close.
+    pub fn wake() {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, EnumDesktopWindows, OpenDesktopW, SetThreadDesktop, DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, WM_CLOSE};
+        unsafe extern "system" fn close(window: HWND, _: LPARAM) -> BOOL {
+            if IsWindowVisible(window) != 0 {
+                PostMessageW(window, WM_CLOSE, 0, 0);
+            }
+            1
+        }
+        if !screen_dark() {
+            return;
+        }
+        let desktop = unsafe { OpenDesktopW(w!("Screen-saver"), 0, 0, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS) };
+        if desktop.is_null() {
+            return;
+        }
+        // A thread of its own: it has to move to that desktop to be heard
+        // there, and the desktop can only be closed once it has ended.
+        let there = desktop as usize;
+        let _ = std::thread::spawn(move || unsafe {
+            SetThreadDesktop(there as _);
+            EnumDesktopWindows(there as _, Some(close), 0);
+        })
+        .join();
+        unsafe { CloseDesktop(desktop) };
+    }
 
     /// Windows' own notification sound, so it follows the user's sound settings.
     pub fn ding() {
@@ -118,6 +168,10 @@ mod os {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod os {
+    pub fn screen_dark() -> bool {
+        false
+    }
+    pub fn wake() {}
     pub fn ding() {}
     pub struct ScreenOn;
     impl ScreenOn {

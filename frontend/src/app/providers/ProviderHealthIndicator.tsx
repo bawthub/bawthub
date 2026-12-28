@@ -4,9 +4,10 @@ import { ShieldAlert } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { useMinuteNow } from "@/lib/useMinuteNow";
-import ProviderAccountsPanel from "./ProviderConnections";
+import ProviderAccountsPanel from "./ProviderAccounts";
 import { formatTimeUntil, useProviderHealth } from "./useProviders";
 import { onAppEvent } from "@/lib/appEvents";
+import { busyClick } from "@/lib/pressFeedback";
 
 /**
  * Global credential-health chip (TASK-637) — lives in the app nav capsule.
@@ -15,7 +16,7 @@ import { onAppEvent } from "@/lib/appEvents";
  * When a credential is expiring (refresh failing, token still valid) it shows
  * an amber chip with the time remaining; when broken, a red chip. Clicking
  * opens a popover with the affected providers and the shared reconnect flow
- * (ProviderAccountsPanel — same code path as the models admin / quota pages).
+ * (ProviderAccountsPanel — same code path as the models admin / Limits pages).
  */
 export default function ProviderHealthIndicator(): React.ReactElement | null {
   const { problems, worst, refresh } = useProviderHealth();
@@ -90,7 +91,7 @@ export default function ProviderHealthIndicator(): React.ReactElement | null {
               />
               <button
                 type="button"
-                onClick={() => void refresh()}
+                onClick={(event) => busyClick(event, () => refresh())}
                 className="mt-1.5 min-h-9 px-1 text-caption text-white/40 transition-colors hover:text-white/70"
               >
                 re-check now

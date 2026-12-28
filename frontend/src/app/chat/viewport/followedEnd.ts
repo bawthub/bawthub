@@ -56,7 +56,10 @@ function navigatorClearance(el: HTMLElement): number {
 export function readScrollGeometry(el: HTMLElement): ChatScrollGeometry {
   const { scrollTop, scrollHeight, clientHeight } = el;
   const queueBelow = queueBelowFollowedEnd(queueHeight(el), scrollHeight, clientHeight);
-  return { scrollTop, scrollHeight, clientHeight, queueBelow: queueBelow && queueBelow + navigatorClearance(el) };
+  // Read on every pass, queue or not: this is also what records a follower's own
+  // room, before the bar takes its place (TASK-4483).
+  const clearance = navigatorClearance(el);
+  return { scrollTop, scrollHeight, clientHeight, queueBelow: queueBelow && queueBelow + clearance };
 }
 
 /** Resting where a follower would, once the bar's room is gone. */

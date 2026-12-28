@@ -93,6 +93,9 @@ pub fn start(app: &tauri::AppHandle) {
 
 #[tauri::command]
 pub fn update_status(app: tauri::AppHandle, state: State<'_, Updates>) -> Status {
+    if let Ok(mut p) = app.state::<crate::page::Shared>().lock() {
+        p.runs(); // servers older than hiding call this, not avatar_hidden
+    }
     let s = state.0.lock().unwrap();
     Status { version: app.package_info().version.to_string(), auto: s.saved.auto, failed: s.failed.clone() }
 }

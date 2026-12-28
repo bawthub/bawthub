@@ -70,6 +70,14 @@ export function botSlugFromName(name: string): string {
     .replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, NEW_BOT_SLUG_MAX).replace(/-+$/, "");
 }
 
+/** The ID a bot gets when it is given `name`, or null when it keeps `slug`; the server's `slug_after`. */
+export function idForName(slug: string, name: string): string | null {
+  const id = botSlugFromName(name);
+  // IDs that differ only in punctuation are one ID in storage.
+  const stored = (value: string) => value.replace(/[^a-z0-9_]/g, "");
+  return isNewBotSlug(id) && stored(id) !== stored(slug) ? id : null;
+}
+
 /** The ID a new bot gets from its name: valid for any name, and numbered (`dash-2`) when `used` already has it. */
 export function freeBotSlug(name: string, used: ReadonlySet<string>): string {
   if (!name.trim()) return "";

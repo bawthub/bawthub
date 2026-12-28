@@ -24,7 +24,8 @@ SILENCE_DB = -100.0
 # start up to ~0.35 s after the word's sound begins.
 WORD_WINDOW_BEFORE_SEC = 0.4
 WORD_WINDOW_AFTER_SEC = 0.6
-HISTORY_SEC = 10.0
+# Covers a recognizer that is played missed audio again (stt_link.REPLAY_MAX_SEC).
+HISTORY_SEC = 45.0
 # TASK-2865: the STT's word time is really when it wrote the word, less its
 # fixed delay. It can hesitate over a sentence's last word until the silence
 # after it (0.65 s past the end of the sound, measured), and a voice often
@@ -40,6 +41,9 @@ PHRASE_GAP_SEC = 0.5
 SILENCE_BELOW_CALLER_DB = 25.0
 SILENCE_OVER_ROOM_DB = 6.0
 ROOM_PERCENTILE = 10
+# The room's noise is measured over the audio this close to the word.
+ROOM_BEFORE_SEC = 9.0
+ROOM_AFTER_SEC = 1.0
 # TASK-2786: the reference is the median of the caller's recent accepted
 # words, so one loud moment (a laugh, a bump, echo) can't set it.
 REFERENCE_WORDS = 5
@@ -122,7 +126,14 @@ class SpeakerLevelGate:
         reference = self.reference_db
         if reference is None:
             return None
-        room = float(np.percentile([lvl for _, lvl in self._frames], ROOM_PERCENTILE))
+        around = [
+            lvl
+            for t, lvl in self._frames
+            if word_start_sec - ROOM_BEFORE_SEC <= t <= word_start_sec + ROOM_AFTER_SEC
+        ]
+        if not around:
+            return None
+        room = float(np.percentile(around, ROOM_PERCENTILE))
         silence = max(reference - SILENCE_BELOW_CALLER_DB, room + SILENCE_OVER_ROOM_DB)
         audible = [t for t, lvl in self._frames if lvl > silence]
         before = [t for t in audible if t <= word_start_sec + WORD_WINDOW_AFTER_SEC]

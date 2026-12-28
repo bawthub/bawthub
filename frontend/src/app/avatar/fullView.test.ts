@@ -70,10 +70,46 @@ for (const [name, size] of [["a person", [0.8, 2.6, 0.5]], ["a wide, deep creatu
   }
 }
 
+/** Share of the canvas covered by the hint over the message box. */
+const HINT = 0.07;
+// TASK-4606: the canvas above an iPhone's keyboard, tried on each head shape.
+for (const [name, size] of [["a person", [0.8, 2.6, 0.5]], ["a wide, deep creature", [2.4, 2.6, 2.2]]] as [string, [number, number, number]][]) {
+  for (const [where, aspect, covered, sameSize] of [
+    ["upright", 402 / 416, { top: 0.25, bottom: 0.21 }, true],
+    ["short and upright", 466 / 306, { top: 0.31, bottom: 0.31 }, false],
+  ] as const) {
+    it(`Upper keeps ${name}'s head between the bars while typing, ${where}`, () => {
+      const upper = presetsFor(size, aspect)[1];
+      const { head } = upper;
+      assert.ok(head);
+      const view = clearOfBars(upper, covered, HINT);
+      const camera = new THREE.PerspectiveCamera(FOV, aspect, 0.01, 100);
+      camera.position.set(...view.pos);
+      camera.updateMatrixWorld();
+      const at = (y: number) => (1 - new THREE.Vector3(0, y, head.frontZ).project(camera).y) / 2;
+      assert.ok(at(head.crown) > covered.top && at(head.crown) < covered.top + 0.05, `crown at ${at(head.crown)}`);
+      assert.ok(at(head.chin) < 1 - covered.bottom - HINT, `chin at ${at(head.chin)}`);
+      assert.equal(view.pos[2] === upper.pos[2], sameSize, "smaller only when the room is too short");
+      // The camera stays level, and closing the keyboard gives the usual view back.
+      assert.equal(view.pos[1], view.tgt[1]);
+      assert.equal(clearOfBars(upper, covered), upper);
+    });
+  }
+}
+
+it("Upper stays put while typing when nothing covers her head", () => {
+  const upper = presetsFor([0.8, 2.6, 0.5], 1)[1];
+  assert.equal(clearOfBars(upper, { top: 0, bottom: 0.2 }, HINT), upper);
+});
+
 it("only Full moves: Upper, Face, a saved angle and the user's own view stay as they are", () => {
   const [, upper, face] = presetsFor([0.8, 2.6, 0.5], 1.6);
   const saved: Preset = { id: "cam-1", name: "Full Body", pos: [0, 1, 5], tgt: [0, 1, 0] };
   for (const view of [upper, face, saved, ownView([1, 2, 3], [0, 1, 0])]) {
     assert.equal(clearOfBars(view, { top: 0.2, bottom: 0.2 }), view);
+  }
+  // While typing, only automatic Upper joins it.
+  for (const view of [face, saved, ownView([1, 2, 3], [0, 1, 0])]) {
+    assert.equal(clearOfBars(view, { top: 0.2, bottom: 0.2 }, HINT), view);
   }
 });

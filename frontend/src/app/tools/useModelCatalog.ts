@@ -4,7 +4,7 @@ import { accessPathQualifier, providerDisplayName } from "@/app/models/modelProv
 import { useOllamaPulls } from "@/app/models/ollamaPullsLive";
 import { isOllamaAccess } from "@/app/models/modelProviders";
 import { modelOptional } from "@/app/(app)/(dashboard)/tools/bots/_lib/modelRule";
-import { claudeAccountLabel, type ProviderDescriptor } from "@/app/providers/useProviders";
+import { accountLabel, type ProviderDescriptor } from "@/app/providers/useProviders";
 import {
   toolsApi,
   type CatalogModel,
@@ -40,7 +40,7 @@ export function useModelCatalog(accounts: ProviderDescriptor[]) {
   const models = modelsQuery.data?.models ?? EMPTY_MODELS;
   const accessPaths = accessQuery.data?.access_paths ?? EMPTY_ACCESS_PATHS;
   const endpoints = useMemo(() => (endpointsQuery.data?.endpoints ?? EMPTY_ENDPOINTS).map(endpoint => ({
-    ...endpoint, accountLabel: claudeAccountLabel(endpoint.access_path_key, accounts),
+    ...endpoint, accountLabel: accountLabel(endpoint.access_path_key, accounts),
   })), [endpointsQuery.data, accounts]);
   // An outside-agent identity with no model never runs, so it isn't listed (TASK-3185).
   const bots = useMemo(() => (botsQuery.data?.profiles ?? []).filter((bot) =>
@@ -54,7 +54,7 @@ export function useModelCatalog(accounts: ProviderDescriptor[]) {
 
   const friendlyAccess = (key: string) => {
     const access = accessPaths.find((item) => item.key === key);
-    return claudeAccountLabel(key, accounts) ?? (access ? accessPathQualifier(access) : key);
+    return accountLabel(key, accounts) ?? (access ? accessPathQualifier(access) : key);
   };
 
   const providers = useMemo(() => {
@@ -98,7 +98,7 @@ export function useModelCatalog(accounts: ProviderDescriptor[]) {
   }, [accessPaths, endpoints, models]);
 
   const pulls = useOllamaPulls(accessPaths.some(isOllamaAccess));
-  const laneLabels = useMemo(() => accessLaneLabels(accessPaths, (key) => claudeAccountLabel(key, accounts)), [accessPaths, accounts]);
+  const laneLabels = useMemo(() => accessLaneLabels(accessPaths, (key) => accountLabel(key, accounts)), [accessPaths, accounts]);
 
   return { models, accessPaths, endpoints, bots, pending, loadError, retryLoad, friendlyAccess, providers, pulls, laneLabels };
 }

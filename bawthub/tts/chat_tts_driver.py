@@ -114,6 +114,7 @@ from bawthub.tts.utterance import (
     VoiceUnavailableError,
     select_voice_template,
 )
+from bawthub.tts.voice_speed import asked_speech_rate
 from bawthub.voice_sessions import voice_sessions
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,8 @@ class Connection:
     unheard: list[dict] = dataclasses.field(default_factory=list)
     # TASK-4440: no page behind it; it only hands turns to a call.
     for_call: bool = False
+    # TASK-4523: the bot's own speed; None follows the voice's.
+    speech_rate: float | None = None
 
     @property
     def answer_first(self) -> bool:
@@ -304,6 +307,7 @@ async def tts_chat_turns_route(websocket: WebSocket):
         bot_id,
         user_id,
         send_lock,
+        speech_rate=asked_speech_rate(websocket),
     )
     unsubscribe_call = _stop_on_call_open(conn)
     # TASK-3276: one page speaks each reply; its device is logged once here.
@@ -958,6 +962,7 @@ async def _start_turn(event: dict, conn: Connection) -> None:
         seq_box=conn.seq_box,
         on_done=conn.clear,
         recorder=recorder,
+        speech_rate=conn.speech_rate,
     )
     synth.sinks[0].on_wait = conn.on_wait
     view = TurnView(synth, synth.sinks[0])

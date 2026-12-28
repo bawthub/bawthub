@@ -10,6 +10,7 @@ import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useBotMessages } from "@/lib/notifications/botMessages";
 import NotificationFeed from "./NotificationFeed";
 import NotificationTicker from "./NotificationTicker";
+import { useAnnouncedNotice } from "./useAnnouncedNotice";
 import { useNotificationExpiry } from "./useNotificationExpiry";
 import { useRowClearOfPointer } from "./useRowClearOfPointer";
 import { onAppEvent } from "@/lib/appEvents";
@@ -115,10 +116,10 @@ export default function NotificationHost() {
     return () => { observer.disconnect(); root.style.removeProperty(EVENT_ROW_OFFSET_VAR); };
   }, [rowShown]);
 
-  if (typeof document === "undefined") return null;
-  if (!open && notifications.length === 0) return null;
-  // Hidden bot messages aren't read out either.
-  const latest = history.findLast((event) => botMessages || !event.relay);
+  const shown = open || notifications.length > 0;
+  const announced = useAnnouncedNotice({ notifications, history, botMessages, shown });
+
+  if (typeof document === "undefined" || !shown) return null;
   const errors = notifications.filter((notice) => notice.tone === "error").length;
 
   return createPortal(
@@ -179,9 +180,9 @@ export default function NotificationHost() {
       ) : (
         <NotificationTicker notifications={notifications} slim={strip} onOpen={() => setOpen(true)} onDismiss={dismiss} onDismissRelays={dismissRelays} />
       )}
-      {latest && <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {latest.title ? `${latest.title}. ` : ""}{latest.message}
-      </span>}
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announced && `${announced.title ? `${announced.title}. ` : ""}${announced.message}`}
+      </span>
     </aside>,
     document.body,
   );

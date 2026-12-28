@@ -2,8 +2,9 @@
 # No host mounts, GPU, credentials or shared DB. The image carries no model:
 # first start downloads the pinned Vosk model (about 40 MiB) from its original
 # source, checks its SHA-256 and caches it in the cpu-stt-models volume.
-# TASK-3527: it then fetches Whisper small.en (about 480 MiB) the same way and
-# re-reads each finished utterance with it; the live words don't wait for it.
+# TASK-3527: it then fetches Whisper base.en (about 140 MiB) the same way and
+# re-reads each finished utterance with it; the live words don't wait for it. A
+# CPU fast enough for small.en (about 460 MiB) moves up to that (TASK-4502).
 # Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
 # that defines a service carries this block; tests/test_tenant_dns_isolation.py
 # checks each service has it.

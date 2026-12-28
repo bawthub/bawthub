@@ -68,6 +68,7 @@ async def test_the_mic_comes_in_as_pcm16_and_the_format_is_confirmed(
         is_admitted=lambda _id: True,
         bot_of=lambda _id: "sample-bot",
         admit=lambda *_, **__: None,
+        settled_bot=AsyncMock(side_effect=lambda bot_id: bot_id),
     )
     monkeypatch.setattr(ws, "voice_sessions", sessions)
     handler = SimpleNamespace(

@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef } from "react";
+import { matchRoutes } from "react-router-dom";
 import { useRouter } from "@/lib/routing";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { openArtifactPopup } from "@/lib/openArtifactPopup";
+import { useVoiceCallControls } from "@/app/voiceCallControls";
+import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import {
   ackUiNavigate,
@@ -27,14 +30,26 @@ async function popupInUrl(shows: (search: string) => boolean): Promise<void> {
   }
 }
 
+/** Whether a real page answers `path`, not the "not found" one. */
+async function hasPage(path: string): Promise<boolean> {
+  // Imported when asked: the routes themselves mount this component.
+  const { routes } = await import("@/routes");
+  const match = matchRoutes(routes, new URL(path, window.location.origin))?.at(-1);
+  return !!match && match.route.path !== "*";
+}
+
 /** This tab's live state; read at call time, never from a render closure. */
 function liveView(): AutopilotView {
   const split = useSplitView.getState();
+  const { localControls, remoteControls } = useVoiceCallControls.getState();
   return {
     pathname: window.location.pathname,
     wide: window.matchMedia(SPLIT_WIDE_QUERY).matches,
     pinnedBot: split.pinnedBot,
     autopilotOff: split.autopilotOff,
+    // The floating avatar window runs the computer's call but has no pages to open.
+    callHere: localControls?.inCall && !DESKTOP_AVATAR ? localControls.callBot : null,
+    callBeside: remoteControls?.inCall ? remoteControls.callBot : null,
   };
 }
 
@@ -55,6 +70,7 @@ export default function AutopilotNavigator() {
     await runAutopilot(detail, {
       view: liveView,
       ack: (outcome) => ackUiNavigate(detail.request_id, detail.bot_id, outcome),
+      hasPage,
       pin: (bot) => useSplitView.getState().setPinnedBot(bot),
       push: async (path) => {
         router.push(path);

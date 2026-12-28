@@ -3,7 +3,7 @@ import { ChevronDown, KeyRound, Pencil, Plus, Settings2, Trash2 } from "lucide-r
 import { providerDisplayName } from "@/app/models/modelProviders";
 import { type OllamaPull } from "@/app/models/ollamaPullsLive";
 import ProviderIcon from "@/app/models/ProviderIcon";
-import { ProviderAccountCard } from "@/app/providers/ProviderConnections";
+import { ProviderAccountList } from "@/app/providers/ProviderAccounts";
 import { type AccountsState, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { type CatalogModel, type ModelAccessPath, type ModelEndpoint } from "@/app/tools/api";
 import { type MovableBot } from "@/app/tools/useBotModelMove";
@@ -92,6 +92,6 @@ function ProviderAccountsDisclosure({ accounts, status, forceOpen, onChanged }: 
       <span className="flex-1">{accounts.length === 1 ? "Account" : `Accounts (${accounts.length})`}{alert ? <span className={clsx("ml-2", status === "broken" ? "text-red-300/85" : "text-amber-300/85")}>{status === "broken" ? "needs attention" : "expiring"}</span> : null}</span>
       <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
     </summary>
-    <div className="space-y-2 px-3 pb-3">{accounts.map((d) => <ProviderAccountCard key={d.id} descriptor={d} onChanged={onChanged} />)}</div>
+    <div className="space-y-2 px-3 pb-3"><ProviderAccountList accounts={accounts} onChanged={onChanged} /></div>
   </details>;
 }

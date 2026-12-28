@@ -37,8 +37,8 @@ export interface PatchTaskInput {
     /** Raw request value (TASK-1422); checked by the status entry rules against the locked row. */
     checkLinks?: unknown;
   };
-  /** REVIEW-only claim, applied only if the locked row is still unowned. */
-  reviewOwnerFallback?: { botId: string; modelId: string | null };
+  /** The bot starting the card (startingBot): its owner, only if the locked row is still unowned. */
+  ownerFallback?: { botId: string; modelId: string | null };
   /** Auto-resolved model when the bot changed and modelId was not supplied. */
   autoModelId?: string | null;
   /** Normalized dependency ids to `set`, or undefined to leave unchanged. */
@@ -66,6 +66,9 @@ export interface PatchTaskResult {
   fromProjectId: string | null;
   /** The assignee before this write, under the lock (TASK-2898 handoff). */
   fromAgentBotId: string | null;
+  /** The design specs and "Where to look" links before this write, under the lock (TASK-4547). */
+  fromSpecArtifacts: unknown;
+  fromCheckLinks: unknown;
 }
 
 interface LockedTask {
@@ -109,8 +112,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   const status = fields.status;
   assertBugLock(s.actor, locked.status, status);
   const resultingStatus = status ?? locked.status;
-  const fallback = status === "REVIEW" && fields.agentBotId === undefined && !locked.agentBotId
-    ? input.reviewOwnerFallback : undefined;
+  const fallback = fields.agentBotId === undefined && !locked.agentBotId ? input.ownerFallback : undefined;
   const agentBotId = fields.agentBotId !== undefined ? fields.agentBotId : fallback?.botId;
   const resultingOwner = agentBotId !== undefined ? agentBotId : locked.agentBotId;
   if (status === "REVIEW" && status !== locked.status && !resultingOwner) {
@@ -231,7 +233,10 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     taskId, before: { status: locked.status, botId: locked.agentBotId },
     after: { status: task.status, botId: task.agentBotId },
   });
-  return { task, fromStatus: locked.status, fromProjectId: locked.projectId, fromAgentBotId: locked.agentBotId };
+  return {
+    task, fromStatus: locked.status, fromProjectId: locked.projectId, fromAgentBotId: locked.agentBotId,
+    fromSpecArtifacts: locked.specArtifacts, fromCheckLinks: locked.checkLinks,
+  };
 }
 
 /** The compact field changes this write made, compared against the locked row. */

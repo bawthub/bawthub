@@ -46,22 +46,42 @@ _QUIET = np.zeros(SAMPLES_PER_FRAME, dtype=np.int16)
 _LOUD = (
     8000 * np.sin(np.arange(SAMPLES_PER_FRAME) * 2 * np.pi * 220 / SAMPLE_RATE)
 ).astype(np.int16)
+_FAR = _LOUD // 12  # 21 dB down: a TV across the room
 
 Event = dict[str, Any]
 
 
 class FakeRecognizer:
-    """A Moshi STT server: one Step per frame, one word per stretch of speech."""
+    """A Moshi STT server: one Step per frame, and the words that are in the audio.
+
+    A spoken frame's first sample is the number of its word, so audio that is
+    played again gives the same words again.
+    """
 
     def __init__(self) -> None:
-        self.words: collections.deque[str] = collections.deque()
+        self.words: list[str] = []
         self.connections: set[websockets.ServerConnection] = set()
         self.calls = 0
+        self.slots = 2  # connections it takes at once; more are refused
+        self.refused = 0
+        # Connections that still take audio but give no more words.
+        self.silent: set[websockets.ServerConnection] = set()
+        self.silent_pause = 1.0  # the pause score they give meanwhile
+        self.junk = ""  # said once by each of them instead of what it was sent
+
+    def go_silent(self) -> None:
+        self.silent |= self.connections
 
     async def serve(self, client: websockets.ServerConnection) -> None:
+        if len(self.connections) >= self.slots:
+            self.refused += 1
+            full = {"type": "Error", "message": "no free channels"}
+            await client.send(msgpack.packb(full))
+            return
         self.calls += 1
         self.connections.add(client)
-        steps = loud_frames = 0
+        steps = given = 0
+        junk_given = False
         try:
             await client.send(msgpack.packb({"type": "Ready"}))
             async for raw in client:
@@ -70,17 +90,28 @@ class FakeRecognizer:
                     await client.send(msgpack.packb(message))
                 if message["type"] != "Audio":
                     continue
-                loud = max(message["pcm"]) > 0.05
-                if loud:
-                    loud_frames += 1
-                    if loud_frames % FRAMES_PER_WORD == 1 and self.words:
+                loud = max(message["pcm"]) > 0.015
+                if loud and client not in self.silent:
+                    number = round(message["pcm"][0] * 32768)
+                    if given < number <= len(self.words):
+                        given = number
                         word = {
                             "type": "Word",
-                            "text": self.words.popleft(),
+                            "text": self.words[number - 1],
                             "start_time": steps * SAMPLES_PER_FRAME / SAMPLE_RATE,
                         }
                         await client.send(msgpack.packb(word))
+                elif loud and self.junk and not junk_given:
+                    junk_given = True
+                    word = {
+                        "type": "Word",
+                        "text": self.junk,
+                        "start_time": steps * SAMPLES_PER_FRAME / SAMPLE_RATE,
+                    }
+                    await client.send(msgpack.packb(word))
                 pause = 0.0 if loud else 1.0
+                if client in self.silent:
+                    pause = self.silent_pause
                 step = {"type": "Step", "step_idx": steps, "prs": [pause] * 4}
                 await client.send(msgpack.packb(step))
                 steps += 1
@@ -206,10 +237,15 @@ class Call:
         text = json.dumps({"type": type, **fields})
         self._to_server.put_nowait({"type": "websocket.receive", "text": text})
 
-    def say(self, words: str) -> None:
+    def say(self, words: str, *, far: bool = False) -> None:
         for word in words.split():
             self.recognizer.words.append(word)
-            self._mic.extend([_LOUD] * FRAMES_PER_WORD)
+            spoken = (_FAR if far else _LOUD).copy()
+            spoken[0] = len(self.recognizer.words)
+            self._mic.extend([spoken] * FRAMES_PER_WORD)
+
+    def rest(self, seconds: float) -> None:
+        self._mic.extend([_QUIET] * round(seconds * SAMPLE_RATE / SAMPLES_PER_FRAME))
 
     async def hang_up(self) -> None:
         """Close the page, and return once the server has let go of the call."""

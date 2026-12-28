@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./sseResumeLifecycle";
+import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery, reconnectDelayMs } from "./sseResumeLifecycle";
 
 // TASK-3691: a socket that kept delivering frames while hidden is live; a tab
 // return does nothing (no reconnect, so no replay or re-read).
@@ -200,4 +200,11 @@ test("first connect asks for a replay from page load and resyncs only if the rep
   } finally {
     Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
   }
+});
+
+test("a page retries every few seconds for the first minute of an outage, then backs off", () => {
+  const delays = Array.from({ length: 17 }, (_, attempt) => reconnectDelayMs(attempt));
+  assert.deepEqual(delays.slice(0, 4), [1000, 2000, 4000, 4000]);
+  assert.equal(delays.slice(0, 15).reduce((sum, ms) => sum + ms, 0), 55_000);
+  assert.deepEqual(delays.slice(15), [30_000, 30_000]);
 });

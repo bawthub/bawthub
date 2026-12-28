@@ -50,7 +50,7 @@ pub fn grab() -> Result<Frame, String> {
     let no = |e: xcap::XCapError| format!("Couldn't see the screen: {e}");
     let all = xcap::Monitor::all().map_err(no)?;
     let main = all.into_iter().find(|m| m.is_primary().unwrap_or(false)).ok_or("No main display found.")?;
-    let image = main.capture_image().map_err(no)?;
+    let image = main.capture_image().map_err(|e| format!("{}. It may be locked or asleep.", no(e)))?;
     if image.width() == 0 || image.height() == 0 {
         return Err("Couldn't see the screen. It may be locked or asleep.".into());
     }
@@ -64,13 +64,23 @@ pub fn grab() -> Result<Frame, String> {
     })
 }
 
-fn differs(a: &[u8], b: &[u8]) -> bool {
-    a.len() != b.len() || a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > CELL_CHANGED)
+/// A window's left, top, right and bottom, in input coordinates.
+pub type Area = (f64, f64, f64, f64);
+
+/// Whether anything changed outside `ours`: the avatar moves all the time, and
+/// that says nothing about what the bot did.
+fn differs(a: &[u8], b: &[u8], ours: impl Fn(usize) -> bool) -> bool {
+    a.len() != b.len() || a.iter().zip(b).enumerate().any(|(i, (a, b))| a.abs_diff(*b) > CELL_CHANGED && !ours(i))
 }
 
 impl Frame {
-    pub fn differs(&self, other: &Frame) -> bool {
-        differs(&self.grid, &other.grid)
+    pub fn differs(&self, other: &Frame, ours: &[Area]) -> bool {
+        let (w, h) = (self.screen.0 as f64 / GRID.0 as f64, self.screen.1 as f64 / GRID.1 as f64);
+        differs(&self.grid, &other.grid, |i| {
+            let left = self.left as f64 + (i as u32 % GRID.0) as f64 * w;
+            let top = self.top as f64 + (i as u32 / GRID.0) as f64 * h;
+            ours.iter().any(|o| left < o.2 && left + w > o.0 && top < o.3 && top + h > o.1)
+        })
     }
 
     pub fn jpeg(&self) -> Result<(Vec<u8>, Map), String> {
@@ -112,7 +122,26 @@ mod tests {
 
     #[test]
     fn noise_is_not_a_change() {
-        assert!(!differs(&[100, 100], &[105, 95]));
-        assert!(differs(&[100, 100], &[100, 160]));
+        assert!(!differs(&[100, 100], &[105, 95], |_| false));
+        assert!(differs(&[100, 100], &[100, 160], |_| false));
+    }
+
+    #[test]
+    fn the_avatar_moving_is_not_a_change() {
+        let frame = |lit: Option<usize>| {
+            let mut grid = vec![0; (GRID.0 * GRID.1) as usize];
+            if let Some(i) = lit {
+                grid[i] = 200;
+            }
+            Frame { image: RgbaImage::new(1, 1), grid, left: 0, top: 0, screen: (1920, 1080) }
+        };
+        // Cells are 20 points wide and high; the window covers columns 5 to 25.
+        let avatar = [(110.0, 70.0, 510.0, 700.0)];
+        let row = |r: usize, column: usize| Some(r * GRID.0 as usize + column);
+        assert!(!frame(None).differs(&frame(row(10, 5)), &avatar));
+        assert!(!frame(None).differs(&frame(row(10, 25)), &avatar));
+        assert!(frame(None).differs(&frame(row(10, 26)), &avatar));
+        assert!(frame(None).differs(&frame(row(40, 10)), &avatar));
+        assert!(frame(None).differs(&frame(row(10, 5)), &[]));
     }
 }

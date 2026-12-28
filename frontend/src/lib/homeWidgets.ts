@@ -25,7 +25,7 @@ export const HOME_WIDGETS: readonly HomeWidget[] = [
   { id: "comingUp", label: "Coming up", description: "Your reminders and reports", defaultOn: true },
   { id: "lookAt", label: "Look at", description: "Up to 4 things worth a look", defaultOn: true },
   { id: "taskActivity", label: "Task activity", description: "Recently changed cards", defaultOn: false },
-  { id: "quotas", label: "Quotas", description: "Subscription usage", defaultOn: true },
+  { id: "quotas", label: "Limits", description: "Subscription usage", defaultOn: true },
 ];
 
 type Overrides = Partial<Record<HomeWidgetId, boolean>>;

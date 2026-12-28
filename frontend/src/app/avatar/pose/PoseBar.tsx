@@ -13,6 +13,7 @@ import {
   BONE_LABEL, MAX_DURATION, KEY_SNAP, NAME_MAX, retimeKey, sampleHips, samplePose, withKey,
   type PoseAnimation, type PoseBone, type PoseKey,
 } from "@/lib/avatarPoseAnimation";
+import { busyClick } from "@/lib/pressFeedback";
 import type { PoseDriver } from "./poseDriver";
 import type { PoseView } from "./PoseLayer";
 import { isMovable } from "./poseIk";
@@ -394,7 +395,7 @@ export default function PoseBar({ driver, selected, view, onView, showJoints, on
               <button type="button" aria-label="Close clip" title="Stop editing this clip without saving" className={`${BTN} ${OFF} px-2`} onClick={() => { stop(); setDraft({ ...NEW_DRAFT }); }}>
                 <X className="h-3.5 w-3.5" />
               </button>
-              <button type="button" className={`${BTN} ${OFF}`} title="Play the original clip again" onClick={() => void revert()}>
+              <button type="button" className={`${BTN} ${OFF}`} title="Play the original clip again" onClick={(event) => busyClick(event, () => revert())}>
                 <RotateCcw className="h-3.5 w-3.5" /> Revert
               </button>
               <button type="button" className={`${BTN} ${ON}`} disabled={busy || !keys.length} title="Play your version instead of the original" onClick={() => void save()}>
@@ -420,7 +421,7 @@ export default function PoseBar({ driver, selected, view, onView, showJoints, on
             })}
           </select>
           {draft.openId && (
-            <button type="button" aria-label="Delete animation" title="Delete this animation" className={`${BTN} ${OFF} px-2`} onClick={() => void remove()}>
+            <button type="button" aria-label="Delete animation" title="Delete this animation" className={`${BTN} ${OFF} px-2`} onClick={(event) => busyClick(event, () => remove())}>
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}

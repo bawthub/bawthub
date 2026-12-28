@@ -5,24 +5,17 @@ import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Unplug } from "lucide-react";
 import React, { useState } from "react";
-import { useUsage, type ProviderUsage } from "@/app/chat/useUsage";
-import { balanceLeftText } from "@/app/chat/usage/providerQuota";
-import ProviderBalanceControl from "./ProviderBalanceControl";
 import BrowserOauthFlow from "./BrowserOauthFlow";
 import { useCliLogin, useDeviceLogin } from "./useProviderLogin";
 import { readPendingBrowserLogin } from "./browserOauthPending";
 import {
   providersApi,
   providerDisconnectEffect,
-  useProviders,
-  adaptersForVendor,
-  adapterWanted,
-  isClaudeAccountId,
+  splitNumbered,
   formatTimeUntil,
   type ProviderDescriptor,
 } from "./useProviders";
 import { useIsAdmin } from "@/lib/useIsAdmin";
-import { emitAppEvent } from "@/lib/appEvents";
 import { useSaveSection } from "@/lib/ui/SaveBar";
 
 /**
@@ -34,7 +27,8 @@ import { useSaveSection } from "@/lib/ui/SaveBar";
  *   (github, any `device_oauth` adapter). Auto-starts on mount.
  * - `ProviderAccountCard` — one adapter: status, account, connect/reconnect/
  *   disconnect, expanding the right flow inline.
- * - `ProviderAccountsPanel` — all adapters (or a vendor's subset).
+ *
+ * `ProviderAccounts.tsx` lists them: named API keys as rows, the rest as cards.
  *
  * Every surface that connects a provider account goes through these —
  * ClaudeUsageReconnect (quota surfaces) wraps CliOauthFlow too. Don't fork.
@@ -395,7 +389,7 @@ export function DeviceOauthFlow({
 
 /* ─────────────────────────── Account card ──────────────────────────────── */
 
-function statusDot(descriptor: ProviderDescriptor): string {
+export function statusDot(descriptor: ProviderDescriptor): string {
   const state = descriptor.health?.state;
   if (state === "broken") return "bg-red-400";
   if (state === "warning") return "bg-amber-400";
@@ -461,13 +455,12 @@ export function HealthLine({
   );
 }
 
-/** Inference-key accounts use a canonical usage-provider id, not a model alias.
- * Search, reporting-only, and OAuth credentials are not prepaid API accounts. */
-export function balanceProviderForAccount(descriptor: ProviderDescriptor): string | null {
-  if (!descriptor.connection.connected || !descriptor.auth_methods.includes("api_key") ||
-      descriptor.category != null ||
-      (descriptor.connection.auth_method != null && descriptor.connection.auth_method !== "api_key")) return null;
-  return descriptor.id.replaceAll("-", "_");
+/** The usage report of a connected API key; null for every other kind of account. */
+export function balanceProviderForAccount({ id, key, connection }: ProviderDescriptor): string | null {
+  if (!key || !connection.connected) return null;
+  const { base, number } = splitNumbered(id);
+  const report = base.replaceAll("-", "_");
+  return number > 1 ? `${report}-${number}` : report;
 }
 
 export function ProviderAccountCard({
@@ -487,25 +480,7 @@ export function ProviderAccountCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { connection } = descriptor;
-  const balanceProvider = balanceProviderForAccount(descriptor);
-  const usage = useUsage(null, balanceProvider);
   const client = useQueryClient();
-  const balanceReport = usage.data && (usage.data.kind === "balance" || usage.data.kind === "spend")
-    ? usage.data : null;
-  const reportForControl: ProviderUsage = balanceReport ?? {
-    provider: balanceProvider ?? descriptor.id, display_name: descriptor.label,
-    backend: null, kind: "balance", available: false, status: "not_implemented",
-    error: null, fetched_at: null, cached: false, limits: [], balance_supported: false, balance: null,
-  };
-
-  async function onBalanceSaved() {
-    const current = await usage.refresh({ afterWrite: true });
-    if (!current || (current.kind !== "balance" && current.kind !== "spend") ||
-        (current.manual_balance_supported === false && !current.balance))
-      throw new Error("Balance saved, but current credit could not be refreshed.");
-    void client.invalidateQueries({ queryKey: ["provider-usage"] });
-    emitAppEvent("app:provider-balance-saved");
-  }
 
   const disconnect = async () => {
     if (!(await confirmAction({
@@ -585,19 +560,6 @@ export function ProviderAccountCard({
       </div>
 
       {descriptor.description && <p className="mt-2 text-body leading-6 text-white/60">{descriptor.description}</p>}
-      {balanceProvider && <div className="mt-3 text-caption text-white/75">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span>API credit left</span>
-          <span className={balanceReport?.balance ? "font-mono text-body tabular-nums text-emerald-300" : "text-white/60"}>
-            {balanceReport?.balance ? balanceLeftText(balanceReport.balance)
-              : usage.loading && !usage.data ? "Checking balance…"
-                : usage.error || balanceReport?.error || (balanceReport && balanceReport.status !== "ok") ? "Balance unavailable"
-                  : balanceReport?.manual_balance_supported === false ? "Balance unavailable"
-                    : balanceReport?.balance_supported ? "No balance set" : "Balance needs the llm-bawt update"}
-          </span>
-        </div>
-        <ProviderBalanceControl provider={reportForControl} onSaved={onBalanceSaved} />
-      </div>}
       {canManage && connecting && (
         <div className="mt-3 border-t border-white/[0.06] pt-3">
           {method === "browser_oauth" ? (
@@ -618,82 +580,6 @@ export function ProviderAccountCard({
         </div>
       )}
       {error && <div className="mt-2 text-caption text-red-400/80">{error}</div>}
-    </div>
-  );
-}
-
-/* ─────────────────────────── Accounts panel ────────────────────────────── */
-
-export default function ProviderAccountsPanel({
-  vendor,
-  only,
-  include,
-  className,
-}: {
-  /** Model-catalog vendor key — limits the panel to that vendor's adapters.
-   *  Omit to show every registered provider connection. */
-  vendor?: string | null;
-  /** Explicit adapter-id filter (e.g. just the unhealthy ones). */
-  only?: string[];
-  /** Predicate filter, e.g. `isModelProviderAccount` on Settings → Models. */
-  include?: (descriptor: ProviderDescriptor) => boolean;
-  className?: string;
-}): React.ReactElement | null {
-  const { providers, loading, error, refresh } = useProviders();
-  const wanted = vendor ? adaptersForVendor(vendor) : null;
-  const shown = (providers ?? []).filter(
-    (p) => (!wanted || adapterWanted(wanted, p.id)) && (!only || only.includes(p.id)) && (!include || include(p)),
-  );
-  const showsClaude = !only && shown.some((p) => isClaudeAccountId(p.id));
-
-  // Vendor-scoped with no matching adapters → nothing to render at all.
-  if (wanted && wanted.length === 0) return null;
-
-  return (
-    <div className={clsx("space-y-2", className)}>
-      {loading && !providers && (
-        <div className="flex items-center gap-2 text-caption text-white/40">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading accounts…
-        </div>
-      )}
-      {error && <div className="text-caption text-red-400/80">{error}</div>}
-      {shown.map((d) => (
-        <ProviderAccountCard key={d.id} descriptor={d} onChanged={() => void refresh()} />
-      ))}
-      {showsClaude && <AddClaudeAccount onAdded={() => void refresh()} />}
-      {!loading && !error && shown.length === 0 && (
-        <div className="text-caption text-white/35">No connectable providers.</div>
-      )}
-    </div>
-  );
-}
-
-/** TASK-3033: add another Claude subscription; it then connects like the first. */
-function AddClaudeAccount({ onAdded }: { onAdded: () => void }): React.ReactElement {
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setError(null);
-          try {
-            await providersApi.addClaudeAccount();
-            onAdded();
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "Couldn't add the account");
-          } finally {
-            setBusy(false);
-          }
-        }}
-        className="min-h-11 rounded-md border border-white/10 bg-white/[0.03] px-3 text-caption font-medium text-white/70 transition-colors hover:bg-white/[0.07] disabled:opacity-50"
-      >
-        {busy ? "Adding…" : "+ Add Claude account"}
-      </button>
-      {error && <span className="text-caption text-red-400/80">{error}</span>}
     </div>
   );
 }

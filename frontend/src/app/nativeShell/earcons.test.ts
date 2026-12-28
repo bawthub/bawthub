@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { resetShellInfoForTests, shellInfo } from "@/lib/nativeShell";
 import { connectCallSounds } from "./callSounds";
-import { chimesEnabled, createEarconPlayer, earconFor, HAPTICS, setChimesEnabled, type CallSnapshot } from "./earcons";
+import { setSoundModeForTests } from "./soundMode";
+import { chimesEnabled, createEarconPlayer, earconFor, HAPTICS, playEarcon, setChimesEnabled, setWorkingTone, type CallSnapshot, type Earcon } from "./earcons";
 
 test("Call sounds: on by default, and the switch is remembered", (t) => {
   const store = new Map<string, string>();
@@ -24,10 +26,87 @@ test("Call sounds: on by default, and the switch is remembered", (t) => {
   assert.equal(chimesEnabled(), true);
 });
 
+test("Working tone off silences only that cue, vibration included (TASK-4514)", async (t) => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+  t.after(() => {
+    setWorkingTone(true);
+    setSoundModeForTests(null);
+    if (before) Object.defineProperty(globalThis, "window", before); else Reflect.deleteProperty(globalThis, "window");
+    resetShellInfoForTests();
+  });
+  const buzzes: number[][] = [];
+  Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: { Capacitor: {
+    nativePromise: async (_: string, method: string, o: { pattern: number[] }) => { if (method === "haptic") buzzes.push(o.pattern); },
+    addListener: () => ({ remove() {} }),
+  } } });
+  resetShellInfoForTests();
+  setSoundModeForTests({ ringer: "vibrate", privateOutput: false });
+  const play = async () => {
+    for (const cue of Object.keys(HAPTICS) as Earcon[]) playEarcon(cue);
+    await settled();
+    return buzzes.splice(0);
+  };
+  const { working, ...others } = HAPTICS;
+  assert.deepEqual(await play(), Object.values(HAPTICS), "on by default");
+  setWorkingTone(false);
+  assert.deepEqual(await play(), Object.values(others));
+  setWorkingTone(true);
+  assert.ok((await play()).includes(working));
+});
+
 test("every cue has its sound file", () => {
   for (const cue of Object.keys(HAPTICS)) {
     assert.ok(existsSync(new URL(`../../../public/sounds/call/${cue}.mp3`, import.meta.url)), cue);
   }
+});
+
+test("in the iPhone app a tone goes to the app's player, once it takes sound (TASK-4506)", async (t) => {
+  const names = ["window", "AudioWorkletNode", "AudioContext", "fetch"];
+  const before = names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  t.after(() => {
+    for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
+    resetShellInfoForTests();
+  });
+  const define = (k: string, value: unknown) => Object.defineProperty(globalThis, k, { configurable: true, writable: true, value });
+  const frames: string[] = [];
+  const wires: [unknown, unknown][] = [];
+  let handingOver = 2;
+  let started = 0;
+  let taps = 0;
+  class Tap { port = { postMessage() {}, onmessage: null }; constructor() { taps++; } connect() {} disconnect() {} }
+  class Context {
+    state = "interrupted";
+    currentTime = 0;
+    destination = "page";
+    audioWorklet = { addModule: async () => {} };
+    async resume() { this.state = "running"; }
+    addEventListener() {}
+    removeEventListener() {}
+    createMediaStreamDestination() { return {}; }
+    async decodeAudioData() { return {}; }
+    createGain() { return { gain: { value: 1 }, connect(to: unknown) { wires.push([this, to]); } }; }
+    createBufferSource() { return { buffer: null, connect() {}, start() { started++; assert.equal(handingOver, 0); } }; }
+  }
+  define("AudioContext", Context);
+  define("AudioWorkletNode", Tap);
+  define("fetch", async () => new Response(new ArrayBuffer(8)));
+  define("window", { btoa, AudioContext: Context, Capacitor: {
+    nativePromise: async (_: string, method: string, o: { stream: string }) => {
+      if (method === "info") return { platform: "ios", capabilities: ["systemCall", "speechOut"] };
+      frames.push(o.stream);
+      if (handingOver) { handingOver--; return { left: 0 }; }
+      return { left: 0.4 };
+    },
+    addListener: () => ({ remove() {} }),
+  } });
+  resetShellInfoForTests();
+  await shellInfo();
+  playEarcon("connected");
+  for (let i = 0; i < 100 && !started; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(started, 1);
+  assert.equal(taps, 1);
+  assert.deepEqual(frames, ["saved", "saved", "saved"], "asked until the app takes it, beside the bot's voice");
+  assert.ok(wires[0][1] instanceof Tap, "not the page's own output");
 });
 
 const idle: CallSnapshot = { inCall: false, isStarting: false, phase: null };

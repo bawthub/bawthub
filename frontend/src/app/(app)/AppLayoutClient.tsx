@@ -130,8 +130,17 @@ function AppShell({ children }: { children: React.ReactNode }) {
     };
     const noteTyping = (event: Event) => { tapped = { field: event.target, at: null }; };
     const reveal = (field: Element) => revealField(field, el, tapped?.field === field ? tapped.at : 0);
+    // Up to iOS 27.2 the page slides up under the keyboard instead of getting
+    // shorter (index.html asks for shorter), and the top bars go with it. The
+    // avatar's controls are laid out below those bars, so its page stays put:
+    // the shell is measured from the top, and update() scrolls back. Chat keeps
+    // the slide, which leaves its messages the bars' room (TASK-4606).
+    const staysPut = () => phoneOrTablet() && Math.abs(vv.scale - 1) < 0.01
+      && isEditableElement(document.activeElement)
+      && document.activeElement!.closest("[data-avatar-root]") !== null;
     const measure = () => {
-      const { height, offsetTop, innerHeight } = readVisibleViewport()!;
+      const { height, offsetTop: reported, innerHeight } = readVisibleViewport()!;
+      const offsetTop = staysPut() ? 0 : reported;
       return { height, offsetTop, innerHeight, inset: reportedKeyboardInset(innerHeight, { height, offsetTop }) };
     };
     const hasSoftKeyboard = () => {
@@ -227,7 +236,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
       document.documentElement.toggleAttribute("data-soft-keyboard",
         editableFocused && softKeyboardSeen && phoneOrTablet());
       // The page itself never scrolls, except when iOS moves it for a keyboard
-      // it has misjudged (visibleViewport.ts); that took the top bar off screen.
+      // it has misjudged (visibleViewport.ts) or on the avatar page (staysPut);
+      // that took the top bar off screen.
       if (visible.offsetTop === 0 && vv.offsetTop > 0) window.scrollTo(0, 0);
     };
     const scheduleUpdate = () => {

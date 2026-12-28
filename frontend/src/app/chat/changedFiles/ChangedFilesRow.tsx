@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { Check, ChevronDown, CircleHelp, Clock3, ExternalLink, EyeOff, FolderGit2, GitCommitHorizontal, RotateCcw, Terminal, Scissors } from "lucide-react";
 import FileTypeIcon from "@/app/_components/FileTypeIcon";
 import PathTreeView from "@/app/diffs/PathTreeView";
+import { busyClick } from "@/lib/pressFeedback";
 import DiffDocumentModal from "../../diffs/DiffDocumentModal";
 import { snapshotDiffEntries, snapshotEntryId } from "./diffDocument";
 import { buildChangedFileGroups, buildReposHref, displayPathForChangedFile, workspaceTag } from "./fileTree";
@@ -264,7 +265,7 @@ export default function ChangedFilesRow({
       {onCommit && !commitHash && actionable.total_files > 0 && (
         <button
           type="button"
-          onClick={() => { void onCommit(actionable); }}
+          onClick={(event) => busyClick(event, () => onCommit(actionable))}
           aria-label="Commit only these changes"
           title="Commit only these changes"
           className="mx-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-md border border-emerald-300/25 bg-emerald-400/10 text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[background-color,border-color,color,transform] duration-150 hover:border-emerald-300/45 hover:bg-emerald-400/20 hover:text-emerald-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none sm:h-7 sm:w-auto sm:gap-1.5 sm:px-2.5"

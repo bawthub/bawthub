@@ -6,6 +6,7 @@ import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/lib/useAppStore";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useBots } from "@/lib/useBots";
+import { busyClick } from "@/lib/pressFeedback";
 import { useSchedule, useScheduleEvents } from "./useSchedules";
 import { exactTime, relativeTime, timingSummary } from "./timing";
 import { schedulesKey, type PromptSchedule } from "./api";
@@ -127,7 +128,7 @@ function UserSchedules({ user }: { user: string }) {
       </div>
       {id && view !== "initiatives" && <div className="min-w-0">
         {!selected && detail.isLoading && <p role="status">Loading selected schedule…</p>}
-        {detail.error && <div className="schedule-error" role="alert">{detail.error.message}<button className="schedule-button" onClick={() => void detail.refetch()}>Retry</button><button className="schedule-button" onClick={() => changeParams({ id: null, mode: null })}>Close</button></div>}
+        {detail.error && <div className="schedule-error" role="alert">{detail.error.message}<button className="schedule-button" onClick={(event) => busyClick(event, () => detail.refetch())}>Retry</button><button className="schedule-button" onClick={() => changeParams({ id: null, mode: null })}>Close</button></div>}
         {selected && <Inspector key={selected.id} schedule={selected} user={user} notice={notice} onNotice={setNotice} onEdit={() => openEditor("edit")} onDuplicate={() => openEditor("duplicate")} onClose={() => changeParams({ id: null, mode: null })} />}
       </div>}
     </div>

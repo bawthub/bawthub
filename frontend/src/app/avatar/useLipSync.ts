@@ -463,7 +463,7 @@ export function useLipSync({
       creature.setState(conv?.paused ? "idle" : conversationState(conv, voiceOn, performance.now()));
       // Paused (bones tab): keep the idle base so the head look can't build up,
       // but no reply gestures.
-      if (conv?.replyKey && !conv.paused) creature.setReply(conv.replyKey, conv.replyText, conv.replyFinal);
+      if (conv?.replyKey && !conv.paused) creature.setReply(conv.replyKey, conv.replyText(), conv.replyFinal);
       creature.update({ delta, camera: state.camera, speaking, open, energy: gesture, armSpace: armSpaceOffset });
     }
 

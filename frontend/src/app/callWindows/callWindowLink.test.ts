@@ -39,9 +39,10 @@ function engine(patch: Partial<VoiceCallControls> = {}) {
   store.getState().setControls({
     inCall: true, isStarting: false, botLabel: "Bot A", callDuration: 5, isMuted: false, isPaused: false,
     conversationPhase: "listening", callBot: "bot-a", voices: VOICES, voiceId: null,
-    toggleCall: press("hang_up"), setMuted: (v) => { pressed.push(`mute ${v}`); }, setPaused: () => {},
+    hangUp: press("hang_up"), setMuted: (v) => { pressed.push(`mute ${v}`); }, setPaused: () => {},
     sendNow: press("send_now"), sendText: press("send_text"), cancelPending: press("cancel"), startOver: press("start_over"),
     stopTalking: press("stop_talking"), micLevel: () => 0, setVoice: () => {},
+    speed: 1.2, setSpeed: (v) => { pressed.push(`speed ${v}`); },
     ...patch,
   });
 }
@@ -127,7 +128,7 @@ describe("browser window", () => {
     link.receive({ type: "call", bot_id: "bot-a", running: true, state: { conversationPhase: "listening", botHeard: false } });
     assert.equal(store.getState().controls!.stopTalking(), false);
     link.receive({ type: "call", bot_id: "bot-a", running: true, state: { botReply: "Hello", botHeard: true } });
-    controls.toggleCall();
+    controls.hangUp();
     assert.equal(last().name, "hang_up");
     link.receive({ type: "idle" });
     assert.equal(store.getState().controls, null);
@@ -161,7 +162,9 @@ describe("browser window", () => {
     open(false);
     engine();
     link.receive({ type: "command", name: "start_over" });
-    assert.deepEqual(pressed, ["start_over"]);
+    link.receive({ type: "command", name: "set_speed", value: 1.4 });
+    link.receive({ type: "command", name: "set_speed", value: null });
+    assert.deepEqual(pressed, ["start_over", "speed 1.4", "speed null"]);
   });
 
   it("holds a mute pressed while the call is between windows", () => {

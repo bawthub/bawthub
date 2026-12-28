@@ -25,7 +25,7 @@ import { displayToolName, normalizeToolName } from "./toolPresentation";
 import { getToolMeta } from "./toolRegistry";
 import { TOOL_FOOTERS, TOOL_RESULT_BODIES, toolFooterId, toolResultRendererId } from "./toolResults/registry";
 import { findToolResultEntry, type ToolResultSummaryEntry } from "./toolResults/summaries";
-import { useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteWorkingMemoryWrite";
+import { useCompleteResultCall, useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteResultCall";
 import { isWorkingMemoryWriteName } from "./toolResults/workingMemoryResults";
 import { PlaygroundSendBody } from "./toolResults/ControlBodies";
 import { TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP } from "./toolWrap";
@@ -53,6 +53,8 @@ import { isRecallToolName } from "./recallResult";
 import { AgentSubagentBody, useAgentLifecycleCall, useResumedAgentSend } from "./toolBodies/AgentSubagentBody";
 import { DelegatedApprovalFooter, PendingApprovalToolBody, ResolvedApprovalBody } from "./toolBodies/ApprovalToolBody";
 import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE, toolOutcome, type Outcome } from "./outcomeTone";
+import { ToolCardToggleContext, ToolFullViewContext } from "./toolFullView";
+import { useHeadBelowTopBars } from "./viewport/transcriptRows";
 export { AgentSubagentBody } from "./toolBodies/AgentSubagentBody";
 
 
@@ -209,6 +211,12 @@ function ClaudeToolBody({ call, expanded = false }: { call: ToolActivityCall; ex
 
 type ClaudeToolCallCardProps = React.ComponentProps<typeof ClaudeToolCallCardImpl>;
 
+/** A card the reader opened loads everything the call returned, not the stored
+ *  preview of it. Only an opened card subscribes to that. */
+function CompleteToolBody({ call }: { call: ToolActivityCall }) {
+  return <ClaudeToolBody call={useCompleteResultCall(call, { enabled: true })} expanded />;
+}
+
 /** TASK-2391: a working-memory write's outcome lives in its complete result,
  *  so its card reads the stored result once the preview was cut. */
 function CompleteWorkingMemoryWriteCard(props: ClaudeToolCallCardProps) {
@@ -220,18 +228,23 @@ const cardShapeKey = (call: ToolActivityCall, density: ClaudeToolCallCardProps["
 function ClaudeToolCallCardEntry(given: ClaudeToolCallCardProps) {
   const call = useMemo(() => asSecretShowCall(given.call), [given.call]);
   const props = { ...given, call };
+  // The question is the whole card: a tool header with a green check would read as already allowed.
+  // Always drawn, so a link can land on it.
+  if (isComputerAccessRequestName(call.name) && asksForComputer(call)) {
+    return <ComputerAccessCard turnId={call.turnId} anchor={`tool:${toolReaderKey(call)}`} shapeKey={cardShapeKey(call, props.groupViewLevel)} />;
+  }
+  return <DeferredToolCallCard {...props} secret={call !== given.call} />;
+}
+
+function DeferredToolCallCard({ secret, ...props }: ClaudeToolCallCardProps & { secret: boolean }) {
   // TASK-3895: a finished card far from the view is a box holding only its text for now.
   const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending",
     () => findableText(props.call.name, props.call.arguments, props.call.result));
   if (box) return box;
-  // The question is the whole card: a tool header with a green check would read as already allowed.
-  if (isComputerAccessRequestName(call.name) && asksForComputer(call)) {
-    return <ComputerAccessCard anchor={`tool:${toolReaderKey(call)}`} shapeKey={cardShapeKey(call, props.groupViewLevel)} />;
-  }
   return isWorkingMemoryWriteName(props.call.name)
     ? <CompleteWorkingMemoryWriteCard {...props} />
     // A command that turns out to be a password card opens as one.
-    : <ClaudeToolCallCardImpl key={call === given.call ? "own" : "secret"} {...props} />;
+    : <ClaudeToolCallCardImpl key={secret ? "secret" : "own"} {...props} />;
 }
 
 /** A tool with no entry in the result registry. */
@@ -285,12 +298,13 @@ function ClaudeToolCallCardImpl({
   const traits: ToolResultSummaryEntry = findToolResultEntry(call.name) ?? NO_TRAITS;
   const bodyAlwaysShown = !!traits.bodyAlwaysShown;
   const Footer = TOOL_FOOTERS[toolFooterId(call.name)];
-  const { expanded: showExpanded, hideBody, autoPreview, draftPreview, liveOpen, fullClamp, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
+  const { expanded: showExpanded, hideBody, autoPreview, draftPreview, liveOpen, fullClamp, ownsRow, layoutPolicy, failed, setExpanded, pinPreview, fullView, toggle } = useToolCardExpansion({
     call, density: groupViewLevel,
     // It opens by itself; the reader can still fold it (TASK-3871).
     defaultExpanded: defaultExpanded || !!traits.opensItself,
     mustStayOpen,
     isContainer: isAgentContainer || !!traits.opensItself,
+    opensToSummary: isAgentContainer,
     // TASK-2094: a queued delivery has nothing to show but its own status;
     // it stays a header row until the delivery starts.
     holdCollapsed: bodyAlwaysShown && isToolQueued(call),
@@ -301,9 +315,6 @@ function ClaudeToolCallCardImpl({
   // TASK-3396: a bot send always shows its full body, so its body controls
   // (wrap, fullscreen) and unclamped text follow the body, not the chevron.
   const bodyOpen = showExpanded || bodyAlwaysShown;
-  const handleHeaderClick = useCallback(() => {
-    setExpanded(!showExpanded);
-  }, [showExpanded, setExpanded]);
   const keepOpen = useCallback(() => setExpanded(true), [setExpanded]);
   const [fullscreen, setFullscreen] = useState(false);
   // TASK-483: index into call.attachments when the inline screenshot lightbox
@@ -314,7 +325,8 @@ function ClaudeToolCallCardImpl({
   // Output follows this value everywhere; shell commands follow it on phones and always wrap on desktop (TASK-3965). file_change has only path/status, no wrap control.
   const [globalWrap] = usePreference<boolean>(TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
-  const wrap = wrapOverride ?? meta.defaultWrap ?? globalWrap;
+  // A card opened to its full view wraps, so no line runs off the edge; its wrap button still wins.
+  const wrap = wrapOverride ?? (fullView || (meta.defaultWrap ?? globalWrap));
   const wrappable = !meta.noWrap;
   const isCompleted = call.status === "completed";
   const Icon = meta.icon;
@@ -350,6 +362,7 @@ function ClaudeToolCallCardImpl({
   const cardRef = useRef<HTMLDivElement>(null);
   // Any rendered body has panes (collapsed cards show Request/Response too).
   useToolPaneMask(cardRef, !hideBody && !isAgentContainer);
+  useHeadBelowTopBars(cardRef, fullView);
   useRememberedToolCardShape(cardRef, cardShapeKey(rawCall, groupViewLevel));
   // Only a card that arrives while the reader watches fades in. Fading every
   // card of an opened chat cost half the switch in Safari (TASK-3895). A body
@@ -364,6 +377,7 @@ function ClaudeToolCallCardImpl({
         ref={cardRef}
         data-tool-arriving={arriving || undefined}
         data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={ownsRow}
+        data-tool-full-view={fullView || undefined}
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
         data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
         data-scroll-anchor={`tool:${toolReaderKey(call)}`}
@@ -385,7 +399,7 @@ function ClaudeToolCallCardImpl({
               // group; here we just drop the border/bg/rounded "table" so that
               // single line is the only stroke, and frame the title header below.
               "tool-card @container/tool-card group/card relative"
-            : `tool-card @container/tool-card group/card relative overflow-hidden rounded-lg border transition-colors duration-200 ${
+            : `tool-card @container/tool-card group/card relative overflow-clip rounded-lg border transition-colors duration-200 ${
                 call.preapproved
                   ? // TASK-305: pre-approved re-attempt — unmistakable gold border + glow
                     // so it reads at a glance as "ran with prior authorization". The
@@ -407,13 +421,14 @@ function ClaudeToolCallCardImpl({
         <div
           role="button"
           tabIndex={0}
-          onClick={handleHeaderClick}
+          data-tool-toggle={groupViewLevel === "expanded" ? undefined : "card"}
+          onClick={toggle}
           aria-expanded={showExpanded && !hideBody}
           onKeyDown={(e) => {
             if (e.target !== e.currentTarget) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
-              handleHeaderClick();
+              toggle();
             }
           }}
           className={`tool-card-head group/tool-header flex w-full cursor-pointer items-center ${TOOL_HEADER_SPACING} text-left transition-colors ${
@@ -477,6 +492,8 @@ function ClaudeToolCallCardImpl({
             (single-line / header-only view).  Otherwise the same panels in
             both states; collapsed = clipped height. ── */}
         {!hideBody && (
+          <ToolFullViewContext.Provider value={fullView}>
+          <ToolCardToggleContext.Provider value={groupViewLevel === "expanded" ? null : toggle}>
           <WrapContext.Provider value={wrap}>
             <ToolCardBodyFrame
               expanded={bodyOpen}
@@ -487,7 +504,7 @@ function ClaudeToolCallCardImpl({
               // A short call held at the full clamp sits at its top, where its result will too.
               tail={call.status === "pending" && !autoPreview && !(earlyFold && !isLongDraft(call.arguments))}
               containerStyle={isAgentContainer ? agentFrameSideStyle(outcome) : undefined}
-              onExpand={() => setExpanded(true)}
+              onExpand={toggle}
             >
               {draftPane
                 ? <ToolDraftPane call={call} onKeepOpen={liveOpen ? keepOpen : undefined} />
@@ -495,10 +512,14 @@ function ClaudeToolCallCardImpl({
                 ? <ToolDraftPreview call={call} fill={earlyFold} />
                 : activePreview
                   ? <ActiveToolPreview call={call} expanded={showExpanded} />
-                  : <ClaudeToolBody call={call} expanded={bodyOpen} />}
+                  : fullView
+                    ? <CompleteToolBody call={call} />
+                    : <ClaudeToolBody call={call} expanded={bodyOpen} />}
               {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
             </ToolCardBodyFrame>
           </WrapContext.Provider>
+          </ToolCardToggleContext.Provider>
+          </ToolFullViewContext.Provider>
         )}
 
         {/* ── Inline media (TASK-483) — screenshots this tool call produced,

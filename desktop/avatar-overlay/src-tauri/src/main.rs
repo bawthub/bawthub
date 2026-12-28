@@ -5,12 +5,14 @@
 // scrolling fall through to the app behind.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod control;
 #[cfg(target_os = "macos")]
 mod mac;
 mod page;
 mod place;
 mod signin;
+mod tray;
 mod updates;
 
 use std::sync::{Arc, Mutex};
@@ -164,6 +166,7 @@ fn set_server(url: String, app: tauri::AppHandle, window: tauri::WebviewWindow) 
         *c = Some(origin.clone());
     }
     signin::cancel();
+    tray::update(&app);
     open_avatar(&window, &origin)
 }
 
@@ -226,7 +229,12 @@ fn cursor_in_window(_win: &tauri::WebviewWindow) -> Option<(i32, i32, u32, u32)>
 
 fn main() {
     let mask: Shared = Arc::new(Mutex::new(Mask::default()));
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Opening the app again brings back a hidden avatar. macOS does this by
+    // itself (Reopen, below). Has to be the first plugin.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show(app)));
+    builder
         // By default the window library reads the keyboard itself while one of
         // our windows is in front, and Windows then skips control's key hook:
         // Esc would not stop a bot.
@@ -238,6 +246,7 @@ fn main() {
         .manage(Current::default())
         .manage(updates::Updates::default())
         .manage(control::Control::default())
+        .manage(tray::Hidden::default())
         .invoke_handler(tauri::generate_handler![
             set_mask,
             diag,
@@ -248,7 +257,10 @@ fn main() {
             server_answers,
             set_server,
             open_chat,
+            tray::hide_avatar,
+            tray::avatar_hidden,
             page::needs_frame,
+            page::needs_user,
             page::sign_in_here,
             signin::can_browser_sign_in,
             signin::browser_sign_in,
@@ -295,27 +307,53 @@ fn main() {
             }
             diag_line(&format!("start v{}", app.package_info().version));
             updates::start(app.handle());
+            // Known before the page asks for it.
+            if let Ok(mut c) = app.state::<Current>().lock() {
+                *c = load_servers(app.handle()).recent.first().cloned();
+            }
+            autostart::start(app.handle());
+            control::start(app.handle());
             let win = app.get_webview_window("avatar").expect("avatar window");
             #[cfg(target_os = "macos")]
             mac::add_dialogs(&win);
             if let Ok(mut p) = app.state::<page::Shared>().lock() {
                 p.set_home(win.url().ok());
             }
-            // The title bar's close button ends the app, as the avatar's ✕ does.
+            // The title bar's close button does what the avatar's ✕ does.
             let handle = app.handle().clone();
             win.on_window_event(move |e| {
-                if matches!(e, tauri::WindowEvent::CloseRequested { .. }) {
-                    handle.exit(0);
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                    tray::close(&handle);
                 }
             });
             let mut place = place::Keeper::restore(&win);
+            tray::start(app.handle());
             let mask = mask.clone();
             std::thread::spawn(move || {
                 let mut ignoring: Option<bool> = None;
                 let mut framed = false;
                 let mut floating = false;
+                let mut asking = false;
                 loop {
                     std::thread::sleep(Duration::from_millis(16));
+                    let (needs_user, failed) = win.state::<page::Shared>().lock().map_or((false, false), |mut p| (p.needs_user(), p.failed()));
+                    if let (true, Some(server)) = (failed, current_server(win.app_handle())) {
+                        diag_line("the avatar page didn't come up: opening it again");
+                        let _ = open_avatar(&win, &server);
+                    }
+                    let asks = needs_user && !std::mem::replace(&mut asking, needs_user);
+                    if tray::is_hidden(win.app_handle()) {
+                        if asks {
+                            diag_line("shown: it needs the user");
+                            tray::show_once(win.app_handle());
+                        }
+                        if ignoring.take() == Some(false) {
+                            let _ = win.eval("window.__setHover && window.__setHover(false)");
+                        }
+                        std::thread::sleep(Duration::from_millis(200));
+                        continue;
+                    }
                     let (want_frame, want_float) =
                         win.state::<page::Shared>().lock().map(|p| (p.wants_frame(), p.floats())).unwrap_or((framed, floating));
                     if want_float != floating {
@@ -369,6 +407,15 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running avatar overlay");
+        .build(tauri::generate_context!())
+        .expect("error while running avatar overlay")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                control::forget(app);
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                tray::show(app);
+            }
+        });
 }

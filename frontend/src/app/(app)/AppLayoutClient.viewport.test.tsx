@@ -386,6 +386,29 @@ test("a field the keyboard would cover is scrolled into view, once, and only on 
   });
 });
 
+test("a page iOS slid up for the keyboard goes back on the avatar page, and only there", async (t) => {
+  const ANDROID = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36";
+  for (const { name, avatar, scale = 1, userAgent, back } of [
+    { name: "avatar", avatar: true, back: true },
+    { name: "chat", avatar: false, back: false },
+    { name: "avatar, zoomed in", avatar: true, scale: 1.5, back: false },
+    { name: "avatar on Android", avatar: true, userAgent: ANDROID, back: false },
+  ]) await t.test(name, async (t) => {
+    const f = await mountAccessoryFixture(t, { touchOnly: true, ...(userAgent ? { userAgent } : {}) });
+    const scrolls: number[][] = [];
+    const was = win.scrollTo;
+    win.scrollTo = ((...to: number[]) => { scrolls.push(to); }) as unknown as typeof win.scrollTo;
+    if (avatar) f.textarea.parentElement!.setAttribute("data-avatar-root", "");
+    try {
+      f.textarea.focus(); f.vv.offsetTop = 362; f.vv.scale = scale;
+      await f.keyboard(416, "overlay");
+      assert.equal(f.shell.style.height, "416px");
+      assert.equal(f.shell.style.top, back ? "0px" : "362px");
+      assert.deepEqual(scrolls.at(-1), back ? [0, 0] : undefined);
+      if (back) assert.ok(document.documentElement.hasAttribute("data-soft-keyboard"));
+    } finally { win.scrollTo = was; await f.cleanup(); }
+  });
+});
 test("a tall field keeps the line that was tapped, and stays put while it is typed in", async (t) => {
   const f = await mountAccessoryFixture(t, { touchOnly: true });
   const page = document.createElement("div"), field = document.createElement("textarea");

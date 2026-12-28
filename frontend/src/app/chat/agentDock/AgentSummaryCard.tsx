@@ -46,10 +46,12 @@ function StatusIcon({ entry }: { entry: AgentDockEntry }) {
 
 /** TASK-2367: the default compact view of one sub-agent run. The row toggles the
  *  existing inline detail; the corner button opens the agent viewer popup. */
-export function AgentSummaryCard({ entry, detailOpen, onToggleDetail }: {
+export function AgentSummaryCard({ entry, detailOpen, onToggleDetail, togglesCard = false }: {
   entry: AgentDockEntry;
   detailOpen: boolean;
   onToggleDetail: () => void;
+  /** The row opens and closes the whole tool card it sits in. */
+  togglesCard?: boolean;
 }) {
   const now = useNow(entry.active);
   const [viewerOpen, setViewerOpen] = React.useState(false);
@@ -62,6 +64,7 @@ export function AgentSummaryCard({ entry, detailOpen, onToggleDetail }: {
     <div data-agent-summary-card="" data-agent-active={entry.active} className={`flex items-stretch rounded-md border ${tone}`}>
       <button
         type="button"
+        data-tool-toggle={togglesCard ? "card" : undefined}
         onClick={onToggleDetail}
         aria-expanded={detailOpen}
         className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left"

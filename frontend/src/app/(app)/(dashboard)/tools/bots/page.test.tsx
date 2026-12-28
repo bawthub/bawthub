@@ -109,6 +109,7 @@ const pickBot = async (slug: string) => {
   await act(async () => useToolsControls.getState().pages["/bots"]?.controls.bot?.onChange?.(slug));
   await settle();
 };
+const fetchCalls = () => (fetchMock.mock as unknown as { calls: { arguments: unknown[] }[] }).calls.map((call) => String(call.arguments[0]));
 let address = "";
 function Address() {
   const { pathname, search } = useLocation();
@@ -266,4 +267,25 @@ test("TASK-4302: Reload asks before it throws edits away", async () => {
   await answer("Reload");
   await settle();
   assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha.");
+});
+
+test("TASK-4564: a bot renamed while open stays open with its unsaved edits, and isn't read again", async () => {
+  await open();
+  await click("Edit prompt");
+  const { alpha, ...others } = profiles;
+  profiles = { gamma: { ...alpha, slug: "gamma", name: "Gamma", aliases: ["alpha"] } as typeof alpha, ...others };
+  const { emitAppEvent } = await import("@/lib/appEvents");
+  await act(async () => {
+    emitAppEvent("app:bot-profile-changed", { bot_id: "gamma", renamed_from: "alpha", identity: { name: "Gamma", renaming_to: null } });
+  });
+  const calls = fetchCalls().length;
+  await act(async () => { await client.invalidateQueries({ queryKey: ["bots"] }); });
+  await settle();
+  assert.deepEqual(fetchCalls().slice(calls).filter((url) => url.endsWith("/profile")), []);
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha. Be brief.");
+  assert.equal(address, "/bots?bot=gamma");
+  await click("Save");
+  assert.deepEqual(writes, [
+    { url: `${API}/bots/gamma/profile`, method: "PATCH", body: { system_prompt: "You are alpha. Be brief." } },
+  ]);
 });

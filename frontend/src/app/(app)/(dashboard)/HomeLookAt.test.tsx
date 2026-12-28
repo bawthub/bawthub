@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { Window } from "happy-dom";
 import { useChatUiStore } from "@/app/chat/useChatUiStore";
 import type { LookAtItem } from "@/lib/lookAt";
-import HomeLookAt from "./HomeLookAt";
+import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import HomeLookAt, { HomeLookAtPanel } from "./HomeLookAt";
 import { lookAtReference } from "./lookAtReply";
 
 // Drafts are saved on a timer that can outlast a test's window.
@@ -20,9 +22,9 @@ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
 const ART = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
 const line = (id: string, text: string, link: string | null, setBy: string): LookAtItem =>
   ({ id, text, link, setBy, setAt: "2026-01-01T00:00:00Z", dismissedAt: null });
-const LINES = [
+const LINES: LookAtItem[] = [
   line("1", "Try the new menu", null, "ada"),
-  line("2", "Pick a layout", `/bots/playground?open=${ART}`, "bea"),
+  { ...line("2", "Pick a layout", `/bots/playground?open=${ART}`, "bea"), ask: "Left or right?", task: "TASK-9" },
   line("3", "Check the card", "/tasks/tasks/TASK-12", "ada"),
   line("4", "Settings moved", "/settings/navigation", "ada"),
   line("5", "From a retired bot", null, "gone"),
@@ -113,12 +115,38 @@ test("the message names the card, the link, or the Playground version", () => wi
   found.artifact = false;
   useChatUiStore.getState().setDraft("bea", "");
   await reply("Reply to Bea about: Pick a layout");
-  assert.equal(draft("bea"), `Re: "Pick a layout" (/bots/playground?open=${ART})\n`, "a deleted item still gets a reply");
+  assert.equal(draft("bea"), `Re: "Pick a layout: Left or right?" (/bots/playground?open=${ART})\n`, "a deleted item still gets a reply");
 }));
+
+test("TASK-4469: a row shows its question and opens its card in place; one without either still reads", () => withPanel(async ({ host, path }) => {
+  const [plain, asks] = [...host.querySelectorAll("ol li")];
+  assert.match(asks.textContent ?? "", /Pick a layout.*Left or right\?.*Bea/);
+  assert.equal(plain.querySelectorAll(".home-look-at__ask, .home-look-at__task").length, 0);
+  const badge = asks.querySelector<HTMLAnchorElement>('a[aria-label="Open TASK-9"]');
+  assert.ok(badge);
+  await act(async () => badge.click());
+  assert.equal(useTaskModalStore.getState().taskId, "TASK-9");
+  assert.equal(path(), "/");
+  useTaskModalStore.getState().closeTask();
+}));
+
+test("TASK-4469: a narrow line shows a real question, and the subject instead of a review step that asks nothing", () => {
+  const items = [
+    { ...line("1", "Plain", null, "ada") },
+    { ...line("2", "Coordinator", null, "ada"), ask: "Say yes to one button" },
+    { ...line("review:TASK-9:a", "Question", null, "ada"), ask: "Should it stay?" },
+    { ...line("review:TASK-9:b", "Instruction", null, "ada"), ask: "Tap a sentence, then tap Pause" },
+  ];
+  const noop = () => {};
+  const html = renderToStaticMarkup(<HomeLookAtPanel items={items} botOf={() => null} onReply={noop} onDismiss={noop}
+    onOpenTask={noop} onUndo={null} error={null} now={0} />);
+  const questionFirst = html.split("<li").slice(1).map((row) => row.includes("home-look-at__main--asks"));
+  assert.deepEqual(questionFirst, [false, true, true, false]);
+});
 
 test("a slow version lookup doesn't hold the tap", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reference = lookAtReference(LINES[1], () => new Promise(() => {}));
   t.mock.timers.tick(1500);
-  assert.equal(await reference, `Re: "Pick a layout" (/bots/playground?open=${ART})\n`);
+  assert.equal(await reference, `Re: "Pick a layout: Left or right?" (/bots/playground?open=${ART})\n`);
 });

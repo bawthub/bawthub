@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { BodyExtent, Preset } from "./types";
+import type { BodyExtent, HeadExtent, Preset } from "./types";
 
 export const TARGET_HEIGHT = 2.6;
 export const CENTER_Y = TARGET_HEIGHT / 2;
@@ -167,9 +167,38 @@ export function poseBodyView({ body, toCam, centre, reach, apart, fov, aspect, c
   return { pos: tgt.clone().addScaledVector(toCam, front + distance).toArray(), tgt: tgt.toArray() };
 }
 
-/** Full refitted between the bars; every other view, saved or the user's own, comes back as it is. */
-export function clearOfBars(preset: Preset, covered: CoveredShare): Preset {
-  return preset.body ? { ...preset, ...fullBodyView(preset.body, covered) } : preset;
+/** Space between the bars and a head kept clear of them, as a share of the canvas height. */
+const HEAD_GAP = 0.025;
+/** The least share of the canvas her head gets, crown to chin. */
+const MIN_HEAD = 0.15;
+
+/**
+ * TASK-4606: Upper while a phone's keyboard is open. She moves down until her
+ * crown is just below the top bar, and gets smaller only when her chin would
+ * then be behind the message box or the hint over it.
+ */
+function headBelowBar(view: Preset, { crown, chin, frontZ, fov }: HeadExtent, covered: CoveredShare): Preset {
+  const top = covered.top + HEAD_GAP;
+  const clear = Math.max(MIN_HEAD, 1 - top - covered.bottom - HEAD_GAP);
+  // World height the canvas shows at her front.
+  const perDistance = 2 * Math.tan((fov * Math.PI) / 360);
+  const shown = (view.pos[2] - frontZ) * perDistance;
+  if (0.5 - (crown - view.pos[1]) / shown >= top) return view;
+  const height = Math.max(shown, (crown - chin) / clear);
+  const y = crown - (0.5 - top) * height;
+  return { ...view, pos: [view.pos[0], y, frontZ + height / perDistance], tgt: [view.tgt[0], y, view.tgt[2]] };
+}
+
+/**
+ * Full refitted between the bars, and automatic Upper too while typing on a
+ * phone held upright, when `typingHint` is the share covered by the hint over
+ * the message box. Every other view, saved or the user's own, comes back as it is.
+ */
+export function clearOfBars(preset: Preset, covered: CoveredShare, typingHint: number | null = null): Preset {
+  if (preset.body) return { ...preset, ...fullBodyView(preset.body, covered) };
+  return typingHint != null && preset.head
+    ? headBelowBar(preset, preset.head, { top: covered.top, bottom: covered.bottom + typingHint })
+    : preset;
 }
 
 /**
@@ -251,7 +280,7 @@ export function computeAutoPresets(
 
   return [
     { id: "auto-full",  name: "Full Body",  ...fullBodyView(body, { top: 0, bottom: 0 }), body },
-    { id: "auto-upper", name: "Upper Body", pos: [cx, upperCenterY, upperZ], tgt: [cx, upperCenterY, 0] },
+    { id: "auto-upper", name: "Upper Body", pos: [cx, upperCenterY, upperZ], tgt: [cx, upperCenterY, 0], head: { crown: maxY, chin, frontZ, fov } },
     { id: "auto-face",  name: "Face",       pos: [cx, faceCenterY, faceZ],   tgt: [cx, faceCenterY, 0] },
   ];
 }

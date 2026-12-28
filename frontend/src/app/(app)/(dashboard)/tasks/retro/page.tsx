@@ -3,6 +3,7 @@ import { useWeeklyRetro } from "@/app/tasks/retro/useTaskRetro";
 import { RETRO_BUTTON } from "@/app/tasks/retro/RetroView";
 import { WeeklyRetroFrame, WeeklyRetroReport } from "@/app/tasks/retro/WeeklyRetroReport";
 import { useBots } from "@/lib/useBots";
+import { busyClick } from "@/lib/pressFeedback";
 
 export default function WeeklyRetroPage() {
   // TASK-2752: range, bots and roles come from the URL; the header row (RetroControls) sets them.
@@ -18,7 +19,7 @@ export default function WeeklyRetroPage() {
     {query.isPending && <p role="status" className="py-6 text-body text-white/75">Loading cost and usage…</p>}
     {query.error && <div role="status" className="space-y-3 py-6">
       <p className="text-body text-white/80">{query.error.message}</p>
-      <button type="button" className={RETRO_BUTTON} onClick={() => void query.refetch()}>Try again</button>
+      <button type="button" className={RETRO_BUTTON} onClick={(event) => busyClick(event, () => query.refetch())}>Try again</button>
     </div>}
     {query.data && <WeeklyRetroReport data={query.data} query={qs} />}
   </WeeklyRetroFrame>;

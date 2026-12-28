@@ -13,11 +13,11 @@ import type { Prisma } from "@prisma/client";
 import { llmFetch } from "./llmFetch";
 import { prisma } from "./prisma";
 import { publishLookAtChanged } from "./taskWrites/publish";
+import { withCards } from "./playgroundTasks";
 import { artifactIdFromLink } from "@/lib/playgroundPath";
-import { isReviewItemId } from "@/lib/lookAt";
-import { LOOK_AT_CAP, parseLookAtInput, reviewLookAtItems, type LookAtItem, type ReviewCardLinks } from "@/lib/lookAt";
+import { isReviewItemId, lookAtTaskRef } from "@/lib/lookAt";
+import { LOOK_AT_CAP, LOOK_AT_PREF_KEY, parseLookAtInput, reviewLookAtItems, type LookAtItem, type ReviewCardLinks } from "@/lib/lookAt";
 
-export const LOOK_AT_PREF_KEY = "home.lookAt";
 /** Dismissed items kept for the coordinator's read and for Undo. */
 const DISMISSED_KEPT = 8;
 
@@ -86,6 +86,25 @@ export async function readReviewItems(): Promise<LookAtItem[]> {
 const canOpen = new Map<string, boolean>();
 const CAN_OPEN_KEPT = 5000;
 
+const askArtifact = (entityId: string, id: string) =>
+  llmFetch(null, `/v1/playground/${encodeURIComponent(id)}?${new URLSearchParams({ user: entityId })}`, { timeoutMs: 5000 });
+
+/** Coordinator items with the card each belongs to: the one it links to, or its Playground item's. */
+async function withTasks(entityId: string, items: LookAtItem[]): Promise<LookAtItem[]> {
+  return Promise.all(items.map(async (item) => {
+    const linked = lookAtTaskRef(item.link);
+    const id = item.link && artifactIdFromLink(item.link, "http://app.invalid/");
+    if (linked || !id) return { ...item, task: linked };
+    const artifact: { id: string; task_id?: unknown } = { id };
+    try {
+      const response = await askArtifact(entityId, id);
+      if (response.status === 200) artifact.task_id = ((await response.json()) as { task_id?: unknown } | null)?.task_id;
+    } catch { /* The cards naming it may still say. */ }
+    await withCards([artifact]);
+    return { ...item, task: typeof artifact.task_id === "string" ? artifact.task_id : null };
+  }));
+}
+
 /** Whether this user has the Playground item a line opens. Only llm-bawt's own "not found" hides the line. */
 async function opensFor(entityId: string, link: string | null): Promise<boolean> {
   const id = link && artifactIdFromLink(link, "http://app.invalid/");
@@ -94,7 +113,7 @@ async function opensFor(entityId: string, link: string | null): Promise<boolean>
   const known = canOpen.get(key);
   if (known !== undefined) return known;
   try {
-    const { status } = await llmFetch(null, `/v1/playground/${encodeURIComponent(id)}?${new URLSearchParams({ user: entityId })}`, { timeoutMs: 5000 });
+    const { status } = await askArtifact(entityId, id);
     if (status !== 200 && status !== 404) return true;
     if (canOpen.size >= CAN_OPEN_KEPT) canOpen.clear();
     canOpen.set(key, status === 200);
@@ -114,8 +133,8 @@ export async function reviewItemsFor(entityId: string): Promise<LookAtItem[]> {
 /** A user's list as it stood at `at`. */
 export interface LookAtNow { at: number; items: LookAtItem[]; dismissed: LookAtItem[] }
 
-const lookAtNow = (at: number, stored: Stored, review: LookAtItem[]): LookAtNow =>
-  ({ at, items: withReview(stored, review), dismissed: stored.items.filter((item) => item.dismissedAt) });
+const lookAtNow = async (entityId: string, at: number, stored: Stored, review: LookAtItem[]): Promise<LookAtNow> =>
+  ({ at, items: withReview(stored, await withTasks(entityId, activeItems(stored.items)), review), dismissed: stored.items.filter((item) => item.dismissedAt) });
 
 /**
  * What the home page shows: active coordinator items, then undismissed review
@@ -125,7 +144,7 @@ const lookAtNow = (at: number, stored: Stored, review: LookAtItem[]): LookAtNow 
 export async function readActiveLookAt(entityId: string): Promise<LookAtNow> {
   const at = Date.now();
   const [stored, review] = await Promise.all([readIn(prisma, entityId), reviewItemsFor(entityId)]);
-  return lookAtNow(at, stored, review);
+  return lookAtNow(entityId, at, stored, review);
 }
 
 /** Send one user's open windows the list as it is now. */
@@ -135,8 +154,7 @@ async function publishNow(entityId: string): Promise<LookAtNow> {
   return now;
 }
 
-function withReview(stored: Stored, review: LookAtItem[]): LookAtItem[] {
-  const own = activeItems(stored.items);
+function withReview(stored: Stored, own: LookAtItem[], review: LookAtItem[]): LookAtItem[] {
   const shown = new Set(own.map((item) => item.link));
   return [...own, ...review.filter((item) => !stored.reviewDismissed.includes(item.id) && !shown.has(item.link))];
 }
@@ -166,12 +184,12 @@ async function mutate(entityId: string, change: (items: LookAtItem[], stored: St
     });
     return kept;
   });
-  return dryRun ? lookAtNow(Date.now(), saved, await reviewItemsFor(entityId)) : publishNow(entityId);
+  return dryRun ? lookAtNow(entityId, Date.now(), saved, await reviewItemsFor(entityId)) : publishNow(entityId);
 }
 
 /**
- * Replace the active list (an empty list clears it). An item whose text and
- * link match a current one keeps its id, so a window's row doesn't flicker.
+ * Replace the active list (an empty list clears it). An item that matches a
+ * current one keeps its id, so a window's row doesn't flicker.
  * The cap and item shape are checked before anything is written.
  */
 export async function replaceLookAt(entityId: string, input: unknown, setBy: string): Promise<LookAtNow> {
@@ -181,9 +199,9 @@ export async function replaceLookAt(entityId: string, input: unknown, setBy: str
   return mutate(entityId, (items) => {
     const now = new Date().toISOString();
     const current = activeItems(items);
-    const next = wanted.map(({ text, link }) =>
-      current.find((item) => item.text === text && item.link === link)
-        ?? { id: randomUUID(), text, link, setBy, setAt: now, dismissedAt: null });
+    const next = wanted.map(({ text, ask, link }) =>
+      current.find((item) => item.text === text && (item.ask ?? null) === ask && item.link === link)
+        ?? { id: randomUUID(), text, ask, link, setBy, setAt: now, dismissedAt: null });
     // Replaced active items simply go; dismissed history stays.
     return [...next, ...items.filter((item) => item.dismissedAt)];
   });
@@ -255,7 +273,7 @@ export async function restoreRevisedLookAt(entityId: string, artifactId: string)
 
 /**
  * TASK-3630: after a task write, re-send each user's list when the set of
- * review items changed (a card entered or left REVIEW, or its link changed).
+ * review items changed (a card entered or left REVIEW, or what its row shows changed).
  * Users without a stored list get theirs on their next load or resync.
  */
 let lastReviewKey: string | null = null;
@@ -266,7 +284,7 @@ export function refreshReviewLookAt(): Promise<void> {
     await Promise.resolve();
     pending = null;
     const review = await readReviewItems();
-    const key = review.map((item) => `${item.id}\u0000${item.text}`).join("\u0001");
+    const key = JSON.stringify(review);
     if (key === lastReviewKey) return;
     lastReviewKey = key;
     const rows = await prisma.userPreference.findMany({ where: { key: LOOK_AT_PREF_KEY }, select: { entityId: true, value: true } });

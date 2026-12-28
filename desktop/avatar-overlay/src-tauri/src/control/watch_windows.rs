@@ -1,10 +1,12 @@
 //! The user's own mouse and keyboard, seen through low-level hooks on a thread
-//! with its own message loop. Nothing is blocked or changed. Adapted from
-//! Freefall (MIT, see web/third-party.txt).
+//! with its own message loop. Nothing is blocked or changed. Windows holds each
+//! input back until its hook returns, so the hooks only pass it on to another
+//! thread. Adapted from Freefall (MIT, see web/third-party.txt).
 
 use super::gate::UserInput;
 use super::{Seen, MARK};
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -16,12 +18,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_QUIT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_XBUTTONUP,
 };
 
-static SINK: Mutex<Option<Seen>> = Mutex::new(None);
+static SINK: Mutex<Option<Sender<Option<UserInput>>>> = Mutex::new(None);
 
 fn tell(input: Option<UserInput>) {
-    let sink = SINK.lock().ok().and_then(|s| s.clone());
-    if let Some(seen) = sink {
-        seen(input);
+    if let Some(sink) = SINK.lock().ok().as_ref().and_then(|s| s.as_ref()) {
+        let _ = sink.send(input);
     }
 }
 
@@ -55,7 +56,10 @@ pub struct Watch(u32);
 
 impl Watch {
     pub fn start(seen: Seen) -> Result<Watch, String> {
-        *SINK.lock().map_err(|e| e.to_string())? = Some(seen);
+        let (sink, inputs) = mpsc::channel();
+        *SINK.lock().map_err(|e| e.to_string())? = Some(sink);
+        // Ends when the sink is dropped.
+        std::thread::spawn(move || inputs.into_iter().for_each(|input| seen(input)));
         let (ready, started) = mpsc::channel();
         std::thread::spawn(move || unsafe {
             let module = GetModuleHandleW(std::ptr::null());

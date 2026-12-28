@@ -106,9 +106,13 @@ test("Queue says it failed while it is still trying again, since live events kee
   const { default: Page } = await import("@/app/(app)/(dashboard)/tasks/queue/page");
   reply = () => refused();
   const host = await mount(<Page />, 1000);
-  await settled();
+  // Not settled(): that waits for every retry, so the page would no longer be trying.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
   assert.match(host.textContent ?? "", /Couldn't load the queue/);
   assert.doesNotMatch(host.textContent ?? "", /Loading the queue/);
+  // Closing the page stops the retries; then let their checks finish, or they pop up in the next test.
+  await unmount();
+  await settled();
 });
 
 test("a page that words the failure itself raises no pop-up, and one that then shows nothing does", async () => {

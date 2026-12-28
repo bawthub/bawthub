@@ -3,12 +3,32 @@
 import { Loader2 } from "lucide-react";
 import { useMemo } from "react";
 
-import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
+import { creditExpiry, EXPIRY_TEXT, nextCredit } from "@/app/providers/creditExpiry";
+import { balanceLeftText } from "@/app/chat/usage/providerQuota";
+import { useUsage } from "@/app/chat/useUsage";
+import { endsIn } from "@/app/providers/creditRows";
+import { balanceProviderForAccount } from "@/app/providers/ProviderConnections";
+import { accountForAccessPath, accountLabel, useProviders, type ProviderDescriptor } from "@/app/providers/useProviders";
 import type { ModelEndpoint } from "@/lib/api-types";
 
 import { endpointName, groupEndpoints, isSelectable, routeDescriptor, visiblePickerEndpoints } from "./endpointOptions";
 import { PROVIDER_META, ProviderIcon } from "./modelProviders";
 import { EligibilityDot, PickerRow } from "./pickerParts";
+
+/** Which key a section's models are paid with, what it has left and when that ends. */
+function KeyCredit({ account }: { account: ProviderDescriptor }) {
+  const balance = useUsage(null, balanceProviderForAccount(account)).data?.balance;
+  const next = nextCredit(balance);
+  const expiry = next?.expires_at != null ? creditExpiry(next) : null;
+  if (!account.key?.last4 && !balance) return null;
+  return (
+    <p className="mt-0.5 flex flex-wrap gap-x-2 text-caption tabular-nums text-white/65">
+      {account.key?.last4 && <span>{endsIn(account.key.last4)}</span>}
+      {balance && <span className="text-white/85">{balanceLeftText(balance)}</span>}
+      {expiry && <span className={expiry.tone ? EXPIRY_TEXT[expiry.tone] : undefined}>{expiry.span === "Expired" ? `Expired ${expiry.date}` : `Next expiry ${expiry.date}`}</span>}
+    </p>
+  );
+}
 
 export interface EndpointPickerListProps {
   endpoints: ModelEndpoint[] | undefined;
@@ -43,7 +63,7 @@ export function EndpointPickerList({
     () => groupEndpoints(
       visiblePickerEndpoints(endpoints ?? [], value),
       query,
-      (key) => claudeAccountLabel(key, providers ?? []),
+      (key) => accountLabel(key, providers ?? []),
     ),
     [endpoints, query, value, providers],
   );
@@ -76,6 +96,7 @@ export function EndpointPickerList({
         const reason = section.eligibility && section.eligibility.state !== "ok" && section.eligibility.state !== "local"
           ? section.eligibility.reason
           : null;
+        const account = accountForAccessPath(section.accessPathKey, providers ?? []);
         return (
           <section key={section.accessPathKey} className="mb-1.5">
             <div className="sticky top-0 z-[1] rounded-lg bg-slate-900 px-2 py-1.5">
@@ -98,6 +119,7 @@ export function EndpointPickerList({
                 ) : null}
                 <span className="ml-auto text-caption tabular-nums text-white/25">{section.endpoints.length}</span>
               </div>
+              {account?.key ? <KeyCredit account={account} /> : null}
               {reason ? (
                 <p className={section.selectable ? "mt-0.5 text-caption text-amber-200/70" : "mt-0.5 text-caption text-rose-200/75"}>
                   {reason}

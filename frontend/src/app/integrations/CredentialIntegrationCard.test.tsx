@@ -26,6 +26,11 @@ test("Unconfigured card asks for every required field and offers no removal", ()
   assert.doesNotMatch(html, /Remove Sample/);
 });
 
+test("A limit on the service is explained above its fields", () => {
+  const html = renderToStaticMarkup(<CredentialIntegrationCard item={{ ...base, limitations: "No new keys." }} onChanged={async () => {}} />);
+  assert.ok(html.indexOf("No new keys.") > 0 && html.indexOf("No new keys.") < html.indexOf("<input"));
+});
+
 test("Configured card shows the saved URL, marks the key saved and lets it be left blank", () => {
   const item: IntegrationDescriptor = {
     ...base, configured: true,

@@ -72,7 +72,7 @@ async function mount(
   query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [oldEndpoint]);
   query.setQueryData(["model-catalog", "harnesses"], { harnesses });
   query.setQueryData(runtimeSettingsKey(GLOBAL_SETTINGS), { settings: [] });
-  query.setQueryData(["config-schema"], { settings: { timeout_seconds: { default: 600 } } });
+  query.setQueryData(["config-schema"], { settings: { timeout_seconds: { default: 600 }, agent_compact_threshold: { default: 200_000 } } });
   // TASK-2836: the fallback picker's own (harness-scoped) list.
   query.setQueryData(["model-catalog", "endpoints", "harness", "claude-code"], []);
   if (options.start?.agent_backend) {
@@ -351,6 +351,41 @@ test("TASK-3996: an empty Timeout shows what the bot inherits: the default, or t
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     assert.equal(input?.placeholder, "900");
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-4471: an empty Compact size shows the model's, then the shared one, and a size that can't work says why", async (t) => {
+  const sized = (compact_threshold: number | null) => ({ ...proxyEndpoint, default_context_window: 400_000, compact_threshold });
+  const ui = await mount(t, listFor([proxyEndpoint], [proxyEndpoint]), {
+    start: { ...agentStart, endpoint_id: 22, default_model: "fixture-model" }, startEndpoints: [sized(250_000)],
+  });
+  try {
+    const field = [...ui.host.querySelectorAll("label")].find((node) => node.firstElementChild?.textContent === "Compact size");
+    const input = field?.querySelector("input");
+    assert.ok(input);
+    assert.equal(input.placeholder, "250,000");
+    assert.match(field!.textContent!, /Leave blank to use the model’s setting \(250,000 tokens\)\./);
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await type("500000");
+    assert.match(field!.textContent!, /This model holds up to 400,000 tokens\./);
+    await type("99999");
+    assert.match(field!.textContent!, /at least 100,000 tokens, or 0 for no BawtHub limit\./);
+    await type("300000");
+    assert.equal(input.getAttribute("aria-invalid"), null);
+    assert.equal(ui.form.agent_compact_size, "300000");
+    await act(async () => {
+      ui.query.setQueryData(modelEndpointsQueryKey({ kind: "agent", backend: agentStart.agent_backend }), [sized(null)]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(input.placeholder, "200,000");
+    await act(async () => {
+      ui.query.setQueryData(modelEndpointsQueryKey({ kind: "agent", backend: agentStart.agent_backend }), [sized(0)]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.match(field!.textContent!, /model’s setting \(No BawtHub limit\)\./);
   } finally { await ui.cleanup(); }
 });
 

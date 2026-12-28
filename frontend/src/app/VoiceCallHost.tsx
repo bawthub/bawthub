@@ -9,6 +9,7 @@ import { useBackendServerUrl } from "./useBackendServerUrl";
 import { useBots } from "@/lib/useBots";
 import { useVoiceCall } from "./VoiceCallContext";
 import { useAppStore } from "@/lib/useAppStore";
+import { currentBotId } from "./(app)/(fullscreen)/_botShell/botRouteState";
 import { botVoice } from "./chat/voice/botVoice";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 
@@ -23,12 +24,13 @@ export default function VoiceCallHost() {
   // The pane that started the call wins over the primary pane (split screen).
   const requestedBot = useVoiceCallControls((st) => st.requestedBot);
   const primaryBot = useAppStore((s) => s.selectedBot);
-  const selectedBot = requestedBot ?? primaryBot;
+  const { bots, isLoading: botsLoading } = useBots();
+  // The phone's assistant button may still name a renamed bot by its old ID.
+  const selectedBot = currentBotId(requestedBot ?? primaryBot, bots);
   const selectedUser = useAppStore((s) => s.selectedUser);
   // The call stays pinned to the bot it started with; navigating chats
   // changes selectedBot, not the call.
   const activeCallBot = callBot ?? selectedBot;
-  const { bots, isLoading: botsLoading } = useBots();
   const callBotRecord = bots.find((b) => b.slug === activeCallBot);
   // One voice per bot: the call speaks with the voice chat uses for this bot.
   const callVoice = useChatVoiceControls(activeCallBot, botVoice(callBotRecord).voice, botsLoading || !callBotRecord);
@@ -40,7 +42,7 @@ export default function VoiceCallHost() {
   const nextRecord = nextBot ? bots.find((b) => b.slug === nextBot) : undefined;
   const nextVoice = useChatVoiceControls(nextBot ?? activeCallBot, botVoice(nextRecord).voice, !nextRecord);
   const nextCallBot = nextRecord && !nextVoice.voiceLoading
-    ? { bot: nextRecord.slug, ...realtimeVoiceArgs(nextVoice.effectiveVoiceId, nextVoice.voices) }
+    ? { bot: nextRecord.slug, ...realtimeVoiceArgs(nextVoice.effectiveVoiceId, nextVoice.voices), speed: nextVoice.speed }
     : null;
 
   const engine = useVoiceCallEngine({
@@ -48,12 +50,13 @@ export default function VoiceCallHost() {
     selectedBot,
     userId: selectedUser,
     ...voiceArgs,
+    speed: callVoice.speed,
     backendServerUrl,
     nextCallBot,
   });
   const {
     callDuration, shouldConnect, isStartingCall, reconnecting, isPaused, setIsPaused, isMuted, setIsMuted,
-    conversationPhase, transportReady, onConnectButtonPress: toggleCall, sendNow, sendText, sendAttachment,
+    conversationPhase, transportReady, startCall, hangUp, silence, sendNow, sendText, sendAttachment,
     cancelPending, startOver, stopTalking, micLevel,
   } = engine;
   // TASK-2785: the bar's voice picker; changing it re-voices the live call.
@@ -63,15 +66,19 @@ export default function VoiceCallHost() {
       name: `${getVoiceDisplayName(v)} · ${v.provider}`,
       // TASK-2788: only some engines apply a speech rate; others ignore it.
       speed: SPEED_PROVIDERS.has(v.provider),
+      provider: v.provider,
+      locale: typeof v.extras?.locale === "string" ? v.extras.locale : undefined,
       ...(v.provider === "moshi" && { moshiPath: engineVoiceArg(v) }),
     })),
     [callVoice.voices],
   );
   const setVoiceRef = useRef(callVoice.setOverrideVoiceId);
+  const setSpeedRef = useRef(callVoice.setSpeed);
 
   const setCallControls = useVoiceCallControls((st) => st.setControls);
   const startRequested = useVoiceCallControls((st) => st.startRequested);
-  const toggleCallRef = useRef(toggleCall);
+  const startCallRef = useRef(startCall);
+  const hangUpRef = useRef(hangUp);
   const sendNowRef = useRef(sendNow);
   const sendTextRef = useRef(sendText);
   const sendAttachmentRef = useRef(sendAttachment);
@@ -81,7 +88,8 @@ export default function VoiceCallHost() {
   const stopTalkingRef = useRef(stopTalking);
   const micLevelRef = useRef(micLevel);
   useEffect(() => {
-    toggleCallRef.current = toggleCall;
+    startCallRef.current = startCall;
+    hangUpRef.current = hangUp;
     sendNowRef.current = sendNow;
     sendTextRef.current = sendText;
     sendAttachmentRef.current = sendAttachment;
@@ -90,6 +98,7 @@ export default function VoiceCallHost() {
     stopTalkingRef.current = stopTalking;
     micLevelRef.current = micLevel;
     setVoiceRef.current = callVoice.setOverrideVoiceId;
+    setSpeedRef.current = callVoice.setSpeed;
   });
   const callBotLabel = callBotRecord?.name || activeCallBot || "Voice";
   useEffect(() => {
@@ -102,7 +111,8 @@ export default function VoiceCallHost() {
       isMuted,
       isPaused,
       conversationPhase,
-      toggleCall: () => { void toggleCallRef.current(); },
+      hangUp: () => hangUpRef.current(),
+      silence,
       setMuted: setIsMuted,
       setPaused: setIsPaused,
       sendNow: () => sendNowRef.current(),
@@ -117,8 +127,10 @@ export default function VoiceCallHost() {
       voices: voiceChoices,
       voiceId: callVoice.effectiveVoiceId,
       setVoice: (voiceId) => setVoiceRef.current(voiceId),
+      speed: callVoice.speed,
+      setSpeed: (speed) => setSpeedRef.current(speed),
     });
-  }, [setCallControls, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId]);
+  }, [setCallControls, silence, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId, callVoice.speed]);
   useEffect(() => () => setCallControls(null), [setCallControls]);
   // TASK-2990: the caller's words go into the call bot's composer.
   useEffect(() => startCallComposer(), []);
@@ -134,7 +146,7 @@ export default function VoiceCallHost() {
       requestLaunchedRef.current = false;
       return;
     }
-    consumeStartRequest({ ready: startReady, inCall: shouldConnect, start: () => toggleCallRef.current() }, requestLaunchedRef);
+    consumeStartRequest({ ready: startReady, inCall: shouldConnect, start: () => startCallRef.current() }, requestLaunchedRef);
   }, [startRequested, startReady, shouldConnect]);
 
   return null;

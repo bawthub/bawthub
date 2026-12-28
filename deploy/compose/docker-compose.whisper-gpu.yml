@@ -1,7 +1,7 @@
 # Optional GPU Whisper final pass (TASK-3568), enabled by WHISPER_IMAGE_REF
 # with GPU=1. Whisper large-v3-turbo re-reads each finished utterance and
 # dictation on the GPU, as the reference install does; Moshi still serves the
-# live words. Layered after cpu-stt.yml, so it replaces cpu-stt's small.en
+# live words. Layered after cpu-stt.yml, so it replaces cpu-stt's own
 # final pass (cpu-stt stays for its Vosk fallback).
 #
 # The image carries no model. First start downloads the pinned model (about

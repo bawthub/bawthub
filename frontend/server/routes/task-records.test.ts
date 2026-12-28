@@ -36,11 +36,11 @@ before(async () => {
   };
   const ctx = {
     createTask: async (data: Record<string, unknown>) => save("createTask", data),
-    patchTask: async ({ fields, focus, reviewOwnerFallback }: { fields: Record<string, unknown>; focus?: unknown; reviewOwnerFallback?: unknown }) => {
+    patchTask: async ({ fields, focus, ownerFallback }: { fields: Record<string, unknown>; focus?: unknown; ownerFallback?: unknown }) => {
       bugLock(fields.status);
       if (patchConflict) throw new TaskWriteConflictError(patchConflict);
       if (focusConflict) throw new FocusConflictError("focus.anchorId is not a focused task", focusConflict);
-      return { task: save("patchTask", { ...fields, focus, reviewOwnerFallback }), fromStatus: current.status, fromProjectId: current.projectId, fromAgentBotId: current.agentBotId ?? null };
+      return { task: save("patchTask", { ...fields, focus, ownerFallback }), fromStatus: current.status, fromProjectId: current.projectId, fromAgentBotId: current.agentBotId ?? null };
     },
     softDeleteTask: async (id: string) => { bugLock("DELETED"); save("softDelete", { id }); return true; },
     createSteps: async (_id: string, steps: unknown[]) => { save("createSteps", { steps }); return steps; },
@@ -162,40 +162,59 @@ async function assertStatusError(response: Response, field: string, allowed: str
   return body.error;
 }
 
-test("REVIEW fallback reaches the locked writer without becoming an explicit assignment", async () => {
+const STARTED = ["PLANNING", "IN_PROGRESS", "WAITING", "REVIEW"];
+const entering = (status: string) => ({
+  status,
+  ...(status === "WAITING" && { waitingOn: "EXTERNAL", waitingReason: "The parcel arrives" }),
+  ...(status === "REVIEW" && { checkLinks: CHECK_LINKS }),
+  ...(status === "BLOCKED" && { blockedReason: "Approve the migration" }),
+});
+
+test("TASK-4591: a bot creating started work without naming anyone owns it", async () => {
+  for (const status of STARTED) {
+    assert.equal((await request("POST", "", { title: "Mine", ...entering(status) })).status, 201, status);
+    assert.equal(writes.at(-1)?.data.agentBotId, "fixture", status);
+  }
+});
+
+test("TASK-4591: filed cards, named owners, explicit none and people's cards keep what they were given", async () => {
+  for (const status of [undefined, "QUEUED", "REFINED", "BLOCKED"]) {
+    assert.equal((await request("POST", "", { title: "Filed", ...(status && entering(status)) })).status, 201);
+    assert.equal(writes.at(-1)?.data.agentBotId, null, String(status));
+  }
+  for (const [agentBotId, owner] of [["bot-c", "bot-c"], [null, null], ["", null]]) {
+    assert.equal((await request("POST", "", { title: "Named", status: "IN_PROGRESS", agentBotId })).status, 201);
+    assert.equal(writes.at(-1)?.data.agentBotId, owner);
+  }
+  for (actorType of ["user", "cron"]) {
+    assert.equal((await request("POST", "", { title: "Theirs", status: "IN_PROGRESS" })).status, 201);
+    assert.equal(writes.at(-1)?.data.agentBotId, null);
+  }
+});
+
+test("a bot starting a card reaches the locked writer as a fallback, not an explicit assignment", async () => {
   for (const owner of [null, "bot-b"]) {
-    current.agentBotId = owner;
-    const response = await request("PATCH", "/TASK-1", {
-      status: "REVIEW", fallbackAgentBotId: "bot-a", checkLinks: CHECK_LINKS,
-    });
-    assert.equal(response.status, 200);
-    assert.equal(writes.at(-1)?.data.agentBotId, undefined);
-    assert.deepEqual(writes.at(-1)?.data.reviewOwnerFallback, { botId: "bot-a", modelId: "model-bot-a" });
+    for (const status of STARTED) {
+      current.agentBotId = owner;
+      assert.equal((await request("PATCH", "/TASK-1", entering(status))).status, 200, status);
+      assert.equal(writes.at(-1)?.data.agentBotId, undefined);
+      assert.deepEqual(writes.at(-1)?.data.ownerFallback, { botId: "fixture", modelId: "model-fixture" });
+    }
   }
 });
 
-test("explicit REVIEW assignment wins and explicit unassignment is not rescued", async () => {
-  const response = await request("PATCH", "/TASK-1", {
-    status: "REVIEW", agentBotId: "bot-c", fallbackAgentBotId: "bot-a", checkLinks: CHECK_LINKS,
-  });
-  assert.equal(response.status, 200);
-  assert.equal(writes.at(-1)?.data.agentBotId, "bot-c");
-  assert.equal(writes.at(-1)?.data.reviewOwnerFallback, undefined);
+test("no fallback for other edits, a named or explicitly removed owner, or a person", async () => {
+  current.agentBotId = null;
+  for (const body of [{ title: "x" }, { status: "QUEUED" }, { status: "COMPLETED" }, { status: "IN_PROGRESS", agentBotId: "bot-c" }, { status: "IN_PROGRESS", agentBotId: null }]) {
+    assert.equal((await request("PATCH", "/TASK-1", body)).status, 200);
+    assert.equal(writes.at(-1)?.data.ownerFallback, undefined, JSON.stringify(body));
+  }
   for (const agentBotId of [null, ""]) {
-    assert.equal((await request("PATCH", "/TASK-1", {
-      status: "REVIEW", agentBotId, fallbackAgentBotId: "bot-a", checkLinks: CHECK_LINKS,
-    })).status, 400);
+    assert.equal((await request("PATCH", "/TASK-1", { ...entering("REVIEW"), agentBotId })).status, 400);
   }
-});
-
-test("invalid fallback shape and non-REVIEW fallback are refused before writes", async () => {
-  for (const fallbackAgentBotId of [null, "", " ", false, 1, [], {}]) {
-    assert.equal((await request("PATCH", "/TASK-1", {
-      status: "REVIEW", fallbackAgentBotId, checkLinks: CHECK_LINKS,
-    })).status, 400);
-  }
-  assert.equal((await request("PATCH", "/TASK-1", { status: "IN_PROGRESS", fallbackAgentBotId: "bot-a" })).status, 400);
-  assertNoWrites();
+  actorType = "user";
+  assert.equal((await request("PATCH", "/TASK-1", { status: "IN_PROGRESS" })).status, 200);
+  assert.equal(writes.at(-1)?.data.ownerFallback, undefined);
 });
 
 test("task list normalizes every ASCII-case enum before querying", async () => {
@@ -243,6 +262,7 @@ for (const method of ["POST", "PATCH"]) {
   });
 
   test(`${method} lowercase REVIEW cannot bypass the assigned-bot guard`, async () => {
+    actorType = "user";
     current.agentBotId = null;
     const response = await request(method, path, { title: "Fixture", status: "rEvIeW", checkLinks: CHECK_LINKS });
     assert.equal(response.status, 400);

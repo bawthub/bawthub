@@ -10,6 +10,16 @@ export interface Preset {
   tgt: [number, number, number];
   /** Full only: what must stay in view, so it can be refitted as the bars over the canvas change. */
   body?: BodyExtent;
+  /** Automatic Upper only: the head that must stay in view while a phone's keyboard is open (TASK-4606). */
+  head?: HeadExtent;
+}
+
+/** The top of the head, hair included, and its chin; `frontZ` and `fov` as in BodyExtent. */
+export interface HeadExtent {
+  crown: number;
+  chin: number;
+  frontZ: number;
+  fov: number;
 }
 
 /** The standing model's measured size, and the canvas it was measured for. */

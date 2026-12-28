@@ -2,9 +2,9 @@
 
 import { useRef } from "react";
 import ComputerAccess from "@/app/start/ComputerAccess";
+import { ACCESS_PART } from "@/lib/computerAccess";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { useRememberedToolCardShape } from "./deferredToolCards";
-import { useSendFromCard } from "./useSendFromCard";
 import { asRecord, finishedResult, mcpTool, unwrapToolResult } from "./toolResults/parse";
 
 export const isComputerAccessRequestName = mcpTool("computer_access_request");
@@ -17,17 +17,15 @@ export const asksForComputer = (call: ToolActivityCall): boolean => finishedResu
 
 /**
  * TASK-4073: the question a bot's `computer_access_request` puts to the user,
- * drawn in place of its tool card. The yes reaches the bot as the viewer's
- * message, in a turn of its own: one that is still running keeps the tools it
- * started with.
+ * drawn in place of its tool card. llm-bawt tells the bot about a yes, wherever
+ * it was given (TASK-4520).
  */
-export default function ComputerAccessCard({ anchor, shapeKey }: { anchor: string; shapeKey: string }) {
-  const send = useSendFromCard({ afterTurn: true });
+export default function ComputerAccessCard({ turnId, anchor, shapeKey }: { turnId: string; anchor: string; shapeKey: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useRememberedToolCardShape(ref, shapeKey);
   return (
-    <div ref={ref} data-scroll-anchor={anchor} data-tool-owns-row className="tool-card rounded-xl border border-white/10 bg-white/[0.03] p-3">
-      <ComputerAccess inChat onAllowed={() => void send?.("Yes, you can use this computer now.").catch(() => {})} />
+    <div ref={ref} data-scroll-anchor={anchor} data-message-part={ACCESS_PART} data-tool-owns-row className="tool-card rounded-xl border border-white/10 bg-white/[0.03] p-3">
+      <ComputerAccess place="chat" turnIds={[turnId]} />
     </div>
   );
 }

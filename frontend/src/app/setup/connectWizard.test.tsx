@@ -299,6 +299,7 @@ test("a slow model is a warning with a way on; one that can't fit is not offered
   assert.equal(ui.button("Continue")?.disabled, true);
   await ui.click("Use it anyway");
   assert.deepEqual([ui.checks[2].body.model_id, ui.checks[2].body.accept_slow], ["sample:3b", true]);
+  assert.match(ui.text(), /Waiting for the first reply\. This can take about 6 minutes on this computer\./);
   await ui.checks[2].answer({ ...ready("sample:3b-48k", 7), provider_id: "ollama", billing: "local" });
   assert.equal(ui.button("Continue")?.disabled, false);
 });

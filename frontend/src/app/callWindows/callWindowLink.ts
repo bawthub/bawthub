@@ -46,6 +46,7 @@ interface SharedCall {
   conversationPhase: VoiceCallControls["conversationPhase"];
   voices: VoiceCallControls["voices"];
   voiceId: string | null;
+  speed?: number | null;
   callSession?: string | null;
   callThread?: string | null;
   liveUserText: string;
@@ -62,7 +63,7 @@ const NO_WORDS = {
   pendingSubmit: null, droppedUtterance: null,
 };
 
-const SETTINGS = ["reviewSeconds", "sendOnKeyword", "sendKeyword", "quietCheckSeconds", "voiceFilter", "speechRate", "volume", "callThread"] as const;
+const SETTINGS = ["reviewSeconds", "sendOnKeyword", "sendKeyword", "quietCheckSeconds", "voiceFilter", "volume", "callThread"] as const;
 
 function sharedCall(s: Store): SharedCall | null {
   const c = s.localControls;
@@ -70,7 +71,7 @@ function sharedCall(s: Store): SharedCall | null {
   return {
     botLabel: c.botLabel, callDuration: c.callDuration, isMuted: c.isMuted, isPaused: c.isPaused,
     reconnecting: !!c.reconnecting,
-    conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId,
+    conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId, speed: c.speed,
     callSession: c.callSession ?? null,
     callThread: s.callThread,
     liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
@@ -87,7 +88,6 @@ function applySettings(settings: Frame, avatar: boolean): void {
   if (typeof settings.sendKeyword === "string") s.setSendKeyword(settings.sendKeyword);
   if (typeof settings.quietCheckSeconds === "number") s.setQuietCheckSeconds(settings.quietCheckSeconds);
   if (typeof settings.voiceFilter === "boolean") s.setVoiceFilter(settings.voiceFilter);
-  if (typeof settings.speechRate === "number") s.setSpeechRate(settings.speechRate);
   if ("callThread" in settings) useVoiceCallControls.setState({ callThread: (settings.callThread as string | null) || null });
   if (typeof settings.volume === "number") {
     if (avatar) useVoiceCallControls.setState({ volumeShared: true });
@@ -192,7 +192,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       callBot: bot,
       voices: state.voices ?? [],
       voiceId: state.voiceId ?? null,
-      toggleCall: () => command("hang_up"),
+      hangUp: () => command("hang_up"),
       setMuted: (v) => press("mute", { isMuted: v }, v),
       setPaused: (v) => press("pause", { isPaused: v }, v),
       sendNow: () => {
@@ -230,6 +230,8 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       },
       micLevel: () => level,
       setVoice: (voiceId) => command("set_voice", voiceId),
+      speed: state.speed ?? null,
+      setSpeed: (speed) => command("set_speed", speed),
     };
   };
 
@@ -310,7 +312,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
 
   const hangUp = () => {
     const s = store.getState();
-    if (s.localControls?.inCall) s.localControls.toggleCall();
+    if (s.localControls?.inCall) s.localControls.hangUp();
     else s.clearStartRequest();
   };
 
@@ -336,7 +338,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
     const c = store.getState().localControls;
     if (!c?.inCall) return;
     switch (msg.name) {
-      case "hang_up": c.toggleCall(); break;
+      case "hang_up": c.hangUp(); break;
       case "mute": c.setMuted(!!msg.value); break;
       case "pause": c.setPaused(!!msg.value); break;
       case "send_now": c.sendNow(); break;
@@ -344,6 +346,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       case "start_over": c.startOver(); break;
       case "stop_talking": c.stopTalking(); break;
       case "set_voice": c.setVoice(typeof msg.value === "string" ? msg.value : null); break;
+      case "set_speed": c.setSpeed(typeof msg.value === "number" ? msg.value : null); break;
       case "attachment": c.sendAttachment?.(msg.value as CallAttachmentReport); break;
       case "send_text": {
         const text = String(msg.value ?? "");

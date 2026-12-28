@@ -45,6 +45,7 @@ export async function readProfile({ type, id }: ProfileTarget): Promise<ProfileD
     avatar: bot.avatar,
     avatar_render: bot.avatar_render,
     color: bot.color,
+    renaming_to: bot.renaming_to,
   };
 }
 

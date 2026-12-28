@@ -21,7 +21,7 @@ const provider: ProviderUsage = {
   provider: "sample_api", display_name: "Sample API", backend: null, kind: "balance",
   available: true, status: "ok", error: null, fetched_at: 100, cached: false, limits: [],
   balance_supported: true, manual_balance_supported: true,
-  balance: { amount_usd: 0, remaining_usd: 0, used_usd: 0, as_of: 50,
+  balance: { amount_usd: 0, remaining_usd: 0, used_usd: 0, as_of: 50, version: "v1",
     source: "bawt_recorded_estimate" },
 };
 
@@ -62,14 +62,15 @@ test("zero is a valid native input and submits a known balance; Clear still unse
   let refreshes = 0;
   const control = await mount(() => { refreshes++; });
   try {
-    assert.equal(control.input.min, "0");
+    assert.equal(control.input.value, "0.00");
     await control.submit("0");
     assert.equal(writes.length, 1);
     assert.match(writes[0].url, /\/sample_api\/balance$/);
     assert.equal(writes[0].options.method, "PUT");
-    assert.deepEqual(JSON.parse(writes[0].options.body as string), { amount_usd: 0 });
+    assert.deepEqual(JSON.parse(writes[0].options.body as string), { credits: [{ amount_usd: 0, expires_at: null }],
+      expected: "v1" });
     assert.equal(refreshes, 1);
-    assert.match(control.host.textContent ?? "", /Balance set as of now/);
+    assert.match(control.host.textContent ?? "", /Balance saved/);
     const clear = [...control.host.querySelectorAll("button")].find((button) => button.textContent === "Clear")!;
     await act(async () => clear.click());
     assert.equal(writes.length, 1, "Clear asks first");
@@ -92,7 +93,7 @@ test("blank, negative and non-finite submissions never become zero writes", asyn
     for (const value of ["", "-1", "NaN", "Infinity"]) {
       await control.submit(value);
       assert.equal(writes, 0, value);
-      assert.match(control.host.querySelector('[role="alert"]')?.textContent ?? "", /non-negative USD balance/);
+      assert.match(control.host.querySelector('[role="alert"]')?.textContent ?? "", /Check the amount in USD/);
     }
   } finally {
     await control.close();

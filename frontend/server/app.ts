@@ -105,6 +105,7 @@ import { botGrantsRoutes } from "./routes/bot-grants";
 import { computerAccessRoutes } from "./routes/computer-access";
 import { adminAccessRoutes } from "./routes/admin-access";
 import { createDeletedBotRoutes, llmProfileExists } from "./routes/deleted-bot";
+import { createRenamedBotRoutes } from "./routes/renamed-bot";
 import { appCspHeaders, cspMode } from "./lib/contentSecurity";
 import { createCspReportRoutes } from "./routes/csp-reports";
 import { createVoiceUpgradeHandler, honoGateAdmission, liveCallRoutes, VOICE_USER_HEADER, voiceCaller, voiceProxyRoutes, voiceRoutePolicy } from "./routes/voice-proxy";
@@ -260,6 +261,8 @@ app.route("/", computerAccessRoutes);
 app.route("/", adminAccessRoutes);
 // TASK-3403: llm-bawt reports a purged bot; BawtHub removes its rows naming it.
 app.route("/", createDeletedBotRoutes({ profileExists: llmProfileExists(), db: () => prisma }));
+// TASK-4564: llm-bawt gave a bot a new ID; BawtHub's rows naming it follow.
+app.route("/", createRenamedBotRoutes({ bots: listBots, db: () => prisma }));
 
 // Dedicated side-effect routes — MUST be registered before the generic
 // proxy so specific paths match first. The proxy catch-all (/api/chat/*)

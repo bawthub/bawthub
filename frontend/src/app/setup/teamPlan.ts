@@ -32,8 +32,8 @@ export interface TeamMember {
 /** The teams on offer, for the coordinator a new install starts with. */
 export function purposes(coordinator: { name: string; icon?: string } | null): { id: TeamPurpose; icon: string; title: string; detail: string }[] {
   return [
-    { id: "solo", icon: coordinator?.icon || "🤖", title: `Just ${coordinator?.name ?? "a coordinator"}`, detail: "One bot that does the work itself" },
-    { id: "everyday", icon: "🏠", title: "Everyday help", detail: "Adds an assistant for quick questions and writing" },
+    { id: "solo", icon: coordinator?.icon || "🤖", title: `Just ${coordinator?.name ?? "a coordinator"}`, detail: "Not sure? Start here. One bot that answers questions, follows the news, writes and does longer jobs" },
+    { id: "everyday", icon: "🏠", title: "Everyday help", detail: `Adds a second bot for quick questions while ${coordinator?.name ?? "the coordinator"} works on longer jobs` },
     { id: "software", icon: "💻", title: "Building software", detail: "Adds a team that plans, codes, reviews and merges" },
   ];
 }

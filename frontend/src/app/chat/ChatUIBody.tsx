@@ -134,7 +134,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // consumers all moved out in phases 4-6, leaving it dead — removed.)
 
   // URL anchors preserve back/forward; pinned panes keep scoped local anchors.
-  const { selectedThread, anchorMessageId, navigateToMessage, clearAnchor } = useChatPaneNavigation({
+  const { selectedThread, anchorMessageId, anchorPart, navigateToMessage, clearAnchor } = useChatPaneNavigation({
     botId: selectedBot, routeBot, userId: selectedUser,
   });
   const earlierSession = useEarlierSession({
@@ -307,6 +307,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     selectedUser,
     sessionId: selectedThread,
     anchorMessageId,
+    anchorPart,
     anyBotStreamActive,
     fetchToolActivity,
     suppressResumeRef,
@@ -489,7 +490,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
       <LiveTurnOverlays botId={selectedBot} botName={botName} botAvatar={selectedBotData?.avatar} botAvatarRender={selectedBotData?.avatar_render} botPalette={botPalette} sessionId={selectedThread} messages={messages} onStopTurn={handleAbortTurn} onResumeTurn={handleResumeTurn} bottomOffset={bottomStackHeight} away={showScrollButton} />
 
       {/* Messages Area — extracted to MessageList.tsx (TASK-232). */}
-      <AnchorModeProvider anchorMode={!!anchorMessageId}>
+      <AnchorModeProvider anchorMode={!!anchorMessageId} part={anchorPart}>
       {/* Deep-link landing curtain — extracted to
           history/AnchorLandingCurtain.tsx (TASK-193 phase 7). */}
       <AnchorLandingCurtain visible={anchorLandingId !== null} />

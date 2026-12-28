@@ -368,6 +368,43 @@ def test_call_voiceprint_keeps_the_caller_when_the_profile_scores_low() -> None:
     asyncio.run(run())
 
 
+def test_call_voiceprint_follows_a_call_that_turns_noisy() -> None:
+    """TASK-4535: a long clear start, then the caller moves to a noisy line."""
+    profile = _unit(1, 0, 0, 0)
+    clear = _unit(0.8, 0.6, 0, 0)
+    noisier = _unit(0.4, 0.2, 0.9, 0)  # still the profile's voice, just
+    noisy = _unit(0.2, 0, 0.98, 0)  # under it alone: 0.2
+    other = _unit(0.1, 0, 0.3, 0.95)  # someone else on the same noisy line
+    sounds = {1: clear, 2: noisier, 3: noisy, 4: other}
+
+    def embed(samples: np.ndarray) -> np.ndarray:
+        return sounds[round(float(samples.mean()) * 10)]
+
+    async def run() -> None:
+        store = MemoryStore(VoiceProfile(profile, ENROLL_SEC))
+        vf = VoiceFilter(embedder=embed, store=store, threshold=0.35)
+        vf.set_user("user-a")
+        await vf.wait_loaded()
+        feed(vf, 0, 30, 1)
+        for at in np.arange(1.0, 29.0, 0.5):  # more words than it holds
+            assert await vf.accept_word(float(at))
+        feed(vf, 30, 12, 2)
+        feed(vf, 42, 4, 3)
+        feed(vf, 46, 4, 4)
+        assert not await vf.accept_word(44.0)  # as yet it only knows the clear start
+        for at in np.arange(31.5, 40.5, 0.5):
+            assert await vf.accept_word(float(at))
+        assert await vf.accept_word(44.0)
+        assert not await vf.accept_word(48.0)
+
+    asyncio.run(run())
+
+
+def test_no_call_voiceprint_before_a_user_is_set() -> None:
+    vf = VoiceFilter(embedder=fake_embedder, store=MemoryStore(), threshold=0.35)
+    assert vf.call_print is None
+
+
 def test_call_voiceprint_resets_with_forget() -> None:
     async def run() -> None:
         vf, _ = await make(enrolled())

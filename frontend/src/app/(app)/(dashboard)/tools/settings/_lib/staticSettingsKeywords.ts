@@ -35,7 +35,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Providers", detail: "Model provider accounts and billing keys, authentication, provider URL and setup." },
     { label: "Manage models", detail: "Model records: display name, provider model ID, context window, tool calling." },
     { label: "Pricing for cost estimates", detail: "Input, output, cache read and cache write price per 1M tokens." },
-    { label: "Runtime", detail: "Serving config, GGUF filename, Hugging Face repo, compact threshold." },
+    { label: "Runtime", detail: "Serving config, GGUF filename, Hugging Face repo, compact size." },
     { label: "Advanced provider instructions", detail: "Claude Code system message and advanced overrides." },
   ],
   "/settings/guidance": [

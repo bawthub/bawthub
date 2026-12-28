@@ -13,14 +13,18 @@ const go = async (path: string) => {
   window.dispatchEvent(new PopStateEvent("popstate"));
   await wait(1200);
 };
-const setCall = (on: boolean) => useVoiceCallControls.setState({
-  controls: on ? {
-    inCall: true, isStarting: false, botLabel: "Beta", callDuration: 65, isMuted: false, isPaused: false,
-    conversationPhase: "listening", toggleCall() {}, setMuted() {}, setPaused() {}, sendNow: () => true, callBot: "beta",
-    sendText: () => true, cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0,
-    voices: [], voiceId: null, setVoice() {},
-  } as VoiceCallControls : null,
-});
+const setCall = (on: boolean) => {
+  useVoiceCallControls.setState({
+    controls: on ? {
+      inCall: true, isStarting: false, botLabel: "Beta", callDuration: 65, isMuted: false, isPaused: false,
+      conversationPhase: "listening", hangUp() {}, setMuted() {}, setPaused() {}, sendNow: () => true, callBot: "beta",
+      sendText: () => true, cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0,
+      voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {},
+    } as VoiceCallControls : null,
+  });
+  // An ended call stays on screen for a moment (TASK-4539); not what is checked here.
+  useVoiceCallControls.setState({ ending: null });
+};
 let asOf = Date.now() + 1e6;
 const setJobs = (on: boolean) => emitAppEvent("app:ops-jobs-live", {
   _type: "ops_jobs_live", as_of: ++asOf,

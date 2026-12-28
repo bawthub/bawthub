@@ -50,6 +50,7 @@ const CHECKS = [
   { name: "mermaid-diagram", module: "/src/lib/mermaidDiagram.browser.tsx", run: "verifyMermaidDiagram" },
   { name: "page-chrome", module: "/src/app/pageChrome.browser.tsx", run: "verifyPageChrome" },
   { name: "flush-bars", module: "/src/app/flushBars.browser.tsx", run: "verifyFlushBars", seconds: 30 },
+  { name: "call-end-taps", module: "/src/app/chat/callEndTaps.browser.tsx", run: "verifyCallEndTaps", seconds: 27 },
   { name: "history-scroll", module: "/src/app/chat/history/historyScroll.browser.tsx", run: "runHistoryScrollBrowserTests", once: true },
   { name: "history-under-stream", module: "/src/app/chat/history/historyUnderStream.browser.tsx", run: "runHistoryUnderStreamBrowserTests", once: true },
   { name: "latest-navigation", module: "/src/app/chat/history/latestNavigation.browser.tsx", run: "runLatestNavigationBrowserTests", once: true },
@@ -63,6 +64,7 @@ const CHECKS = [
   { name: "completion-handoff", module: "/src/app/chat/viewport/completionHandoff.browser.tsx", run: "verifyCompletionHandoff" },
   { name: "question-bar", module: "/src/app/chat/questionBar.browser.tsx", run: "verifyQuestionBar" },
   { name: "scroll-lock", module: "/src/app/chat/viewport/scrollLock.browser.tsx", run: "runScrollLockBrowserTests", seconds: 25 },
+  { name: "open-whole-card", module: "/src/app/chat/viewport/openWholeCard.browser.tsx", run: "verifyOpenWholeCard", seconds: 60 },
 ];
 
 const names = process.argv.slice(2);
@@ -161,12 +163,14 @@ async function runCheck(browser, { name, module, run }, viewport) {
   const page = await browser.newPage({ viewport });
   // The real mouse, for checks where what is under a resting pointer matters.
   await page.exposeFunction("__movePointer", (x, y) => page.mouse.move(x, y));
+  await page.exposeFunction("__tap", (x, y) => page.mouse.click(x, y));
   // A shorter window, and the edges a phone keeps for its notch and home bar.
   const cdp = await page.context().newCDPSession(page);
   await page.exposeFunction("__setScreen", async (height, insets) => {
     await page.setViewportSize({ width: viewport.width, height: height ?? viewport.height });
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
   });
+  await page.exposeFunction("__slowCpu", (rate) => cdp.send("Emulation.setCPUThrottlingRate", { rate }));
   const began = Date.now();
   const took = () => `${((Date.now() - began) / 1000).toFixed(1)}s`;
   try {

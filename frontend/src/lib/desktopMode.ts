@@ -8,7 +8,7 @@
  * Read once at load; the shown bot then switches in place (desktopChooseBot).
  */
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 
@@ -86,12 +86,53 @@ function desktopDiag(msg: string): void {
   void desktopInvoke()?.("diag", { msg })?.catch(() => {});
 }
 
-/** Ask the desktop app to do something (drag, resize, quit); a no-op in a browser. */
-export function desktopCommand(cmd: "start_drag" | "start_resize" | "quit"): void {
+/**
+ * TASK-4490: whether the desktop app has hidden its window. The page goes on
+ * for calls, voice and bot control, and only stops drawing. Null in a browser
+ * and in apps that can't hide it.
+ */
+let avatarHidden: boolean | null = null;
+const hiddenListeners = new Set<() => void>();
+function setAvatarHidden(hidden: boolean): void {
+  avatarHidden = hidden;
+  hiddenListeners.forEach((l) => l());
+}
+
+/** Asks the app once, and hears from it from then on. */
+export async function followAvatarHidden(invoke: TauriInvoke | null = desktopInvoke()): Promise<void> {
+  if (!invoke) return;
+  let told = false;
+  (window as unknown as { __setHidden?: (hidden: boolean) => void }).__setHidden = (hidden) => {
+    told = true;
+    setAvatarHidden(hidden);
+  };
+  const hidden = await invoke("avatar_hidden").catch(() => null);
+  if (typeof hidden === "boolean" && !told) setAvatarHidden(hidden);
+}
+void followAvatarHidden();
+
+export function useAvatarHidden(): boolean | null {
+  return useSyncExternalStore(
+    (listener) => { hiddenListeners.add(listener); return () => { hiddenListeners.delete(listener); }; },
+    () => avatarHidden,
+    () => null,
+  );
+}
+
+/**
+ * Nobody is waiting on this page while it can't be seen. Never true of the
+ * desktop avatar: hidden, it still takes calls and bots' requests.
+ */
+export function pageIdle(): boolean {
+  return !DESKTOP_AVATAR && typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
+/** Ask the desktop app to do something (drag, resize, hide, quit); a no-op in a browser. */
+export function desktopCommand(cmd: "start_drag" | "start_resize" | "hide_avatar" | "quit"): void {
   // Drag and resize go through Tauri's own window plugin, which runs them on
   // the window's UI thread while the button is still down; the app command
   // is the fallback, and the only way to resize on a Mac.
-  if (cmd !== "quit" && DESKTOP_AVATAR) {
+  if ((cmd === "start_drag" || cmd === "start_resize") && DESKTOP_AVATAR) {
     const w = window as unknown as {
       __TAURI__?: { window?: { getCurrentWindow?: () => {
         startDragging: () => Promise<void>;
@@ -138,11 +179,12 @@ export async function desktopSetServer(url: string): Promise<void> {
  * and stops covering other apps. The app drops it once an avatar is drawn.
  * Such a page also keeps its normal background: only the avatar is drawn
  * straight onto the desktop, and text there can't be read.
+ * `stuck`: only the user can get past it, so the app shows a hidden window.
  */
-export function useDesktopFrame(on = true): void {
+export function useDesktopFrame(on = true, stuck = false): void {
   useLayoutEffect(() => {
     if (!on || !DESKTOP_AVATAR) return;
-    void desktopInvoke()?.("needs_frame")?.catch(() => {});
+    void desktopInvoke()?.("needs_frame", { stuck })?.catch(() => {});
     // An avatar shown before this page left its outline behind; without it the
     // whole window takes clicks.
     void desktopInvoke()?.("set_mask", { cols: 0, rows: 0, bits: [] })?.catch(() => {});
@@ -152,7 +194,7 @@ export function useDesktopFrame(on = true): void {
       solidPages -= 1;
       document.documentElement.toggleAttribute("data-desktop-solid", solidPages > 0);
     };
-  }, [on]);
+  }, [on, stuck]);
 }
 let solidPages = 0;
 
@@ -218,7 +260,7 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
     if (!desktopMask.held) read(t);
   };
   const read = (t: number) => {
-    if (held) return;
+    if (held || avatarHidden) return;
     if (solidPages > 0) { sent = ""; return; }
     if (!ctx || t - last < MASK_EVERY_MS) return;
     last = t;

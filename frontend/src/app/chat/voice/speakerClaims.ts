@@ -102,6 +102,9 @@ export function attachSpeakerClaims(botId: string, send: (frame: Frame) => void)
   };
 }
 
+/** The bot's own speech speed in a chat voice URL; left out, it speaks at the voice's. */
+export const botSpeedQuery = (speed: number | null) => (speed === null ? "" : `&bot_speed=${speed}`);
+
 /**
  * Open the page's chat voice socket (`wsBase` is the backend's ws origin).
  * While it is open it carries this page's claims, and pointer/key input on the
@@ -113,12 +116,14 @@ export function openChatVoiceSocket(
   botId: string,
   userId: string,
   voiceId: string,
+  speed: number | null,
 ): WebSocket {
   const ws = new WebSocket(
     `${wsBase}/v1/tts/chat/turns` +
       `?bot_id=${encodeURIComponent(botId)}` +
       `&user_id=${encodeURIComponent(userId)}` +
       `&voice=${encodeURIComponent(voiceId)}` +
+      botSpeedQuery(speed) +
       // TASK-3300/3794: the desktop avatar window speaks its bot's replies to
       // messages sent from the computer it runs on.
       (DESKTOP_AVATAR ? "&stage=1" : "") +

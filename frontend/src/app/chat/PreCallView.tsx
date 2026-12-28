@@ -60,7 +60,7 @@ export function PreCallCard({ name, avatar, busyWith, onStart, onText, startRef,
           {showDevices && <CallDeviceRows view={devices} level={test.level} test={test} onChoose={show} />}
           <div className="flex w-full flex-col items-center gap-2 px-5">
             <button ref={startRef} type="button" onClick={onStart} disabled={!!busyWith}
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500/90 px-4 text-label font-semibold text-white outline-none hover:bg-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-200 disabled:opacity-40">
+              className="touch-manipulation enabled:active:scale-[0.98] enabled:active:brightness-125 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500/90 px-4 text-label font-semibold text-white outline-none hover:bg-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-200 disabled:opacity-40">
               <Phone aria-hidden="true" className="h-4 w-4" /> Start call
             </button>
             <button type="button" onClick={onText}

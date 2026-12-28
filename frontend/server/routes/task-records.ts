@@ -24,12 +24,13 @@ import {
 } from "../lib/taskStepValidation";
 import type { AppEnv } from "../lib/env";
 import { parseTaskFields } from "../lib/taskFields";
-import { normalizeTaskStatus, resolveStatusEntry } from "../lib/taskStatusValidation";
+import { normalizeTaskStatus, resolveStatusEntry, startingBot } from "../lib/taskStatusValidation";
 import { parseFocusInput, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError, parseArchivedInput } from "@/lib/taskArchive";
 import { publicErrorText } from "../lib/publicError";
 import { BugLockedError, FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type PatchTaskResult } from "../lib/taskWrites/handler";
 import { requestUser } from "../lib/identity/requestUser";
+import { recordSpecApprovals } from "../lib/playgroundTasks";
 import {
   handoffAfterAssignment, markAssignment, markClaimedByAssignee, parseHold, type HandoffResult,
 } from "../lib/taskHandoff";
@@ -139,8 +140,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const body = await c.req.json();
     const fields = parseTaskFields(body, "create");
     if (!fields.ok) return c.json({ error: fields.error }, 400);
-    const { title = "", description, outcome, imageUrls = [], priority, projectId, agentBotId } = fields.value;
+    const { title = "", description, outcome, imageUrls = [], priority, projectId } = fields.value;
     const { status: rawStatus, steps, blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason, checkLinks: rawCheckLinks } = body;
+    const createActor = resolveActor(c);
     // TASK-2898: assignment hands the card over unless the assigner holds it.
     const holdInput = parseHold(body.hold);
     if (!holdInput.ok) return c.json({ error: holdInput.error }, 400);
@@ -164,9 +166,10 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const status = statusValidation.value;
     // A new task's "current" status is its birth state, QUEUED.
     const entry = resolveStatusEntry("QUEUED", status, {
-      blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason, checkLinks: rawCheckLinks, requireCheckLinks: resolveActor(c).actorType !== "user",
+      blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason, checkLinks: rawCheckLinks, requireCheckLinks: createActor.actorType !== "user",
     });
     if (!entry.ok) return c.json({ error: entry.error }, 400);
+    const agentBotId = fields.value.agentBotId ?? startingBot(createActor, status, fields.value.agentBotId);
 
     let validatedSteps: ValidatedStepInput[] | undefined;
     if (steps !== undefined) {
@@ -196,7 +199,6 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // Audited as task.created with the write; createTask allocates the TASK-N
     // inside this transaction so concurrent creates cannot collide (TASK-2207).
     // Its project's updatedAt is bumped after the commit, before the publish.
-    const createActor = resolveActor(c);
     const { created: task, mark } = await TaskUpdateHandler.run(createActor, async (ctx) => {
       const created = await ctx.createTask({
         title,
@@ -224,6 +226,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     });
     const handoff = await handoffAfterAssignment(mark, task.id);
     const shown = await afterHandoff(task, handoff);
+    await recordSpecApprovals(c, null, shown);
 
     return c.json(
       { ...shown, url: `/tasks/tasks/${shown.shortId}`, ...(handoff && { handoff }) },
@@ -320,12 +323,8 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const statusValidation = normalizeTaskStatus(rawStatus);
     if (!statusValidation.ok) return c.json({ error: statusValidation.error }, 400);
     const status = statusValidation.value;
-    const fallbackAgentBotId = body.fallbackAgentBotId;
-    if (fallbackAgentBotId !== undefined && (
-      typeof fallbackAgentBotId !== "string" || !fallbackAgentBotId.trim() || status !== "REVIEW"
-    )) {
-      return c.json({ error: "fallbackAgentBotId must be a non-empty bot id for a REVIEW update" }, 400);
-    }
+    const patchActor = resolveActor(c);
+    const starter = startingBot(patchActor, status, agentBotId);
 
     // TASK-1380 archive: any actor may archive a task this PATCH leaves
     // COMPLETED, FAILED or CANCELLED; checked here for a fast 400 and again
@@ -345,7 +344,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // patch write (409).
     const entry = resolveStatusEntry(String(current.status), status, {
       blockedReason: rawBlockedReason, waitingOn: rawWaitingOn, waitingReason: rawWaitingReason, checkLinks: rawCheckLinks, currentCheckLinks: current.checkLinks,
-      requireCheckLinks: resolveActor(c).actorType !== "user",
+      requireCheckLinks: patchActor.actorType !== "user",
     });
     if (!entry.ok) return c.json({ error: entry.error }, 400);
 
@@ -354,7 +353,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // (orphaned "UNASSIGNED / AWAITING REVIEW" cards in Relay). The bot must
     // already be set on the task, or be provided in this same PATCH. Only REVIEW
     // is gated here — FAILED and every other transition are unaffected.
-    const previewOwner = agentBotId !== undefined ? agentBotId : (current.agentBotId || fallbackAgentBotId);
+    const previewOwner = agentBotId !== undefined ? agentBotId : (current.agentBotId || starter);
     if (taskStore.reviewTransitionMissingBot(current, { status, agentBotId: previewOwner })) {
       return c.json(
         { error: "Cannot move task to REVIEW without an assigned bot. Assign a bot first." },
@@ -397,15 +396,13 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
 
     // Resolve the candidate model outside the transaction, but apply it only
     // if the fallback actually claims the locked row. Never borrow the pre-read owner.
-    const reviewOwnerFallback = agentBotId === undefined && fallbackAgentBotId !== undefined
-      ? { botId: fallbackAgentBotId as string, modelId: modelId === undefined
-        ? await getBotDefaultModel(fallbackAgentBotId).catch(() => null) : null }
+    const ownerFallback = starter
+      ? { botId: starter, modelId: modelId === undefined ? await getBotDefaultModel(starter).catch(() => null) : null }
       : undefined;
 
     // The write decides status, focus and archive against the locked row and
     // audits everything it changed, for this actor, with the write.
     let patched: PatchTaskResult & { mark: Awaited<ReturnType<typeof markAssignment>> };
-    const patchActor = resolveActor(c);
     try {
       patched = await TaskUpdateHandler.run(patchActor, async (ctx) => {
         const result = await ctx.patchTask({
@@ -418,7 +415,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
             checkLinks: rawCheckLinks,
           },
           autoModelId,
-          reviewOwnerFallback,
+          ownerFallback,
           dependsOnIds: normalizedDependsOnIds,
           position,
           focus,
@@ -447,6 +444,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const { task, mark } = patched;
     const handoff = await handoffAfterAssignment(mark, task.id);
     const shown = await afterHandoff(task, handoff);
+    await recordSpecApprovals(c, {
+      status: patched.fromStatus, specArtifacts: patched.fromSpecArtifacts, checkLinks: patched.fromCheckLinks,
+    }, shown, specArtifacts ?? specEdit.value?.add);
 
     return c.json({ ...shown, url: `/tasks/tasks/${shown.shortId}`, ...(handoff && { handoff }) });
   });

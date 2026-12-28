@@ -78,6 +78,17 @@ export interface ProviderDescriptor {
   endpoint_help?: string;
   connection: ProviderConnection;
   health?: ProviderHealth;
+  /** Set on providers that take several API keys: which of them this one is. */
+  key?: ProviderKey;
+}
+
+/** One named API key of a provider. `id` is its provider id and never changes, whatever its name. */
+export interface ProviderKey {
+  id: string;
+  provider: string;
+  number: number;
+  name: string;
+  last4: string | null;
 }
 
 /** Model vendors (no category) and their billing/usage keys belong on
@@ -127,13 +138,13 @@ export function groupIntegrationProviders(
 /** Model accounts belonging to a catalog provider, in registry order. */
 export function accountsForVendor(vendor: string, accounts: readonly ProviderDescriptor[]): ProviderDescriptor[] {
   const ids = adaptersForVendor(vendor);
-  return accounts.filter((account) => ids.includes(account.id) && isModelProviderAccount(account));
+  return accounts.filter((account) => adapterWanted(ids, account.id) && isModelProviderAccount(account));
 }
 
 /** Model accounts no listed catalog provider claims, so none goes missing. */
 export function unclaimedModelAccounts(vendors: readonly string[], accounts: readonly ProviderDescriptor[]): ProviderDescriptor[] {
-  const claimed = new Set(vendors.flatMap((vendor) => adaptersForVendor(vendor)));
-  return accounts.filter((account) => isModelProviderAccount(account) && !claimed.has(account.id));
+  const claimed = vendors.flatMap((vendor) => adaptersForVendor(vendor));
+  return accounts.filter((account) => isModelProviderAccount(account) && !adapterWanted(claimed, account.id));
 }
 
 export type AccountsState = "none" | "broken" | "warning" | "offline" | "connected" | "disconnected";
@@ -205,26 +216,61 @@ export const VENDOR_ADAPTERS: Record<string, string[]> = {
   moonshot: ["moonshot"],
 };
 
+/** `<base>-N` is a provider's Nth account or key; the first keeps the plain id. */
+export function splitNumbered(id: string): { base: string; number: number } {
+  const match = /^(.+)-([1-9][0-9]*)$/.exec(id);
+  return match ? { base: match[1], number: Number(match[2]) } : { base: id, number: 1 };
+}
+
 /** `claude`, or `claude-N` for a later Claude subscription (TASK-3033). */
 export function isClaudeAccountId(id: string | null | undefined): boolean {
-  return !!id && /^claude(-[1-9][0-9]*)?$/.test(id);
+  return !!id && splitNumbered(id).base === "claude";
+}
+
+/** Catalog access path → the account that signs it in, for providers that can have several. */
+const ACCESS_PATH_ACCOUNTS: Record<string, string> = {
+  "anthropic-oauth": "claude",
+  "anthropic-api": "anthropic-api",
+  "openai-api": "openai-api",
+  "openai-responses": "openai-api",
+  "openrouter-anthropic": "openrouter",
+  "openrouter-chat": "openrouter",
+  "xai-chat": "xai",
+  "xai-responses": "xai",
+  "zai-anthropic": "zai",
+  "kimi-coding-chat": "kimi-coding",
+  "moonshot-anthropic": "moonshot",
+};
+
+/** The account a route signs in with, when its provider can have several. */
+export function accountForAccessPath<T extends Pick<ProviderDescriptor, "id">>(
+  accessPathKey: string | null | undefined, providers: readonly T[],
+): T | undefined {
+  const { base, number } = splitNumbered(accessPathKey ?? "");
+  const account = ACCESS_PATH_ACCOUNTS[base];
+  if (!account) return undefined;
+  const id = number > 1 ? `${account}-${number}` : account;
+  return providers.find((provider) => provider.id === id);
 }
 
 /**
- * Which Claude subscription a route uses, in words (TASK-3103): the signed-in
- * account (email or name) when it reads, else the connection's own label
- * ("Claude account 2"). `anthropic-oauth` is provider `claude`,
- * `anthropic-oauth-N` is `claude-N`. Undefined for other routes or unknown accounts.
+ * Which account a route uses, in words: a Claude subscription's signed-in email
+ * when it reads, else its label ("Claude account 2") (TASK-3103); an API key's
+ * name once it has one or its provider has several. Undefined for a provider's
+ * only, unnamed key, and for routes that can have one account.
  */
-export function claudeAccountLabel(
+export function accountLabel(
   accessPathKey: string | null | undefined,
-  providers: readonly Pick<ProviderDescriptor, "id" | "label" | "connection">[],
+  providers: readonly Pick<ProviderDescriptor, "id" | "label" | "connection" | "key">[],
 ): string | undefined {
-  const match = /^anthropic-oauth(?:-([1-9][0-9]*))?$/.exec(accessPathKey ?? "");
-  if (!match) return undefined;
-  const id = match[1] ? `claude-${match[1]}` : "claude";
-  const descriptor = providers.find((provider) => provider.id === id);
+  const descriptor = accountForAccessPath(accessPathKey, providers);
   if (!descriptor) return undefined;
+  const { key } = descriptor;
+  if (key) {
+    const several = providers.some((other) => other.key?.provider === key.provider && other.id !== descriptor.id);
+    return several || key.name !== `Account ${key.number}` ? key.name : undefined;
+  }
+  if (!isClaudeAccountId(descriptor.id)) return undefined;
   const account = descriptor.connection?.account?.trim();
   // `account` may be an id or a plan tier ("max") shared by every account;
   // only an email identifies one.
@@ -232,8 +278,8 @@ export function claudeAccountLabel(
 }
 
 /** Whether provider `id` belongs in a vendor-scoped list of `wanted` adapters. */
-export function adapterWanted(wanted: string[], id: string): boolean {
-  return wanted.includes(id) || (wanted.includes("claude") && isClaudeAccountId(id));
+export function adapterWanted(wanted: readonly string[], id: string): boolean {
+  return wanted.includes(id) || wanted.includes(splitNumbered(id).base);
 }
 
 export function adaptersForVendor(vendor: string | null | undefined): string[] {
@@ -285,6 +331,11 @@ export const providersApi = {
   // API key (openrouter, any future api_key adapter): validate + persist.
   setApiKey: (id: string, apiKey: string) =>
     post(`/${id}/connect/api-key`, { api_key: apiKey }),
+  // TASK-4548: another key of the same provider, with its own name, credit and spend.
+  addKey: (id: string, key: { name: string; api_key: string; credits?: { amount_usd: number; expires_at: number | null }[] }) =>
+    post(`/${splitNumbered(id).base}/keys`, key) as Promise<{ provider_id: string; key: ProviderKey; background_model: string | null }>,
+  renameKey: (id: string, name: string) =>
+    request(`/${id}/key`, { method: "PATCH", body: JSON.stringify({ name }) }),
 
   // Server URL (+ optional key) for self-hosted providers (auth method "endpoint").
   setEndpoint: (id: string, url: string, apiKey?: string) =>

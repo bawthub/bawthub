@@ -3,6 +3,7 @@
 import { ChevronDown, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import JsonTree from "@/app/tools/JsonTree";
+import { busyClick } from "@/lib/pressFeedback";
 import type { ProfileAttributesResponse } from "@/app/tools/api";
 import { Textarea, Notice } from "@/lib/ui";
 import { useBots, type BotRecord } from "@/lib/useBots";
@@ -215,7 +216,7 @@ export default function ProfileAttributesPanel({
                 {typeof id === "number" && !editing && !readOnly && (
                   <div className="flex shrink-0 gap-2">
                     <button type="button" onClick={() => { setEditingId(id); setEditValue(stringifyValue(attribute.value)); setConfirmDeleteId(null); }} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/50 hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-300/60" aria-label={`Edit ${attribute.key}`}><Pencil className="h-4 w-4" /></button>
-                    <button type="button" onClick={() => { if (confirming) { void runAttributeDelete(onDelete, id, setFormError); setConfirmDeleteId(null); } else { setConfirmDeleteId(id); } }} className={`flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-body font-medium focus:outline-none focus:ring-2 focus:ring-red-300/60 ${confirming ? "border-red-300/40 bg-red-500/20 text-red-100" : "border-white/10 text-white/50 hover:bg-red-500/12 hover:text-red-200"}`} aria-label={confirming ? `Confirm delete ${attribute.key}` : `Delete ${attribute.key}`}>
+                    <button type="button" onClick={(event) => busyClick(event, () => { setConfirmDeleteId(confirming ? null : id); return confirming && runAttributeDelete(onDelete, id, setFormError); })} className={`flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-body font-medium focus:outline-none focus:ring-2 focus:ring-red-300/60 ${confirming ? "border-red-300/40 bg-red-500/20 text-red-100" : "border-white/10 text-white/50 hover:bg-red-500/12 hover:text-red-200"}`} aria-label={confirming ? `Confirm delete ${attribute.key}` : `Delete ${attribute.key}`}>
                       <Trash2 className="h-4 w-4" />{confirming && <span className="ml-2">Confirm</span>}
                     </button>
                   </div>

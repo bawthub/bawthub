@@ -1078,6 +1078,10 @@ async def receive_loop(
                     message.session.user_id = pinned
                 handler.open_bots_only = True
             previous_bot = voice_sessions.bot_of(connection_id)
+            if message.session.bot_id:
+                message.session.bot_id = await voice_sessions.settled_bot(
+                    message.session.bot_id
+                )
             try:
                 voice_sessions.admit(
                     connection_id,
@@ -1095,6 +1099,17 @@ async def receive_loop(
                 profile = await call_bot_profile(admitted_bot)
                 if profile is None or (pinned and is_private(profile)):
                     await _refuse(websocket, BOT_GONE_REASON)
+                # TASK-4564: a page or phone may still call a renamed bot by its old ID.
+                current = profile.get("slug")
+                if isinstance(current, str) and current and current != admitted_bot:
+                    current = await voice_sessions.settled_bot(current)
+                    voice_sessions.admit(
+                        connection_id,
+                        current,
+                        message.session.user_id,
+                        open_bots_only=bool(pinned),
+                    )
+                    message.session.bot_id = admitted_bot = current
                 handler.agent_bot = bool(profile.get("agent_backend"))
                 handler.live_voice = has_live_voice(profile)
                 call_follow.follow_call(

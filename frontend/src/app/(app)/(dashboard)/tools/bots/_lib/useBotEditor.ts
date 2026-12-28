@@ -16,6 +16,7 @@ import { BEHAVIOR_TAG, withTag } from "@/lib/botTags";
 import { tagSetChanged } from "@/app/tools/botTagAssignment";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm, PromptRevision } from "./types";
+import { COMPACT_SIZE_KEY, compactSizeSetting, useCompactSize } from "./compactSize";
 import { TIMEOUT_KEY, timeoutSetting, toForm } from "./botForm";
 import { runtimeFields, withRemoteRuntime } from "./runtimeSwitch";
 import { profilePayload } from "./botPayload";
@@ -24,15 +25,20 @@ import { missingModel } from "./modelRule";
 import { persistRevisions, readRevisions } from "./revisions";
 import { isSelectionCurrent } from "./selectionGuard";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
+import { botAliasTarget, currentBotId } from "@/app/(app)/(fullscreen)/_botShell/botRouteState";
 import { keepLaterEdits } from "@/lib/keepLaterEdits";
 import { asSentence } from "@/lib/asSentence";
 
-/** `bot_profile_changed`: `runtime` is present when a profile save sent it. */
+/** `bot_profile_changed`: `runtime` is present when a profile save sent it, `renamed_from` when its ID changed. */
 interface BotRuntimeChanged {
   bot_id: string;
+  renamed_from?: string;
+  identity?: { name: string };
   runtime?: Pick<BotProfileDetail, "agent_backend" | "agent_backend_config" | "harness" | "default_model"
     | "endpoint_id" | "secondary_endpoint_id" | "uses_tools" | "last_choice_by_runtime">;
 }
+
+const NO_AGENT = { agent_backend: "default", endpoint_id: null, agent_compact_size: "" };
 
 /** The bot being edited: which one, its form against what the server has, and saving, reactivating or deleting it. */
 export function useBotEditor() {
@@ -49,7 +55,11 @@ export function useBotEditor() {
   const [editorForm, setForm] = useState<BotEditorForm | null>(null);
   // The form belongs to the bot it was loaded from. While another bot is
   // selected and still loading (or failed to load), there is nothing to edit.
-  const form = activeProfile?.slug === selectedSlug ? editorForm : null;
+  // A bot whose ID changed (TASK-4564) is still the one loaded.
+  const loadedSlug = activeProfile?.slug ?? "";
+  const renamed = !!loadedSlug && loadedSlug !== selectedSlug && botAliasTarget(loadedSlug, bots) === selectedSlug;
+  const form = loadedSlug === selectedSlug || renamed ? editorForm : null;
+  const { endpoint: chosenEndpoint } = useCompactSize(form ?? NO_AGENT);
   const [revisions, setRevisions] = useState<PromptRevision[]>([]);
   // Slug the `revisions` list was loaded for; guards the persist effect.
   const [revisionsSlug, setRevisionsSlug] = useState("");
@@ -67,6 +77,8 @@ export function useBotEditor() {
   // load. Snapshot the exact loaded/saved form instead.
   const [baselineForm, setBaselineForm] = useState<BotEditorForm | null>(null);
   const latestProfileRequestRef = useRef(0);
+  /** The ID the open bot was followed to without loading it again. */
+  const followedRef = useRef("");
   const { invalidate: invalidateTagCatalog } = useBotTagCatalog();
   const [reactivating, setReactivating] = useState(false);
 
@@ -119,17 +131,17 @@ export function useBotEditor() {
   const prevRequestedSlugRef = useRef<string | null>(null);
   useEffect(() => {
     if (!bots.length) return;
-    const has = (slug: string) => bots.some((bot) => bot.slug === slug);
+    // An old ID still names its bot after a rename.
+    const live = (slug: string) => {
+      const id = slug && currentBotId(slug, bots);
+      return bots.some((bot) => bot.slug === id) ? id : "";
+    };
 
     const requestedChanged = requestedSlug !== prevRequestedSlugRef.current;
     prevRequestedSlugRef.current = requestedSlug;
 
     setSelectedSlug((prev) => {
-      if (requestedSlug && requestedChanged && has(requestedSlug)) return requestedSlug;
-      if (prev && has(prev)) return prev;
-      if (requestedSlug && has(requestedSlug)) return requestedSlug;
-      if (sharedSelectedSlug && has(sharedSelectedSlug)) return sharedSelectedSlug;
-      return bots[0].slug;
+      return (requestedChanged && live(requestedSlug)) || live(prev) || live(requestedSlug) || live(sharedSelectedSlug) || bots[0].slug;
     });
   }, [bots, requestedSlug, sharedSelectedSlug]);
 
@@ -147,10 +159,22 @@ export function useBotEditor() {
 
   useEffect(() => {
     if (!selectedSlug) return;
+    if (renamed) {
+      // Everything loaded and typed goes on under the new ID; nothing is read again.
+      followedRef.current = selectedSlug;
+      queueMicrotask(() => {
+        setActiveProfile((profile) => profile && { ...profile, slug: selectedSlug });
+        setRevisions(readRevisions(selectedSlug));
+        setRevisionsSlug(selectedSlug);
+      });
+      return;
+    }
+    if (followedRef.current === selectedSlug) return;
+    followedRef.current = "";
     // queueMicrotask wraps the loadSelectedBotFromServer call (which calls
     // setState internally) so it lives in a callback (react-hooks rule).
     queueMicrotask(() => void loadSelectedBotFromServer(selectedSlug));
-  }, [loadSelectedBotFromServer, selectedSlug]);
+  }, [loadSelectedBotFromServer, renamed, selectedSlug]);
 
   useEffect(() => {
     persistRevisions(selectedSlug, revisionsSlug, revisions);
@@ -161,13 +185,14 @@ export function useBotEditor() {
     selectedSlugRef.current = selectedSlug;
   }, [selectedSlug]);
 
-  // The chat menu, another window or a bot changed how this bot runs. The event
-  // carries the new values, so an open editor follows without a reload.
   const formsRef = useRef({ form, baselineForm });
   useEffect(() => { formsRef.current = { form, baselineForm }; }, [form, baselineForm]);
+  // The chat menu, another window or a bot changed how this bot runs. The event
+  // carries the new values, so an open editor follows without a reload.
   useEffect(() => {
     return onAppEvent("app:bot-profile-changed", (detail) => {
-      const { bot_id: slug, runtime } = (detail ?? {}) as Partial<BotRuntimeChanged>;
+      const { bot_id: slug, runtime, renamed_from: from, identity } = (detail ?? {}) as Partial<BotRuntimeChanged>;
+      if (identity) setActiveProfile((profile) => profile?.slug === (from ?? slug) ? { ...profile!, name: identity.name } : profile);
       const { form: current, baselineForm: baseline } = formsRef.current;
       if (!runtime || slug !== selectedSlugRef.current || !current || !baseline) return;
       setActiveProfile((profile) => profile && { ...profile, ...runtime });
@@ -208,11 +233,17 @@ export function useBotEditor() {
       notify.error(noModel);
       return "refused";
     }
-    // Chat has no Timeout field, so an edit left behind by a runtime switch isn't saved.
+    // Chat has no Timeout or Compact size field, so an edit left behind by a runtime switch isn't saved.
+    const compactEdited = form.agent_backend !== "default" && form.agent_compact_size !== baselineForm?.agent_compact_size;
+    let compactSize: number | null = null;
     const timeoutEdited = form.agent_backend !== "default" && form.agent_timeout !== baselineForm?.agent_timeout;
     let timeout: number | null = null;
     try {
       if (timeoutEdited) timeout = timeoutSetting(form.agent_timeout);
+      // Also when only the model changed: the size may be more than the new one holds.
+      if (form.agent_backend !== "default" && (compactEdited || form.endpoint_id !== baselineForm?.endpoint_id)) {
+        compactSize = compactSizeSetting(form.agent_compact_size, chosenEndpoint);
+      }
     } catch (err) {
       notify.error((err as Error).message);
       return "refused";
@@ -230,6 +261,7 @@ export function useBotEditor() {
       if (isSelectionCurrent(slug, selectedSlugRef.current)) setBaselineForm((current) => current && {
         ...form,
         agent_timeout: current.agent_timeout,
+        agent_compact_size: current.agent_compact_size,
         agent_prompt_cache_ttl: current.agent_prompt_cache_ttl,
         history_scope: current.history_scope,
         history_scope_override: current.history_scope_override,
@@ -237,6 +269,10 @@ export function useBotEditor() {
       if (timeoutEdited) {
         if (timeout === null) await clearRuntimeSetting(queryClient, scope, TIMEOUT_KEY);
         else await saveRuntimeSetting(queryClient, scope, TIMEOUT_KEY, timeout);
+      }
+      if (compactEdited) {
+        if (compactSize === null) await clearRuntimeSetting(queryClient, scope, COMPACT_SIZE_KEY);
+        else await saveRuntimeSetting(queryClient, scope, COMPACT_SIZE_KEY, compactSize);
       }
       // prompt_cache_ttl (TASK-1636): null (explicit Inherit) deletes the bot row;
       // a present row is written with its value as is.

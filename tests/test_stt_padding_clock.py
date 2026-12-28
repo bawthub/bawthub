@@ -1,7 +1,7 @@
 """TASK-2826: flush padding must not drift STT word times off the input clock."""
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import numpy as np
@@ -63,6 +63,47 @@ async def test_send_now_waits_for_a_word_just_said(
     padded = stt.sent_samples / SAMPLE_RATE
     assert padded > waits
     assert link.padding == [(0.0, pytest.approx(padded))]
+
+
+@pytest.mark.asyncio
+async def test_words_stay_on_the_clock_after_a_live_voice_gives_the_call_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4506: the last recognizer's padding moved every word 3.8 s early."""
+    handler = BawtHubHandler()
+    link = handler.stt_link
+    first, second = _stt(), _stt()
+    for stt in (first, second):
+        stt.provider, stt.shutdown = "moshi", AsyncMock()
+    monkeypatch.setattr(
+        "bawthub.stt_link.connect_stt", AsyncMock(side_effect=[first, second])
+    )
+    monkeypatch.setattr(handler, "stt_loop", AsyncMock())
+
+    async def mic(stt: Any, seconds: int) -> None:
+        for _ in range(round(seconds / FRAME_TIME_SEC)):
+            handler.n_samples_received += SAMPLES_PER_FRAME
+            await link.send_frame(stt, LOUD)
+
+    async with handler.quest_manager:
+        await link.start_up()
+        for _turn in range(6):
+            await mic(first, 10)
+            await link.flush(first)
+
+        # A bot with a live voice hears the caller itself for a while.
+        handler.front = cast(Any, SimpleNamespace(key=None, close_later=lambda: None))
+        await handler.quest_manager.remove("stt")
+        handler.n_samples_received += 60 * SAMPLE_RATE
+        # The call goes back to a bot without one.
+        await handler.sync_front()
+        assert link.stt is second
+        # The last turn's end was timed on the old clock too.
+        assert link.end_of_flush_time is None
+
+        back_at = handler.audio_received_sec()
+        await mic(second, 100)
+        assert link.to_input_sec(90.0) == pytest.approx(back_at + 90.0)
 
 
 def test_mapping_ignores_padding_after_the_word() -> None:

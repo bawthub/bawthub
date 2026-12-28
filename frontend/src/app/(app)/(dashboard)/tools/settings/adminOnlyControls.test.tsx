@@ -332,24 +332,24 @@ test("System jobs: someone else reads each job, its model and its routing", asyn
 });
 
 test("Usage: someone else reads each account, without reconnecting, hiding or setting it", async (t) => {
-  const admin = await (await open(t, <UsagePage />, true)).press("Sample plan");
-  for (const name of ["Hide from Usage", "Reconnect"]) assert.ok(admin.controls.includes(name), name);
+  const admin = await (await open(t, <UsagePage />, true)).press("Sample plan", "Account details");
+  for (const name of ["Hide from Limits", "Reconnect"]) assert.ok(admin.controls.includes(name), name);
   await act(async () => { document.querySelectorAll('[role="dialog"]').forEach((el) => el.remove()); });
   const page = await open(t, <UsagePage />, false);
   assert.match(page.text, /Sample plan/);
-  const other = await page.press("Sample plan");
-  onlyFor(admin, other, ["Hide from Usage", "Reconnect"]);
+  const other = await page.press("Sample plan", "Account details");
+  onlyFor(admin, other, ["Hide from Limits", "Reconnect"]);
   assert.match(other.text, /Weekly/);
   assert.match(other.text, NOTE);
 });
 
 test("Usage: anyone may refresh credit the provider reports, and an expired sign-in says who can fix it", async (t) => {
   for (const isAdmin of [true, false]) {
-    const credit = await (await open(t, <UsagePage />, isAdmin)).press("Sample credit");
+    const credit = await (await open(t, <UsagePage />, isAdmin)).press("Sample credit", "Account details");
     assert.ok(credit.controls.includes("Refresh balance"), `admin: ${isAdmin}`);
     await act(async () => { document.querySelectorAll('[role="dialog"]').forEach((el) => el.remove()); });
   }
-  const late = await (await open(t, <UsagePage />, false)).press("Late plan");
+  const late = await (await open(t, <UsagePage />, false)).press("Late plan", "Account details");
   assert.match(late.text, /Only an admin can reconnect this account\./);
 });
 

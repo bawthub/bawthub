@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { parseClipTuningChanged, REASON_LABEL, SLOT_LABEL, isDownReason, isClipSlot } from "@/lib/avatarClipReview";
 import type { ClipTuningRow } from "@/lib/avatarClipTuning";
 import { onAppEvent } from "@/lib/appEvents";
+import { busyClick } from "@/lib/pressFeedback";
 
 /**
  * TASK-3589: review of clip votes for one model (avatar settings,
@@ -90,7 +91,7 @@ export default function ClipVotesReview({ modelPath, mine = false, onPick }: {
                 {r.speed !== 1 && <>Speed {speedText(r.speed)}</>}
               </div>
             </div>
-            <button type="button" onClick={() => void undo(r.clipId)}
+            <button type="button" onClick={(event) => busyClick(event, () => undo(r.clipId))}
               className="px-2 py-1 rounded-md border border-white/15 text-white/60 hover:text-white/90 hover:border-white/40">
               Undo
             </button>

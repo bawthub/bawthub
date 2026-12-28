@@ -21,6 +21,7 @@
 [data-call-light="connecting"], [data-call-glow="connecting"] { --call-aura: #94a3b8; }
 [data-call-light="reconnecting"], [data-call-glow="reconnecting"] { --call-aura: #f59e0b; }
 [data-call-light="muted"], [data-call-glow="muted"] { --call-aura: #f59e0b; }
+[data-call-light^="end"], [data-call-glow^="end"] { --call-aura: #64748b; }
 
 /* The 1.5 px light travelling round the composer: [data-call-ring] is the
  * masked ring; its ::before is an oversized conic gradient that rotates by
@@ -52,6 +53,7 @@
 [data-call-light="talking"] > [data-call-ring]::before,
 [data-call-light="speaking"] > [data-call-ring]::before { animation-duration: 1.7s; animation-timing-function: steps(51); }
 /* Muted, paused and stalled: a steady full ring, nothing moves. */
+[data-call-light^="end"] > [data-call-ring]::before,
 [data-call-light="muted"] > [data-call-ring]::before,
 [data-call-light="paused"] > [data-call-ring]::before,
 [data-call-light="stalled"] > [data-call-ring]::before {
@@ -81,6 +83,11 @@
 }
 .call-mic[aria-pressed="true"] {
   background: #d97706;
+  box-shadow: none;
+}
+/* The call is over, ending or failed to end: the mic is off, so nothing here may look live. */
+.call-mic[data-off] {
+  background: transparent;
   box-shadow: none;
 }
 

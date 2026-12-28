@@ -1,24 +1,24 @@
 import type { ProviderUsage, UsageLimit } from "@/app/chat/useUsage";
 
-export type QuotaCard = { provider: ProviderUsage; limits: UsageLimit[] };
-
 export function isUsageProblem(status: string): boolean {
   return ["error", "unauthorized", "rate_limited", "stale", "usage_stale"].includes(status);
 }
 
-/** Keep a provider's windows together, but retain a card for credential failures. */
-export function quotaCards(providers: ProviderUsage[], inactive: Set<string>): QuotaCard[] {
-  return providers
-    .filter((provider) => !inactive.has(provider.provider))
-    .sort((a, b) => Number(isUsageProblem(b.status)) - Number(isUsageProblem(a.status))
-      || a.display_name.localeCompare(b.display_name))
-    .flatMap<QuotaCard>((provider) => {
-      const limits = provider.limits.filter((limit) =>
-        limit.used_pct != null || (limit.id === "credit_balance" && limit.limit != null));
-      return limits.length || provider.kind === "balance" || provider.kind === "spend" || isUsageProblem(provider.status)
-        ? [{ provider, limits }] : [];
-    });
+/** The limits worth a row: a used share, or credit that comes with a subscription. */
+export function shownLimits(provider: ProviderUsage): UsageLimit[] {
+  return provider.limits.filter((limit) => limit.used_pct != null || (limit.id === "credit_balance" && limit.limit != null));
 }
+
+/** Accounts Home shows: each with a limit, a balance or a problem. */
+export function quotaProviders(providers: ProviderUsage[], inactive: Set<string>): ProviderUsage[] {
+  return providers.filter((provider) => !inactive.has(provider.provider) && (shownLimits(provider).length > 0 ||
+    provider.kind === "balance" || provider.kind === "spend" || isUsageProblem(provider.status))).sort(byAccount);
+}
+
+/** By name, and a provider's keys in the order they were added. */
+export const byAccount = (a: ProviderUsage, b: ProviderUsage) =>
+  Number(isUsageProblem(b.status)) - Number(isUsageProblem(a.status))
+  || a.display_name.localeCompare(b.display_name) || (a.key?.number ?? 1) - (b.key?.number ?? 1);
 
 /** The canonical window is authoritative when a generic label contradicts it. */
 export function quotaLimitLabel(limit: UsageLimit): string {

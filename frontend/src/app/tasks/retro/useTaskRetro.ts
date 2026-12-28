@@ -4,7 +4,7 @@ import { useAppStore } from "@/lib/useAppStore";
 import type { TaskRetro, WeeklyRetro } from "@/lib/taskRetro";
 
 const read = <T>(path: string, user: string, signal: AbortSignal) =>
-  requestJson<T>(`${path}${path.includes("?") ? "&" : "?"}userId=${encodeURIComponent(user)}`, { signal }, "Retro is temporarily unavailable");
+  requestJson<T>(`${path}${path.includes("?") ? "&" : "?"}userId=${encodeURIComponent(user)}`, { signal }, "Usage is temporarily unavailable");
 
 export function useTaskRetro(taskRef: string) {
   const user = useAppStore((s) => s.selectedUser);

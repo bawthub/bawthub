@@ -6,6 +6,7 @@
     "avatar"
   ],
   "permissions": [
+    "allow-needs-user",
     "allow-server-answers",
     "allow-sign-in-here"
   ]

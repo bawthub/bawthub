@@ -81,6 +81,7 @@ function NoSources({ watch, report }: { watch: ReportWatch; report: TopicReport 
 
 function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: string }) {
   const { report, previous } = watch;
+  const one = report?.items.length === 1;
   switch (report?.status) {
     case "written": {
       const missing = missingLine(report);
@@ -88,11 +89,11 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
       return <><Told items={report.items} />{few && <p className="border-t border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{few}</p>}{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
     }
     case "writing":
-      return <><Running over>{`${bot} is writing your report. These are the headlines it’s working from.`}</Running><Headlines items={report.items} /></>;
+      return <><Running over>{`${bot} is writing your report. ${one ? "This is the headline" : "These are the headlines"} it’s working from.`}</Running><Headlines items={report.items} /></>;
     case "headlines":
       return (
         <>
-          <p className={`${AMBER} border-b`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{`${model} didn’t answer, so ${bot} couldn’t write today’s report. These are the headlines it collected.`}</p>
+          <p className={`${AMBER} border-b`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{`${model} didn’t answer, so ${bot} couldn’t write today’s report. ${one ? "This is the one headline" : "These are the headlines"} it collected.`}</p>
           <Headlines items={report.items} />
         </>
       );
@@ -100,7 +101,8 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
       if (pickedNone(report)) {
         return (
           <>
-            <p className="border-b border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{`${bot} didn’t pick any of these for a written report. They’re the headlines it found.`}</p>
+            <p className="border-b border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{one ? `${bot} found one headline and didn’t pick it for a written report.`
+              : `${bot} didn’t pick any of these for a written report. They’re the headlines it found.`}</p>
             <Headlines items={report.items} />
           </>
         );

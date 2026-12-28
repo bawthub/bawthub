@@ -5,7 +5,7 @@ import { asRecord, str, unwrapToolResult } from "./toolResults/parse";
 import { routeOf, taskOf } from "./autopilot";
 import { findNavigationDestination } from "@/lib/navigation/catalog";
 
-export type UiNavigateOutcome = "navigated" | "offered" | "no_client";
+export type UiNavigateOutcome = "navigated" | "offered" | "unconfirmed" | "no_client";
 
 export type UiNavigateLink = {
   /** Page to open; empty for a task popup. */
@@ -19,7 +19,7 @@ export type UiNavigateLink = {
   outcome: UiNavigateOutcome | null;
 };
 
-const OUTCOMES: readonly string[] = ["navigated", "offered", "no_client"];
+const OUTCOMES: readonly string[] = ["navigated", "offered", "unconfirmed", "no_client"];
 
 export function isUiNavigateName(name: string): boolean {
   return isMcpStyleToolName(name) && normalizeToolName(name) === "ui_navigate";
@@ -30,7 +30,7 @@ export function pageLabel(path: string): string {
   return findNavigationDestination(route)?.label ?? route;
 }
 
-/** The link a call asks for; null for another tool, a bad path or a refused call. */
+/** The link a call asks for; null for another tool, a bad path, a page the app doesn't have or a refused call. */
 export function uiNavigateLink(call: ToolActivityCall): UiNavigateLink | null {
   if (!isUiNavigateName(call.name) || call.error === true) return null;
   const args = asRecord(call.arguments) ?? {};
@@ -45,6 +45,7 @@ export function uiNavigateLink(call: ToolActivityCall): UiNavigateLink | null {
   const path = task ? "" : str(result?.path) ?? str(args.path)?.trim();
   if (!task && (!path || !routeOf(path))) return null;
   const outcome = str(result?.outcome);
+  if (outcome === "no_page") return null;
   return {
     path: path ?? "",
     task,

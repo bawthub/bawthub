@@ -438,8 +438,6 @@ class AzureTTSProvider(BaseTTSProvider):
     # Identity / catalog
     # ------------------------------------------------------------------
 
-    supports_speech_rate = True
-
     @property
     def provider_name(self) -> str:
         return "azure"

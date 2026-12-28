@@ -19,6 +19,7 @@ export function useToolCardExpansion({
   defaultExpanded,
   mustStayOpen = false,
   isContainer = false,
+  opensToSummary = false,
   holdCollapsed = false,
   opensWhileWriting = true,
   followed = false,
@@ -29,6 +30,8 @@ export function useToolCardExpansion({
   defaultExpanded: boolean;
   mustStayOpen?: boolean;
   isContainer?: boolean;
+  /** Open by itself it shows only a summary (a sub-agent run), so a click opens the rest. */
+  opensToSummary?: boolean;
   /** Header-only until the reader opens it or chose Full (a queued delivery). */
   holdCollapsed?: boolean;
   /** May a long draft open the card? Off for a call that folds once queued. */
@@ -50,12 +53,12 @@ export function useToolCardExpansion({
     memory.set(identity, next);
     if (memory.size > EXPANSION_MEMORY_LIMIT) memory.delete(memory.keys().next().value!);
   }, [identity, memory]);
-  const setExpanded = useCallback((expanded: boolean) => {
+  const choose = useCallback((next: ToolCardExpansionState) => {
     onUserOverride?.();
-    const next = { density, override: expanded };
     setState(next);
     remember(next);
-  }, [density, onUserOverride, remember]);
+  }, [onUserOverride, remember]);
+  const setExpanded = useCallback((expanded: boolean) => choose({ density, override: expanded }), [choose, density]);
   // TASK-3764: only the tool's own run earns a preview that stays, not the time
   // the model spends writing the call or the call spends waiting its turn.
   const writing = isWritingArgs(call);
@@ -79,8 +82,8 @@ export function useToolCardExpansion({
   // stays open through its queue and run. It folds when the call ends or anything
   // is drawn after it, whichever is first, in that same render, so the next card
   // or text is first painted in its final place. Only a call seen being written opens.
-  const liveEnd = (density === "minimal" || density === "preview") && current.override === null && !mustStayOpen
-    && !isContainer && !holdCollapsed && opensWhileWriting && pending && !followed;
+  const liveEnd = (density === "minimal" || density === "preview") && current.override === null && !current.closedLive
+    && !mustStayOpen && !isContainer && !holdCollapsed && opensWhileWriting && pending && !followed;
   const [writtenOpen, setWrittenOpen] = useState<string | null>(null);
   const opensNow = liveEnd && writing && writtenOpen !== previewIdentity && isLongDraft(call.arguments);
   if (opensNow) setWrittenOpen(previewIdentity);
@@ -102,6 +105,23 @@ export function useToolCardExpansion({
     && (density === "minimal" || density === "preview");
   const expansion = held ? { expanded: false, hideBody: true }
     : smallDraft ? { expanded: false, hideBody: false } : resolved;
+  // A click on a folded card or its preview opens all of it; the next one puts it
+  // back. Any other card that opened by itself folds first. Full has no such state.
+  const fullView = !!current.full && expansion.expanded;
+  const toggle = () => {
+    if (current.full) {
+      // What was a preview may have failed or grown since, and would now open by itself.
+      // Closed during the call it stays closed: one line at Min, the preview at Med.
+      const untouched: ToolCardExpansionState = pending && density === "minimal" && !isContainer
+        ? { density, override: false }
+        : { density, override: current.full.restore, closedLive: pending };
+      const reopens = resolveToolCardExpansion(
+        untouched, defaultExpanded, mustStayOpen, isContainer, previewReady, pending, failed,
+      ).expanded;
+      choose(reopens && !opensToSummary ? { density, override: false } : untouched);
+    } else if ((expansion.expanded && !opensToSummary) || density === "expanded") setExpanded(!expansion.expanded);
+    else choose({ density, override: true, full: { restore: current.override } });
+  };
   const autoPreview = previewReady && !expansion.expanded && !expansion.hideBody;
   return {
     ...expansion,
@@ -125,5 +145,8 @@ export function useToolCardExpansion({
     // Touching a card that opened for its draft keeps it open after the call.
     pinPreview,
     setExpanded,
+    /** Opened by the reader at Min or Med: nothing is cut. */
+    fullView,
+    toggle,
   };
 }

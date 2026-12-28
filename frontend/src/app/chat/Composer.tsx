@@ -253,7 +253,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   // TASK-2995: while a call writes into the draft, keep its newest words in
   // view once the box reaches its max height. Scroll after layout, since
   // field-sizing grows the box in the same frame the value lands.
-  const callActive = useVoiceCallControls((s) => !!s.controls?.inCall && s.controls.callBot === selectedBot);
+  const callActive = useVoiceCallControls((s) => (s.ending ? s.ending.controls.callBot : s.controls?.inCall && s.controls.callBot) === selectedBot);
   // TASK-3046: the call's state shows as the composer's light and placeholder.
   const call = useCallLight(selectedBot);
   const columnRef = useRef<HTMLDivElement>(null);

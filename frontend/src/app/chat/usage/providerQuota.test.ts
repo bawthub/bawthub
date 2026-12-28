@@ -5,9 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProviderUsageDetails } from "../ContextPill";
 import { ProviderQuota } from "../ProviderQuota";
-import { ProviderAccountCard } from "../../providers/ProviderConnections";
 import ProviderBalanceControl from "../../providers/ProviderBalanceControl";
-import type { ProviderDescriptor } from "../../providers/useProviders";
 import { bannerQuotas, formatUsd, usageAccessPath } from "./providerQuota";
 import { usageQueryOptions, type ProviderUsage, type UsageLimit } from "../useUsage";
 
@@ -168,28 +166,21 @@ test("account balance reads work without a bot and reject a different provider",
   }
 });
 
-test("connected API accounts show the shared form in Models and inline chip popover", () => {
+test("an account with no balance offers the form in the chip popover", () => {
   const client = new QueryClient();
   const report: ProviderUsage = { provider: "sample_api", display_name: "Sample API", backend: null,
     kind: "balance", access_path_key: "sample-api", available: true, status: "ok", error: null,
     fetched_at: 100, cached: false, limits: [], balance_supported: true, manual_balance_supported: true, balance: null };
-  const descriptor: ProviderDescriptor = { id: "sample-api", label: "Sample API", auth_methods: ["api_key"],
-    connection: { provider: "sample-api", status: "connected", auth_method: "api_key",
-      account: null, meta: {}, connected: true, connected_at: null, updated_at: null } };
-  client.setQueryData(usageQueryOptions(null, "sample_api").queryKey, report);
   client.setQueryData(usageQueryOptions("bot", null, "sample-api").queryKey, report);
   try {
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
       createElement("div", null,
-        createElement(ProviderAccountCard, { descriptor }),
         createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
         createElement(ProviderUsageDetails, { selectedBot: "bot", model: "model@sample-api", withIcon: true }))));
-    assert.match(html, /No balance set/);
-    assert.match(html, /Set balance as of now/);
     assert.match(html, /Set API balance/);
     assert.doesNotMatch(html, /API: set balance/);
     assert.match(html, /Current balance.*?Set as of now/s);
-    assert.match(html, /Manage balance in Quotas/);
+    assert.match(html, /Manage balance in Limits/);
   } finally {
     client.clear();
   }

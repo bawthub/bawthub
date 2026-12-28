@@ -18,6 +18,7 @@ import { deliveryLabel, logExcerpt, opsFailed, parseDelivery, parseOpsJob, type 
 import { humanize, toolArgs } from "./parse";
 import OutgoingMessage from "./OutgoingMessage";
 import { formatSeconds } from "@/lib/format";
+import { useShowAll } from "../toolFullView";
 
 export function DeliveryResultView({ view, expanded }: { view: DeliveryView; expanded: boolean }) {
   const delivered = !view.duplicate && /^delivered$/i.test(view.status);
@@ -53,7 +54,7 @@ function deliveryNotes(view: DeliveryView): string[] {
 export function OpsJobResultView({ job }: { job: OpsJobView; expanded?: boolean }) {
   const failed = opsFailed(job);
   const tone = failed ? BAD : job.terminal ? GOOD : WAIT;
-  const [fullLog, setFullLog] = React.useState(false);
+  const { all: fullLog, fixed, toggle } = useShowAll();
   const excerpt = job.outputTail ? logExcerpt(job.outputTail) : "";
   const state = job.cancelOutcome ? humanize(job.cancelOutcome) : humanize(job.state);
   return (
@@ -77,13 +78,13 @@ export function OpsJobResultView({ job }: { job: OpsJobView; expanded?: boolean 
       {job.outputTail && (
         <section className="min-w-0 space-y-0.5">
           <h4 className={LABEL}>{fullLog ? "Output" : "Output excerpt"}</h4>
-          <pre className={`min-w-0 whitespace-pre-wrap break-words rounded bg-black/30 px-1.5 py-1 font-mono text-caption leading-[1.4] text-white/70 [overflow-wrap:anywhere] ${fullLog ? "max-h-[60vh] overflow-y-auto" : ""}`}>
+          <pre className={`min-w-0 whitespace-pre-wrap break-words rounded bg-black/30 px-1.5 py-1 font-mono text-caption leading-[1.4] text-white/70 [overflow-wrap:anywhere] ${fullLog && !fixed ? "max-h-[60vh] overflow-y-auto" : ""}`}>
             {fullLog ? job.outputTail : excerpt}
           </pre>
-          {excerpt !== job.outputTail.trim() && (
+          {!fixed && excerpt !== job.outputTail.trim() && (
             <button
               type="button"
-              onClick={(event) => { event.stopPropagation(); setFullLog(!fullLog); }}
+              onClick={(event) => { event.stopPropagation(); toggle(); }}
               className={`${TOOL_DISCLOSURE_TARGET} rounded px-1 text-caption text-cyan-300/80 hover:text-cyan-200`}
             >
               {fullLog ? "Show excerpt" : `Show full output (${job.outputTail.length.toLocaleString()} characters)`}
@@ -129,7 +130,7 @@ export function DeliveryBody(props: ToolResultBodyProps) {
           : raw != null ? <GenericToolResultBody value={raw} text={rawText(raw)} structured={false} expanded={expanded} wide={false} />
             : <p className={`${TEXT} text-white/60`}>{call.status === "pending" ? "No delivery receipt yet" : "No delivery receipt recorded"}</p>}
       </section>
-      <ToolBodyFooter args={args} result={raw} expanded={expanded} />
+      <ToolBodyFooter args={args} requestShown result={raw} expanded={expanded} />
     </ToolResultFrame>
   );
 }

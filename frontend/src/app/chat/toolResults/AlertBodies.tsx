@@ -12,6 +12,7 @@ import { Empty, LINE, MUTED, ROW, StatusPill } from "./ControlBodies";
 import { humanize } from "./parse";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 import { monitorTone, parseMonitors, parseNotifications, parseNotify, type MonitorRow } from "./alertResults";
+import { ResultFold } from "../toolFullView";
 
 /* ─── monitors_* ─────────────────────────────────────── */
 
@@ -59,14 +60,14 @@ function MonitorList({ rows, detail }: { rows: MonitorRow[]; detail: boolean }) 
         <ul className="min-w-0 space-y-0.5">{problems.map((row) => <MonitorLine key={row.slug} row={row} detail={detail} />)}</ul>
       )}
       {healthy.length > 0 && (
-        <details className="group min-w-0" open={problems.length === 0 && healthy.length <= 6} onClick={(event) => event.stopPropagation()}>
+        <ResultFold defaultOpen={problems.length === 0 && healthy.length <= 6}>
           <summary className={`${TOOL_DISCLOSURE_TARGET} flex cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden`}>
             <span aria-hidden className="transition-transform group-open:rotate-90">›</span>{healthy.length} healthy
           </summary>
           <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-caption text-white/70">
             {healthy.map((row) => <li key={row.slug} data-monitor={row.slug}>{row.name ?? row.slug}</li>)}
           </ul>
-        </details>
+        </ResultFold>
       )}
     </div>
   );

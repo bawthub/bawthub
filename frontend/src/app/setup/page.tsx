@@ -22,8 +22,9 @@ import { useInstallStatus } from "./useInstallStatus";
 import { useOpenSetupChat } from "./useOpenSetupChat";
 import { useSetupConnections } from "./useSetupConnections";
 import { useSetupLineup } from "./useSetupLineup";
-import { firstJobStep, MAIN_STEPS, STEPS, type MainStep, type StepName, type WizardStep } from "./wizardSteps";
-import { BOT_MODE_STORAGE_KEY, clearWizardStorage, PENDING_BOT_STORAGE_KEY, readStoredStep, STEP_STORAGE_KEY } from "./wizardStorage";
+import { useHoldBack, useSetupSteps } from "./useSetupSteps";
+import { firstJobStep, MAIN_STEPS, STEPS, type StepName, type WizardStep } from "./wizardSteps";
+import { BOT_MODE_STORAGE_KEY, clearWizardStorage, PENDING_BOT_STORAGE_KEY } from "./wizardStorage";
 
 function Waiting({ children }: { children: ReactNode }) {
   return (
@@ -43,9 +44,9 @@ function Retry({ onRetry, children }: { onRetry: () => void; children: ReactNode
 }
 
 export default function SetupPage() {
-  const openSetupChat = useOpenSetupChat(clearWizardStorage);
   const [pendingLineup] = useState(() => readPendingLineup(window.localStorage));
-  const [mainStep, setMainStep] = useState<MainStep>(() => (pendingLineup ? "first-job" : readStoredStep()));
+  const { step: mainStep, goToStep, leaveSetup, leaving } = useSetupSteps(pendingLineup ? "first-job" : null);
+  const openSetupChat = useOpenSetupChat(clearWizardStorage, leaveSetup);
   const [botMode, setBotMode] = useState<BotMode>(() =>
     !pendingLineup && (window.localStorage.getItem(PENDING_BOT_STORAGE_KEY) ||
       window.localStorage.getItem(BOT_MODE_STORAGE_KEY) === "custom") ? "custom" : "presets");
@@ -75,6 +76,7 @@ export default function SetupPage() {
   const { seeded, seedError, connection, answer, testing, deciding, modelIssue } = connections;
   const lineup = useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels: connections.teamModels, openBot });
   const { lineupPending, lineupApplying, starterName } = lineup;
+  useHoldBack((finalizing || lineupApplying) && !leaving);
 
   // The bot the person will talk to.
   const contactName = (botMode === "custom" ? draft.name.trim() : starterName) || null;
@@ -85,11 +87,7 @@ export default function SetupPage() {
   const step = stepInfo(stepName);
   const position = steps.indexOf(stepName);
   const moveStep = (delta: 1 | -1) =>
-    setMainStep((current) => MAIN_STEPS[Math.min(MAIN_STEPS.length - 1, Math.max(0, MAIN_STEPS.indexOf(current) + delta))]);
-
-  useEffect(() => {
-    window.localStorage.setItem(STEP_STORAGE_KEY, mainStep);
-  }, [mainStep]);
+    goToStep(MAIN_STEPS[Math.min(MAIN_STEPS.length - 1, Math.max(0, MAIN_STEPS.indexOf(mainStep) + delta))]);
 
   useEffect(() => {
     window.localStorage.setItem(FIRST_JOB_STORAGE_KEY, JSON.stringify(firstJob));
@@ -267,13 +265,13 @@ export default function SetupPage() {
                 ) : stepName === "bots" ? (
                   <BotsStep botMode={botMode} onBotMode={chooseBotMode} locked={lineupPending || agentCreated || finalizing} finalizing={finalizing}
                     connections={connections} lineup={lineup} draft={draft} setDraft={setDraft} runtime={runtime}
-                    onFixConnection={() => setMainStep("connect")} onRecheck={() => void recheckModel()} />
+                    onFixConnection={() => goToStep("connect")} onRecheck={() => void recheckModel()} />
                 ) : (
                   <FinishStep botMode={botMode} contactName={contactName} newInstall={newInstall} adminReady={adminReady}
                     connections={connections} lineup={lineup} install={install} draft={draft}
                     firstJob={firstJob} onFirstJob={setFirstJob} topicCheck={topicCheck}
                     finalizing={finalizing} finalizeError={finalizeError} agentCreated={agentCreated}
-                    onEditBots={() => setMainStep("bots")} onRecheck={() => void recheckModel()}
+                    onEditBots={() => goToStep("bots")} onRecheck={() => void recheckModel()}
                     onOpenBot={(slug) => void openBot(slug, newInstall)} />
                 )}
               </StepFrame>

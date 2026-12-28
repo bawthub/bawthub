@@ -3,7 +3,7 @@ import { Font, type FontData } from "three/examples/jsm/loaders/FontLoader.js";
 import { SVGLoader } from "three/examples/jsm/loaders/SVGLoader.js";
 import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import outfit from "./outfit-700.json";
-import { nameRows, type NameRow } from "./haloMotion";
+import { nameRows, type Aside, type NameRow } from "./haloMotion";
 
 export interface HaloBot {
   name: string;
@@ -184,8 +184,17 @@ export interface HaloBody {
   arrow: THREE.Group;
   /** Resting height of the arrow. */
   arrowY: number;
+  /** Height of the arrow's point. */
+  tip: number;
+  /** The arrow would reach her eyes here, so it's put away. */
+  tucked: boolean;
   /** Radius of the band. */
   r: number;
+  /** Half the width of the picture and name together. */
+  wide: number;
+  /** Where it went to keep clear of a floating bar, and how far along it is (0-1). */
+  aside: Aside | null;
+  moved: number;
 }
 
 /** How far the band and its perspective reach, against its radius. */
@@ -274,5 +283,5 @@ export function buildHalo(bot: HaloBot, fit: HaloFit): HaloBody {
   ));
   arrow.position.set(0, arrowY, r);
   group.add(arrow);
-  return { group, arrow, arrowY, r };
+  return { group, arrow, arrowY, tip: arrowY - 11, tucked: false, r, wide: all / 2, aside: null, moved: 0 };
 }

@@ -15,6 +15,7 @@ import { useChatPaneBot } from "./chatPaneBot";
 import { fetchInterBotReply, interBotReplyCaption, isBotSendCall, resolveInterBotSendReceipt, shouldShowInterBotReply, type InterBotSendReceipt } from "./interBotSend";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { onAppEvent } from "@/lib/appEvents";
+import { busyClick } from "@/lib/pressFeedback";
 
 const ACTION = "inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-caption font-medium text-sky-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300";
 
@@ -99,7 +100,7 @@ function VerifiedInterBotReply({ receipt, userId }: { receipt: InterBotSendRecei
           {query.isError ? "Couldn’t load this reply." : caption ?? (userId ? "Checking delivery…" : "Select a user to view this reply.")}
         </p>
       )}
-      {query.isError && <button type="button" className={ACTION} onClick={() => void query.refetch()}>
+      {query.isError && <button type="button" className={ACTION} onClick={(event) => busyClick(event, () => query.refetch())}>
         <RotateCcw className="size-4" aria-hidden /> Retry lookup
       </button>}
     </section>

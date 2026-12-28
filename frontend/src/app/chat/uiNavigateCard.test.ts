@@ -34,6 +34,12 @@ describe("ui_navigate chat link", () => {
     assert.equal(uiNavigateLink(wrapped)?.path, "/repos");
   });
 
+  it("keeps a link when the move wasn't confirmed, and none to a page that doesn't exist", () => {
+    const answer = (outcome: string) => call({ result: JSON.stringify({ outcome, path: "/tasks" }) });
+    assert.equal(uiNavigateLink(answer("unconfirmed"))?.outcome, "unconfirmed");
+    assert.equal(uiNavigateLink(answer("no_page")), null);
+  });
+
   it("links from the arguments while the call is running", () => {
     const link = uiNavigateLink(call({ status: "pending", result: undefined }));
     assert.equal(link?.outcome, null);

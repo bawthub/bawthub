@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Textarea, useSaveSection } from "@/lib/ui";
@@ -8,10 +8,15 @@ import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { profileEditorKey, readProfile, useSaveProfileFields, type ProfileTarget } from "@/app/tools/profileEditorApi";
+import { onAppEvent } from "@/lib/appEvents";
+import { idForName } from "@/lib/botSlug";
+import { useBots } from "@/lib/useBots";
+import { botAliasTarget } from "@/app/(app)/(fullscreen)/_botShell/botRouteState";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap } from "@/lib/useIdentityColors";
 import { useIsAdmin } from "@/lib/useIsAdmin";
+import { busyClick } from "@/lib/pressFeedback";
 import { regenerateProfileSummary } from "../settings/profile/profileSummaryApi";
 import { PortraitEditor } from "./PortraitEditor";
 import { ProfileAvatarEditor } from "./ProfileAvatarEditor";
@@ -21,6 +26,8 @@ import DesktopColumns from "../_components/DesktopColumns";
 
 const card = "min-w-0 space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 @md:p-4";
 const detailsFields = ["display_name", "avatar", "description", "email"] as const;
+/** `bot_profile_changed` as far as the profile shows it. */
+type BotIdentityChanged = { bot_id?: string; renamed_from?: string; identity?: { name: string; renaming_to: string | null } };
 type Draft = Partial<Record<(typeof detailsFields)[number], string>>;
 
 /** Only one mounted editor for the selected record. A tab switch can retain
@@ -28,7 +35,14 @@ type Draft = Partial<Record<(typeof detailsFields)[number], string>>;
 /** `aside` (Bots › Profile) sits beside the identity card on wide panes and
  * below it on narrow ones; the summary and attributes then fold into one row. */
 export default function ProfileEditor({ target, aside }: { target: ProfileTarget; aside?: ReactNode }) {
-  return <ProfileEditorForRecord key={`${target.type}:${target.id}`} target={target} aside={aside} />;
+  const { bots } = useBots({ includeInactive: true });
+  const [record, setRecord] = useState({ key: 0, target });
+  if (record.target.type !== target.type || record.target.id !== target.id) {
+    // The same bot under a new ID (TASK-4564) is the same record.
+    const renamed = target.type === "bot" && record.target.type === "bot" && botAliasTarget(record.target.id, bots) === target.id;
+    setRecord({ key: record.key + (renamed ? 0 : 1), target });
+  }
+  return <ProfileEditorForRecord key={record.key} target={record.target} aside={aside} />;
 }
 
 function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; aside?: ReactNode }) {
@@ -55,10 +69,25 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
   }));
   const refresh = () => client.invalidateQueries({ queryKey, exact: true });
   useLiveRefresh(() => { void refresh(); }, { stateTopics: ["profile_summary"] });
+  // The name was changed elsewhere, or an ID change began or ended. The event carries
+  // both, so nothing is read again; `draft` holds what is being typed and isn't touched.
+  useEffect(() => onAppEvent("app:bot-profile-changed", (detail) => {
+    const { bot_id: id, renamed_from: from, identity } = (detail ?? {}) as BotIdentityChanged;
+    if (target.type !== "bot" || !id || !identity || (from ?? id) !== target.id) return;
+    const shown = client.getQueryData<ProfileDetail>(profileEditorKey(target));
+    if (shown) client.setQueryData<ProfileDetail>(profileEditorKey({ type: "bot", id }), {
+      ...shown, entity_id: id, display_name: identity.name, renaming_to: identity.renaming_to,
+    });
+  }), [client, target]);
   const attributes = useMutation({
     mutationFn: async (operation: () => Promise<unknown>) => { await operation(); },
     onSuccess: () => refresh(),
   });
+
+  // TASK-4564: a bot's ID follows its name.
+  const newId = target.type === "bot" && patch.display_name !== undefined ? idForName(target.id, patch.display_name) : null;
+  const idNote = newId ? `Its ID changes to ${newId} too. Old links and messages still reach it.`
+    : patch.display_name === undefined && saved?.renaming_to ? `Its ID changes to ${saved.renaming_to} once it finishes what it's doing.` : null;
 
   // Identity fields, colour and summary save together from the page's save bar.
   const fields = {
@@ -79,7 +108,7 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
     const state = profile.isError ? (
       <div className={card} role="alert">
         <p>Could not load this profile: {profile.error.message}</p>
-        <Button size="sm" onClick={() => void profile.refetch()}>Try again</Button>
+        <Button size="sm" onClick={(event) => busyClick(event, () => profile.refetch())}>Try again</Button>
       </div>
     ) : <p className={card} role="status">Loading profile…</p>;
     // The aside (the bot's prompt) doesn't depend on this record; keep it usable.
@@ -116,6 +145,7 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
                 Display name
                 <Input className="mt-1 min-h-11" value={value("display_name")} onChange={(event) => set("display_name", event.target.value)} />
               </label>
+              {idNote && <p role="status" className="break-words text-caption text-white/65">{idNote}</p>}
               {target.type === "user" && <label className="block text-body text-white/85">
                 Profile email
                 <Input className="mt-1 min-h-11" type="email" value={value("email")} onChange={(event) => set("email", event.target.value)} />
@@ -134,7 +164,7 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
         </>}
         {target.type === "bot" && <PortraitEditor key={target.id} slug={target.id} readOnly={readOnly} />}
         {error && !summaryError && <p role="alert" className="text-body text-red-300">{error.message}</p>}
-        {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={() => void profile.refetch()}>Retry</button></p>}
+        {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={(event) => busyClick(event, () => profile.refetch())}>Retry</button></p>}
       </section>
   );
   const summaryEditor = (

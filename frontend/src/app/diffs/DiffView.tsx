@@ -408,6 +408,7 @@ export default function DiffView({
   lineWrap = true,
   ownership,
   bare = false,
+  uncapped = false,
 }: {
   oldValue: string;
   newValue: string;
@@ -418,6 +419,8 @@ export default function DiffView({
   ownership?: DiffOwnership;
   /** Drop the bordered card chrome (continuous documents use separators instead). */
   bare?: boolean;
+  /** Full height at the normal text size, without an inner scroll box. */
+  uncapped?: boolean;
 }) {
   const changes = React.useMemo(
     () => diffLines(oldValue, newValue),
@@ -440,7 +443,7 @@ export default function DiffView({
   return (
     <div className={bare ? "min-w-0 bg-slate-950/40" : "overflow-hidden rounded-xl border border-white/[0.08] bg-slate-950/60"}>
       <div
-        className={`${fullscreen ? "max-h-none" : "max-h-[30vh] overflow-y-auto scrollbar-hide"} ${lineWrap ? "overflow-x-hidden" : "overflow-x-auto"}`}
+        className={`${fullscreen || uncapped ? "max-h-none" : "max-h-[30vh] overflow-y-auto scrollbar-hide"} ${lineWrap ? "overflow-x-hidden" : "overflow-x-auto"}`}
       >
         <div className={lineWrap ? "min-w-0" : "w-max min-w-full"}>
           {sideBySide ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { splitNumbered, type ProviderKey } from "@/app/providers/useProviders";
 import { mergeRecentBalanceUpdates } from "./usage/balanceEvents";
 
 /** One rolling-window limit within a subscription (mirror of the backend
@@ -38,11 +39,24 @@ export interface UsageBalance {
   /** Anchored estimates only: counted turns with no recorded cost since the
    * anchor. They are not subtracted, so the remainder is an upper estimate. */
   unpriced_turns?: number;
+  /** The dated credits this balance is made of; soonest-ending is spent first. */
+  credits?: UsageCredit[];
+  /** Anchored estimates only. An edit sends it back, and is refused if the balance changed since. */
+  version?: string | null;
+}
+
+export interface UsageCredit {
+  amount_usd: number;
+  /** What is left of it; 0 once it has expired. */
+  remaining_usd: number;
+  expires_at: number | null; // unix seconds
 }
 
 export interface ProviderUsage {
   provider: string;
   display_name: string;
+  /** Which of the provider's API keys this report is about. */
+  key?: ProviderKey | null;
   backend: string | null;
   /** API credit is separate from subscription windows and optional spend diagnostics. */
   kind: "subscription_windows" | "balance" | "spend";
@@ -61,6 +75,12 @@ export interface ProviderUsage {
   balance_supported?: boolean;
   /** A native provider credit may be readable but cannot be manually anchored. */
   manual_balance_supported?: boolean;
+}
+
+/** "Anthropic API", or "Anthropic API · Work" once the account's key has a name of its own. */
+export function reportName(report: ProviderUsage): string {
+  const { key } = report;
+  return key && (key.number > 1 || key.name !== `Account ${key.number}`) ? `${report.display_name} · ${key.name}` : report.display_name;
 }
 
 export function canSetManualBalance(report: ProviderUsage): boolean {
@@ -116,12 +136,14 @@ const SUBSCRIPTION_PATH_PROVIDERS: Record<string, string> = {
   "kimi-coding-chat": "kimi_coding",
 };
 
-/** TASK-3033: `anthropic-oauth-N` is Claude subscription N (`claude-N`). */
-function subscriptionProvider(accessPath: string | null | undefined): string | undefined {
-  if (!accessPath) return undefined;
-  const extra = /^anthropic-oauth-([1-9][0-9]*)$/.exec(accessPath);
-  return extra ? `claude-${extra[1]}` : SUBSCRIPTION_PATH_PROVIDERS[accessPath];
+/** The usage report of an access path; account or key N reports as `<provider>-N`. */
+function reportProvider(paths: Record<string, string>, accessPath: string | null | undefined): string | undefined {
+  const { base, number } = splitNumbered(accessPath ?? "");
+  const provider = paths[base];
+  return provider && number > 1 ? `${provider}-${number}` : provider;
 }
+
+const subscriptionProvider = (accessPath: string | null | undefined) => reportProvider(SUBSCRIPTION_PATH_PROVIDERS, accessPath);
 
 const BALANCE_PATH_PROVIDERS: Record<string, string> = {
   "anthropic-api": "anthropic_api",
@@ -131,7 +153,7 @@ const BALANCE_PATH_PROVIDERS: Record<string, string> = {
 };
 
 function unsupportedReport(accessPath: string | null): string {
-  return accessPath && accessPath in BALANCE_PATH_PROVIDERS ? API_BALANCE_UPDATE : UNSUPPORTED_REPORT;
+  return reportProvider(BALANCE_PATH_PROVIDERS, accessPath) ? API_BALANCE_UPDATE : UNSUPPORTED_REPORT;
 }
 
 /** Cents of float slack between a provider's total, used and remaining. */
@@ -176,7 +198,7 @@ export function normalizeUsageReport(value: unknown, accessPath: string | null, 
       typeof report.available !== "boolean" || typeof report.status !== "string" ||
       !Array.isArray(report.limits) || (requestedProvider && report.provider !== requestedProvider)) return null;
   const subscription = subscriptionProvider(accessPath);
-  const balanceProvider = accessPath ? BALANCE_PATH_PROVIDERS[accessPath] : undefined;
+  const balanceProvider = reportProvider(BALANCE_PATH_PROVIDERS, accessPath);
   if (report.balance != null && (report.balance_supported !== true || !validUsageBalance(report.balance))) return null;
   if (subscription) {
     if (report.provider !== subscription) return null;
@@ -188,7 +210,7 @@ export function normalizeUsageReport(value: unknown, accessPath: string | null, 
     // Older API providers may report a spend total or credit as an unlabelled
     // limit. That isn't a usable balance. Only the prior anchored Anthropic
     // response has a deliberate compatibility path.
-    if (report.kind !== "balance" && !(accessPath === "anthropic-api" && report.kind === "spend")) return null;
+    if (report.kind !== "balance" && !(splitNumbered(accessPath).base === "anthropic-api" && report.kind === "spend")) return null;
     if (report.balance_supported !== true) return null;
   }
   return report.kind === "balance" || report.kind === "spend" || report.kind === "subscription_windows"

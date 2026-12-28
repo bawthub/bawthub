@@ -26,6 +26,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["harness_latest_changed", "app:campus-changed"],
   // TASK-2626: a bot asked to move the app page beside its chat (AutopilotNavigator).
   ["ui_navigate", "app:ui-navigate"],
+  // TASK-4515: a bot on a call reads or changes a setting (CallSettingRequests).
+  ["call_setting", "app:call-setting"],
   // TASK-3183: events that carry the changed rows; caches patch from them.
   ["notification_changed", "app:notification-changed"],
   ["ops_jobs_live", "app:ops-jobs-live"],

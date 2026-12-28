@@ -123,13 +123,20 @@ test("a quiet second run doesn't deny the news the first one had", () => {
 
 test("stories the model picked none of are shown, never told as no news", async () => {
   const items = [{ text: "Sixers win at home", source: "A", url: "https://example.com/a" }];
-  const value = watch({ topic: "ferrets", report: report("nothing_new", { source_count: 0, items }) });
+  const topic = "Pennsylvania pro and college sports";
+  const typed = { topic, label: topic, noun: topic };
+  const value = watch({ ...typed, report: report("nothing_new", { ...typed, source_count: 0, items }) });
   assert.deepEqual(reportHeading(value, { bot: "Jo", localModel: true }), {
-    title: "Today’s space headlines are in", subtitle: "Thursday, December 24. From 1 source, not written up." });
-  assert.equal(helloLine(value, "Jo").line, "Today’s headlines are in.");
+    title: `One headline about ${topic}`, subtitle: "Thursday, December 24. From 1 source, not written up." });
+  assert.equal(helloLine(value, "Jo").line, "One headline is in.");
+  const two = watch({ ...typed, report: report("nothing_new", { ...typed, source_count: 0, items: [...items, { ...items[0], url: "https://example.com/b" }] }) });
+  assert.equal(reportHeading(two, { bot: "Jo", localModel: true }).title, `Today’s ${topic} headlines are in`);
+  assert.equal(helloLine(two, "Jo").line, "Today’s headlines are in.");
   const { default: ReportCard } = await import("@/app/start/ReportCard");
   const card = (shown: ReportWatch) => renderToStaticMarkup(createElement(ReportCard, { watch: shown, bot: "Jo", model: "M" }));
-  assert.match(card(value), /Jo didn’t pick any of these.*href="https:\/\/example\.com\/a"/s);
+  assert.match(card(two), /Jo didn’t pick any of these.*href="https:\/\/example\.com\/a"/s);
+  assert.match(card(value), /Jo found one headline and didn’t pick it.*href="https:\/\/example\.com\/a"/s);
+  assert.doesNotMatch(card(value), /any of these|headlines/);
   assert.doesNotMatch(card(value), /I found no|didn’t answer/);
   assert.match(card(watch({ report: report("nothing_new") })), /I found no space news from the last 24 hours/);
 });

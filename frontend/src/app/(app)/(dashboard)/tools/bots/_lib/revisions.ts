@@ -1,7 +1,23 @@
 import type { PromptRevision } from "./types";
 
+const KEY_PREFIX = "bawthub-bot-prompt-revisions:";
+
 export function revisionStorageKey(slug: string) {
-  return `bawthub-bot-prompt-revisions:${slug}`;
+  return `${KEY_PREFIX}${slug}`;
+}
+
+/** Gives a renamed bot the history saved under its old ID. */
+export function moveRevisions(current: (slug: string) => string) {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(KEY_PREFIX)) continue;
+      const slug = key.slice(KEY_PREFIX.length);
+      const to = current(slug);
+      if (to === slug) continue;
+      if (!readRevisions(to).length) writeRevisions(to, readRevisions(slug));
+      localStorage.removeItem(key);
+    }
+  } catch { /* this browser blocks storage, so nothing was saved */ }
 }
 
 export function readRevisions(slug: string): PromptRevision[] {

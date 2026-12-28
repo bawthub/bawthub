@@ -4,6 +4,7 @@ import { Notice, type SelectOption } from "@/lib/ui";
 import { supportsQuotaFallback } from "../_lib/modelRule";
 import { describeEffectivePromptCacheTtl, resolvePromptCacheTtl, type StoredSettingRow } from "../_lib/promptCacheTtl";
 import type { BotEditorForm } from "../_lib/types";
+import { useCompactSize } from "../_lib/compactSize";
 import { useInheritedTimeout } from "../_lib/useInheritedTimeout";
 
 /** What ConfigurationSection edits, as plain values for someone who isn't an admin. */
@@ -13,6 +14,7 @@ export function ConfigurationValues({ form, voiceSelectOptions, globalPromptCach
   globalPromptCacheTtl: StoredSettingRow;
 }) {
   const inheritedTimeout = useInheritedTimeout();
+  const compactSize = useCompactSize(form).shown;
   const withFallback = supportsQuotaFallback(form.harness);
   const endpoints = useModelEndpoints(endpointScopeFor(form.agent_backend)).data;
   const fallbacks = useFallbackEndpoints(withFallback);
@@ -43,6 +45,7 @@ export function ConfigurationValues({ form, voiceSelectOptions, globalPromptCach
       ["Subagent and background model", form.agent_subagent_model || "Same as the main model"],
     ] as Array<[string, string]> : []),
     ...(agent && !claudeCode ? [["Session key", form.agent_session_key || "main"] as [string, string]] : []),
+    ...(agent ? [["Compact size", compactSize] as [string, string]] : []),
     ...(agent ? [["Timeout", timeout ? `${timeout} seconds` : "Default"] as [string, string]] : []),
   ];
 

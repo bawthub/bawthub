@@ -15,6 +15,7 @@
 import React from "react";
 import { TEXT } from "./ResultBodyParts";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
+import { ResultFold, useShowAll, useToolFullView } from "../toolFullView";
 
 const MAX_DEPTH = 4;
 /** Rows of a list shown before "Show N more". */
@@ -140,13 +141,13 @@ export function ShowMore({ label, onClick }: { label: string; onClick: () => voi
 export function TextBlock({ text, mono = false, preview = TEXT_PREVIEW, className = "" }: {
   text: string; mono?: boolean; preview?: number; className?: string;
 }) {
-  const [all, setAll] = React.useState(false);
+  const { all, fixed, toggle } = useShowAll();
   const long = text.length > preview;
   const shown = long && !all ? `${text.slice(0, preview).trimEnd()}…` : text;
   return (
     <div className="min-w-0">
       <p className={`${TEXT} whitespace-pre-wrap ${mono ? "font-mono text-white/75" : ""} ${className}`}>{shown}</p>
-      {long && <ShowMore label={all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`} onClick={() => setAll(!all)} />}
+      {long && !fixed && <ShowMore label={all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`} onClick={toggle} />}
     </div>
   );
 }
@@ -174,7 +175,7 @@ function count(value: unknown): number | null {
 }
 
 function KeyedRows({ record, depth }: { record: Record<string, unknown>; depth: number }) {
-  const [all, setAll] = React.useState(false);
+  const { all, fixed, toggle } = useShowAll();
   const entries = Object.entries(record);
   const shown = all ? entries : entries.slice(0, LIST_ROWS);
   return (
@@ -184,8 +185,8 @@ function KeyedRows({ record, depth }: { record: Record<string, unknown>; depth: 
           <NamedRow name={name} record={value as Record<string, unknown>} depth={depth + 1} />
         </li>
       ))}
-      {entries.length > LIST_ROWS && (
-        <li><ShowMore label={all ? "Show fewer" : `Show ${entries.length - LIST_ROWS} more`} onClick={() => setAll(!all)} /></li>
+      {!fixed && entries.length > LIST_ROWS && (
+        <li><ShowMore label={all ? "Show fewer" : `Show ${entries.length - LIST_ROWS} more`} onClick={toggle} /></li>
       )}
     </ol>
   );
@@ -212,12 +213,12 @@ function Fields({ record, depth }: { record: Record<string, unknown>; depth: num
           : <ReadableValue value={value} depth={depth + 1} />;
         if (isReferenceKey(key)) {
           return (
-            <details key={key} className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+            <ResultFold key={key}>
               <summary className={`${TOOL_DISCLOSURE_TARGET} flex cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden`}>
                 <span aria-hidden className="transition-transform group-open:rotate-90">›</span>{heading}
               </summary>
               {body}
-            </details>
+            </ResultFold>
           );
         }
         return (
@@ -251,6 +252,7 @@ function omit(record: Record<string, unknown>, key: string): Record<string, unkn
 
 /** One row: its name in bright text, then its short facts on the same line. */
 function NamedRow({ name, record, depth }: { name: string; record: Record<string, unknown>; depth: number }) {
+  const full = useToolFullView();
   const fields = visibleEntries(record);
   const inline = fields.filter(([, item]) => isInline(item));
   const text = fields.filter(([, item]) => typeof item === "string" && !isInline(item));
@@ -262,7 +264,7 @@ function NamedRow({ name, record, depth }: { name: string; record: Record<string
         {inline.map(([key, item]) => <Pair key={key} label={fieldLabel(key)} value={inlineValue(item)} />)}
       </dl>
       {text.map(([key, item]) => (
-        <p key={key} className={`${TEXT} line-clamp-2 text-white/70`} title={String(item)}>{String(item)}</p>
+        <p key={key} className={`${TEXT} text-white/70 ${full ? "whitespace-pre-wrap" : "line-clamp-2"}`} title={String(item)}>{String(item)}</p>
       ))}
       {nested.length > 0 && <Fields record={Object.fromEntries(nested)} depth={depth + 1} />}
     </>
@@ -270,7 +272,7 @@ function NamedRow({ name, record, depth }: { name: string; record: Record<string
 }
 
 function ListRows({ items, depth }: { items: unknown[]; depth: number }) {
-  const [all, setAll] = React.useState(false);
+  const { all, fixed, toggle } = useShowAll();
   const shown = all ? items : items.slice(0, LIST_ROWS);
   return (
     <ol className="min-w-0 space-y-1">
@@ -284,14 +286,15 @@ function ListRows({ items, depth }: { items: unknown[]; depth: number }) {
           </li>
         );
       })}
-      {items.length > LIST_ROWS && (
-        <li><ShowMore label={all ? "Show fewer" : `Show ${items.length - LIST_ROWS} more`} onClick={() => setAll(!all)} /></li>
+      {!fixed && items.length > LIST_ROWS && (
+        <li><ShowMore label={all ? "Show fewer" : `Show ${items.length - LIST_ROWS} more`} onClick={toggle} /></li>
       )}
     </ol>
   );
 }
 
 export function ReadableValue({ value: raw, depth = 0 }: { value: unknown; depth?: number }) {
+  const full = useToolFullView();
   const value = decoded(raw);
   if (typeof value === "string" && !isInline(value)) return <TextBlock text={value} />;
   if (isScalar(value)) return <p className={`${TEXT} whitespace-pre-wrap`}>{scalarText(value)}</p>;
@@ -300,7 +303,7 @@ export function ReadableValue({ value: raw, depth = 0 }: { value: unknown; depth
       const pairs = visibleEntries(value).map(([key, item]) => [fieldLabel(key), scalarText(item)] as [string, React.ReactNode]);
       return pairs.length ? <FieldPairs pairs={pairs} /> : null;
     }
-    return <p className={`${TEXT} line-clamp-3 text-white/60`}>{JSON.stringify(value)}</p>;
+    return <p className={`${TEXT} text-white/60 ${full ? "" : "line-clamp-3"}`}>{JSON.stringify(value)}</p>;
   }
   if (Array.isArray(value)) {
     if (value.length === 0) return <p className="text-caption text-white/50">None</p>;

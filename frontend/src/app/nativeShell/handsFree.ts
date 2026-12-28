@@ -14,6 +14,7 @@
 import { hasCapability, onShellEvent, shellCall, type ShellInfo, shellInfo } from "@/lib/nativeShell";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { appAnswer, type PlacedCall, stopInApp } from "./phoneCall";
 
 /** What was picked on this device, or this phone's default. */
 export function phoneMicOn(info: Pick<ShellInfo, "platform"> | null): boolean {
@@ -209,32 +210,114 @@ export function decodeNativeFrame(pcm: string, rate: number): Float32Array {
   return out;
 }
 
+/** The longest a call waits for its mic's first sound in audio that runs. The iPhone restarts a stopped mic within 5 s, and as the app returns. */
+export const FIRST_FRAME_SECONDS = 10;
+/** Long enough to answer the phone's question about the microphone. */
+const MIC_ANSWER_MS = 60_000;
+/** How often sound from the phone's mic asks the page's stopped audio to run again. */
+const RESUME_EVERY_MS = 1_000;
+
+/** The call was hung up before its mic opened: nothing went wrong, so nothing is reported. */
+export class CallGivenUp extends Error {
+  constructor() { super("Voice startup cancelled"); }
+}
+
 export interface NativeMicSource {
-  node: AudioWorkletNode;
+  /** Loads the node that carries the mic into the page's audio. What the mic heard before that comes out of it first. */
+  connect: () => Promise<AudioWorkletNode>;
+  /**
+   * Settles once sound arrives: an iPhone says the mic started while echo cancelling still restarts it, and
+   * the call would show as connected with nobody listening (TASK-4506). Fails when none does, or once the
+   * call was given up. `readyMs`: how long the mic took once asked for; `at`: when it was heard.
+   */
+  heard: Promise<{ readyMs: number; at: number }>;
   stop: () => void;
 }
 
-/** Starts the native mic and returns an audio node carrying it, for the call's recorder. */
-export async function startNativeMicSource(audioContext: AudioContext): Promise<NativeMicSource> {
-  await audioContext.audioWorklet.addModule("/native-mic-processor.js");
-  const node = new AudioWorkletNode(audioContext, "native-mic-processor", { numberOfInputs: 0, outputChannelCount: [1] });
+/**
+ * Asks for the native mic at once and keeps what it hears, so the page's audio can be built meanwhile
+ * (TASK-4537). `place` puts the phone call first; the mic is asked for as soon as that was asked for, and
+ * the app opens it once iOS hands over the audio. `onSound`: each time the mic sends sound, which goes on
+ * while the app is off screen, where the page's own timers slow down.
+ */
+export function startNativeMicSource(
+  audioContext: AudioContext, signal: AbortSignal, place?: () => Promise<PlacedCall>, onSound?: () => void,
+): NativeMicSource {
+  let node: AudioWorkletNode | null = null;
+  let early: Float32Array[] = [];
+  let resumedAt = 0;
+  let asked = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let soundArrived = () => {};
+  const firstFrame = new Promise<void>((resolve) => { soundArrived = resolve; });
+  let fail: (error: Error) => void = () => {};
+  const failed = new Promise<never>((_, reject) => { fail = reject; });
   const off = onShellEvent<{ pcm?: string }>("callMic", (d) => {
     if (!d?.pcm) return;
+    onSound?.();
+    if (audioContext.state === "running") soundArrived();
+    else if (Date.now() - resumedAt >= RESUME_EVERY_MS) {
+      // A page resumed while its app was in the background stays interrupted, with nothing to say so later (TASK-4536).
+      resumedAt = Date.now();
+      void audioContext.resume().catch(() => undefined);
+    }
     const frame = decodeNativeFrame(d.pcm, audioContext.sampleRate);
-    node.port.postMessage(frame, [frame.buffer]);
+    if (node) node.port.postMessage(frame, [frame.buffer]);
+    else early.push(frame);
   });
-  const result = await shellCall<{ ok?: boolean; error?: string }>("callMicStart");
-  if (!result?.ok) {
+  // At once when the call is given up, so it can't close the next call's mic later.
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    signal.removeEventListener("abort", stop);
+    clearInterval(timer);
     off();
-    node.disconnect();
-    throw new Error(result?.error === "permission" ? "Microphone access failed. Allow the microphone for BawtHub and try again" : "The phone's microphone is busy");
-  }
+    early = [];
+    if (asked) void stopInApp("callMicStop", "The app may still have the mic open. Close BawtHub to turn it off.");
+    try { node?.disconnect(); } catch { /* already detached */ }
+    fail(new CallGivenUp());
+  };
+  signal.addEventListener("abort", stop);
+
+  const open = async () => {
+    const call = await place?.();
+    // An app that iOS stopped answers neither: the phone call's shorter limit says so first.
+    call?.on.catch(fail);
+    if (stopped) throw new CallGivenUp();
+    asked = true;
+    const askedAt = Date.now();
+    const result = await appAnswer(Promise.race([shellCall<{ ok?: boolean; error?: string }>("callMicStart"), failed]), MIC_ANSWER_MS);
+    if (stopped || result?.error === "cancelled") throw new CallGivenUp();
+    if (!result?.ok) {
+      throw new Error(result?.error === "permission" ? "Microphone access failed. Allow the microphone for BawtHub and try again" : "The phone's microphone is busy");
+    }
+    // Counted in seconds the page ran, so an app iOS paused still has time for its mic when it returns (TASK-4536).
+    let seconds = 0;
+    timer = setInterval(() => {
+      if (++seconds >= FIRST_FRAME_SECONDS) fail(new Error("The phone's microphone didn't start. Try calling again"));
+    }, 1_000);
+    await firstFrame;
+    clearInterval(timer);
+    const at = Date.now();
+    return { readyMs: at - askedAt, at };
+  };
+  const heard = Promise.race([open(), failed]).catch((error) => {
+    stop();
+    throw error;
+  });
+  heard.catch(() => {}); // the caller may still be building its audio
+
   return {
-    node,
-    stop: () => {
-      off();
-      void shellCall("callMicStop").catch(() => {});
-      try { node.disconnect(); } catch { /* already detached */ }
+    connect: async () => {
+      await audioContext.audioWorklet.addModule("/native-mic-processor.js");
+      if (stopped) return heard.then(() => { throw new CallGivenUp(); });
+      node = new AudioWorkletNode(audioContext, "native-mic-processor", { numberOfInputs: 0, outputChannelCount: [1] });
+      for (const frame of early) node.port.postMessage(frame, [frame.buffer]);
+      early = [];
+      return node;
     },
+    heard,
+    stop,
   };
 }

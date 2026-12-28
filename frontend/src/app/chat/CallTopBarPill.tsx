@@ -19,7 +19,7 @@
 import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBesideBotStrip } from "@/app/(app)/botStrip";
-import { useLiveCallBot, useVoiceCallControls } from "../voiceCallControls";
+import { useLiveCallBot, useShownCall, useVoiceCallControls } from "../voiceCallControls";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
@@ -68,7 +68,7 @@ function WordsBody({ bot }: { bot: string }) {
 }
 
 function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
-  const controls = useVoiceCallControls((s) => s.controls)!;
+  const controls = useShownCall()!;
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const call = useCallLight(bot);

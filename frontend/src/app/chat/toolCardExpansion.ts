@@ -6,6 +6,11 @@ export type ToolCardAutoOpen = "preview" | "expanded";
 export type ToolCardExpansionState = {
   density: ToolCardDensity | null;
   override: boolean | null;
+  /** The reader clicked it open, so it shows everything; holds the override to
+   *  go back to on the next click (TASK-4483). */
+  full?: { restore: boolean | null };
+  /** The reader closed it during the call, so its growing draft never reopens it. */
+  closedLive?: boolean;
 };
 
 const LONG_DRAFT_LINES = 6;

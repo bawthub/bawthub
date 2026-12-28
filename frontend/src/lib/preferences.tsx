@@ -19,6 +19,7 @@ import { onAppResync } from "@/lib/appResync";
 import { AVATAR_MODEL_PREF_KEY, parseAvatarModelChanged } from "@/lib/avatarModelLive";
 import { claimLegacyPreferenceOwner } from "./legacyPreferenceOwner";
 import { onAppEvent } from "./appEvents";
+import { renamedPreference, renamedPreferences } from "./renamedBotPreferences";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -434,6 +435,77 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     flushTimerRef.current = setTimeout(() => void flush(), FLUSH_DELAY_MS);
   }, [flush]);
 
+  /** An edit made here: shown at once, told to other tabs, saved by the next flush. */
+  const enqueue = useCallback((mutation: PreferenceMutation) => {
+    const { subject, key } = mutation;
+    const scoped = scopedKey(subject, key);
+    markChanged(subject, key);
+    outstandingRef.current.set(scoped, mutation);
+    remoteRef.current.delete(scoped);
+    pendingRef.current.set(scoped, mutation);
+    updateStore(subject, (prev) => {
+      const next = { ...prev };
+      if (mutation.operation === "set") next[key] = mutation.value;
+      else delete next[key];
+      return next;
+    });
+    broadcastPreference(mutation);
+  }, [broadcastPreference, markChanged, updateStore]);
+
+  /** Per-entry writes (setEntry), one after another for each setting. */
+  const entryChainRef = useRef(new Map<string, {
+    tail: Promise<void>; latest: number;
+    /** Per entry with a write under way: its newest write and the last value the server held. */
+    unsaved: Map<string, { seq: number; saved: unknown }>;
+  }>());
+  // TASK-4564: a bot's ID changed. The server has moved its saved settings; the
+  // copy here moves the same way. An edit not saved yet, or on its way under the
+  // old ID, is saved again under the new one.
+  const renamesRef = useRef(new Map<string, string>());
+  /** The setting `key` with every bot renamed since this window opened under its new ID. */
+  const underNewIds = useCallback((key: string, value: unknown) => {
+    for (const [from, to] of renamesRef.current) value = renamedPreference(key, value, from, to);
+    return value;
+  }, []);
+  /** The same for one entry's name; only a per-bot setting's entries are bot IDs. */
+  const entryUnderNewId = useCallback(
+    (key: string, entry: string) => Object.keys(underNewIds(key, { [entry]: true }) as object)[0], [underNewIds]);
+  useEffect(() => {
+    return onAppEvent("app:bot-profile-changed", (detail) => {
+      const { bot_id: to, renamed_from: from } = (detail ?? {}) as { bot_id?: string; renamed_from?: string };
+      if (!from || !to) return;
+      renamesRef.current.delete(to); // it can take back an ID it had
+      renamesRef.current.set(from, to);
+      updateStore(selectedUser, (prev) => {
+        const next = { ...prev };
+        for (const [key, value] of Object.entries(renamedPreferences(prev, from, to))) {
+          if (value === undefined) delete next[key];
+          else next[key] = value;
+          markChanged(selectedUser, key);
+        }
+        return next;
+      });
+      let queued = false;
+      for (const { subject, key, ...edit } of [...outstandingRef.current.values()]) {
+        const value = edit.operation === "set" ? edit.value : null;
+        for (const [name, next] of Object.entries(renamedPreferences({ [key]: value }, from, to))) {
+          const base = { key: name, subject, mutationId: randomUuid() };
+          enqueue(edit.operation === "remove" || next === undefined
+            ? { ...base, operation: "remove" } : { ...base, operation: "set", value: next });
+          queued = true;
+        }
+      }
+      if (queued) scheduleFlush();
+      // Entry writes under way look their bot's ID up again; their bookkeeping follows here.
+      for (const [scoped, { unsaved }] of entryChainRef.current) {
+        const write = unsaved.get(from);
+        if (!write || entryUnderNewId(scoped.slice(scoped.indexOf("\u0000") + 1), from) === from) continue;
+        unsaved.delete(from);
+        unsaved.set(to, write);
+      }
+    });
+  }, [selectedUser, enqueue, entryUnderNewId, markChanged, scheduleFlush, updateStore]);
+
   // Leaving: the page can close before the timer or a running batch is done, so
   // send what is queued now. Anything that fails is retried if the page returns.
   useEffect(() => {
@@ -463,51 +535,22 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     [view.store]
   );
 
-  const set = useCallback(
-    (key: string, value: unknown) => {
-      const subject = useAppStore.getState().selectedUser;
-      const mutation: PreferenceMutation = { operation: "set", key, value, subject, mutationId: randomUuid() };
-      const scoped = scopedKey(subject, key);
-      markChanged(subject, key);
-      outstandingRef.current.set(scoped, mutation);
-      remoteRef.current.delete(scoped);
-      pendingRef.current.set(scoped, mutation);
-      updateStore(subject, (prev) => ({ ...prev, [key]: value }));
-      broadcastPreference(mutation);
-      scheduleFlush();
-    },
-    [broadcastPreference, markChanged, scheduleFlush, updateStore]
-  );
+  const set = useCallback((key: string, value: unknown) => {
+    const subject = useAppStore.getState().selectedUser;
+    enqueue({ operation: "set", key, value, subject, mutationId: randomUuid() });
+    scheduleFlush();
+  }, [enqueue, scheduleFlush]);
 
-  const remove = useCallback(
-    (key: string) => {
-      const subject = useAppStore.getState().selectedUser;
-      const mutation: PreferenceMutation = { operation: "remove", key, subject, mutationId: randomUuid() };
-      const scoped = scopedKey(subject, key);
-      markChanged(subject, key);
-      outstandingRef.current.set(scoped, mutation);
-      remoteRef.current.delete(scoped);
-      pendingRef.current.set(scoped, mutation);
-      updateStore(subject, (prev) => {
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      broadcastPreference(mutation);
-      // Delete promptly, but behind any older in-flight write to this key.
-      void flush();
-    },
-    [broadcastPreference, flush, markChanged, updateStore]
-  );
+  const remove = useCallback((key: string) => {
+    const subject = useAppStore.getState().selectedUser;
+    enqueue({ operation: "remove", key, subject, mutationId: randomUuid() });
+    // Delete promptly, but behind any older in-flight write to this key.
+    void flush();
+  }, [enqueue, flush]);
 
   // TASK-3288: per-entry writes, serialized per key. Only the newest write's
   // response replaces the local map; a failed one is reported and that entry goes
   // back to what the server last held.
-  const entryChainRef = useRef(new Map<string, {
-    tail: Promise<void>; latest: number;
-    /** Per entry with a write under way: its newest write and the last value the server held. */
-    unsaved: Map<string, { seq: number; saved: unknown }>;
-  }>());
   const setEntry = useCallback(
     (key: string, entry: string, entryValue: unknown) => {
       const subject = useAppStore.getState().selectedUser;
@@ -521,44 +564,57 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       };
       const asMap = (value: unknown): Record<string, unknown> =>
         value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+      const entryNow = () => entryUnderNewId(key, entry);
       const show = (value: unknown) => {
+        const name = entryNow();
         markChanged(subject, key);
         updateStore(subject, (prev) => {
           const map = asMap(prev[key]);
-          if (value === null) delete map[entry];
-          else map[entry] = value;
+          if (value === null) delete map[name];
+          else map[name] = value;
           return { ...prev, [key]: map };
         });
       };
       const chain = entryChainRef.current.get(scoped) ?? { tail: Promise.resolve(), latest: 0, unsaved: new Map() };
       const seq = ++chain.latest;
-      const write = chain.unsaved.get(entry) ?? { seq, saved: asMap(get(key, null))[entry] ?? null };
+      const write = chain.unsaved.get(entryNow()) ?? { seq, saved: asMap(get(key, null))[entryNow()] ?? null };
       write.seq = seq;
-      chain.unsaved.set(entry, write);
+      chain.unsaved.set(entryNow(), write);
       show(entryValue);
+      const save = async (name: string, value: unknown) => {
+        const res = await sendWrite("/api/preferences/entry", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", ...subjectHeaders(subject) },
+          body: JSON.stringify({ key, entry: name, value }),
+        });
+        if (!res.ok) throw new RequestError("Couldn't save that setting, so it was put back.", res.status);
+        return await res.json() as { value?: unknown };
+      };
       chain.tail = chain.tail.then(async () => {
         try {
-          const res = await sendWrite("/api/preferences/entry", {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json", ...subjectHeaders(subject) },
-            body: JSON.stringify({ key, entry, value: entryValue }),
-          });
-          if (!res.ok) throw new RequestError("Couldn't save that setting, so it was put back.", res.status);
-          const data = await res.json() as { value?: unknown };
+          let name = entryNow();
+          let data = await save(name, entryValue);
+          // Its bot was renamed while this was on its way: it may have been saved under
+          // the old ID after the server moved the rest, so it is taken back and saved again.
+          for (let now = entryNow(); now !== name; now = entryNow()) {
+            await save(name, null);
+            data = await save(now, entryValue);
+            name = now;
+          }
           write.saved = entryValue;
           if (seq === chain.latest && data.value && typeof data.value === "object" && !Array.isArray(data.value)) {
-            applyMap(data.value as Record<string, unknown>);
+            applyMap(underNewIds(key, data.value) as Record<string, unknown>);
           }
         } catch (err) {
           if (write.seq === seq) show(write.saved);
           notifyRequestFailure(err, "Couldn't save that setting, so it was put back.", { dedupeKey: `preference-entry:${key}` });
         } finally {
-          if (write.seq === seq) chain.unsaved.delete(entry);
+          if (write.seq === seq) chain.unsaved.delete(entryNow());
         }
       });
       entryChainRef.current.set(scoped, chain);
     },
-    [broadcastPreference, get, markChanged, syncSourceId, updateStore],
+    [broadcastPreference, entryUnderNewId, get, markChanged, syncSourceId, underNewIds, updateStore],
   );
 
   const resolvedOwner = storeSubject === selectedUser && !view.loading ? owner : null;

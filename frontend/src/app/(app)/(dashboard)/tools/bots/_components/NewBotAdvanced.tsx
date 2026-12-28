@@ -12,6 +12,7 @@ import type { DraftField } from "../_lib/createDraft";
 import { PROMPT_CACHE_TTLS, resolvePromptCacheTtl, TTL_INHERIT, ttlFromSelect, ttlSelectValue, type StoredSettingRow } from "../_lib/promptCacheTtl";
 import type { BotEditorForm } from "../_lib/types";
 import type { useBotRuntime } from "../_lib/useBotRuntime";
+import { useCompactSize } from "../_lib/compactSize";
 import { useInheritedTimeout } from "../_lib/useInheritedTimeout";
 import { BotEditorTags } from "./BotIdentityHeader";
 import { BotVoiceSelect } from "./BotVoiceSelect";
@@ -25,7 +26,7 @@ const TTL_LABEL = { "5m": "5 minutes", "1h": "1 hour" } as const;
 
 type Switched = "requires_memory" | "uses_tools" | "uses_search" | "uses_home_assistant" | "voice_optimized" | "tts_mode";
 
-export interface AdvancedIds { slug: string; timeout: string; runtime: string }
+export interface AdvancedIds { slug: string; compact: string; timeout: string; runtime: string }
 
 function summaryOf(draft: BotEditorForm, runtime: string, voice: string | null): string[] {
   const agent = draft.agent_backend !== "default";
@@ -53,6 +54,7 @@ export function NewBotAdvanced({ open, onToggle, ids, draft, setDraft, slug, slu
   globalPromptCacheTtl: StoredSettingRow;
 }) {
   const inheritedTimeout = useInheritedTimeout();
+  const compact = useCompactSize(draft);
   const agent = draft.agent_backend !== "default";
   const claude = draft.agent_backend === "claude-code";
   const set = (changes: Partial<BotEditorForm>) => setDraft((prev) => prev && { ...prev, ...changes });
@@ -112,6 +114,13 @@ export function NewBotAdvanced({ open, onToggle, ids, draft, setDraft, slug, slu
               <FormRow label="Session key">
                 <input aria-label="Session key" placeholder="main" autoComplete="off" className={`font-mono ${FIELD}`}
                   value={draft.agent_session_key} onChange={(event) => set({ agent_session_key: event.target.value })} />
+              </FormRow>
+            )}
+            {agent && (
+              <FormRow label="Compact size" note={issues.compact ?? compact.note} warn={!!issues.compact}>
+                <input id={ids.compact} type="number" inputMode="numeric" aria-label="Compact size in tokens" placeholder={compact.placeholder}
+                  aria-invalid={issues.compact ? true : undefined} className={`${FIELD} ${issues.compact ? WARN_BORDER : ""}`}
+                  value={draft.agent_compact_size} onChange={(event) => set({ agent_compact_size: event.target.value })} />
               </FormRow>
             )}
             {agent && (

@@ -17,7 +17,7 @@ exception is an ending the live recognizer missed (TASK-4115), added only when
 the call confirms the caller spoke it (``missing_ending``). Anything
 slow, failed, switched off or implausible keeps the live words: this pass can
 only improve a message. It needs the GPU ``stt-final`` service or
-the CPU STT service's own small.en re-read (TASK-3527)
+the CPU STT service's own Whisper re-read (TASK-3527)
 (``BAWTHUB_STT_FINAL_URL``); installs without it are unchanged. llm-bawt's
 ``stt_final_pass_enabled`` setting switches it off at run time.
 
@@ -50,7 +50,7 @@ FINAL_URL = os.environ.get("BAWTHUB_STT_FINAL_URL", "").rstrip("/")
 TRANSCRIBE_ROUTE = "/api/transcribe"
 SETTINGS_ROUTE = "/v1/llm/speech-vocabulary"
 
-# TASK-3527: a CPU re-read (small.en on a laptop) needs longer than the GPU.
+# TASK-3527: a CPU re-read (Whisper on a laptop) needs longer than the GPU.
 TIMEOUT_SEC = float(os.environ.get("BAWTHUB_STT_FINAL_TIMEOUT_SEC") or 2.0)
 # Dictation waits on this before its stop timer gives up on ``done``.
 DICTATION_TIMEOUT_SEC = float(
@@ -61,6 +61,11 @@ SETTINGS_TTL_SEC = 60.0
 SAMPLE_RATE = 24000
 # Audio before the first live word: the live word time trails speech onset.
 LEAD_SEC = 0.6
+# TASK-4583: the live words are junk when the re-read has at least this many
+# words, and they share no more of them, and of its letters, than this.
+MISHEARD_MIN_WORDS = 3
+MISHEARD_SHARED = 0.25
+MISHEARD_SIMILARITY = 0.5
 # One Whisper window.
 MAX_CLIP_SEC = 28.0
 # TASK-4151: longer speech is cut at a pause into windows at least this long
@@ -224,8 +229,9 @@ def select_text(
     spoken where its live words were accepted.
 
     TASK-4151: in a call, a span the re-read words very differently keeps its
-    live words and is added to ``contested``; pass it back in ``confirmed``
-    once the caller's voice is confirmed over it. ``complete`` is False when
+    live words, and one it has an extra word in is replaced without that word.
+    Both are added to ``contested``; pass them back in ``confirmed``
+    once the caller's voice is confirmed over them. ``complete`` is False when
     part of the audio couldn't be re-read.
     """
     live = live_text.split()
@@ -319,6 +325,23 @@ def select_text(
                 )
             )
         ):
+            # TASK-4599: ``new`` leaves a word out when the live text ran two
+            # together ("Witches bigger" for "Which is bigger"). In a call it
+            # may be a bystander's, so the caller's voice decides.
+            if (
+                len(new) < j2 - j1
+                and _merge_ok(i1, j1, j2, heard, clip_start_sec, unplaced)
+                and _replaceable(
+                    span,
+                    heard[j1:j2],
+                    live_word_secs[i1:i2] if live_word_secs else None,
+                )
+            ):
+                at = Span(heard[j1][1], stops[j2 - 1])
+                if live_word_secs is None or at in confirmed:
+                    new = [t for t, _ in heard[j1:j2]]
+                elif contested is not None:
+                    contested.append(at)
             out.extend(new)
         elif (
             op in ("replace", "insert")
@@ -725,6 +748,35 @@ def missing_ending(
     )
 
 
+def misheard(words: Sequence[dict], live_text: str) -> bool:
+    """TASK-4583: the live words are junk, not a reading of this speech.
+
+    A recognizer that has stopped hearing can still give a word or two ("BO"
+    for a six-second question). A bad reading keeps far more of the sentence.
+    """
+    heard: list[str] = []
+    for word in words:
+        text = _key(str(word.get("text") or ""))
+        try:
+            if text and float(word["end"]) > float(word["start"]):
+                heard.append(text)
+        except (KeyError, TypeError, ValueError):
+            continue
+    live = [key for w in live_text.split() if (key := _key(w))]
+    if len(heard) < MISHEARD_MIN_WORDS:
+        return False
+    shared = sum(
+        m.size
+        for m in difflib.SequenceMatcher(
+            a=live, b=heard, autojunk=False
+        ).get_matching_blocks()
+    )
+    return (
+        shared <= len(heard) * MISHEARD_SHARED
+        and _letter_similarity(live, heard) < MISHEARD_SIMILARITY
+    )
+
+
 def _letter_similarity(a: Sequence[str], b: Sequence[str]) -> float:
     return difflib.SequenceMatcher(
         a="".join(_key(w) for w in a), b="".join(_key(w) for w in b), autojunk=False
@@ -1046,6 +1098,12 @@ async def reread(
         if confirmed:
             final = select(confirmed)
         ending = missing_ending(clip_words, live_text, ahead.start_sec, word_secs)
+        # A confirmed phrase at the end already has its last words in ``final``.
+        if ending is not None and any(
+            at.start <= ending.spans[0][0] and ending.spans[-1][1] <= at.end
+            for at in confirmed
+        ):
+            ending = None
         if ending is not None and await confirm_spoken(ending.spans, False):
             start = final or live_text.strip()
             if ending.text[0].islower():

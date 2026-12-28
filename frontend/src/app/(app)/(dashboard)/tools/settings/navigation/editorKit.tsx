@@ -15,6 +15,7 @@ import type { BotRecord } from "@/lib/useBots";
 import type { NavCustomDestination, NavigationPayload } from "@/lib/navigation/types";
 import { navigationTargetIdentity, normalizeSiteHref } from "@/lib/navigation/targets";
 import { useSaveSection } from "@/lib/ui/SaveBar";
+import { busyClick } from "@/lib/pressFeedback";
 import {
   EMPTY_LINK_FORM,
   botEmoji,
@@ -57,7 +58,7 @@ export function EditorAlerts({ editor }: { editor: MenuDraftEditor }) {
       {navigation.isError ? <Notice tone="warning" className="mb-4" title="Using cached navigation">Saving is disabled until the live navigation API reconnects.</Notice> : null}
       {saveError ? (
         <Notice tone="error" className="mb-4" title={saveError.status === 409 ? "Navigation changed elsewhere" : "Could not save navigation"} action={saveError.status === 409 ? (
-            <Button type="button" variant="secondary" size="lg" onClick={() => void navigation.refetch()}>Reload current version</Button>
+            <Button type="button" variant="secondary" size="lg" onClick={(event) => busyClick(event, () => navigation.refetch())}>Reload current version</Button>
           ) : null}>{saveError.message}</Notice>
       ) : null}
     </>

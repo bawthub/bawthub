@@ -38,6 +38,7 @@ export default function ToolCardBodyFrame({ expanded, autoPreview, activePreview
       // leave unpainted (a blank card) while a busy stream starves rendering.
       style={activePreview ? containerStyle : { contain: "layout paint", ...containerStyle }}
       onClick={onExpand}
+      data-tool-toggle="card"
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {

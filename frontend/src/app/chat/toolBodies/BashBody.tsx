@@ -6,9 +6,11 @@ import HighlightedCode from "../HighlightedCode";
 import { ToolRequest, ToolResponse, ToolResponseLabel } from "../toolResults/ToolRequestResponse";
 import { RawToggle } from "../toolResults/ToolResultParts";
 import { MONO, BLOCK_BG, OPEN_TEXT_MAX_H, PaneLabel, ResponsiveSplitPane, WrapContext, WrapPre, commandOverflowClass, commandWhitespaceClass } from "./ToolBodyLayout";
+import { useToolFullView } from "../toolFullView";
 
 export function BashBody({ call, expanded = false }: { call: ToolActivityCall; expanded?: boolean }) {
   const wrap = useContext(WrapContext);
+  const full = useToolFullView();
   const args = asRecord(call.arguments);
   // Canonicalize only the display/copy command. Request and Raw retain the
   // supplied arguments, including any shell wrapper and description.
@@ -22,7 +24,7 @@ export function BashBody({ call, expanded = false }: { call: ToolActivityCall; e
   const commandPane = (wide: boolean) => (
     <div className={`min-w-0 overflow-hidden rounded-md border border-cyan-500/20 ${BLOCK_BG} ${wide ? "flex h-full flex-col" : ""}`}>
       {/* Commands always wrap on desktop; on a phone they follow the wrap setting. */}
-      <pre className={`${commandOverflowClass(wrap)} flex items-baseline px-2.5 text-tool leading-[1.5] text-cyan-100 ${expanded ? `${OPEN_TEXT_MAX_H} overflow-y-auto scrollbar-thin` : "scrollbar-hide"} ${wide ? "flex-1" : ""} ${MONO}`}>
+      <pre className={`${commandOverflowClass(wrap)} flex items-baseline px-2.5 text-tool leading-[1.5] text-cyan-100 ${expanded && !full ? `${OPEN_TEXT_MAX_H} overflow-y-auto scrollbar-thin` : "scrollbar-hide"} ${wide ? "flex-1" : ""} ${MONO}`}>
         <span className="text-cyan-500/60 shrink-0 select-none">$&nbsp;</span>
         <span className={`min-w-0 flex-1 ${commandWhitespaceClass(wrap)}`}>
           <HighlightedCode code={command} language="bash" drafting={isWritingArgs(call)} />

@@ -8,8 +8,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, useNavigate, useSearchParams, type NavigateFunction } from "react-router-dom";
 
 const nothing = () => null;
+let bots: { slug: string; aliases: string[] }[] = [];
 for (const path of ["@/app/_components/IdentityColorPicker", "./ProfileSummaryCard"]) mock.module(path, { defaultExport: nothing });
-mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [] }) } });
+mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots }) } });
 mock.module("./PortraitEditor", { namedExports: { PortraitEditor: nothing } });
 mock.module("./ProfileAvatarEditor", {
   namedExports: {
@@ -68,4 +69,76 @@ test("unsaved edits to a user ask before the page shows another user or the list
     assert.equal(dialogs(), 0);
     assert.ok(host.querySelector("[data-testid=page-save-bar]"), "staying keeps the edits");
   }
+});
+
+test("editing a bot's name says what its ID becomes; punctuation alone changes nothing (TASK-4564)", async (t) => {
+  const bot = { slug: "test-bot", name: "Test Bot", description: "Notes", system_prompt: "" };
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request) => {
+    if (/\/v1\/(bots|profiles)\//.test(String(url))) reads += 1;
+    return String(url).includes("/v1/bots/") ? Response.json(bot) : new Response("{}", { status: 404 });
+  });
+  const { useAppStore } = await import("@/lib/useAppStore");
+  useAppStore.setState({ selectedUser: "alice" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, staleTime: 30_000 } } }); // as in main.tsx
+  t.after(async () => { await act(async () => root.unmount()); client.clear(); bots = []; });
+  const show = (id: string) => act(async () => root.render(
+    <QueryClientProvider client={client}><BrowserRouter><SaveBarScope>
+      <ProfileEditor target={{ type: "bot", id }} />
+    </SaveBarScope></BrowserRouter></QueryClientProvider>,
+  ));
+  await show("test-bot");
+  const wait = async (done: () => boolean) => {
+    for (let i = 0; i < 40 && !done(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  };
+  await wait(() => !!host.querySelector("input"));
+  const input = host.querySelector("input")!;
+  const type = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  assert.doesNotMatch(host.textContent!, /ID changes/);
+  await type("Garden Helper");
+  assert.match(host.textContent!, /Its ID changes to garden-helper too\. Old links and messages still reach it\./);
+  await type("Test-Bot!");
+  assert.doesNotMatch(host.textContent!, /ID changes/);
+
+  await act(async () => {
+    [...document.querySelectorAll("button")].find((el) => el.textContent === "Discard")!.click();
+  });
+  // Renamed elsewhere while this editor is open with an unsaved description: the event is enough.
+  const { emitAppEvent } = await import("@/lib/appEvents");
+  // The query cache tells its readers on the next timer.
+  const event = (detail: object) => act(async () => {
+    emitAppEvent("app:bot-profile-changed", detail);
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  const description = host.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(description, "My edit");
+    description.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  const readBefore = reads;
+  await event({ bot_id: "test-bot", identity: { name: "Garden Helper", renaming_to: "garden-helper" } });
+  assert.equal(input.value, "Garden Helper");
+  assert.match(host.textContent!, /Its ID changes to garden-helper once it finishes what it's doing\./);
+
+  // It couldn't happen after all: the old name is back.
+  await event({ bot_id: "test-bot", identity: { name: "Test Bot", renaming_to: null } });
+  assert.equal(input.value, "Test Bot");
+  assert.doesNotMatch(host.textContent!, /ID changes/);
+
+  // It happened: the same editor, with its edit, under the new ID.
+  await event({ bot_id: "garden-helper", renamed_from: "test-bot", identity: { name: "Garden Helper", renaming_to: null } });
+  bots = [{ slug: "garden-helper", aliases: ["testbot"] }];
+  await show("garden-helper");
+  await wait(() => false);
+  assert.equal(host.querySelector("input")!.value, "Garden Helper");
+  assert.equal(host.querySelector("textarea")!.value, "My edit");
+  assert.match(host.textContent!, /garden-helper/);
+  assert.doesNotMatch(host.textContent!, /ID changes|test-bot/);
+  assert.equal(reads, readBefore, "no profile was read again");
 });

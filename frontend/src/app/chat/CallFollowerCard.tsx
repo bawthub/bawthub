@@ -5,12 +5,12 @@
  * (TASK-3046 capsule, TASK-3044 live message). Anywhere else the call shows in
  * the top bar, never floating over the page; popped out, this card is the
  * window's content. Mounted once by the app layout, it also owns the pop-out's
- * lifecycle. Prop-free: it reads the call state itself.
+ * lifecycle and answers the bot's call_settings requests. Prop-free: it reads the call state itself.
  */
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { useLiveCallBot, useVoiceCallControls } from "../voiceCallControls";
+import { useLiveCallBot, useShownCall, useVoiceCallControls } from "../voiceCallControls";
 import { useAppStore } from "@/lib/useAppStore";
 import { useBotBySlug } from "@/lib/useBots";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
@@ -22,6 +22,7 @@ import { chatAuthorPresentation } from "./messageAuthor";
 import { useViewerAuthor } from "./useViewerAuthor";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { useCallVolumeSync } from "./callSettings";
+import CallSettingRequests from "./CallSettingRequests";
 import { getPalette } from "@/lib/botColorUtils";
 import { DroppedUtterance } from "./CallDroppedUtterance";
 
@@ -31,6 +32,9 @@ export const NOT_SENT = "Not sent yet";
 /** The state in one word, as the prototype's header shows it. */
 export function followerStateWord(light: CallLight): string {
   switch (light) {
+    case "ending": return "Ending…";
+    case "ended": return "Call ended";
+    case "endFailed": return "Mic off";
     case "connecting": return "Connecting…";
     case "reconnecting": return "Reconnecting…";
     case "muted": return "Muted";
@@ -52,7 +56,8 @@ export function followerPlacement({ live, bot, composerVisible, popped }: { live
 }
 
 export function CallFollowerCard() {
-  const controls = useVoiceCallControls((s) => s.controls);
+  const controls = useShownCall();
+  const live = useVoiceCallControls((s) => !!s.controls?.inCall && !s.ending);
   const bot = useLiveCallBot();
   useCallVolumeSync(controls?.callBot);
   const popWin = useCallPopout((s) => s.win);
@@ -62,9 +67,13 @@ export function CallFollowerCard() {
   // can run, so close any pop-out window on the way out too.
   useLayoutEffect(() => () => dockCall(), []);
   // TASK-3048: while the call is live, the browser may lift it into its own window when the tab is hidden.
-  useAutoPopOut(!!controls?.inCall);
-  if (!bot || !controls || !popWin) return null;
-  return createPortal(<FollowerCardBody bot={bot} />, popWin.document.body);
+  useAutoPopOut(live);
+  return (
+    <>
+      <CallSettingRequests />
+      {bot && controls && popWin && createPortal(<FollowerCardBody bot={bot} />, popWin.document.body)}
+    </>
+  );
 }
 
 /** The viewer's own author and bubble colours, so live words look as they will in the chat. */
@@ -78,7 +87,7 @@ export function useCallerBubble() {
 }
 
 function FollowerCardBody({ bot }: { bot: string }) {
-  const controls = useVoiceCallControls((s) => s.controls)!;
+  const controls = useShownCall()!;
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const call = useCallLight(bot);

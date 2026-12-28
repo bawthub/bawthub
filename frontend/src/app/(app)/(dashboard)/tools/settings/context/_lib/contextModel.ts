@@ -162,7 +162,7 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
     id: "budget",
     title: "Context budget",
     blurb:
-      "The model's context window minus its reply reserve sets the prompt budget. Individual models can specify their own window and compaction threshold. Of these, only the two Start fresh switches can be changed per bot.",
+      "The model's context window minus its reply reserve sets the prompt budget. Each model can have its own window and compact size, and an agent bot its own compact size on its page. The two Start fresh switches can be changed per bot here.",
     column: "right",
     keys: [
       {
@@ -181,7 +181,7 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
       },
       {
         key: "agent_compact_threshold",
-        fallbackLabel: "Agent compact threshold",
+        fallbackLabel: "Agent compact size",
         botOverridable: false,
         widget: "int",
         unit: "tokens",

@@ -13,6 +13,7 @@ import type { RuntimeChoice } from "@/lib/api-types";
 import { missingModel } from "../_lib/modelRule";
 import type { BotEditorForm } from "../_lib/types";
 import { useBotRuntime } from "../_lib/useBotRuntime";
+import { useCompactSize } from "../_lib/compactSize";
 import { useInheritedTimeout } from "../_lib/useInheritedTimeout";
 import { BotVoiceSelect } from "./BotVoiceSelect";
 import {
@@ -53,6 +54,7 @@ export function ConfigurationSection({
 }) {
   const router = useRouter();
   const inheritedTimeout = useInheritedTimeout();
+  const compact = useCompactSize(form);
   const [addOpen, setAddOpen] = useState(false);
   const {
     runtime, runtimeOptions, scope, endpoints, selected, refusal, notice, pickEndpoint, changeRuntime, onModelAdded,
@@ -237,6 +239,19 @@ export function ConfigurationSection({
                 />
               </label>
             )}
+            <label className="block">
+              <span className="text-caption text-white/50">Compact size</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={form.agent_compact_size}
+                onChange={(e) => setForm({ ...form, agent_compact_size: e.target.value })}
+                placeholder={compact.placeholder}
+                aria-invalid={compact.issue ? true : undefined}
+                className="mt-0.5 w-full rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-caption text-white/80 font-mono placeholder:text-white/20 focus:border-cyan-500/40 focus:outline-none"
+              />
+              <p className={`mt-1 text-caption ${compact.issue ? "text-amber-200" : "text-white/35"}`}>{compact.issue ?? compact.note}</p>
+            </label>
             <label className="block">
               <span className="text-caption text-white/50">Timeout (seconds)</span>
               <input

@@ -8,6 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { configureChatVirtualizer } from './configureChatVirtualizer';
 import { NATURAL_CONTENT_STYLE } from './contentFloor';
+import { virtualRowStyle } from './transcriptRows';
+import { createLayoutFrameSampler } from './layoutFrame.browser';
 import { useChatScrollLock } from './useChatScrollLock';
 import { AssistantTurn } from '../AssistantTurn';
 import { AssistantFooter } from '../AssistantFooter';
@@ -71,7 +73,7 @@ function Fixture({ expose, realTurn = false, initiallyEmpty = false, withTools =
           <div style={{ height: totalSize, position: 'relative' }}>
             {virtualizer.getVirtualItems().map(item => <div key={item.key} data-index={item.index}
               data-msg-id={String(item.key)} ref={virtualizer.measureElement}
-              style={{ position: 'absolute', width: '100%', top: 0, transform: `translateY(${item.start}px)` }}>
+              style={virtualRowStyle(item.start)}>
               {item.index === 0 ? <div style={{ height: state.above }}>Earlier transcript</div> : turn}
             </div>)}
           </div>
@@ -461,11 +463,30 @@ export async function runScrollLockBrowserTests(width = 900, captureFold?: (stat
     await frames(8);
     api.controller.unlockAndFollow({ settle: true });
     await frames(8);
+    // TASK-4483: a card the reader closes at the end of the chat keeps its header
+    // where it was clicked. The room below lasts only until they scroll down.
     const expandedHeight = card().offsetHeight;
+    const cardHead = () => position(card().querySelector('.tool-card-head')!);
+    const clickedAt = cardHead();
+    // StreamingHeightLock gives back the last of the height about 300ms later. Read
+    // painted frames only: a bare rAF can land between that and the correction.
+    const sampler = createLayoutFrameSampler();
+    let headMoved = 0;
     card().querySelector<HTMLElement>('[role="button"]')!.click();
-    await new Promise(resolve => setTimeout(resolve, 350));
+    for (const until = performance.now() + 700; performance.now() < until || floorPx() === 0;) {
+      await sampler.next();
+      headMoved = Math.max(headMoved, Math.abs(cardHead() - clickedAt));
+      if (performance.now() > until + 5000) break;
+    }
+    sampler.dispose();
+    record('manual tool collapse at the end holds its header', card().offsetHeight < expandedHeight
+      && headMoved <= 1 && floorPx() > 0 && api.controller.snapshotRef.current.mode === 'locked',
+    { expandedHeight, collapsedHeight: card().offsetHeight, clickedAt, headMoved, floor: floorPx(), mode: api.controller.snapshotRef.current.mode });
+    api.container.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 2000 }));
+    api.container.scrollTop = api.container.scrollHeight;
     await frames(8);
-    record('manual tool collapse creates no Min-preview follow room', card().offsetHeight < expandedHeight && floorPx() === 0 && pinned(), { expandedHeight, collapsedHeight: card().offsetHeight, floor: floorPx() });
+    record('scrolling down after a manual tool collapse drops the room and follows', floorPx() === 0 && pinned()
+      && api.controller.snapshotRef.current.mode === 'following', { floor: floorPx(), mode: api.controller.snapshotRef.current.mode });
 
     // The pane/controller is reused across bots, even when cached rows have
     // the same keys and dimensions. Navigation must discard the old watermark.

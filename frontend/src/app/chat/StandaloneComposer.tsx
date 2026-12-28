@@ -24,6 +24,7 @@ import React, { useRef, useState } from "react";
 import { useInjectUserPrefix } from "./chatPreferences";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { useTouchDevice } from "./viewport/useTouchDevice";
+import { useDismissComposerActions } from "./useDismissComposerActions";
 import { useImageAttachments } from "./useImageAttachments";
 import { useSavedAttachments } from "./savedAttachments";
 import { useChatDraftSetter } from "./useChatUiStore";
@@ -97,6 +98,7 @@ export default function StandaloneComposer({
   const composerActionsRef = useRef<HTMLDivElement | null>(null);
   const statusPopupRef = useRef<HTMLDivElement | null>(null);
   const [composerActionsOpen, setComposerActionsOpen] = useState(false);
+  useDismissComposerActions(composerActionsOpen, composerActionsRef, setComposerActionsOpen);
 
   const handleSend = useSendMessage({
     selectedBot,

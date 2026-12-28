@@ -9,7 +9,7 @@ import type { JobModel } from "@/app/tools/jobModel";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
 import { botRouteSummary, harnessName } from "@/app/tools/modelCatalogPresentation";
 import type { MovableBot } from "@/app/tools/useBotModelMove";
-import { claudeAccountLabel, type ProviderDescriptor } from "@/app/providers/useProviders";
+import { accountLabel, type ProviderDescriptor } from "@/app/providers/useProviders";
 
 const ROW = "grid grid-cols-1 gap-2 px-3 py-2.5 @[40rem]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] @[40rem]:items-center @[40rem]:gap-4";
 
@@ -75,7 +75,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
     for (const bot of bots) {
       const endpoint = bot.endpoint_id == null ? undefined : endpointById.get(bot.endpoint_id);
       const route = botRouteSummary(bot, endpoint, endpoint ? billingByKey.get(endpoint.access_path_key) : undefined,
-        endpoint ? claudeAccountLabel(endpoint.access_path_key, accounts) : undefined);
+        endpoint ? accountLabel(endpoint.access_path_key, accounts) : undefined);
       const key = endpoint ? `${endpoint.id}:${route.label}` : "none";
       const group = byKey.get(key) ?? {
         key,

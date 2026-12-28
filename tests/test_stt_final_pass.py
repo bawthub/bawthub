@@ -886,6 +886,65 @@ def test_a_garbled_phrase_is_reworded_only_in_the_callers_voice(
     assert (text or _GARBLED) == (_SPOKEN if answer == "caller" else _GARBLED)
 
 
+@pytest.mark.parametrize("live", ["Witches bigger this or that?", "Witches bigger?"])
+def test_two_words_run_together_are_both_kept_in_the_callers_voice(live: str) -> None:
+    """TASK-4599: "Which is" heard live as "Witches" lost its "is"."""
+    said = "Which is " + live.split(" ", 1)[1]
+    words = _words(*((w, 0.6 + i * 0.3) for i, w in enumerate(said.split())))
+    secs = [1.0, *(1.4 + i * 0.3 for i in range(len(live.split()) - 1))]
+    contested: list[stt_final_pass.Span] = []
+    text = stt_final_pass.select_text(words, live, 0.0, secs, contested=contested)
+    assert text == said.replace(" is", "", 1) and len(contested) == 1
+    text = stt_final_pass.select_text(words, live, 0.0, secs, confirmed=contested)
+    assert text == said
+    # Dictation has no bystander to keep out.
+    assert stt_final_pass.select_text(words, live) == said
+
+
+@pytest.mark.parametrize(
+    ("live", "secs", "said", "phrase_confirmed"),
+    [
+        ("Try witches", [0.4, 1.1], "Try Which is", True),
+        # Only the ending is confirmed: it still adds the word.
+        ("Try witches", [0.4, 1.1], "Try Which is", False),
+        (
+            "Please go and tell him that sparkle",
+            [0.3 + i * 0.3 for i in range(7)],
+            "Please go and tell him that Spark will do",
+            True,
+        ),
+    ],
+)
+def test_the_last_words_are_added_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+    live: str,
+    secs: list[float],
+    said: str,
+    phrase_confirmed: bool,
+) -> None:
+    """TASK-4599: a confirmed last phrase is not also a missed ending."""
+    _service(monkeypatch)
+
+    async def transcribe(*_args: object, **_kw: object) -> list[dict]:
+        return _words(*((w, 0.1 + i * 0.3) for i, w in enumerate(said.split())))
+
+    async def confirm(_spans: object, within: bool) -> bool:
+        return phrase_confirmed or not within
+
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    text = asyncio.run(
+        stt_final_pass.reread(
+            _ahead(_speech(6)),
+            live,
+            source="call",
+            end_sec=6.0,
+            word_secs=secs,
+            confirm_spoken=confirm,
+        )
+    )
+    assert text == said
+
+
 def test_a_reworded_phrase_must_be_where_the_live_words_were() -> None:
     contested: list[stt_final_pass.Span] = []
     words = _words(*((w, 0.5 + i * 0.3) for i, w in enumerate(_SPOKEN.split())))

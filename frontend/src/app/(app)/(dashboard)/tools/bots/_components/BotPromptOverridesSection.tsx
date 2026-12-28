@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { toolsApi, type PromptSummary } from "@/app/tools/api";
 import { formatShortTimestamp } from "@/lib/dates";
+import { busyClick } from "@/lib/pressFeedback";
 import ScopedPromptEditor from "../../prompts/_components/ScopedPromptEditor";
 import { getErrorMessage } from "../../prompts/_lib/promptEditor";
 
@@ -38,7 +39,7 @@ export function BotPromptOverridesSection({ slug, row = false, readOnly = false 
     {loading ? <p role="status" className="py-3 text-body text-white/50">Loading prompt overrides…</p> : error ? (
       <div role="alert" className="text-body text-red-200">
         {error}{" "}
-        <button type="button" onClick={() => void load()} className="min-h-11 underline focus-visible:ring-2 focus-visible:ring-cyan-300">Retry</button>
+        <button type="button" onClick={(event) => busyClick(event, () => load())} className="min-h-11 underline focus-visible:ring-2 focus-visible:ring-cyan-300">Retry</button>
       </div>
     ) : rows.length ? (
       <ul className="divide-y divide-white/10 rounded-xl border border-white/10">

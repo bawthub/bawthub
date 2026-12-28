@@ -14,6 +14,7 @@ Object.defineProperties(globalThis, {
   CustomEvent: { configurable: true, value: window.CustomEvent },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
   ResizeObserver: { configurable: true, value: window.ResizeObserver ?? class { observe() {} unobserve() {} disconnect() {} } },
+  MutationObserver: { configurable: true, value: window.MutationObserver },
 });
 
 // The real viewer, without WebGL, voice or chat. The Canvas mock reports the

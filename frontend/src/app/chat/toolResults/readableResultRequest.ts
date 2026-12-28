@@ -1,4 +1,5 @@
 import { senderName } from "@/lib/bots/senderName";
+import { lookAtFullText } from "@/lib/lookAt";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { looksLikeInternalId, normalizeToolName } from "../toolPresentation";
 import { parseRecallRequest } from "../recallResult";
@@ -17,7 +18,7 @@ const words: Format = value => typeof value === "string" && value.trim()
 const sender: Format = value => typeof value === "string" && value.trim() ? senderName(value) : undefined;
 const present = (label: string): Format => value => typeof value === "string" && value.trim() ? label : undefined;
 const lookAtItems: Format = value => Array.isArray(value)
-  ? (value.length === 0 ? "Clear the list" : value.map(v => (v && typeof v === "object" && typeof (v as Json).text === "string" ? (v as Json).text as string : "")).filter(Boolean).join("\n") || undefined)
+  ? (value.length === 0 ? "Clear the list" : value.map(lookAtFullText).filter(Boolean).join("\n") || undefined)
   : undefined;
 const RECALL_SOURCES: Readonly<Record<string, string>> = {
   messages: "Messages", memories: "Memories", tasks: "Tasks", task_details: "Task details",

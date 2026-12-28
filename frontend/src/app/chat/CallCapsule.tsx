@@ -9,13 +9,14 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Loader2, Mic, MicOff, Pause, PhoneOff, TriangleAlert } from "lucide-react";
 import { callStopNote } from "../callAudioDiagnostics";
-import { callComposerKeepOnHangUp } from "../callComposer";
+import { hangUpCall } from "../callHangUp";
+import { CALL_PRESS } from "./composerRowStyles";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { inNativeShell } from "@/lib/nativeShell";
 import { useRouteToggle } from "./callSettings";
 import { useCallRoute } from "../nativeShell/callRoute";
 import { usePlaysAsMedia } from "../nativeShell/phoneCallMode";
-import { useEndTapGuard } from "./endTapGuard";
+import { END_REACH, useEndTapGuard } from "@/lib/endTapGuard";
 import { CallMenu } from "./CallMenu";
 import { RECONNECTING } from "../callReconnect";
 import { CallDeviceNotice, useDeviceNotice } from "./CallDeviceNotice";
@@ -24,7 +25,10 @@ import { useCallDeviceView } from "../audioDeviceView";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { formatClock } from "@/lib/format";
 
-const ROUND = "grid h-[30px] w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
+// Taller to the finger than it looks.
+const ROUND = `${CALL_PRESS} relative after:absolute after:inset-x-0 after:-inset-y-1.5 after:content-[''] grid h-[30px] w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70`;
+/** Wide enough for "End", "Ending" and "Ended", so Mute stays put when the word changes. */
+const END_WIDTH = "@[35rem]/composer:w-[calc(50px+1.85em)]";
 const LABEL = "hidden @[35rem]/composer:inline";
 
 /** Mute glows with the mic level: at most ~15 writes a second, only on change. */
@@ -84,17 +88,22 @@ function SpeakerRound({ disabled, onPick }: { disabled: boolean; onPick: (anchor
 }
 
 export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
-  const { inCall, isMuted, callDuration, isPaused } = controls;
+  const { isMuted, callDuration, isPaused } = controls;
+  // TASK-4539: a call that is ending keeps its place, so a tap meant for End can't reach Call.
+  const ending = useVoiceCallControls((s) => s.ending);
+  const inCall = controls.inCall && !ending;
+  const hangUpFailed = useVoiceCallControls((s) => s.hangUpFailed);
+  const micOn = inCall && !hangUpFailed;
   const micRef = useRef<HTMLButtonElement>(null);
   const { ref: endRef, check: checkEndTap } = useEndTapGuard<HTMLButtonElement>(inCall);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const menuOpen = !!menuAnchor;
   const setMenuOpen = (open: boolean) => { if (!open) setMenuAnchor(null); };
-  useMicGlow(micRef, controls.micLevel, isMuted || !inCall);
+  useMicGlow(micRef, controls.micLevel, isMuted || !micOn);
   const [timeButton, setTimeButton] = useState<HTMLButtonElement | null>(null);
   const devices = useCallDeviceView();
   const reconnecting = inCall && !!controls.reconnecting;
-  const noSignal = inCall && !isMuted && devices?.signal === "silent";
+  const noSignal = micOn && !isMuted && devices?.signal === "silent";
   const deviceNotice = useDeviceNotice(devices, isMuted, menuOpen);
   // The caller's unsent words say it themselves (CallLiveMessage), so nothing covers their buttons.
   const words = useVoiceCallControls((s) => !!s.liveUserText);
@@ -107,18 +116,19 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           ref={setTimeButton}
           type="button"
           onClick={(e) => setMenuAnchor(menuAnchor ? null : e.currentTarget)}
+          disabled={!!ending}
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
           title={reconnecting ? "Call options (reconnecting)" : noSignal ? "Call options (no mic signal)" : isPaused ? "Call options (auto-reply paused)" : "Call options"}
           data-testid="call-time"
-          className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-0.5 @[22rem]/composer:px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+          className={`${CALL_PRESS} inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-0.5 @[22rem]/composer:px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-50`}
         >
           {reconnecting
             ? <Loader2 aria-label="Reconnecting" data-testid="call-reconnecting" className="h-4 w-4 shrink-0 animate-spin text-amber-200 motion-reduce:animate-none" />
             : noSignal
             ? <TriangleAlert aria-label="No mic signal" className="h-4 w-4 text-amber-200" />
-            : inCall && !isMuted && !inNativeShell() && <MiniMeter level={controls.micLevel} />}
-          <span className="hidden @[40rem]/composer:inline">{inCall ? formatClock(callDuration) : "…"}</span>
+            : micOn && !isMuted && !inNativeShell() && <MiniMeter level={controls.micLevel} />}
+          <span className="hidden @[40rem]/composer:inline">{controls.inCall ? formatClock(callDuration) : "…"}</span>
           {isPaused ? <Pause aria-label="Auto-reply paused" className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
         </button>
         <button
@@ -126,14 +136,15 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => controls.setMuted(!isMuted)}
-          disabled={!inCall}
+          disabled={!micOn}
           aria-pressed={isMuted}
-          aria-label={isMuted ? "Unmute" : "Mute"}
-          title={isMuted ? "Unmute" : "Mute"}
+          data-off={ending || hangUpFailed ? "" : undefined}
+          aria-label={hangUpFailed ? "Mic off" : isMuted ? "Unmute" : "Mute"}
+          title={hangUpFailed ? "Mic off" : isMuted ? "Unmute" : "Mute"}
           data-testid="call-mute"
-          className={`call-mic ${ROUND} @[35rem]/composer:w-auto @[35rem]/composer:gap-1.5 @[35rem]/composer:pl-2 @[35rem]/composer:pr-3 inline-flex items-center justify-center text-label font-medium`}
+          className={`call-mic ${ROUND} @[35rem]/composer:w-auto @[35rem]/composer:gap-1.5 @[35rem]/composer:pl-2 @[35rem]/composer:pr-3 inline-flex items-center justify-center text-label font-medium ${ending || hangUpFailed ? "opacity-50" : ""}`}
         >
-          {isMuted ? <MicOff aria-hidden="true" className="h-4 w-4" /> : <Mic aria-hidden="true" className="h-4 w-4" />}
+          {isMuted || hangUpFailed ? <MicOff aria-hidden="true" className="h-4 w-4" /> : <Mic aria-hidden="true" className="h-4 w-4" />}
           <span className={LABEL}>{isMuted ? "Unmute" : "Mute"}</span>
         </button>
         {inNativeShell() && <SpeakerRound disabled={!inCall} onPick={setMenuAnchor} />}
@@ -147,21 +158,22 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           if (blocked) return callStopNote("composer-end-ignored", { blocked, ...note });
           setMenuOpen(false);
           callStopNote("composer-end", note);
-          callComposerKeepOnHangUp();
-          controls.toggleCall();
+          hangUpCall();
         }}
         disabled={!inCall}
-        aria-label="End call"
-        title="Hang up"
+        aria-label={ending ? (ending.over ? "Call ended" : "Ending the call") : hangUpFailed ? "End call. Hanging up failed and the mic is off" : "End call"}
+        title={ending ? undefined : "Hang up"}
         data-testid="call-end"
-        className="inline-flex h-[30px] min-w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:min-w-8 @[40rem]/composer:h-9 @[40rem]/composer:min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-red-600 disabled:opacity-60 px-0 text-label font-semibold text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70 @[35rem]/composer:px-3.5"
+        className={`${CALL_PRESS} ${END_REACH} inline-flex h-[30px] min-w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:min-w-8 @[40rem]/composer:h-9 @[40rem]/composer:min-w-9 shrink-0 items-center justify-center ${ending ? "gap-1" : "gap-1.5"} rounded-full ${ending ? "bg-slate-600 opacity-100" : "bg-red-600 hover:bg-red-500 disabled:opacity-60"} ${END_WIDTH} px-0 text-label font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70`}
       >
-        <PhoneOff aria-hidden="true" className="h-4 w-4" />
-        <span className={LABEL}>End</span>
+        {ending && !ending.over
+          ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+          : <PhoneOff aria-hidden="true" className="h-4 w-4" />}
+        <span className={LABEL}>{ending ? (ending.over ? "Ended" : "Ending") : "End"}</span>
       </button>
       {/* The pop-out window has no room to float it; the amber sign on the time says it there. */}
-      {notice && inCall && timeButton?.ownerDocument === document && <CallDeviceNotice text={notice} anchor={timeButton} onOpen={() => setMenuAnchor(timeButton)} />}
-      {menuAnchor && <CallMenu controls={controls} devices={devices} anchor={menuAnchor} onClose={() => setMenuOpen(false)} />}
+      {notice && micOn && timeButton?.ownerDocument === document && <CallDeviceNotice text={notice} anchor={timeButton} onOpen={() => setMenuAnchor(timeButton)} />}
+      {menuAnchor && !ending && <CallMenu controls={controls} devices={devices} anchor={menuAnchor} onClose={() => setMenuOpen(false)} />}
     </>
   );
 }

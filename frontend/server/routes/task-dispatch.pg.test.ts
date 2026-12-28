@@ -18,12 +18,14 @@ let refusal = "bot is off";
 let settled: string | null = null;
 const deletedThreads = new Set<string>();
 const sent: Array<{ target_bot_id: string; message: string; session_id: string }> = [];
+const approved: string[] = [];
 let seq = 0;
 
 const llm = (async (input: string | URL | Request, init?: RequestInit) => {
   const path = new URL(String(input)).pathname;
   const body = init?.body ? JSON.parse(String(init.body)) as Record<string, string> : {};
   if (path.startsWith("/v1/prompts/")) return Response.json({ body: `${path.split(".").at(-1)}: {task_context} {review_comment} {previous_response}` });
+  if (path.endsWith("/approve")) approved.push(`${path} ${init?.body}`);
   if (path === "/v1/sessions") return Response.json({ session_id: randomUUID(), rotated: false });
   if (path === "/v1/inter-bot-deliveries" && init?.method === "POST") {
     if (refuse) return Response.json({ detail: refusal }, { status: refuse });
@@ -105,6 +107,15 @@ test("each mode claims its status and sends its own prompt with the note, once",
     assert.match(sent[0].message, prompt);
     sent.length = 0;
   }
+});
+
+test("starting a card that was asking about its design spec approves it", { skip }, async () => {
+  const pg = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
+  const id = await card("REVIEW", "the last result");
+  await db!.raw.query(`UPDATE "AgentTask" SET "specArtifacts"=$2::jsonb, "checkLinks"=$3::jsonb WHERE id=$1`, [
+    id, JSON.stringify([{ id: pg, revision: 2 }]), JSON.stringify([{ label: "Mockup", path: `/bots/playground?open=${pg}`, steps: ["Look"] }])]);
+  assert.equal((await dispatch(id, { mode: "review", note: "go ahead" })).status, 200);
+  assert.deepEqual(approved, [`/v1/playground/${pg}/approve {"revision":2}`]);
 });
 
 test("a bad mode, and a review without feedback, change nothing", { skip }, async () => {

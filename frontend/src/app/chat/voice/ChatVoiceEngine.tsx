@@ -20,7 +20,7 @@ import { useVoiceCall } from "../../VoiceCallContext";
 import { notify } from "@/lib/notifications/notify";
 import { isSoundBlocked, onSoundBlockedChange } from "../../useRealtimeAudioOutput";
 import { botVoice } from "./botVoice";
-import { useSpeakerMuted } from "./speakerMute";
+import { useSpeakerMuted } from "@/lib/speakerMute";
 import { useChatVoicePrefs } from "./useChatVoicePrefs";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 import { useResponseAudio } from "../responseAudio/responseAudioStore";
@@ -34,7 +34,7 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
   const { enabled, volume } = useChatVoicePrefs(selectedBot);
   const muted = useSpeakerMuted(selectedBot);
   const { isInCall, callBot, audioOutput } = useVoiceCall();
-  const { effectiveVoiceId } = useChatVoiceControls(selectedBot, baseVoice, botLoading);
+  const { effectiveVoiceId, speed } = useChatVoiceControls(selectedBot, baseVoice, botLoading);
 
   // Server-owned per-turn TTS (TASK-457/458); its turns play through the
   // shared output queue, one bot's reply after another (TASK-3492).
@@ -44,6 +44,7 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
     // (TASK-3490); the speaker lock is untouched.
     enabled: (enabled || (isInCall && callBot === selectedBot)) && !muted && !!effectiveVoiceId,
     voiceId: effectiveVoiceId,
+    speed,
     botId: selectedBot,
     volume,
   });

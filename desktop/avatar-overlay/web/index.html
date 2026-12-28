@@ -87,13 +87,28 @@
     try {
       if (await invoke("server_answers", { url })) return open(url);
       show(url, `${shown(url)} isn't answering. Check the address, and that BawtHub is running.${mac}`);
+      return true;
     } catch (e) {
       show("", String(e));
     }
   };
 
+  // The saved server may only be starting up, like this computer, and nobody
+  // may be looking: keep trying until it answers or the user steps in.
+  let steppedIn = false;
+  const reopen = async (url) => {
+    if (!(await connect(url))) return;
+    $("error").textContent += " Trying again every few seconds.";
+    while (!steppedIn) {
+      await new Promise((done) => setTimeout(done, 5000));
+      const answers = await invoke("server_answers", { url }).catch(() => false);
+      if (answers && !steppedIn) return open(url);
+    }
+  };
+
   document.querySelector("form").addEventListener("submit", (e) => {
     e.preventDefault();
+    steppedIn = true;
     const url = $("address").value.trim();
     if (!url) return show("", "Enter your BawtHub address, like bawthub.example.com");
     $("connect").disabled = true;
@@ -101,11 +116,12 @@
     void connect(url);
   });
   $("address").addEventListener("input", () => {
+    steppedIn = true;
     $("anyway").hidden = true;
     $("connect").textContent = "Connect";
   });
   $("anyway").addEventListener("click", () => void open($("address").value.trim()));
-  $("close").addEventListener("click", () => void invoke("quit"));
+  $("close").addEventListener("click", () => void invoke("hide_avatar"));
   document.querySelector("header").addEventListener("mousedown", (e) => {
     if (e.button === 0 && e.target.id !== "close") void invoke("start_drag");
   });
@@ -113,6 +129,7 @@
   // The app comes back here when the server sends visitors to another site to
   // sign in, since Google and others refuse to do that inside an app.
   const askSignIn = (server) => {
+    void invoke("needs_user");
     main.hidden = false;
     $("signin").hidden = false;
     $("setup").hidden = true;
@@ -130,8 +147,12 @@
   $("here").addEventListener("click", () => void invoke("sign_in_here").catch((e) => { $("signin-status").textContent = String(e); }));
   $("other").addEventListener("click", () => show());
 
+  const ask = () => {
+    void invoke("needs_user");
+    show();
+  };
   const signIn = location.search === "?sign-in";
-  invoke("get_servers").then((servers) => (servers[0] && signIn ? askSignIn(servers[0]) : servers[0] ? connect(servers[0]) : show()), () => show());
+  invoke("get_servers").then((servers) => (servers[0] && signIn ? askSignIn(servers[0]) : servers[0] ? reopen(servers[0]) : ask()), ask);
 </script>
 </body>
 </html>

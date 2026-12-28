@@ -6,6 +6,7 @@ import { Button, FormSheet, Input, useCloseEditor } from "@/lib/ui";
 import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import { formatRelativeTime } from "@/lib/dates";
+import { busyClick } from "@/lib/pressFeedback";
 import { keepApi, type KeepDraft, type KeepNote, type KeepWriteResult } from "../api";
 import KeepNoteDetail from "./KeepNoteDetail";
 import KeepNoteEditor from "./KeepNoteEditor";
@@ -80,7 +81,7 @@ export default function KeepNotesPanel({ integrationId, notify, filter: ownerFil
     <div className="flex gap-2">
       <label className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" />
         <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search notes" aria-label="Search notes" className="w-full pl-8 text-reading sm:text-body" /></label>
-      <Button variant="icon" size="lg" onClick={() => void query.refetch()} aria-label="Refresh notes" title="Refresh"><RefreshCw className={clsx("h-3.5 w-3.5", query.isFetching && "animate-spin")} /></Button>
+      <Button variant="icon" size="lg" onClick={(event) => busyClick(event, () => query.refetch())} aria-label="Refresh notes" title="Refresh"><RefreshCw className={clsx("h-3.5 w-3.5", query.isFetching && "animate-spin")} /></Button>
     </div>
     {!controlled && <ViewTabs label="Filter notes" idBase="keep-notes-filter" items={KEEP_FILTERS} value={filter} panel={false}
       onChange={(next) => { setFilter(next); if (view?.mode === "view") setView(null); }} />}

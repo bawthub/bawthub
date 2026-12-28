@@ -319,6 +319,68 @@ test("Med: a short call takes its finished height with whatever follows it, and 
   finally { await late.cleanup(); }
 });
 
+// TASK-4483: one click shows everything, the next puts the card back.
+for (const density of ["minimal", "preview"] as const) {
+  test(`${density}: a click opens the full view and the next one restores the card`, async () => {
+    const ui = await mount({ density, call: finished });
+    const click = () => act(async () => ui.value().toggle());
+    try {
+      const before = shape(ui);
+      assert.equal(ui.value().fullView, false);
+      await click();
+      assert.deepEqual([shape(ui), ui.value().fullView], [{ expanded: true, hideBody: false }, true]);
+      await click();
+      assert.deepEqual([shape(ui), ui.value().fullView], [before, false]);
+      await click();
+      assert.equal(ui.value().fullView, true, "opens fully again");
+    } finally { await ui.cleanup(); }
+  });
+
+  test(`${density}: a card that opened by itself is not a full view, and the first click folds it`, async () => {
+    const ui = await mount({ density, call: longWriting });
+    try {
+      assert.deepEqual([ui.value().expanded, ui.value().fullView], [true, false]);
+      await act(async () => ui.value().toggle());
+      assert.deepEqual([ui.value().expanded, ui.value().fullView], [false, false]);
+      await act(async () => ui.value().toggle());
+      assert.deepEqual([ui.value().expanded, ui.value().fullView], [true, true]);
+    } finally { await ui.cleanup(); }
+  });
+
+  test(`${density}: closing a card whose call failed while it was open does close it`, async () => {
+    const ui = await mount({ density, call: running });
+    try {
+      await act(async () => ui.value().toggle());
+      await ui.render({ call: { ...finished, error: true } });
+      assert.equal(ui.value().fullView, true, "stays open through the end of the call");
+      await act(async () => ui.value().toggle());
+      assert.equal(ui.value().expanded, false);
+    } finally { await ui.cleanup(); }
+  });
+}
+
+test("a sub-agent card open to its summary shows everything on the first click, then its summary again", async () => {
+  for (const density of ["minimal", "preview"] as const) {
+    const ui = await mount({ density, call: finished, isContainer: true, opensToSummary: true });
+    try {
+      for (const fullView of [false, true, false]) {
+        assert.deepEqual([ui.value().expanded, ui.value().fullView], [true, fullView]);
+        await act(async () => ui.value().toggle());
+      }
+    } finally { await ui.cleanup(); }
+  }
+});
+
+test("Full: a click only folds and opens the card, with no full view", async () => {
+  const ui = await mount({ density: "expanded", defaultExpanded: true, call: finished });
+  try {
+    for (const expanded of [false, true]) {
+      await act(async () => ui.value().toggle());
+      assert.deepEqual([ui.value().expanded, ui.value().fullView], [expanded, false]);
+    }
+  } finally { await ui.cleanup(); }
+});
+
 for (const choice of [true, false]) {
   test(`Med: the reader's own ${choice ? "open" : "close"} wins over folding`, async () => {
     const ui = await mount({ ...med, call: longWriting });

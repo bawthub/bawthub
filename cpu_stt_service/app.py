@@ -42,12 +42,7 @@ def create_app(
     # it); without it the live Vosk words stand.
     if reader is None and fetch and os.environ.get("CPU_STT_FINAL_PASS", "1") != "0":
         reader = final_pass.FinalReader(
-            Path(
-                os.environ.get(
-                    "CPU_STT_FINAL_MODEL_PATH",
-                    "/models/whisper/" + final_pass.MODEL_NAME,
-                )
-            ),
+            Path("/models/whisper"),
             threads=int(os.environ.get("CPU_STT_FINAL_THREADS", "4")),
         )
     slot = asyncio.Lock()
@@ -56,12 +51,25 @@ def create_app(
     async def load_reader() -> None:
         assert reader is not None
         try:
-            await run_cpu(final_pass.ensure_model, reader.model_path)
-            await run_cpu(reader.start)
-            logger.info("Whisper re-read ready (%s)", final_pass.MODEL_NAME)
+            await run_cpu(reader.load, final_pass.BASE)
+            window = await run_cpu(reader.window_sec)
         except Exception as exc:  # noqa: BLE001 - live words keep working
             reader.error = f"Whisper re-read unavailable: {exc}"
             logger.error(reader.error)
+            return
+        # TASK-4502: the caller waits for the re-read, so a slow CPU keeps base.en.
+        fast = window <= final_pass.SMALL_MAX_WINDOW_SEC
+        if fast:
+            try:
+                await run_cpu(reader.load, final_pass.SMALL)
+            except Exception as exc:  # noqa: BLE001 - base.en keeps working
+                logger.error("Whisper small.en unavailable: %s", exc)
+        logger.info(
+            "Whisper re-read ready (%s): a window took base.en %.2fs, %s for small.en",
+            reader.model_name,
+            window,
+            "fast enough" if fast else "too slow",
+        )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -76,7 +84,7 @@ def create_app(
         except Exception:
             runtime.error = "CPU speech model failed to load"
             logger.exception(runtime.error)
-        # The Vosk model gates health; the larger re-read model loads behind it.
+        # The Vosk model gates health; the re-read models load behind it.
         loading = asyncio.create_task(load_reader()) if fetch and reader else None
         yield
         if loading:
@@ -98,6 +106,7 @@ def create_app(
                 "model_sha256": MODEL_SHA256,
                 "error": runtime.error,
                 "final_pass_ready": bool(reader and reader.model and not reader.error),
+                "final_pass_model": reader.model_name if reader else None,
             },
             status_code=200 if ready else 503,
         )

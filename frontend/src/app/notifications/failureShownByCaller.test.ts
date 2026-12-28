@@ -9,7 +9,6 @@ import { scheduleMutation, scheduleRequest } from "@/app/(app)/(dashboard)/tools
 import { useThreadStore } from "@/app/chat/threads/useThreadStore";
 import { agentsApi } from "@/app/tasks/api";
 import { mediaModelsApi } from "@/app/models/mediaModels";
-import type { ProviderUsage } from "@/app/chat/useUsage";
 import { balanceRequest } from "@/app/providers/ProviderBalanceControl";
 import { isEmbeddingOnly, searchLibrary } from "@/app/models/ollamaLibrary";
 import { toolsApi } from "@/app/tools/api";
@@ -95,7 +94,7 @@ test("only requests whose failure is on screen carry the mark", async () => {
     "embedding check": [null, () => isEmbeddingOnly("sample", signal)],
     "all settings": ["shown", () => toolsApi.getAllRuntimeSettings()],
     "integrations": ["shown", () => integrationsApi.list()],
-    "balance save": ["shown", () => balanceRequest({ provider: "sample_api" } as ProviderUsage, 5)],
+    "balance save": ["shown", () => balanceRequest("sample_api", [{ amount_usd: 5, expires_at: null }])],
     "integration removal": [null, () => integrationsApi.disconnect("sample")],
     "Keep notes": ["shown", () => keepApi.list("google-keep")],
     "Talk rooms": ["shown", () => nextcloudApi.rooms()],

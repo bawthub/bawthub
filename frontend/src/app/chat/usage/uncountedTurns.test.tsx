@@ -6,8 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProviderUsageDetails } from "../ContextPill";
 import { ProviderQuota } from "../ProviderQuota";
-import { AccountDetails, AccountRow, type Account } from "../../(app)/(dashboard)/tools/settings/quotas/accounts";
-import { QuotaProviderCard } from "../../(app)/(dashboard)/tools/_components/QuotaSummary";
+import { AccountDetails, AccountLists, type Account } from "../../(app)/(dashboard)/tools/settings/quotas/accounts";
+import { CreditBreakdown } from "../../providers/creditRows";
 import ProviderBalanceControl from "../../providers/ProviderBalanceControl";
 import { balanceLeftText, uncountedTurnsNote } from "./providerQuota";
 import { usageQueryOptions, validUsageBalance, type ProviderUsage, type UsageBalance } from "../useUsage";
@@ -39,8 +39,7 @@ test("a malformed uncounted-turn count, or one on provider-reported credit, fail
 });
 
 test("one wording for the estimate across surfaces", () => {
-  assert.equal(balanceLeftText(estimate), "≈ $52.60 left · 1 turn uncounted");
-  assert.equal(balanceLeftText({ ...estimate, unpriced_turns: 3 }), "≈ $52.60 left · 3 turns uncounted");
+  assert.equal(balanceLeftText(estimate), "≈ $52.60 left");
   assert.equal(balanceLeftText({ ...estimate, unpriced_turns: 0 }), "$52.60 left");
   assert.equal(uncountedTurnsNote({ ...estimate, source: "provider_reported", amount_usd: null, used_usd: null, as_of: null }), null);
 });
@@ -57,7 +56,7 @@ test("the usage query keeps the estimate instead of rejecting it", async (t) => 
   }
 });
 
-test("chip, popover, usage row, details and summary render the estimate, never 'unavailable'", () => {
+test("chip, popover, row, details and breakdown render the estimate, never 'unavailable'", () => {
   const client = new QueryClient();
   client.setQueryData(usageQueryOptions("bot", null, "sample-api").queryKey, report);
   const account: Account = { provider: report, descriptor: { id: "sample-api", label: "Sample API",
@@ -68,17 +67,22 @@ test("chip, popover, usage row, details and summary render the estimate, never '
       createElement("div", null,
         createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
         createElement(ProviderUsageDetails, { selectedBot: "bot", model: "model@sample-api", withIcon: true }),
-        createElement("div", { "data-row": "" }, createElement(AccountRow, { account, onOpen: () => {} })),
-        createElement(AccountDetails, { account, onBalanceSaved: () => {}, onVisibility: () => {}, updating: false }),
-        createElement(QuotaProviderCard, { provider: report, limits: [] }))));
+        createElement("div", { "data-row": "" }, createElement(AccountLists, { accounts: [account], onRenamed: () => {} })),
+        createElement(AccountDetails, { account, onBalanceRefresh: () => {}, onVisibility: () => {}, updating: false }),
+        createElement(CreditBreakdown, { report, name: "Sample API" }))));
     assert.doesNotMatch(html, /unavailable/i);
     // Chip: approximate amount only; chip, tooltip and popover carry no uncounted-turn note.
     assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span[^>]*> left<\/span>/);
     assert.doesNotMatch(html.slice(0, html.indexOf("data-row")), /uncounted/);
     // Only the usage details and the summary keep the caveat sentence.
     assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 2);
-    // Usage row: approximate amount plus the caveat in the shared wording.
-    assert.match(html, /1 turn uncounted · Real credit may be lower/);
+    // Nobody can fix those turns, so nothing says it unasked: closed details only, no warning color (TASK-4295).
+    assert.equal(html.match(/<details/g)?.length, 2);
+    assert.doesNotMatch(html, /<details[^>]* open/);
+    const outside = html.replace(/<details.*?<\/details>/gs, "");
+    assert.doesNotMatch(outside, /uncounted|may be lower/);
+    assert.match(outside.slice(outside.indexOf("data-row")), /≈ \$52\.60/);
+    assert.doesNotMatch(html, /text-amber|Dismiss notice/);
   } finally {
     client.clear();
   }
@@ -92,7 +96,8 @@ test("a fully priced estimate renders unchanged", () => {
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
       createElement("div", null,
         createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
-        createElement(QuotaProviderCard, { provider: priced, limits: [] }))));
+        createElement(CreditBreakdown, { report: priced, name: "Sample API" }),
+        createElement(AccountLists, { accounts: [{ provider: priced }], onRenamed: () => {} }))));
     assert.doesNotMatch(html, /≈|uncounted/);
     assert.match(html, /\$52\.60/);
   } finally {
@@ -101,20 +106,19 @@ test("a fully priced estimate renders unchanged", () => {
 });
 
 test("summary identifies app estimates and the ledger time, not the report fetch time", () => {
-  const html = renderToStaticMarkup(createElement(QuotaProviderCard, { provider: report, limits: [] }));
+  const html = renderToStaticMarkup(createElement(CreditBreakdown, { report, name: "Sample API" }));
   assert.match(html, /App-recorded estimate, not a live provider balance/);
   assert.match(html, /Last ledger update/);
   assert.match(html, new RegExp(`datetime="${new Date(estimate.updated_at! * 1000).toISOString()}"`, "i"));
   assert.doesNotMatch(html, new RegExp(`datetime="${new Date(report.fetched_at! * 1000).toISOString()}"`, "i"));
   assert.match(html, /a model has no known price or a turn(?:&#x27;|&#39;|')s token counts never arrived/);
   assert.match(html, /1 turn uncounted/);
-  assert.match(html, /≈/);
 });
 
 test("estimate provenance never borrows a fetch time or an anchor for missing ledger time", () => {
   for (const updated_at of [undefined, null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1e100]) {
-    const html = renderToStaticMarkup(createElement(QuotaProviderCard, {
-      provider: { ...report, balance: { ...estimate, updated_at } }, limits: [],
+    const html = renderToStaticMarkup(createElement(CreditBreakdown, {
+      report: { ...report, balance: { ...estimate, updated_at } }, name: "Sample API",
     }));
     assert.match(html, /Last ledger update unavailable/);
     assert.doesNotMatch(html, /<time/);
@@ -122,21 +126,19 @@ test("estimate provenance never borrows a fetch time or an anchor for missing le
 });
 
 test("provider-reported credit is not mislabeled as an app estimate", () => {
-  const html = renderToStaticMarkup(createElement(QuotaProviderCard, {
-    provider: { ...report, balance: { ...estimate, source: "provider_reported", unpriced_turns: 0 } }, limits: [],
+  const html = renderToStaticMarkup(createElement(CreditBreakdown, {
+    report: { ...report, balance: { ...estimate, source: "provider_reported", unpriced_turns: 0, credits: [{ amount_usd: 52.6, remaining_usd: 52.6, expires_at: null }] } }, name: "Sample API",
   }));
   assert.doesNotMatch(html, /App-recorded estimate|Last ledger update|uncounted|missing final costs/);
   assert.match(html, /\$52\.60/);
 });
 
-test("the balance form never suggests an uncounted upper bound as the credit to re-enter", () => {
+test("the balance form warns that an uncounted estimate isn't the credit to re-enter", () => {
   const form = (provider: typeof report) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
     createElement(ProviderBalanceControl, { provider, onSaved: () => {} })));
   const html = form(report);
-  assert.match(html, /placeholder="USD"/);
-  assert.doesNotMatch(html, /placeholder="\$52\.60"/);
-  assert.match(html, /The current estimate has 1 turn uncounted and may be too high/);
+  assert.match(html, /The estimate has 1 turn uncounted.*Enter the credit your provider console shows, not the estimate/);
   const priced = form({ ...report, balance: { ...estimate, unpriced_turns: 0 } });
-  assert.match(priced, /placeholder="\$52\.60"/);
+  assert.match(priced, /value="52\.60"/);
   assert.doesNotMatch(priced, /uncounted/);
 });

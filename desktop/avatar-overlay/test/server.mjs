@@ -26,7 +26,7 @@ if (mode === "serve") {
     res.writeHead(200, { "content-type": "text/html" });
     // It reports a drawn avatar, as the real page does: only then does the
     // window lose its title bar and stay on top.
-    res.end("<!doctype html><title>avatar</title><body style='background:#101430;color:#fff'>stand-in avatar page<script>window.__TAURI__?.core.invoke('set_mask', { cols: 1, rows: 1, bits: [1] })</script>");
+    res.end("<!doctype html><title>avatar</title><body style='background:#101430;color:#fff'>stand-in avatar page<script>const t = window.__TAURI__?.core; t?.invoke('set_mask', { cols: 1, rows: 1, bits: [1] }); t?.invoke('avatar_hidden'); window.__setHidden = (h) => { window.wasHidden = h; }</script>");
   }).listen(8443);
 } else {
   const pages = await (await fetch("http://127.0.0.1:9222/json")).json();

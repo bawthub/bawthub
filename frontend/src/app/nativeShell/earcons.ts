@@ -2,6 +2,7 @@ import type { ConversationPhase } from "@/lib/wire/voice";
 import { followSpeaker } from "@/app/audioDevices";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
 import { shellCall } from "@/lib/nativeShell";
+import { appTakesSound, connectNativeSpeech, nativeSpeechAvailable, newSpeechContext } from "./nativeSpeech";
 import { chimeOutput } from "./soundMode";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
@@ -50,14 +51,21 @@ const FADE_S = 0.2;
 const LEVEL = 0.1;
 
 let ctx: AudioContext | null = null;
+/** TASK-4506: iOS doesn't play the page's own sound during a phone call the app makes, so there the app plays
+ *  these, beside the bot's voice: a call stops saved replies, which leaves their stream free. */
+let appInput: Promise<AudioNode> | null = null;
 const buffers = new Map<Earcon, Promise<AudioBuffer | null>>();
 
 function audio(): AudioContext | null {
   const AC = typeof window === "undefined" ? undefined : (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
   if (!AC) return null;
   if (!ctx) {
-    ctx = new AC();
+    ctx = nativeSpeechAvailable() ? newSpeechContext() : new AC();
     followSpeaker(ctx);
+    if (nativeSpeechAvailable()) {
+      appInput = connectNativeSpeech(ctx, "saved").then((speech) => speech.input);
+      appInput.catch(() => { ctx = null; }); // Set up again next time.
+    }
   }
   if (ctx.state !== "running") void ctx.resume().catch(() => {});
   return ctx;
@@ -96,6 +104,25 @@ export function chimesEnabled(): boolean {
 
 export function setChimesEnabled(on: boolean): void {
   writeDevicePreference(DEVICE_PREF_KEYS.callChimes, on ? "on" : "off");
+  for (const tell of chimeListeners) tell();
+}
+
+const chimeListeners = new Set<() => void>();
+/** Told when Call sounds changes in this window: the bot can change it while the menu is open. */
+export function onChimesChange(tell: () => void): () => void {
+  chimeListeners.add(tell);
+  return () => { chimeListeners.delete(tell); };
+}
+
+/** Call settings › Working tone, on the account; NativeShellBridge keeps this copy current. */
+let workingTone = true;
+export function setWorkingTone(on: boolean): void {
+  workingTone = on;
+}
+
+/** Whether the settings let this cue play, as a sound or a vibration. */
+function cueEnabled(earcon: Earcon): boolean {
+  return chimesEnabled() && (earcon !== "working" || workingTone);
 }
 
 /**
@@ -121,7 +148,7 @@ export function playEarcon(earcon: Earcon): () => void {
     fade();
   };
   const output = chimeOutput();
-  if (!chimesEnabled() || output === "none") return stop;
+  if (!cueEnabled(earcon) || output === "none") return stop;
   if (output === "haptic") {
     void shellCall("haptic", { pattern: HAPTICS[earcon] }).catch(() => {});
     return stop;
@@ -129,13 +156,20 @@ export function playEarcon(earcon: Earcon): () => void {
   try {
     const on = audio();
     if (!on) return stop;
-    void load(on, earcon).then((buffer) => {
+    void (async () => {
+      const buffer = await load(on, earcon);
       if (!buffer || stopped) return;
+      const output = appInput ? await appInput : on.destination;
+      if (appInput) {
+        if (!(await appTakesSound("saved")) || stopped) return;
+        await on.resume(); // the call interrupts it
+      }
+      if (stopped) return;
       const amp = on.createGain();
       // The call's volume turns the bot down, so its sounds go down with it.
       const level = LEVEL * useVoiceCallControls.getState().volume;
       amp.gain.value = level;
-      amp.connect(on.destination);
+      amp.connect(output);
       const src = on.createBufferSource();
       src.buffer = buffer;
       src.connect(amp);
@@ -146,7 +180,7 @@ export function playEarcon(earcon: Earcon): () => void {
         amp.gain.linearRampToValueAtTime(0, now + FADE_S);
         src.stop(now + FADE_S);
       };
-    });
+    })().catch(() => {});
   } catch {
     // No sound is better than a broken call.
   }

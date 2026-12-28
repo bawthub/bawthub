@@ -252,7 +252,8 @@ export const HUB_RULES = new RuleTable()
     "POST /api/tasks/releases/:ref/ship")
   .add(SERVICE_ONLY,
     "POST /api/tasks/tasks/:id/activity",
-    "POST /api/system/bots/:slug/deleted")
+    "POST /api/system/bots/:slug/deleted",
+    "POST /api/system/bots/:slug/renamed")
 
   // ── Chat ──
   .add(USER,
@@ -402,6 +403,7 @@ export const HUB_RULES = new RuleTable()
   .add(PROVEN_ADMIN, "PUT /api/system/bot-grants/:tag/bots/:bot")
   // TASK-4073: bots ask for the computer in chat; only a person can allow it.
   .add(PROVEN_ADMIN, "PUT /api/computer-access")
+  .add(PERSON, "POST /api/computer-access/dismiss")
   .add(RENAME,
     "GET /api/system/address/name",
     "POST /api/system/address/rename")
@@ -526,6 +528,7 @@ export const LLM_RULES = new RuleTable()
     "PUT /v1/topic-reports/:bot/phone-offer",
     "POST /v1/topic-reports/:bot/retry",
     "POST /v1/turn-logs/identities",
+    "POST /v1/ui/call-setting/:id/answer",
     "POST /v1/ui/computer/:id/reply",
     "POST /v1/ui/navigate/:id/ack",
     "POST /v1/uploads",
@@ -668,6 +671,9 @@ export const LLM_RULES = new RuleTable()
     "DELETE /v1/providers/:id",
     // TASK-3033: adding a Claude subscription creates catalog rows.
     "POST /v1/providers/claude/accounts",
+    // TASK-4548: named API keys.
+    "POST /v1/providers/:id/keys",
+    "PATCH /v1/providers/:id/key",
     "PUT /v1/providers/github/app-config",
     "POST /v1/providers/github/repos",
     // Deleting a bot, or data that has lost its bot.

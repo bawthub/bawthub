@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { RotateCw, WrapText, X } from "lucide-react";
 import FullFileText from "./FullFileText";
 import type { FullFileSource } from "./fullFileSource";
+import { busyClick } from "@/lib/pressFeedback";
 
 const ACTION = "flex h-11 min-w-11 shrink-0 items-center justify-center rounded-lg px-2 text-white/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
 
@@ -27,7 +28,7 @@ export default function FullFileViewer({ source, titleId, onClose }: {
             <h2 id={titleId} className="break-all font-mono text-reading font-semibold text-white/90">{source.path}</h2>
             <p className="mt-1 break-words text-caption text-sky-100/70">{source.label}</p>
           </div>
-          <button type="button" className={ACTION} aria-label="Refresh full file" title="Refresh full file" onClick={() => void query.refetch()}>
+          <button type="button" className={ACTION} aria-label="Refresh full file" title="Refresh full file" onClick={(event) => busyClick(event, () => query.refetch())}>
             <RotateCw aria-hidden className={`h-4 w-4 ${query.isFetching ? "animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
           <button type="button" className={ACTION} aria-label="Wrap file lines" title="Wrap file lines" aria-pressed={wrap} onClick={() => setWrap((v) => !v)}>

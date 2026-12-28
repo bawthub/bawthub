@@ -37,13 +37,13 @@ const calls: string[] = [];
 function controls(over: Partial<VoiceCallControls> = {}): VoiceCallControls {
   return {
     inCall: true, isStarting: false, botLabel: "Sample", callDuration: 0, isMuted: false, isPaused: false,
-    conversationPhase: "listening", toggleCall() {}, setMuted() {}, setPaused() {},
+    conversationPhase: "listening", hangUp() {}, setMuted() {}, setPaused() {},
     sendNow: () => { calls.push("sendNow"); return true; },
     callBot: BOT, sendText: () => true,
     cancelPending: () => { calls.push("cancel"); setPhase("listening", { pendingSubmit: null }); return true; },
     startOver: () => { calls.push("startOver"); setPhase("listening", { liveUserText: "" }); return true; },
     stopTalking: () => { calls.push("stop"); return true; },
-    micLevel: () => 0.5, voices: [], voiceId: null, setVoice() {},
+    micLevel: () => 0.5, voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {},
     ...over,
   };
 }
@@ -511,6 +511,33 @@ test("TASK-4094: a typed keyword is kept when the menu closes with the field sti
   await act(async () => root.unmount());
   assert.equal(useVoiceCallControls.getState().sendKeyword, "over and out");
   useVoiceCallControls.getState().setSendKeyword("");
+});
+
+test("TASK-4514: the working tone stays in reach, and as chosen, while this device is muted", async () => {
+  reset();
+  const { CallSettingRows } = await import("./callSettings");
+  const { PreferencesContext } = await import("@/lib/preferences");
+  const { ACCOUNT_PREF_KEYS } = await import("@/lib/prefKeys");
+  const saved: unknown[] = [];
+  const get = <T,>(key: string, fallback: T) => (key === ACCOUNT_PREF_KEYS.callWorkingTone ? false : fallback) as T;
+  const prefs = { get, set: (key: string, value: unknown) => { saved.push([key, value]); }, remove() {}, setEntry() {}, initialize: async () => null, owner: null, loadError: false, loading: false };
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await act(async () => root.render(<QueryClientProvider client={queryClient}><PreferencesContext.Provider value={prefs}><CallSettingRows controls={controls()} /></PreferencesContext.Provider></QueryClientProvider>));
+  const toggle = (label: string) => host.querySelector(`[role="switch"][aria-label="${label}"]`) as HTMLButtonElement;
+  const press = (label: string) => act(async () => toggle(label).click());
+  assert.equal(toggle("Working tone, all devices").getAttribute("aria-checked"), "false");
+  await press("Call sounds, this device");
+  assert.match(host.textContent ?? "", /All devices · Muted here/);
+  assert.equal(toggle("Working tone, all devices, muted here").getAttribute("aria-checked"), "false");
+  await press("Call sounds, this device");
+  assert.equal(toggle("Working tone, all devices").getAttribute("aria-checked"), "false");
+  assert.deepEqual(saved, [], "muting this device never saves to the account");
+  await press("Working tone, all devices");
+  assert.deepEqual(saved, [[ACCOUNT_PREF_KEYS.callWorkingTone, true]]);
+  await act(async () => root.unmount());
+  host.remove();
 });
 
 test("TASK-4094: with the setting off nothing changes", async () => {

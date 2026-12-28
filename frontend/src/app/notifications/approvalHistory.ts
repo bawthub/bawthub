@@ -29,6 +29,11 @@ export function withdrawnByRequester(resolvedBy: string | null | undefined): boo
   return !!resolvedBy?.startsWith("requester:");
 }
 
+/** Whether nobody decided it: its bot's card or chat was over (llm-bawt records `system:not-needed`). */
+export function noLongerNeeded(resolvedBy: string | null | undefined): boolean {
+  return !!resolvedBy?.startsWith("system:");
+}
+
 /** Match both identities. An absent row (including a truncated/failed snapshot)
  * is unknown, never evidence that a request was resolved. */
 export function approvalHistoryEntry(item: ApprovalNotice, rows: readonly ApprovalHistoryRow[]) {
@@ -36,7 +41,8 @@ export function approvalHistoryEntry(item: ApprovalNotice, rows: readonly Approv
   const row = requestId ? rows.find((r) => r.id === requestId && r.bot_id === item.botId) : undefined;
   const pending = row?.status === "pending";
   const withdrawn = withdrawnByRequester(row?.resolved_by);
-  const decision = withdrawn ? "Withdrawn" : row?.status ? DECISIONS[row.status] : undefined;
+  const unneeded = noLongerNeeded(row?.resolved_by);
+  const decision = withdrawn ? "Withdrawn" : unneeded ? "No longer needed" : row?.status ? DECISIONS[row.status] : undefined;
   const status = pending ? "Pending · check request" : decision || "Status unavailable";
   const context = row ? approvalRowText({
     toolName: row.tool_name ?? "",
@@ -53,6 +59,7 @@ export function approvalHistoryEntry(item: ApprovalNotice, rows: readonly Approv
     context: context || item.body || item.title.replace(/^Approval needed:\s*/i, ""),
     resolvedAt: row?.resolved_at || null,
     resolution: withdrawn ? "Taken back by the bot that asked"
+      : unneeded ? "Its task or chat was already over"
       : row?.resolved_by_bot || row?.resolved_by ? `Decided by ${row.resolved_by_bot || row.resolved_by}` : null,
   };
 }

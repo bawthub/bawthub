@@ -20,6 +20,7 @@ import { ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResult } from 
 import type { MessageRow } from "./messageResults";
 import { cappedChars } from "./parse";
 import { ToolResponse } from "./ToolRequestResponse";
+import { useShowAll } from "../toolFullView";
 
 export const ACTION =
   "inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption font-medium text-white/60 hover:bg-white/[0.06] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60";
@@ -137,7 +138,7 @@ export function When({ at }: { at?: string }) {
 const MESSAGE_EXCERPT = 600;
 
 function MessageText({ text, more, expanded }: { text: string; more: boolean; expanded: boolean }) {
-  const [all, setAll] = React.useState(false);
+  const { all, fixed, toggle } = useShowAll();
   const long = expanded && text.length > MESSAGE_EXCERPT;
   const shown = long && !all ? `${text.slice(0, MESSAGE_EXCERPT).trimEnd()}…` : text;
   return (
@@ -145,9 +146,9 @@ function MessageText({ text, more, expanded }: { text: string; more: boolean; ex
       <p className={`${TEXT} whitespace-pre-wrap ${expanded ? "" : "line-clamp-3"}`}>
         {shown}{more && !(long && !all) && <span className="text-white/40">…</span>}
       </p>
-      {long && (
+      {long && !fixed && (
         <button type="button" className="text-caption text-cyan-200/80 hover:text-cyan-100"
-          onClick={(event) => { event.stopPropagation(); setAll(!all); }}>
+          onClick={(event) => { event.stopPropagation(); toggle(); }}>
           {all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`}
         </button>
       )}

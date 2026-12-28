@@ -73,6 +73,9 @@ CALLER_TALKS_SEC = 20.0
 LINE_ENDS_SEC = 1.2
 # Words of the caller's still arrive this long after the voice starts answering.
 LATE_WORDS_SEC = 0.7
+# Words that go on with their sentence this soon after it starts were said in a
+# pause it took for the end: the line isn't saved before then (TASK-4340).
+JOIN_SEC = 2.0
 # The caller's last words can also trail a request for work.
 SETTLE_SEC = 0.3
 SETTLE_MAX_SEC = 1.0
@@ -99,6 +102,10 @@ _HUM = re.compile(r"(?:\W*(?:[hm]+|u[hm]+|huh)\b)+\W*", re.IGNORECASE)
 # The live model puts a space before some marks: "check : what", "there —what".
 _STRAY_SPACE = re.compile(r" (?=[,.?!:;](?:\s|$)|—\w)")
 _SENTENCE_END = re.compile(r"[a-z0-9][.?!]$")  # not the first half of "U.S."
+# How a line that stopped short is written, either side's.
+_TRAILS_OFF = re.compile(
+    r"(?:\.\.|…|[—–,-]|\b(?:u[hm]+|e[hr]+m?)\W*)[\"'”’)\s]*$", re.IGNORECASE
+)
 closing: set[asyncio.Task[None]] = set()
 
 
@@ -205,6 +212,7 @@ class LiveFront:
         self._heard: list[Line] = []
         self._space = ""  # came alone, before the words it parts
         self._spoken: Line | None = None
+        self._answered_at = 0.0  # when the voice's latest line began
         self._last_heard = 0.0
         self._last_words = 0.0  # not counting hums
         # They talked through the longest wait: nothing waits again until a gap.
@@ -215,9 +223,11 @@ class LiveFront:
         self._plays_until = 0.0
         # When the caller silenced it, and what it said since its next line began.
         self._silenced_at = 0.0
+        self._cut_short = False  # inside a sentence, so its end may still come
         self._next: list[SpokenAudio | SpokenText] | None = None
         self._next_loud = False
         self._between: list[SpokenAudio | SpokenText] = []  # words since it fell quiet
+        self._words_at = 0.0  # when the last of them came
         self._caller_talked = 0.0
         self._in_order = asyncio.Lock()  # what was kept plays before what follows
         self._told = False
@@ -444,6 +454,8 @@ class LiveFront:
     async def _tell(self, text: str, work_id: str | None = None) -> None:
         if self._voice is not None:
             # Another line starts here, and it retells this.
+            if self._spoken is not None:
+                self._save_heard(before=self._spoken.start)
             self._finish_spoken()
             self._told, self._telling = True, text
             await self._voice.tell(text, work_id)
@@ -491,7 +503,9 @@ class LiveFront:
         if self._silenced_at:
             return True
         starts = (
-            event.text.strip() if isinstance(event, SpokenText) else _loud(event.pcm)
+            _WORD.search(event.text)
+            if isinstance(event, SpokenText)
+            else _loud(event.pcm)
         )
         if self._stopped or not starts or self._speaking(GAP_SEC):
             return False
@@ -503,6 +517,8 @@ class LiveFront:
 
     async def _silence(self) -> None:
         self._silenced_at = self._caller_talked = time.time()
+        said = self._spoken.text if self._spoken is not None else ""
+        self._cut_short = bool(said) and not ends_sentence(said)
         self._next = None
         self._between.clear()
         self._cleared()
@@ -537,8 +553,11 @@ class LiveFront:
         gap = now - self._last_loud
         if isinstance(event, SpokenText):
             self._between.append(event)
+            self._words_at = now
         elif _loud(event.pcm):
-            if gap >= GAP_SEC and (self._next is None or self._talked_on()):
+            if gap >= GAP_SEC and (
+                self._next is None or self._talked_on() or self._old_end()
+            ):
                 self._next = [*self._between]  # in place of any line before it
             self._last_loud, self._next_loud = now, True
             self._between.clear()
@@ -562,15 +581,26 @@ class LiveFront:
             self._caller_talked = now
         if self._next is None and now - self._last_loud >= GAP_SEC:
             self._next, self._next_loud = [*self._between], False
-        if self._talked_on() and self._next and self._next_loud:
-            words = "".join(e.text for e in self._next if isinstance(e, SpokenText))
-            if not ends_sentence(words):  # it broke off for the caller
+        if now - self._words_at >= GAP_SEC:  # words whose sound never came
+            self._between.clear()
+            if self._next and not self._next_loud:
+                self._next = []
+        unsure = self._old_end()
+        if self._next and self._next_loud:
+            words = self._next_words()
+            whole = ends_sentence(words) and not _TRAILS_OFF.search(words)
+            done = whole or self._speaking(GAP_SEC)
+            breath = not _WORD.search(words)  # so far
+            if not done and (breath or self._talked_on()):  # it broke off for them
                 self._next, self._next_loud = [*self._between], False
-        # Not in the gaps between their words. A line they talked on after waits
-        # longer: the voice may have a better answer coming.
+            else:
+                unsure = unsure or breath or not done
+        # Not in the gaps between their words. A line they talked on after, or one
+        # that may be no answer, waits longer: the voice may have a better one coming.
         talked_on = self._talked_on() and self._next and self._next_loud
-        wait = ANSWER_STARTS_SEC if talked_on else GAP_SEC
-        if now - self._caller_talked < wait and since < CALLER_TALKS_SEC:
+        wait = ANSWER_STARTS_SEC if talked_on or unsure else GAP_SEC
+        waiting = now - self._caller_talked < wait or self._words_coming()
+        if waiting and since < CALLER_TALKS_SEC:
             return
         if self._next is not None or since >= CUT_SEC:
             held, self._next = self._next or ([event] if event else []), None
@@ -578,6 +608,35 @@ class LiveFront:
             self._waited_out = since >= CALLER_TALKS_SEC
             for kept in held:
                 await self._say(kept)
+
+    def _next_words(self) -> str:
+        return "".join(e.text for e in self._next or [] if isinstance(e, SpokenText))
+
+    def _old_end(self) -> bool:
+        """What was kept reads like the end of the line talked over.
+
+        The voice nearly always starts a line with a capital.
+        """
+        words = self._next_words()
+        first = _WORD.search(words)
+        return (
+            self._cut_short
+            and first is not None
+            and first[0].islower()
+            and ends_sentence(words)
+        )
+
+    def _words_coming(self) -> bool:
+        """The caller stopped inside a sentence: they may only be thinking.
+
+        Their words come late, and only about half of what they finish gets a mark.
+        """
+        said = self._heard[-1].text.rstrip() if self._heard else ""
+        trails_off = bool(_TRAILS_OFF.search(said))
+        if not said or (ends_sentence(said) and not trails_off):
+            return False
+        wait = ANSWER_STARTS_SEC if trails_off or self._gate.sound else WORDS_BEHIND_SEC
+        return time.time() - self._last_words < wait
 
     def _talked_on(self) -> bool:
         """The caller went on after the voice's line; a shorter gap is inside it."""
@@ -636,11 +695,12 @@ class LiveFront:
         return self._spoken
 
     async def _on_spoken(self, text: str) -> None:
-        if self._stopped or (self._spoken is None and not text.strip()):
-            return
+        if self._stopped or (self._spoken is None and not _WORD.search(text)):
+            return  # a mark alone is what is left of a line that was cut
         line = await self._open_spoken()
         if not line.text:
-            line.start = time.time()  # what came before was a breath
+            # What came before was a breath.
+            line.start = self._answered_at = time.time()
         elif _SENTENCE_END.search(line.text) and text[:1].isupper():
             text = f" {text}"  # the voice went on after a pause
         if self._cut is not None:
@@ -664,9 +724,9 @@ class LiveFront:
         )
         if spoken is None or talked_over:
             self._moved_on()
-        if not self._heard or (
-            talked_over and spoken is not None and self._heard[-1].start < spoken.start
-        ):
+        if self._heard and self._another_line(text, now):
+            self._save_heard(before=self._answered_at)
+        if not self._heard:
             if not _WORD.search(text):
                 self._space = " " if text[-1:].isspace() else self._space
                 return ""
@@ -676,6 +736,25 @@ class LiveFront:
             self._told = False
         self._heard[-1].text += text
         return self._heard[-1].id
+
+    def _another_line(self, text: str, now: float) -> bool:
+        """Whether words that came after the voice's answer began are a new request.
+
+        The live model starts one with a capital, and writes on in lowercase when
+        the caller only paused. A script without capitals counts as new.
+        """
+        line, first = self._heard[-1], _WORD.search(text)
+        answered = self._answered_at
+        if (
+            first is None
+            or max(line.start, line.last) >= answered
+            or now - answered <= LATE_WORDS_SEC
+        ):
+            return False
+        if first[0].islower():
+            line.last = now  # the rest of what they say now is this line's too
+            return False
+        return True
 
     def _moved_on(self) -> None:
         if self._cut is not None:
@@ -694,9 +773,10 @@ class LiveFront:
             now = time.time()
             spoken = self._spoken
             if spoken is not None:
-                if spoken.text and now - spoken.start >= LATE_WORDS_SEC:
+                ended = now - max(spoken.last, self._last_loud) >= LINE_ENDS_SEC
+                if spoken.text and (ended or now - spoken.start >= JOIN_SEC):
                     self._save_heard(before=spoken.start)
-                if now - max(spoken.last, self._last_loud) >= LINE_ENDS_SEC:
+                if ended:
                     self._finish_spoken()
                     await self._call.set_phase(
                         "waiting_llm" if self._work else "listening"
@@ -777,7 +857,9 @@ class LiveFront:
         work_id: str | None,
         opening: bool = False,
     ) -> None:
-        work = Work(began=time.time(), lines=lines, unsent=text)
+        # What the voice says from their first word on follows the request.
+        began = lines[0].start if lines else time.time()
+        work = Work(began=began, lines=lines, unsent=text)
         self._start(work, self._do_work(work, work_id, opening))
 
     def _start(self, work: Work, doing: Any) -> None:

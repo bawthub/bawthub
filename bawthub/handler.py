@@ -24,6 +24,7 @@ from bawthub.constants import (
     MIN_SPEECH_WORDS,
     PAUSE_THRESHOLD,
     PREPARE_BEFORE_PAUSE_SEC,
+    PREPARE_PAUSE_SCORE,
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
     SHORT_TURN_WORDS,
@@ -67,7 +68,11 @@ from bawthub.stt.speech_to_text import (
     STTMarkerMessage,
     STTPartialMessage,
 )
-from bawthub.stt_link import STT_RECONNECT_TIMEOUT_SEC, SttLink
+from bawthub.stt_link import (
+    STT_RECONNECT_TIMEOUT_SEC,
+    STT_UNHEARD_SEC,
+    SttLink,
+)
 from bawthub.timer import Stopwatch
 from bawthub.tts import (
     BaseTTSProvider,
@@ -243,7 +248,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self.force_response_pending = False
         # TASK-2863: caller-chosen silence before a check-in; 0 turns it off.
         self.quiet_check_seconds = USER_SILENCE_TIMEOUT
-        # TASK-2788: caller's reply speed; applies from the next reply on.
+        # TASK-4523: this bot's own reply speed, from the next reply on. None
+        # follows the voice's speed.
         self.speech_rate: float | None = None
 
         # TASK-298 — turn gate. The lock serialises turn transitions between the
@@ -292,7 +298,7 @@ class BawtHubHandler(AsyncStreamHandler):
         self.user_turn_last_word = ""
         # TASK-3883: words spoken before this input-clock time were discarded by
         # Start over, however late the STT delivers them.
-        self._start_over_sec = float("-inf")
+        self.start_over_sec = float("-inf")
         # Reply playback runs in real time on the client, independent of mic
         # frames, so its estimate uses a monotonic clock (injectable in tests).
         self.playback_clock: Callable[[], float] = time.monotonic
@@ -1079,17 +1085,27 @@ class BawtHubHandler(AsyncStreamHandler):
             if not turn_handed_off:
                 reply.over = True
 
+    @staticmethod
+    async def _flush_audio(reply: Reply, queue: asyncio.Queue[Any]) -> None:
+        """A frame of silence, so the end of the reply's audio leaves the encoder.
+
+        TASK-4565: not for a reply without audio. Phones hold their mic for a
+        moment at a call's first sound, while echo cancelling settles; silence
+        from a bot that only handed the call over used that up, and the next
+        bot heard itself and cut its own first line.
+        """
+        if reply.audio_end is not None:
+            await queue.put(
+                (SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+            )
+
     async def _end_turn(self, reply: Reply) -> None:
         """Close a finished reply and hand the turn back to the caller.
 
         An interruption ends the turn itself, so a cancelled reply changes
         nothing here.
         """
-        # Push some silence to flush the Opus state.
-        # Not sure that this is actually needed.
-        await reply.output_queue.put(
-            (SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
-        )
+        await self._flush_audio(reply, reply.output_queue)
         # TASK-4083: the last of the reply is on the caller's phone but not heard
         # yet. Until about then the bot is still speaking and can be cut off.
         if reply.audio_end is not None and not reply.cancelled:
@@ -1144,6 +1160,7 @@ class BawtHubHandler(AsyncStreamHandler):
         self.voice_filter.add_audio(self.audio_received_sec(), float_audio)
         if self.front is not None:
             self.front.hear(self.audio_received_sec(), float_audio)
+            self.stt_link.replay_floor_sec = self.audio_received_sec()
             return
         self.review.read_ahead()
 
@@ -1170,6 +1187,7 @@ class BawtHubHandler(AsyncStreamHandler):
             return
         if self.stt_link.end_of_flush_time is None:
             self.stt_link.watch_deafness(stt, amplitude, array.shape[0])
+            self.stt_link.watch_unheard(stt, amplitude, array.shape[0])
             await self.detect_long_silence()
             await self.review.hold_on_speech(stt)
 
@@ -1180,7 +1198,9 @@ class BawtHubHandler(AsyncStreamHandler):
 
                 await self.stt_link.flush(stt)
             else:
-                self.barge_in.watch(stt, amplitude, array.shape[0])
+                if not self.stt_link.catching_up:
+                    # Else its pause score is about sound from a while ago.
+                    self.barge_in.watch(stt, amplitude, array.shape[0])
                 self._prepare_near_pause(stt)
         else:
             # We do not try to detect interruption here, the STT would be processing
@@ -1226,6 +1246,9 @@ class BawtHubHandler(AsyncStreamHandler):
             return None
         if self.chatbot.conversation_state() != "user_speaking":
             return None
+        # TASK-4544: more of this turn is still being read.
+        if self.stt_link.catching_up:
+            return None
 
         # This is how much wall clock time has passed since we received the last ASR
         # message. Assumes the ASR connection is healthy, so that stt.sent_samples is up
@@ -1266,7 +1289,14 @@ class BawtHubHandler(AsyncStreamHandler):
     def _prepare_near_pause(self, stt: SpeechToText) -> None:
         """TASK-4250: the turn looks about to end; get its text ready."""
         silence = self._turn_silence(stt)
-        if silence is not None and silence[1] - silence[0] <= PREPARE_BEFORE_PAUSE_SEC:
+        if (
+            silence is not None
+            and silence[1] - silence[0] <= PREPARE_BEFORE_PAUSE_SEC
+            # TASK-4502: Vosk sends a stretch's words all at once and its pause
+            # after them. Before that, only the first words may have been heard,
+            # and what is prepared from those is thrown away.
+            and stt.pause_prediction.value > PREPARE_PAUSE_SCORE
+        ):
             self.review.prepare()
 
     def determine_pause(self) -> bool:
@@ -1281,9 +1311,19 @@ class BawtHubHandler(AsyncStreamHandler):
         ):
             return False
         # TASK-4142: the recognizer can go quiet on speech the mic still hears.
-        if (
+        if self.review.caller_voice_in_last(MIN_SILENCE_BEFORE_PAUSE_SEC) and (
             time_since_last_message < required_silence + VOICE_WITHOUT_WORDS_MAX_SEC
-            and self.review.caller_voice_in_last(MIN_SILENCE_BEFORE_PAUSE_SEC)
+            or self.stt_link.retry_silence()
+        ):
+            return False
+        # TASK-4544: nor does it end on a stretch of the caller's speech that
+        # gave no words, however quiet the last moment was.
+        if (
+            self.stt_link.unheard_sec(stt) >= STT_UNHEARD_SEC
+            and self.review.caller_voice_in_last(
+                time_since_last_message - MIN_SILENCE_BEFORE_PAUSE_SEC
+            )
+            and self.stt_link.retry_silence()
         ):
             return False
         # Enough to tell a caller who paused from words that were never heard.
@@ -1345,33 +1385,43 @@ class BawtHubHandler(AsyncStreamHandler):
                 # across the room) never reaches the transcript, the turn or
                 # barge-in.
                 word_input_sec = self.stt_link.to_input_sec(data.start_time)
+                text, first_sec = data.text, word_input_sec
+                said_sec = word_input_sec
+                if text:
+                    text = self.stt_link.without_reread(text, word_input_sec)
+                    if not text:
+                        continue
                 # TASK-2957: another person's voice is dropped first, so it
                 # never teaches the level gate their loudness. Nor does the
                 # bot's own echo (TASK-3782).
-                if data.text and not await self.barge_in.heard_is_caller(
-                    data.text, word_input_sec
-                ):
-                    self.rejected_secs.append(word_input_sec)
-                    continue
-                if data.text and not self.speaker_gate.accept_word(word_input_sec):
+                if text:
+                    text, first_sec, said_sec = await self.barge_in.callers_words(
+                        text, word_input_sec
+                    )
+                    if not text:
+                        self.rejected_secs.append(word_input_sec)
+                        continue
+                # TASK-4569: the bot's words may have come first in the result, so
+                # the level is judged where the caller's were said.
+                if text and not self.speaker_gate.accept_word(said_sec):
                     gate = self.speaker_gate
                     logger.info(
                         "Ignoring quiet background word: level %.1f dB, "
                         "threshold %.1f dB (reference %.1f dB)",
-                        gate.judged_level_db(word_input_sec),
-                        gate.threshold_db(word_input_sec) or 0.0,
+                        gate.judged_level_db(said_sec),
+                        gate.threshold_db(said_sec) or 0.0,
                         gate.reference_db or 0.0,
                     )
-                    self.rejected_secs.append(word_input_sec)
+                    self.rejected_secs.append(said_sec)
                     continue
                 # Checked after the awaits above: Start over can land meanwhile.
-                if data.text and word_input_sec < self._start_over_sec:
+                if text and word_input_sec < self.start_over_sec:
                     logger.info("Ignoring a word spoken before Start over")
                     continue
 
                 await self.output_queue.put(
                     ora.ConversationItemInputAudioTranscriptionDelta(
-                        delta=data.text,
+                        delta=text,
                         start_time=data.start_time,
                     )
                 )
@@ -1379,7 +1429,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 # The STT sends an empty string as the first message, but we
                 # don't want to add that because it can trigger a pause even
                 # if the user hasn't started speaking yet.
-                if data.text == "":
+                if text == "":
                     continue
                 self.words_heard += 1
 
@@ -1398,18 +1448,19 @@ class BawtHubHandler(AsyncStreamHandler):
                     await self.set_phase("listening")
 
                 self.stt_link.last_message_time = data.start_time
-                self.user_turn_last_word = data.text
-                if _PUNCTUATION.search(data.text):
+                self.user_turn_last_word = text
+                if _PUNCTUATION.search(text):
                     self.stt_link.punctuates = True
-                is_new_message = await self.add_chat_message_delta(data.text, "user")
+                is_new_message = await self.add_chat_message_delta(text, "user")
+                self.stt_link.note_word(first_sec, first=is_new_message)
                 if is_new_message:
                     self.turn_carried_text = ""
                     self.turn_word_secs = []
                     self.turn_live_words = []
                 # One time per word: an event can carry several ("AdGuard and"),
                 # and the final pass needs a time for every word of the text.
-                live_words = data.text.split()
-                self.turn_word_secs.extend([word_input_sec] * len(live_words))
+                live_words = text.split()
+                self.turn_word_secs.extend([first_sec] * len(live_words))
                 self.turn_live_words.extend(live_words)
                 if is_new_message:
                     # Ensure we don't stop after the first word if the VAD didn't have
@@ -1484,13 +1535,8 @@ class BawtHubHandler(AsyncStreamHandler):
         if session_voice:
             template, session_voice = await reply_voice(template, session_voice)
 
-        # TASK-2788: only providers that honour it get the caller's speed.
-        rate_kwargs: dict[str, float] = (
-            {"speech_rate": self.speech_rate}
-            if self.speech_rate is not None
-            and getattr(template, "supports_speech_rate", False) is True
-            else {}
-        )
+        # One speed for the whole reply; providers without one ignore it.
+        speech_rate = self.speech_rate
 
         async def _init() -> BaseTTSProvider:
             # A turn can work for minutes before it answers; it takes a place
@@ -1532,7 +1578,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     # the reply after its first word (TASK-2949).
                     get_time=lambda: self.playback_clock(),
                     lead_s=CALL_LEAD_S,
-                    **rate_kwargs,
+                    speech_rate=speech_rate,
                 )
 
             # Retry other failures with backoff: the template said the engine
@@ -1699,11 +1745,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 ):
                     self.output_queue.put_nowait(item)
 
-            # Push some silence to flush the Opus state.
-            # Not sure that this is actually needed.
-            await self.output_queue.put(
-                (SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
-            )
+            await self._flush_audio(reply, self.output_queue)
 
             await self.output_queue.put(ora.BawtHubInterruptedByVAD())
 
@@ -1745,7 +1787,7 @@ class BawtHubHandler(AsyncStreamHandler):
 
     async def detect_long_silence(self):
         """Handle situations where the user doesn't answer for a while."""
-        if self.paused or self.quiet_check_seconds <= 0:
+        if self.paused or self.quiet_check_seconds <= 0 or self.stt_link.catching_up:
             # Reset timer so unpausing doesn't immediately trigger long silence.
             self.waiting_for_user_start_time = self.audio_received_sec()
             return
@@ -1835,9 +1877,9 @@ class BawtHubHandler(AsyncStreamHandler):
         if session.send_keyword is not None:
             await self.review.set_keyword(session.send_keyword)
 
-        if session.speech_rate is not None:
-            self.speech_rate = session.speech_rate
-            logger.info("Speech rate: %.2fx", self.speech_rate)
+        if "bot_speed" in session.model_fields_set:
+            self.speech_rate = session.bot_speed
+            logger.info("Speech rate: %s", self.speech_rate or "the voice's own")
 
         self.tts_voice = next_voice
 
@@ -1874,6 +1916,7 @@ class BawtHubHandler(AsyncStreamHandler):
         agent_bot: bool,
         live_voice: bool,
         voice: str | None,
+        speech_rate: float | None,
         session_id: str | None,
     ) -> None:
         """TASK-4241: the call goes on with another bot. Between replies only,
@@ -1885,6 +1928,7 @@ class BawtHubHandler(AsyncStreamHandler):
         self.agent_bot = agent_bot
         self.live_voice = live_voice
         self.tts_voice = voice
+        self.speech_rate = speech_rate
         self.session_id = session_id
         if self.phase in ("waiting_llm", "streaming_text", "speaking_tts"):
             await self.set_phase("listening")
@@ -2042,7 +2086,7 @@ class BawtHubHandler(AsyncStreamHandler):
             logger.info("start_over ignored (phase=%s)", self.phase)
             return
         logger.info("Caller started over (phase=%s)", self.phase)
-        self._start_over_sec = self.audio_received_sec() + START_OVER_MARGIN_SEC
+        self.start_over_sec = self.audio_received_sec() + START_OVER_MARGIN_SEC
         self.review.stop_timer()
         # No turn is in flight, so this is only the cleanup before review.
         self.review.cancel_submit()

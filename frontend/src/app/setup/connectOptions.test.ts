@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressProblem, ANSWERS, checkProblem, haveFor, localServers, MORE, providerForKey, saveKeyProblem, seeAllLabel, UNMARKED_KEYS } from "./connectOptions";
+import { addressProblem, ANSWERS, checkProblem, haveFor, localServers, MORE, providerForKey, saveKeyProblem, seeAllLabel, smallJobsText, UNMARKED_KEYS } from "./connectOptions";
+
+test("only a plan needs a second connection for small jobs (TASK-4574)", () => {
+  assert.match(smallJobsText("claude-plan"), /Claude plan only for your bots.*need a second connection, like an OpenRouter key/);
+  assert.match(smallJobsText("key"), /couldn’t find a model.*You can add an OpenRouter key/);
+  assert.match(smallJobsText("local"), /The model you picked does these too.*sent online/);
+  for (const billing of ["key", "local"] as const) assert.doesNotMatch(smallJobsText(billing), /need/);
+});
 
 test("a key's first letters name its company, and look-alikes are asked about", () => {
   const known = { "sk-or-v1-abc": "openrouter", "sk-ant-api03-abc": "anthropic-api", "sk-ant-oat01-abc": "claude-setup-token", " sk-proj-abc ": "openai-api", "xai-abc": "xai" };
@@ -45,4 +52,20 @@ test("a local server that didn't connect is explained in the server's own words,
   assert.equal(addressProblem(["http://x is a llama.cpp server. Connect it under llama.cpp server instead.", "Still loading."]).help, "Still loading.");
   assert.equal(localServers("http://localhost:11434")[0], "ollama");
   assert.equal(localServers("http://localhost:8080")[0], "llama-server");
+});
+
+test("a very small model says its answers may be wrong, in the same warning as its speed", () => {
+  const tiny = { provider_id: "ollama", detail: null, model_id: "sample:1b", small: true, can_continue: true };
+  const quick = checkProblem({ ...tiny, status: "very_small" });
+  assert.equal(quick.title, "sample:1b is a very small model.");
+  assert.match(quick.help, /simple questions wrong.*larger model on this computer or an online model.*other ways to connect/);
+  assert.equal(quick.useAnyway, "sample:1b");
+  const slow = checkProblem({ ...tiny, status: "too_slow", minutes: 6 });
+  assert.equal(slow.title, "sample:1b is a very small model and may be slow on this computer.");
+  assert.match(slow.help, /simple questions wrong.*An online model may work better\.\n\n.*about 6 minutes.*faster\. For other ways to connect/);
+  assert.equal(slow.useAnyway, "sample:1b");
+  assert.match(checkProblem({ ...tiny, status: "very_small", detail: "It misreads maps." }).help, /complete tasks\. It misreads maps\. A larger model/);
+  assert.match(checkProblem({ ...tiny, status: "too_slow", minutes: 6, detail: "It misreads maps." }).help, /complete tasks\. It misreads maps\. An online model/);
+  assert.doesNotMatch(checkProblem({ ...tiny, status: "too_slow", minutes: 20, can_continue: false }).help, /smaller model/);
+  assert.match(checkProblem({ ...tiny, status: "very_small" }, "Big One").help, /Your bots still use Big One\.$/);
 });

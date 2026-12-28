@@ -107,7 +107,6 @@
   "src/app/chat/usage/contextBreakdown.css",
   "src/app/chat/usage/liveTurnUsage",
   "src/app/chat/usage/providerQuota",
-  "src/app/chat/usage/quotaWarningDismissals",
   "src/app/chat/usage/turnCostSemantics",
   "src/app/chat/usage/turnProvider",
   "src/app/chat/usage/useProviderBalanceEvents",

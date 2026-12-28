@@ -27,7 +27,8 @@ import { getCurrentDisplayedThread } from "./chat/threads/currentDisplayedThread
 import { useVoiceCall } from "./VoiceCallContext";
 import { type ShellInfo, shellInfo } from "@/lib/nativeShell";
 import { useCallRoute } from "./nativeShell/callRoute";
-import { analyserPeak, BARGE_IN_PREROLL_MS, type BargeInState, bargeInStep, handsFreeForThisCall, heldTalk, heldToSend, micGated, newBargeInState, routeCancelsEcho } from "./nativeShell/handsFree";
+import { analyserPeak, BARGE_IN_PREROLL_MS, type BargeInState, bargeInStep, CallGivenUp, handsFreeForThisCall, heldTalk, heldToSend, micGated, newBargeInState, routeCancelsEcho } from "./nativeShell/handsFree";
+import { dropPhoneCall, placePhoneCall } from "./nativeShell/phoneCall";
 import { type CallAudioDiagnostics, callSocketNote } from "./callAudioDiagnostics";
 import { isLikelyMobile as likelyMobile } from "./likelyMobile";
 import { playEarcon } from "./nativeShell/earcons";
@@ -56,6 +57,8 @@ export interface VoiceCallEngineOptions {
   userId: string | null | undefined;
   voice: string | null;
   voiceName: string | undefined;
+  /** TASK-4523: the call bot's own speech speed; null follows its voice's. */
+  speed: number | null;
   backendServerUrl: string | null;
   /** TASK-4241: the bot the call is asked to go on with, once its voice is known. */
   nextCallBot?: NextCallBot | null;
@@ -97,7 +100,7 @@ export async function syncCanonicalTimeline(
   }
 }
 
-export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, voiceName, backendServerUrl, nextCallBot = null }: VoiceCallEngineOptions) {
+export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, voiceName, speed, backendServerUrl, nextCallBot = null }: VoiceCallEngineOptions) {
   const { setIsInCall, setCallBot, isAvatarVisible, outputAnalyserRef } = useVoiceCall();
   const bawthubConfig = { userId, voice, voiceName };
   const callThread = useVoiceCallControls((st) => st.callThread);
@@ -160,7 +163,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // Hands-free keeps the phone's own mic, whatever the reply plays on.
   const phoneMic = useVoiceCallControls((st) => st.handsFree);
   const voiceFilter = voiceFilterSetting && !headsetMic && (!bluetoothRoute || phoneMic);
-  const speechRate = useVoiceCallControls((st) => st.speechRate);
   // TASK-300 — explicit conversation phase from the server's state machine
   // (the `bawthub.conversation_state` event). This is the authoritative
   // signal for what the voice pipeline is doing. The status pill renders
@@ -212,6 +214,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const firstAudioReceivedRef = useRef(false);
   /** The voice, bot and conversation the server last had from this page. */
   const prevVoiceRef = useRef(voice);
+  const prevSpeedRef = useRef(speed);
   const prevBotRef = useRef(activeCallBot);
   const prevCallThreadRef = useRef(callThread);
   const callStartingRef = useRef(false);
@@ -227,7 +230,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const onDroppedRef = useRef<(over: string | null) => void>(() => {});
   /** The microphone stream's first pages, which every new connection needs first. */
   const opusHeadersRef = useRef<Uint8Array[]>([]);
-  const onConnectButtonPressRef = useRef<() => Promise<boolean>>(async () => false);
+  const hangUpRef = useRef<() => void>(() => {});
   const { sendMessage: rawSendMessage, lastMessage, readyState, getWebSocket } = useWebSocket(
     webSocketUrl ? (socketAttempt ? `${webSocketUrl}&attempt=${socketAttempt}` : webSocketUrl) : null,
     {
@@ -286,7 +289,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       const stuck = "The call couldn't connect to the voice server. Try calling again";
       useVoiceCallControls.setState({ callError: stuck });
       notify.error(stuck, { durationMs: 30_000, source: "voice" });
-      void onConnectButtonPressRef.current();
+      hangUpRef.current();
     }, SOCKET_OPEN_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [shouldConnect, readyState, socketAttempt]);
@@ -311,6 +314,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     // The server has all of this already, so none of it is sent back.
     prevBotRef.current = moved.bot;
     prevVoiceRef.current = moved.voice;
+    prevSpeedRef.current = moved.speed;
     prevCallThreadRef.current = moved.thread;
     if (liveUpdateTimerRef.current) { // a voice change for the bot that left
       clearTimeout(liveUpdateTimerRef.current);
@@ -407,97 +411,99 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     [sendMicPage, handsFreeGate]
   );
 
-  const { setupAudio, startInput, shutdownAudio, audioProcessor } =
+  const { setupAudio, startInput, silence, shutdownAudio, audioProcessor } =
     useAudioProcessor(onOpusRecorded, { mobileOptimized: isLikelyMobile });
 
-  // Resolves true only when this press started a call (shouldConnect set).
-  const onConnectButtonPress = async (): Promise<boolean> => {
-    if (!selectedBot || !bawthubConfig.userId) {
-      return false;
-    }
-
-    if (!shouldConnect) {
-      if (callStartingRef.current) return false;
-      callStartingRef.current = true;
-      setIsStartingCall(true);
-      try {
-        if (!webSocketUrl) throw new Error("Voice connection is not ready yet. Try again");
-        stopPlaybackForCall(); // before the mic opens (TASK-2937)
-        const handsFree = await handsFreeForThisCall();
-        shellPlatformRef.current = (await shellInfo())?.platform;
-        // Hands-free never opens the web mic: on the phone that alone starts call mode.
-        const hasMicrophoneAccess = handsFree || await askMicrophoneAccess();
-        if (!callStartingRef.current) return false; // Page left while permission was pending.
-        if (!hasMicrophoneAccess) {
-          throw new Error("Microphone access failed. Check the microphone permission (browser or app settings) and selected input");
-        }
-        opusHeadersRef.current = [];
-        reconnectRef.current?.stop();
-        await setupAudio(handsFree);
-        if (!callStartingRef.current) {
-          shutdownAudio(); // The host left first, so nothing else closes this mic.
-          return false;
-        }
-        useVoiceCallControls.getState().setHandsFree(handsFree);
-        outputAnalyserRef.current = audioProcessor.current?.outputAnalyser ?? null;
-        micAnalyserRef.current = handsFree ? audioProcessor.current?.micAnalyser ?? null : null;
-        callDiagnosticsRef.current = audioProcessor.current?.diagnostics ?? null;
-        bargeInRef.current = newBargeInState();
-        prerollRef.current = [];
-        callRequestedRef.current = true;
-        // TASK-3794: a call moved here keeps its time, and stays muted or paused.
-        const resume = useVoiceCallControls.getState().resume;
-        resumeSecondsRef.current = resume?.seconds ?? 0;
-        if (resume) {
-          isMutedRef.current = resume.muted;
-          setIsMuted(resume.muted);
-          setIsPaused(resume.paused);
-        }
-        useVoiceCallControls.setState({ resume: null, callError: null });
-        setShouldConnect(true);
-        return true;
-      } catch (error) {
-        if (!callStartingRef.current) return false;
-        callRequestedRef.current = false;
-        shutdownAudio();
-        outputAnalyserRef.current = null;
-        console.warn("[voice] Call startup failed", error);
-        // One toast for repeated failed starts (e.g. tapping Call while the mic is refused).
-        notify.error(voiceStartupMessage(error), { durationMs: 30_000, source: "voice", dedupeKey: "voice-startup" });
-        return false;
-      } finally {
-        // Held through setupAudio() so the call's audio route never drops
-        // between the permission probe and the recorder (TASK-2997).
-        releaseMicrophoneProbe();
-        callStartingRef.current = false;
-        setIsStartingCall(false);
+  /** Resolves true only when this started a call (shouldConnect set). */
+  const startCall = async (): Promise<boolean> => {
+    if (shouldConnect || callStartingRef.current || !selectedBot || !bawthubConfig.userId) return false;
+    const tappedAt = Date.now();
+    callStartingRef.current = true;
+    setIsStartingCall(true);
+    try {
+      if (!webSocketUrl) throw new Error("Voice connection is not ready yet. Try again");
+      stopPlaybackForCall(); // before the mic opens (TASK-2937)
+      const handsFree = await handsFreeForThisCall();
+      shellPlatformRef.current = (await shellInfo())?.platform;
+      // Hands-free never opens the web mic: on the phone that alone starts call mode.
+      const hasMicrophoneAccess = handsFree || await askMicrophoneAccess();
+      if (!callStartingRef.current) return false; // Page left while permission was pending.
+      if (!hasMicrophoneAccess) {
+        throw new Error("Microphone access failed. Check the microphone permission (browser or app settings) and selected input");
       }
-    } else {
-      callRequestedRef.current = false;
-      setShouldConnect(false);
+      opusHeadersRef.current = [];
       reconnectRef.current?.stop();
-      setReconnecting(false);
-      setIsPaused(false);
-      setIsMuted(false);
-      setConversationPhase("listening");
-      firstAudioReceivedRef.current = false;
-      sessionConfiguredRef.current = false;
+      await setupAudio(handsFree, () => placePhoneCall(() => {
+        // Hung up on the lock screen, car or headset before it connected.
+        callStartingRef.current = false;
+        shutdownAudio();
+      }), tappedAt);
+      if (!callStartingRef.current) {
+        shutdownAudio(); // The host left first, so nothing else closes this mic.
+        return false;
+      }
+      useVoiceCallControls.getState().setHandsFree(handsFree);
+      outputAnalyserRef.current = audioProcessor.current?.outputAnalyser ?? null;
+      micAnalyserRef.current = handsFree ? audioProcessor.current?.micAnalyser ?? null : null;
+      callDiagnosticsRef.current = audioProcessor.current?.diagnostics ?? null;
+      bargeInRef.current = newBargeInState();
+      prerollRef.current = [];
+      callRequestedRef.current = true;
+      // TASK-3794: a call moved here keeps its time, and stays muted or paused.
+      const resume = useVoiceCallControls.getState().resume;
+      resumeSecondsRef.current = resume?.seconds ?? 0;
+      if (resume) {
+        isMutedRef.current = resume.muted;
+        setIsMuted(resume.muted);
+        setIsPaused(resume.paused);
+      }
+      useVoiceCallControls.setState({ resume: null, callError: null });
+      setShouldConnect(true);
+      return true;
+    } catch (error) {
+      if (!callStartingRef.current) return false;
+      callRequestedRef.current = false;
       shutdownAudio();
       outputAnalyserRef.current = null;
-      // Repaint the pinned call bot's thread from the canonical history in
-      // place. TASK-2428: clearing the store here blanked the chat on hangup,
-      // because nothing reloads a thread that is already on screen. Started
-      // directly, not on the engine's timer: hangup unmounts the call host,
-      // whose cleanup clears that timer.
-      useVoiceCallControls.getState().clearLiveUserText();
-      if (canonicalSyncTimerRef.current) clearTimeout(canonicalSyncTimerRef.current);
-      if (activeCallBot) void syncCanonicalTimeline(activeCallBot, bawthubConfig.userId);
+      // Hung up on the phone, whose own word of it comes a moment later.
+      if (error instanceof CallGivenUp) return false;
+      console.warn("[voice] Call startup failed", error);
+      // One toast for repeated failed starts (e.g. tapping Call while the mic is refused).
+      notify.error(voiceStartupMessage(error), { durationMs: 30_000, source: "voice", dedupeKey: "voice-startup" });
+      return false;
+    } finally {
+      // Held through setupAudio() so the call's audio route never drops
+      // between the permission probe and the recorder (TASK-2997).
+      releaseMicrophoneProbe();
+      if (!callRequestedRef.current) dropPhoneCall();
+      callStartingRef.current = false;
+      setIsStartingCall(false);
     }
-    return false;
   };
 
-
-  useEffect(() => { onConnectButtonPressRef.current = onConnectButtonPress; });
+  const hangUp = () => {
+    if (!shouldConnect) return;
+    callRequestedRef.current = false;
+    setShouldConnect(false);
+    reconnectRef.current?.stop();
+    setReconnecting(false);
+    setIsPaused(false);
+    setIsMuted(false);
+    setConversationPhase("listening");
+    firstAudioReceivedRef.current = false;
+    sessionConfiguredRef.current = false;
+    shutdownAudio();
+    outputAnalyserRef.current = null;
+    // Repaint the pinned call bot's thread from the canonical history in
+    // place. TASK-2428: clearing the store here blanked the chat on hangup,
+    // because nothing reloads a thread that is already on screen. Started
+    // directly, not on the engine's timer: hangup unmounts the call host,
+    // whose cleanup clears that timer.
+    useVoiceCallControls.getState().clearLiveUserText();
+    if (canonicalSyncTimerRef.current) clearTimeout(canonicalSyncTimerRef.current);
+    if (activeCallBot) void syncCanonicalTimeline(activeCallBot, bawthubConfig.userId);
+  };
+  useEffect(() => { hangUpRef.current = hangUp; });
 
   /** The call is over without the caller hanging up. */
   const endDroppedCall = (message: string) => {
@@ -566,6 +572,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     return () => {
       callStartingRef.current = false;
       callRequestedRef.current = false;
+      dropPhoneCall();
       shutdownAudio();
       outputAnalyserRef.current = null;
     };
@@ -766,7 +773,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         send_keyword: sendKeyword,
         quiet_check_seconds: quietCheckSeconds,
         voice_filter: voiceFilter,
-        speech_rate: speechRate,
+        bot_speed: speed,
         tts_mode: true,
         // TASK-214: hand the animation catalog + visibility signal to the
         // backend at connect time. animations get re-sent if the catalog
@@ -927,20 +934,19 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     pushVoiceFilter();
   }, [voiceFilter]);
 
-  // TASK-2788: reply speed, saved per browser; takes effect on the next reply.
-  const prevRateRef = useRef(speechRate);
-  const pushSpeechRate = useEffectEvent(() => {
-    if (prevRateRef.current === speechRate) return;
-    prevRateRef.current = speechRate;
+  // TASK-4523: the bot's own reply speed; takes effect on the next reply.
+  const pushSpeed = useEffectEvent(() => {
+    if (prevSpeedRef.current === speed) return;
+    prevSpeedRef.current = speed;
     if (readyState !== ReadyState.OPEN) return;
     sendMessage({
       type: "session.update",
-      session: { allow_recording: false, speech_rate: speechRate },
+      session: { allow_recording: false, bot_speed: speed },
     });
   });
   useEffect(() => {
-    pushSpeechRate();
-  }, [speechRate]);
+    pushSpeed();
+  }, [speed]);
 
   // The caller went private during the call: everything from here on belongs to
   // that conversation, which is never saved.
@@ -1085,7 +1091,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     setIsMuted,
     conversationPhase,
     transportReady: webSocketUrl !== null,
-    onConnectButtonPress,
+    startCall,
+    hangUp,
+    silence,
     sendNow,
     sendText,
     sendAttachment,

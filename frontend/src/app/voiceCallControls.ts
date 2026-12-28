@@ -25,7 +25,10 @@ export interface VoiceCallControls {
   isMuted: boolean;
   isPaused: boolean;
   conversationPhase: ConversationPhase;
-  toggleCall: () => void;
+  /** End the call now. The call's own buttons use `hangUpCall`, which answers the tap first. */
+  hangUp: () => void;
+  /** Stop the mic and the bot's voice at once; the call is about to be hung up. Absent when another window runs it. */
+  silence?: () => void;
   setMuted: (v: boolean) => void;
   setPaused: (v: boolean) => void;
   sendNow: () => boolean;
@@ -46,9 +49,12 @@ export interface VoiceCallControls {
   /** TASK-2785: caller's mic level, 0–1, read on each animation frame. */
   micLevel: () => number;
   /** TASK-2785: voices the call bot can speak with, and the one in use. */
-  voices: { id: string; name: string; /** TASK-2788: the voice honours a speech speed. */ speed?: boolean; /** The Moshi recording it speaks with; its speed is saved on the voice (TASK-3838). */ moshiPath?: string }[];
+  voices: { id: string; name: string; /** TASK-2788: the voice honours a speech speed. */ speed?: boolean; /** The Moshi recording it speaks with; the voice's own speed is saved with it (TASK-3838). */ moshiPath?: string; provider?: string; locale?: string }[];
   voiceId: string | null;
   setVoice: (voiceId: string | null) => void;
+  /** TASK-4523: the call bot's own speech speed; null follows its voice's. */
+  speed: number | null;
+  setSpeed: (speed: number | null) => void;
 }
 
 /** TASK-2785: the finished utterance shown for review before it is sent. */
@@ -77,10 +83,8 @@ function savedNumber(key: DevicePrefKey, min: number, max: number, fallback: num
 
 /** TASK-2957: keep only the caller's own voice in a call's transcript. */
 
-/** TASK-2788: reply speed multipliers; 1 is the voice's normal pace. */
-export const SPEECH_RATE_CHOICES = [0.8, 0.9, 1, 1.15, 1.3] as const;
-/** TTS providers whose voices honour the speech rate (others ignore it). */
-export const SPEED_PROVIDERS: ReadonlySet<string> = new Set(["azure"]);
+/** TTS providers whose voices honour a speech speed (others ignore it). */
+export const SPEED_PROVIDERS: ReadonlySet<string> = new Set(["azure", "moshi"]);
 
 export const CALL_VOLUME_KEY = "bawthub.voice.callVolume";
 
@@ -135,12 +139,26 @@ export function privateThreadOnScreen(bot: string): string | null {
 export function endCallInThread(threadId: string): boolean {
   const s = useVoiceCallControls.getState();
   if (s.callThread !== threadId || !(s.startRequested || s.controls?.callBot || s.controls?.isStarting)) return false;
-  if (s.remoteControls || s.localControls?.inCall) s.controls?.toggleCall();
+  if (s.remoteControls || s.localControls?.inCall) s.controls?.hangUp();
   else s.clearStartRequest();
   return true;
 }
 
+/** TASK-4539: a call being hung up, or just over, still on screen where it was. */
+export interface EndingCall {
+  /** The call as it was. */
+  controls: VoiceCallControls;
+  /** False until it is really off. */
+  over: boolean;
+  /** When End was tapped; absent when it ended another way. */
+  tappedAt?: number;
+}
+
 interface VoiceCallControlsState {
+  /** Set by callHangUp.ts. */
+  ending: EndingCall | null;
+  /** Hanging up failed, so the call is still on with its mic and the bot's voice off. Set by callHangUp.ts. */
+  hangUpFailed: boolean;
   /** The live call, whichever window runs it: `remoteControls`, else `localControls`. */
   controls: VoiceCallControls | null;
   /** The call this window runs itself. */
@@ -231,9 +249,6 @@ interface VoiceCallControlsState {
   setHeadsetMic: (on: boolean) => void;
   quietCheckSeconds: number;
   setQuietCheckSeconds: (s: number) => void;
-  /** Reply speech speed (1 = normal) for voices that support it. Saved per browser. */
-  speechRate: number;
-  setSpeechRate: (r: number) => void;
   /** TASK-2863: call playback volume, 0..1. */
   volume: number;
   setVolume: (v: number) => void;
@@ -255,6 +270,8 @@ export function joinTranscript(text: string, piece: string): string {
 }
 
 export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) => ({
+  ending: null,
+  hangUpFailed: false,
   controls: null,
   localControls: null,
   remoteControls: null,
@@ -360,11 +377,6 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     writeDevicePreference(DEVICE_PREF_KEYS.callSendKeyword, sendKeyword);
     set({ sendKeyword });
   },
-  speechRate: savedNumber(DEVICE_PREF_KEYS.callSpeechRate, 0.5, 2, 1),
-  setSpeechRate: (speechRate) => {
-    writeDevicePreference(DEVICE_PREF_KEYS.callSpeechRate, String(speechRate));
-    set({ speechRate });
-  },
   volume: loadCallVolume(),
   setVolume: (v) => {
     // Mirrors the chat menu's shared Volume (a 0.25..1.5 multiplier); not stored here.
@@ -386,9 +398,15 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   },
 }));
 
-/** The bot of a live call, or null when there is none. */
+/** The call to show: the live one, or the one that is ending. */
+export function useShownCall(): VoiceCallControls | null {
+  return useVoiceCallControls((s) => s.ending?.controls ?? s.controls);
+}
+
+/** The bot of the call on screen, live or just ending, or null when there is none. */
 export function useLiveCallBot(): string | null {
-  return useVoiceCallControls(({ controls, startRequested, requestedBot }) => {
+  return useVoiceCallControls(({ controls, startRequested, requestedBot, ending }) => {
+    if (ending) return ending.controls.callBot;
     const requested = startRequested ? requestedBot : null;
     const live = !!controls && (controls.inCall || controls.isStarting || !!requested);
     return live ? controls.callBot ?? requested : null;

@@ -191,7 +191,7 @@ export interface SemanticSearchRow {
   status: string;
   priority: string;
   projectId: string | null;
-  score: number; // cosine similarity in [-1,1], higher = closer
+  score: number; // cosine similarity in [-1,1], higher = closer in meaning
 }
 
 export interface SemanticSearchResult {
@@ -199,9 +199,20 @@ export interface SemanticSearchResult {
   results: SemanticSearchRow[];
 }
 
+// How many of the closest tasks by meaning are put in order by their words too.
+const RERANK_POOL = 100;
+// Reciprocal rank fusion: a higher number flattens the lead of the first places.
+const RANK_DAMPING = 10;
+// PostgreSQL refuses a tsvector over 1 MB, so very long text is read in part.
+const MAX_WORD_CHARS = 100_000;
+
 /**
- * Semantic search over tasks: embed the query, rank by cosine similarity across
- * BOTH the content and response vectors (best of the two). Falls back to a
+ * Semantic search over tasks: embed the query and take the closest tasks by
+ * cosine similarity across BOTH the content and response vectors (best of the
+ * two), then order those by meaning and by shared words together. A long
+ * question's vector is vague, so the right task is often close but not first;
+ * the words it shares, rare ones most and title ones most, settle the order
+ * (TASK-4512). So results are not sorted by `score`. Falls back to a
  * keyword (ILIKE) scan when the embed service is unavailable, so search always
  * returns something useful.
  */
@@ -217,14 +228,44 @@ export async function searchTasksSemantic(
 
   const vec = toVectorLiteral(qvec);
   const rows = await prisma.$queryRaw<Array<Omit<SemanticSearchRow, "score"> & { distance: number }>>`
-    SELECT "id", "shortId", "title", "description", "status", "priority", "projectId",
-      LEAST(
-        "embedding" <=> ${vec}::vector,
-        COALESCE("responseEmbedding" <=> ${vec}::vector, 2)
-      ) AS distance
-    FROM "AgentTask"
-    WHERE "status" <> 'DELETED' AND "embedding" IS NOT NULL
-    ORDER BY distance ASC
+    WITH near AS MATERIALIZED (
+      SELECT "id", distance, row_number() OVER (ORDER BY distance, "id") AS place
+      FROM (
+        SELECT "id", LEAST(
+          "embedding" <=> ${vec}::vector,
+          COALESCE("responseEmbedding" <=> ${vec}::vector, 2)
+        ) AS distance
+        FROM "AgentTask"
+        WHERE "status" <> 'DELETED' AND "embedding" IS NOT NULL
+        ORDER BY distance, "id"
+        LIMIT ${Math.max(limit, RERANK_POOL)}
+      ) closest
+    ), hits AS MATERIALIZED (
+      SELECT t."id", word.lexeme,
+        CASE WHEN 'A' = ANY(word.weights) THEN 2 WHEN 'B' = ANY(word.weights) THEN 1 ELSE 0.5 END AS weight
+      FROM near JOIN "AgentTask" t USING ("id")
+      CROSS JOIN LATERAL unnest(
+        setweight(to_tsvector('english', left(t."title", ${MAX_WORD_CHARS}::int)), 'A')
+        || setweight(to_tsvector('english', left(coalesce(t."description", ''), ${MAX_WORD_CHARS}::int)), 'B')
+        || setweight(to_tsvector('english', left(coalesce(t."response", ''), ${MAX_WORD_CHARS}::int)), 'C')
+        || setweight(to_tsvector('english', left(coalesce(t."outcome", ''), ${MAX_WORD_CHARS}::int)), 'C')
+      ) word
+      WHERE word.lexeme = ANY(tsvector_to_array(
+        to_tsvector('english', left(${trimmed}::text, ${MAX_WORD_CHARS}::int))))
+    ), rarity AS (
+      SELECT lexeme, ln(((SELECT count(*) FROM near) + 1) / (count(*) + 0.5)) AS idf
+      FROM hits GROUP BY lexeme
+    ), worded AS (
+      SELECT "id", row_number() OVER (
+        ORDER BY COALESCE(sum(weight * idf), 0) DESC, min(place)) AS place
+      FROM near LEFT JOIN hits USING ("id") LEFT JOIN rarity USING (lexeme)
+      GROUP BY "id"
+    )
+    SELECT t."id", t."shortId", t."title", t."description", t."status", t."priority", t."projectId",
+      near.distance
+    FROM near JOIN worded USING ("id") JOIN "AgentTask" t USING ("id")
+    ORDER BY 1.0 / (${RANK_DAMPING}::int + near.place) + 1.0 / (${RANK_DAMPING}::int + worded.place) DESC,
+      near.place
     LIMIT ${limit}`;
 
   return {

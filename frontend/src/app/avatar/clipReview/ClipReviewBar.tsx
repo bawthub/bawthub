@@ -10,6 +10,7 @@ import {
 import { readImageFile } from "@/lib/readImageFile";
 import { switchFormat, useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { readVisibleViewport } from "@/lib/ui/visibleViewport";
 
 /**
  * TASK-3589: which animation clip is playing, with thumbs up/down. Shows with
@@ -31,11 +32,16 @@ export interface MyClipVote {
 
 export interface BarOffset { x: number; y: number }
 
-/** Keep a dragged bar inside the window: its whole width and at least its top row. */
-export function clampOffset(o: BarOffset, natural: { left: number; top: number; width: number; height: number }, vw: number, vh: number): BarOffset {
-  const row = Math.min(natural.height, 48);
+/** How much of the page top the app's own bars cover. */
+const COVER = "(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))";
+/** The bar's usual place below them: past the viewer's own button row. */
+const BELOW_BARS_PX = 56;
+
+/** Keep a dragged bar above `vh`: its whole width and at least its top row, or all of it below `floor`. */
+export function clampOffset(o: BarOffset, natural: { left: number; top: number; width: number; height: number }, vw: number, vh: number, floor?: number): BarOffset {
+  const row = floor != null ? natural.height : Math.min(natural.height, 48);
   const x = Math.min(Math.max(o.x, -natural.left), Math.max(-natural.left, vw - natural.width - natural.left));
-  const y = Math.min(Math.max(o.y, -natural.top), Math.max(-natural.top, vh - row - natural.top));
+  const y = Math.max((floor ?? 0) - natural.top, Math.min(o.y, vh - row - natural.top));
   return { x: Math.round(x), y: Math.round(y) };
 }
 
@@ -48,6 +54,8 @@ export interface ClipReviewBarProps {
   position?: "fixed" | "absolute";
   /** TASK-3661: where the person dragged the bar, in px from its usual place. */
   offset?: BarOffset | null;
+  /** Height in px of the message box at the bottom of the page, which the bar never covers (TASK-4606). */
+  boxHeight?: number;
   /** Called once a drag ends (null: back to the usual place). */
   onOffset?: (offset: BarOffset | null) => void;
   /**
@@ -96,9 +104,8 @@ export function clipLine(np: NowPlaying): string {
 export default function ClipReviewBar({
   current, previous, position = "absolute", onVote,
   held = false, heldId, canBack = false, canForward = false,
-  onBack, onForward, onLoop, onResume, onAsking, onCapture, onEdit, edited, onRevert, myVotes = {}, offset, onOffset, onFixedRow,
-  // Below the app top bar and the viewer's own button row.
-  top = "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px) + 56px)",
+  onBack, onForward, onLoop, onResume, onAsking, onCapture, onEdit, edited, onRevert, myVotes = {}, offset, onOffset, boxHeight = 0, onFixedRow,
+  top = `calc(${COVER} + ${BELOW_BARS_PX}px)`,
 }: ClipReviewBarProps) {
   const [pinned, setPinned] = useDevicePreference(DEVICE_PREF_KEYS.avatarClipLabelPinned, PIN_FORMAT);
   // TASK-3661: drag the bar anywhere; `fit` is the offset drawn, kept inside the window.
@@ -107,19 +114,30 @@ export default function ClipReviewBar({
   const want = dragging ?? offset ?? { x: 0, y: 0 };
   const [fit, setFit] = useState<BarOffset>(want);
   const fitRef = useRef(fit);
+  const [asking, setAskingState] = useState<{ target: NowPlaying; other: NowPlaying | null } | null>(null);
+  const formOpen = asking != null;
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return undefined;
     const refit = () => {
       const r = el.getBoundingClientRect();
+      if (!r.width) return; // hidden while a message is typed
       const natural = { left: r.left - fitRef.current.x, top: r.top - fitRef.current.y, width: r.width, height: r.height };
-      const next = clampOffset({ x: want.x, y: want.y }, natural, window.innerWidth, window.innerHeight);
+      // The form is typed in, so all of it stays between the app's bars and the keyboard.
+      const floor = formOpen && position === "absolute" ? natural.top - BELOW_BARS_PX : formOpen || boxHeight ? 0 : undefined;
+      const bottom = (readVisibleViewport()?.height ?? window.innerHeight) - (formOpen ? 0 : boxHeight);
+      const next = clampOffset({ x: want.x, y: want.y }, natural, window.innerWidth, bottom, floor);
       if (next.x !== fitRef.current.x || next.y !== fitRef.current.y) { fitRef.current = next; setFit(next); }
     };
     refit();
-    window.addEventListener("resize", refit); // UI: keep the bar on screen as the window changes size
-    return () => window.removeEventListener("resize", refit);
-  }, [want.x, want.y]);
+    // UI: keep the bar on screen as the window, the keyboard or the bar itself changes size
+    const ro = new ResizeObserver(refit);
+    ro.observe(el);
+    const vv = window.visualViewport;
+    window.addEventListener("resize", refit);
+    vv?.addEventListener("resize", refit);
+    return () => { ro.disconnect(); window.removeEventListener("resize", refit); vv?.removeEventListener("resize", refit); };
+  }, [want.x, want.y, formOpen, position, boxHeight]);
   const rowRef = useRef<HTMLDivElement>(null);
   const alwaysShown = useTouchDevice(ALWAYS_SHOWN_QUERY) || pinned;
   const fixed = alwaysShown && !offset?.x && !offset?.y;
@@ -145,7 +163,6 @@ export default function ClipReviewBar({
     setDragging(null);
     onOffset?.(fitRef.current.x === 0 && fitRef.current.y === 0 ? null : fitRef.current);
   };
-  const [asking, setAskingState] = useState<{ target: NowPlaying; other: NowPlaying | null } | null>(null);
   /** The form holds a clip's saved feedback (not what was typed for this one). */
   const prefilled = useRef(false);
   const setAsking = (next: { target: NowPlaying; other: NowPlaying | null } | null) => {
@@ -232,18 +249,22 @@ export default function ClipReviewBar({
     <div
       ref={rootRef}
       data-clip-review=""
+      // Out of the way of a phone's message box, unless its own form is typed in.
+      data-floats-over-page={formOpen ? undefined : ""}
       data-dragging={dragging ? "" : undefined}
       data-shown={shown ? "" : undefined}
-      className="text-caption"
+      className="flex flex-col text-caption"
       style={{
         position, top, left: position === "absolute" ? "calc(8px + var(--app-nav-tab-left, 0px))" : 8,
-        // A moved bar sits above the chat bar, so dropping it there never hides it.
+        // A moved bar sits above the desktop window's chat bar, so dropping it there never hides it.
         zIndex: fit.x || fit.y || dragging ? 52 : 49,
         transform: fit.x || fit.y ? `translate(${fit.x}px, ${fit.y}px)` : undefined,
         // A fixed width (TASK-3626): the label flexes, so the buttons stay put as it, a
         // confirmation or the dialog change; a second tap lands on the same control.
         width: position === "absolute" ? "min(540px, calc(100% - 16px - var(--app-nav-tab-left, 0px) - var(--app-bot-rail-width, 0px)))" : "min(540px, calc(100% - 16px))",
-        color: "#dfe3ff", display: "flex", flexDirection: "column", gap: 6,
+        color: "#dfe3ff", gap: 6,
+        // Taller than what a keyboard leaves (a phone held sideways): the form scrolls.
+        maxHeight: formOpen ? `calc(var(--shell-height, 100dvh) - ${position === "absolute" ? COVER : "0px"} - 8px)` : undefined,
       }}
     >
       <style>{clipTransportStyles}</style>
@@ -288,7 +309,7 @@ export default function ClipReviewBar({
       </div>
       {status && <div role="status" style={{ background: "#101430", borderRadius: 6, padding: "4px 8px" }}>{status}</div>}
       {asking && (
-        <div role="dialog" aria-label="What was wrong" style={{ padding: 10, borderRadius: 8, background: "rgba(16,20,48,.97)", border: "1px solid rgba(138,124,255,.4)", display: "flex", flexDirection: "column", gap: 8 }}>
+        <div role="dialog" aria-label="What was wrong" className="min-h-0 overflow-y-auto overscroll-contain *:shrink-0" style={{ padding: 10, borderRadius: 8, background: "rgba(16,20,48,.97)", border: "1px solid rgba(138,124,255,.4)", display: "flex", flexDirection: "column", gap: 8 }}>
           <div>
             What was wrong with <strong>{asking.target.label}</strong> ({SLOT_LABEL[asking.target.slot]}, {speedText(asking.target.speed)})?
           </div>

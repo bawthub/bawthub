@@ -117,7 +117,7 @@ export function voiceRoutePolicy(
 }
 
 voiceProxyRoutes.all("/api/v1/*", async (c) => {
-  if (!upstream) return c.json({ error: "Voice backend not configured" }, 503);
+  if (!upstream) return c.json({ error: "Voice backend not configured", code: "voice_not_configured" }, 503);
   const url = new URL(c.req.path.slice(4) + new URL(c.req.url).search, upstream);
   const search = voiceRoutePolicy(url.pathname, url.searchParams, voiceCaller(c));
   if (!search) return c.json({ error: "Admin role required", code: "admin_required" }, 403);

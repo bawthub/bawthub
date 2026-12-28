@@ -14,6 +14,7 @@ import { backendLabel } from "@/app/models/modelGrouping";
 import { toolsApi } from "@/app/tools/api";
 import type { ModelEndpoint } from "@/lib/api-types";
 import { useBotBySlug } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useModels } from "@/lib/useModels";
 import { useHoldMenuLayout } from "./AnchoredChatActionsPanel";
 
@@ -27,6 +28,7 @@ function useChatModelChoice(botSlug: string) {
   const { bot, invalidateBots } = useBotBySlug(botSlug);
   const { invalidateModels } = useModels();
   const queryClient = useQueryClient();
+  const isAdmin = useIsAdmin();
   const scope = endpointScopeFor(bot?.agent_backend);
   const endpointQuery = useModelEndpoints(scope);
   const [optimistic, setOptimistic] = useState<number | null>(null);
@@ -93,7 +95,8 @@ function useChatModelChoice(botSlug: string) {
     saving,
     error,
     save,
-    openAdd: () => setAddOpen(true),
+    // The server lets only an admin add a model or connect a provider.
+    openAdd: isAdmin ? () => setAddOpen(true) : undefined,
     addDialog,
     footerNote: isCodex
       ? "Applies from your next message — changing the model starts a fresh session."

@@ -32,6 +32,7 @@ import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { arrowExpansion, arrowRowKey } from "./messageExpansion";
 import type { SearchResult } from "./SearchProvider";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
+import { busyClick } from "@/lib/pressFeedback";
 
 /** Command-search shell. Source lifecycles, navigation indexing and result
  * presentation live in independent modules so new formats don't grow this modal. */
@@ -288,7 +289,7 @@ export default function Spotlight({ startQuery = "" }: {
         messageFilters={<MessageFilterControls bots={bots} parsed={parsedMessages} query={query} userId={userId} onQuery={(value) => { setQuery(value); setActionError(undefined); }} />} />
       {!filtersOpen && filterSummary && <p className="shrink-0 truncate px-3 pb-1 text-caption text-white/65" title={filterSummary}>{filterSummary}</p>}
       <div ref={listRef} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [overflow-anchor:none] sm:p-3 ${filtersOpen ? "lg:mr-[23rem]" : ""}`}>
-        {navigation.isError && activeSources.includes("locations") && <div role="status" className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-amber-300/[0.07] px-3 text-body text-amber-100"><span>Menu refresh failed. Showing cached locations.</span><button type="button" className={CONTROL} onClick={() => void navigation.refetch()}>Retry</button></div>}
+        {navigation.isError && activeSources.includes("locations") && <div role="status" className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-amber-300/[0.07] px-3 text-body text-amber-100"><span>Menu refresh failed. Showing cached locations.</span><button type="button" className={CONTROL} onClick={(event) => busyClick(event, () => navigation.refetch())}>Retry</button></div>}
         {actionError && <p role="status" className="mb-3 rounded-lg bg-white/[0.05] px-3 py-2 text-body text-white/80">{actionError}</p>}
         {messageFilters && parsedMessages.error && activeSources.includes("messages") && <p role="status" className="mb-2 px-1 text-caption text-amber-100">{parsedMessages.error}</p>}
         {activeSources.includes("sessions") && !messageFilters && !userId && <p className="mb-2 px-1 text-caption text-white/60">Select a user to search sessions.</p>}

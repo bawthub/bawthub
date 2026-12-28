@@ -13,15 +13,15 @@ import { useComposerPresence, useComposerPresenceReport } from "./callComposerPr
 import { resetCallComposer } from "../callComposer";
 import { useChatUiStore } from "./useChatUiStore";
 
-Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} });
+Object.assign(globalThis, { requestAnimationFrame: (draw: FrameRequestCallback) => setTimeout(() => draw(0), 16), cancelAnimationFrame: clearTimeout });
 
 const BOT = "sample-bot";
 const calls: string[] = [];
 const controls = (over: Partial<VoiceCallControls> = {}): VoiceCallControls => ({
   inCall: true, isStarting: false, botLabel: "Sample", callDuration: 65, isMuted: false, isPaused: false,
-  conversationPhase: "speaking_tts", toggleCall() { calls.push("end"); }, setMuted(m: boolean) { calls.push(`mute:${m}`); }, setPaused() {},
+  conversationPhase: "speaking_tts", hangUp() { calls.push("end"); }, setMuted(m: boolean) { calls.push(`mute:${m}`); }, setPaused() {},
   sendNow: () => true, callBot: BOT, sendText: () => true,
-  cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0, voices: [], voiceId: null, setVoice() {},
+  cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0, voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {},
   ...over,
 });
 
@@ -54,21 +54,28 @@ test("the pill shows avatar light, state word, Mute, time and End; no words, Sto
   assert.ok(pill.querySelector("[title=Stop], [title='Send anyway'], [data-testid=call-replay], [data-testid=call-dropped]") === null);
   await act(async () => pill.querySelector<HTMLButtonElement>("[data-testid=call-mute]")!.click());
   await act(async () => pill.querySelector<HTMLButtonElement>("[data-testid=call-end]")!.click());
+  assert.equal(pill.querySelector("[data-testid=call-bar-state]")!.textContent, "Ending…", "before the call is really off");
+  await act(async () => { for (let i = 0; i < 100 && !calls.includes("end"); i++) await new Promise((r) => setTimeout(r, 20)); });
   assert.deepEqual(calls, ["mute:true", "end"]);
   await act(async () => pill.querySelector<HTMLButtonElement>("[data-testid=call-bar-open]")!.click());
   assert.ok(host.querySelector("[data-testid=chat-page]"), "avatar/state opens the call's chat");
   await done();
 });
 
+/** The call, with the last one's end off the screen. */
+const callIs = (over: Partial<VoiceCallControls>) => useVoiceCallControls.setState({ controls: controls(over), ending: null });
+
 test("the narrow row carries the same controls and nothing renders without a call", async () => {
-  useVoiceCallControls.setState({ controls: controls({ isMuted: true, conversationPhase: "listening" }), liveUserText: "", pendingSubmit: null, droppedUtterance: null });
+  callIs({ isMuted: true, conversationPhase: "listening" });
+  useVoiceCallControls.setState({ liveUserText: "", pendingSubmit: null, droppedUtterance: null });
   const row = await mount("row");
   const el = row.host.querySelector("[data-testid=call-bar-row]")!;
   assert.equal(el.querySelector("[data-testid=call-bar-name]")!.textContent, "Sample", "the row names the bot too");
   assert.equal(el.getAttribute("data-call-light"), "muted");
   assert.ok(el.querySelector("[data-testid=call-mute][aria-pressed=true]"));
   await row.done();
-  useVoiceCallControls.setState({ controls: controls({ inCall: false }) });
+  callIs({ inCall: false });
+  useVoiceCallControls.setState({ ending: null });
   const none = await mount("pill");
   assert.ok(none.host.querySelector(".call-bar") === null);
   await none.done();

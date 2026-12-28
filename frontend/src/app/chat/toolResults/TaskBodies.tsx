@@ -29,10 +29,12 @@ import { ReadableValue } from "./ReadableFields";
 import { ReviewRow } from "./TaskReceiptBodies";
 import { ViewerThumbs } from "./WebMediaBodies";
 import { legacyUploadUrl, uploadUrl } from "./webMediaResults";
+import { ResultFold, useToolFullView } from "../toolFullView";
 
 /** One task per line: ID, title (fluid), then status, owner and age at the
  * end. A board row leaves status to its lane heading. */
 function TaskLine({ task, expanded = false, showStatus = true }: { task: TaskRow; expanded?: boolean; showStatus?: boolean }) {
+  const full = useToolFullView();
   const reason = task.blockedReason ? `Blocked: ${task.blockedReason}` : task.waitingReason;
   return (
     <li className="min-w-0 border-b border-white/[0.06] py-0.5" data-task-row={task.shortId}>
@@ -47,7 +49,7 @@ function TaskLine({ task, expanded = false, showStatus = true }: { task: TaskRow
         </span>
       </div>
       {reason && (
-        <p className="text-caption text-amber-100/70 break-words [overflow-wrap:anywhere] line-clamp-1" title={reason}>
+        <p className={`text-caption text-amber-100/70 break-words [overflow-wrap:anywhere] ${full ? "" : "line-clamp-1"}`} title={reason}>
           {reason}
         </p>
       )}
@@ -101,8 +103,7 @@ export function TaskBoardView({ board, expanded = false }: { board: BoardView; e
         </ResultPage>
       ) : <p className="text-caption text-white/65">No task rows returned; lane totals are not empty results.</p>}
       {/* TASK-3605: one coverage line; the per-lane breakdown opens on demand. */}
-      <details className="group min-w-0 border-t border-white/[0.06] pt-1 text-caption text-white/60" data-board-coverage="1"
-        onClick={(event) => event.stopPropagation()}>
+      <ResultFold className="group min-w-0 border-t border-white/[0.06] pt-1 text-caption text-white/60" data-board-coverage="1">
         <summary className="flex min-h-6 cursor-pointer list-none items-center gap-1 hover:text-white/80 [&::-webkit-details-marker]:hidden">
           <span aria-hidden className="transition-transform group-open:rotate-90">›</span>
           {coverageLine(board.lanes)}
@@ -116,7 +117,7 @@ export function TaskBoardView({ board, expanded = false }: { board: BoardView; e
             {lane.unrecognized > 0 && ` · ${lane.unrecognized} unrecognized in Raw`}
           </p>
         ))}
-      </details>
+      </ResultFold>
     </>
   );
 }

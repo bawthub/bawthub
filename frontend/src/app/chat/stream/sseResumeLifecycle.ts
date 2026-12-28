@@ -22,6 +22,10 @@ interface ResumeState {
   bootId?: string | null;
 }
 
+/** The wait before the nth reconnect: at most 4 s for the first minute, so a
+ * page notices soon after a 20 s server restart ends (TASK-4470), then 30 s. */
+export const reconnectDelayMs = (attempt: number) => attempt < 15 ? Math.min(1000 * 2 ** attempt, 4_000) : 30_000;
+
 /** Replay margin before the page's load time (TASK-3181). */
 export const FIRST_CONNECT_SINCE_MARGIN_MS = 5_000;
 /** Above this client/server clock gap the replay can't be trusted to cover the page's fetches. */

@@ -1,12 +1,14 @@
 import { useEffect, type MutableRefObject, type RefObject } from "react";
 import { forgetFollowRoomTool, type FollowRoomHold } from "./contentFloor";
 
+export type Refolded = { kind: "queued" | "tool"; element: HTMLElement } | null;
+
 interface DisclosureOwner {
   followHoldRef: MutableRefObject<FollowRoomHold | null>;
   gestureUntilRef: MutableRefObject<number>;
   suspendedRef: MutableRefObject<boolean>;
-  /** A queued message was just folded: follow again if that is back at the end. */
-  refoldedRef: MutableRefObject<boolean>;
+  /** What the reader just folded or toggled: follow again if that is at the end. */
+  refoldedRef: MutableRefObject<Refolded>;
   isLocked: () => boolean;
   lock: (preferred?: HTMLElement) => void;
   captureAnchor: (preferred?: HTMLElement) => void;
@@ -23,6 +25,17 @@ export function useDisclosureTaps(scrollContainerRef: RefObject<HTMLDivElement |
       if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
       if (!(event.target instanceof Element)) return;
       forgetFollowRoomTool(followHoldRef.current, event.target);
+      // TASK-4483: a tool card opens and closes under its header, which stays
+      // where it was clicked, also at the end of the chat, where following the
+      // bottom would carry it away. Its keys act on the element itself.
+      const toggle = suspendedRef.current ? null : event.target.closest<HTMLElement>("[data-tool-toggle]");
+      const inner = toggle && event.target.closest("button, a, summary, details, input");
+      if (toggle && (event.type === "click" ? !inner || inner === toggle : event.target === toggle && toggle.tagName !== "BUTTON")) {
+        gestureUntilRef.current = 0;
+        lock(toggle.closest<HTMLElement>(".tool-card") ?? toggle);
+        refoldedRef.current = { kind: "tool", element: toggle };
+        return;
+      }
       if (event.type !== "click") return;
       // TASK-4268: opening a waiting message is reading it, so it holds still
       // even at the end of the chat, where the running reply would move it.
@@ -30,7 +43,7 @@ export function useDisclosureTaps(scrollContainerRef: RefObject<HTMLDivElement |
       if (queued) {
         gestureUntilRef.current = 0;
         lock(queued);
-        refoldedRef.current = queued.getAttribute("aria-expanded") === "true";
+        refoldedRef.current = queued.getAttribute("aria-expanded") === "true" ? { kind: "queued", element: queued } : null;
         return;
       }
       const disclosure = isLocked() ? event.target.closest<HTMLElement>("[data-reply-fold-button][data-scroll-anchor]") : null;

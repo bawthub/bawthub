@@ -40,6 +40,7 @@ export interface AppEvents {
   "app:avatar-preset-changed": unknown;
   "app:bot-colors-changed": unknown;
   "app:bot-profile-changed": unknown;
+  "app:call-setting": unknown;
   "app:campus-changed": unknown;
   "app:changed-files-changed": unknown;
   "app:coming-up-changed": unknown;

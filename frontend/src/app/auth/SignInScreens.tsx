@@ -17,7 +17,7 @@ import { Notice } from "@/lib/ui/Notice";
 
 export function AuthScreen({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   useUsablePage();
-  useDesktopFrame();
+  useDesktopFrame(true, true);
   return (
     <main className="app-page-background fixed inset-0 z-popup flex min-h-dvh items-start justify-center overflow-y-auto px-4 py-8 text-white">
       {/* Auto margins centre it, but never push a tall list above the scroll top. */}

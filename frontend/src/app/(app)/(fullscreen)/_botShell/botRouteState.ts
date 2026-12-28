@@ -13,10 +13,16 @@ export function aliasKey(slug: string): string {
   return slug.toLowerCase().replace(/[^a-z0-9_]/g, "") || "default";
 }
 
-/** The live bot a retired slug now points at, or null. */
+/** The live bot a retired slug now points at, or null. A connected install's bot (`bot@install`) is never one of ours. */
 export function botAliasTarget(slug: string, bots: readonly RoutableBot[]): string | null {
+  if (slug.includes("@")) return null;
   const key = aliasKey(slug);
   return bots.find((b) => b.aliases?.includes(key))?.slug ?? null;
+}
+
+/** The ID to use for a saved or requested one: a renamed bot's old ID becomes its new one. */
+export function currentBotId(slug: string, bots: readonly RoutableBot[]): string {
+  return bots.some((b) => b.slug === slug) ? slug : botAliasTarget(slug, bots) ?? slug;
 }
 
 /**

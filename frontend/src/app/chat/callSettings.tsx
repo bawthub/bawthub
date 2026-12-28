@@ -2,16 +2,20 @@
  * Call settings and the audio route switch for the call menu (TASK-3046).
  */
 import { Switch } from "@/lib/ui/Switch";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
-import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
-import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
-import { SavedVoiceSpeedRow } from "./SavedVoiceSpeedRow";
+import { chimesEnabled, onChimesChange, setChimesEnabled } from "../nativeShell/earcons";
+import { pickCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
+import { botSpeedOptions, QUIET_CHECK_OPTIONS, REVIEW_OPTIONS, settingLabel } from "./callSettingList";
+import { useBackendServerUrl } from "../useBackendServerUrl";
+import { voiceOwnSpeed } from "./voice/useRenameVoice";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { MAX_KEYWORD_CHARS } from "../spokenKeyword";
 import { hasCapability, shellInfo } from "@/lib/nativeShell";
+import { usePreference } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { phoneMicOn, savePhoneMic } from "../nativeShell/handsFree";
-import { CALL_VOLUME_KEY, loadCallVolume, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { CALL_VOLUME_KEY, loadCallVolume, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
   // The app's usual speaker icon (read-aloud uses it too), not the box speaker.
@@ -23,14 +27,12 @@ const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
 
 /** TASK-3046: where call audio plays now and the one-tap switch to the other output. */
 export function useRouteToggle() {
-  const current = useCallRoute((s) => s.current);
+  const current = useCallRoute((s) => s.wanted ?? s.current);
   const available = useCallRoute((s) => s.available);
   const target = speakerToggleTarget(current, available);
   const on = current?.type === "speaker";
   const choose = () => {
-    if (!target) return;
-    saveRoutePref(target.type === "speaker" ? "speaker" : "earpiece");
-    selectCallRoute(target, "button");
+    if (target) pickCallRoute(target);
   };
   // The icon shows where the call plays now, so it reads without a label on a phone.
   // The ear only when the phone says so: an unknown route is just sound.
@@ -40,13 +42,23 @@ export function useRouteToggle() {
   return { target, on, choose, Icon, name, title };
 }
 
-/** Remembered on this device. */
-function CallSoundsSwitch() {
-  const [on, setOn] = useState(chimesEnabled);
-  return <Switch words className="text-cyan-200" label="Call sounds" on={on} onChange={(v) => { setChimesEnabled(v); setOn(v); }} />;
+/** Call sounds is remembered on this device and silences every cue; the working tone's own switch is on the account. */
+function CallSoundRows({ botLabel }: { botLabel: string }) {
+  const on = useSyncExternalStore(onChimesChange, chimesEnabled, () => true);
+  const [workingTone, setWorkingTone] = usePreference(ACCOUNT_PREF_KEYS.callWorkingTone, true);
+  return (
+    <>
+      <SettingRow label={settingLabel("call_sounds")} caption="This device" hint="Tones when the call connects, ends or fails, and when no answer is coming. Off also silences the working tone. Applies to this device.">
+        <Switch words className="text-cyan-200" label="Call sounds, this device" on={on} onChange={setChimesEnabled} />
+      </SettingRow>
+      <SettingRow label={settingLabel("working_tone")} caption={on ? "All devices" : "All devices · Muted here"} hint={`A soft tone now and then while ${botLabel} works on an answer. Applies to all your devices.`}>
+        <Switch words className="text-cyan-200" label={on ? "Working tone, all devices" : "Working tone, all devices, muted here"} on={workingTone} onChange={setWorkingTone} />
+      </SettingRow>
+    </>
+  );
 }
 
-export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
+export const ROW_SELECT = "h-9 max-w-[65%] [field-sizing:content] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
 
 /**
  * TASK-3383: how the phone app makes a call. "Hands-free": the bot's voice
@@ -69,7 +81,7 @@ export function MicChoiceRow() {
   }, []);
   if (!supported) return null;
   return (
-    <SettingRow label="Call type" hint="Phone call: hold the phone to your ear, use its speaker, or a car's or headset's own mic. Hands-free: the bot plays as media and may not hear you while it talks; tap Stop to interrupt. Applies from the next call.">
+    <SettingRow label={settingLabel("call_type")} hint="Phone call: hold the phone to your ear, use its speaker, or a car's or headset's own mic. Hands-free: the bot plays as media and may not hear you while it talks; tap Stop to interrupt. Applies from the next call.">
       <select aria-label="Call type" value={phoneMic ? "handsfree" : "call"} onChange={(e) => { const on = e.target.value === "handsfree"; savePhoneMic(on); setPhoneMic(on); }} className={ROW_SELECT}>
         <option value="call">Phone call</option>
         <option value="handsfree">Hands-free</option>
@@ -78,27 +90,36 @@ export function MicChoiceRow() {
   );
 }
 
-/** TASK-2959: one compact row, label left and its current value right; the explanation is the row's tooltip. */
-export function SettingRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+/** TASK-2959: one compact row, label left and its current value right; the explanation is the row's tooltip. A caption is for what a phone, which has no tooltip, must show. */
+export function SettingRow({ label, caption, hint, children }: { label: string; caption?: string; hint: string; children: ReactNode }) {
   return (
     <label title={hint} className="flex min-h-11 items-center gap-3 border-t border-white/5 px-4 first:border-t-0">
-      <span className="min-w-0 flex-1 truncate text-label text-white/90">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-label text-white/90">
+        {label}
+        {caption && <span className="block truncate text-caption text-white/60">{caption}</span>}
+      </span>
       {children}
     </label>
   );
 }
 
-/** TASK-2788: reply speed; hidden for voices that would ignore it. A Moshi voice keeps its own (TASK-3838). */
-export function SpeechSpeedChoices({ controls, speechRate, onPick }: { controls: VoiceCallControls; speechRate: number; onPick: (r: number) => void }) {
+/** The bot's own speech speed, blank for its voice's (TASK-4523); hidden for voices that would ignore it. */
+export function SpeechSpeedChoices({ controls }: { controls: VoiceCallControls }) {
+  const { botLabel, speed, setSpeed } = controls;
   const voice = controls.voices.find((v) => v.id === controls.voiceId);
-  if (voice?.moshiPath) return <SavedVoiceSpeedRow key={voice.moshiPath} path={voice.moshiPath} botLabel={controls.botLabel} />;
-  if (voice?.speed !== true) return null;
+  const url = useBackendServerUrl();
+  const path = voice?.moshiPath;
+  const [own, setOwn] = useState<{ path?: string; speed: number | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void voiceOwnSpeed(url, path).then((read) => { if (live) setOwn({ path, speed: read }); });
+    return () => { live = false; };
+  }, [url, path]);
+  if (!voice?.speed) return null;
   return (
-    <SettingRow label="Speech speed" hint={`Applies from ${controls.botLabel}'s next reply.`}>
-      <select aria-label="Speech speed" value={speechRate} onChange={(e) => onPick(Number(e.target.value))} className={ROW_SELECT}>
-        {SPEECH_RATE_CHOICES.map((r) => (
-          <option key={r} value={r}>{r === 1 ? "Normal" : `${r}×`}</option>
-        ))}
+    <SettingRow label={settingLabel("speech_speed")} caption="This bot only" hint={`Only ${botLabel}; other bots with this voice keep their speed. Applies from ${botLabel}'s next reply.`}>
+      <select aria-label="Speech speed, this bot only" value={speed ?? ""} onChange={(e) => setSpeed(e.target.value === "" ? null : Number(e.target.value))} className={ROW_SELECT}>
+        {botSpeedOptions(own?.path === path ? own?.speed ?? null : null, speed).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
       </select>
     </SettingRow>
   );
@@ -121,11 +142,11 @@ function SendKeywordRows({ botLabel }: { botLabel: string }) {
   useEffect(() => () => { if (unsaved.current !== null) setKeyword(unsaved.current); }, [setKeyword]);
   return (
     <>
-      <SettingRow label="Send when I say a keyword" hint={`Pausing never sends. What you say builds up as one message, and goes to ${botLabel} when you end with the keyword or press Send now.`}>
+      <SettingRow label={settingLabel("send_on_keyword")} hint={`Pausing never sends. What you say builds up as one message, and goes to ${botLabel} when you end with the keyword or press Send now.`}>
         <Switch words className="text-cyan-200" label="Send when I say a keyword" on={on} onChange={setOn} />
       </SettingRow>
       {on && (
-        <SettingRow label="Keyword" hint="Say it last. It is left out of the message. Empty goes back to “send it”.">
+        <SettingRow label={settingLabel("send_keyword")} hint="Say it last. It is left out of the message. Empty goes back to “send it”.">
           <input
             aria-label="Keyword"
             value={typed ?? keyword}
@@ -152,34 +173,26 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
   const setQuietCheckSeconds = useVoiceCallControls((s) => s.setQuietCheckSeconds);
   const voiceFilter = useVoiceCallControls((s) => s.voiceFilter);
   const setVoiceFilter = useVoiceCallControls((s) => s.setVoiceFilter);
-  const speechRate = useVoiceCallControls((s) => s.speechRate);
-  const setSpeechRate = useVoiceCallControls((s) => s.setSpeechRate);
   const { botLabel } = controls;
   return (
     <>
       <SendKeywordRows botLabel={botLabel} />
-      {!sendOnKeyword && <SettingRow label="Review before sending" hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
+      {!sendOnKeyword && <SettingRow label={settingLabel("review_seconds")} hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
         <select aria-label="Review before sending" value={reviewSeconds} onChange={(e) => setReviewSeconds(Number(e.target.value))} className={ROW_SELECT}>
-          {REVIEW_SECONDS_CHOICES.map((s) => (
-            <option key={s} value={s}>{s === 0 ? "Off" : `${s} second${s === 1 ? "" : "s"}`}</option>
-          ))}
+          {REVIEW_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </SettingRow>}
-      <SettingRow label="Only my voice" hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
+      <SettingRow label={settingLabel("only_my_voice")} hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
         <Switch words className="text-cyan-200" label="Only my voice" on={voiceFilter} onChange={setVoiceFilter} />
       </SettingRow>
-      <SettingRow label="Check in when quiet" hint={`${botLabel} speaks up after this much silence.`}>
+      <SettingRow label={settingLabel("quiet_check_seconds")} hint={`${botLabel} speaks up after this much silence.`}>
         <select aria-label="Check in when quiet" value={quietCheckSeconds} onChange={(e) => setQuietCheckSeconds(Number(e.target.value))} className={ROW_SELECT}>
-          {QUIET_CHECK_CHOICES.map((s) => (
-            <option key={s} value={s}>{s === 0 ? "Off" : s < 60 ? `After ${s} seconds` : `After ${s / 60} minute${s === 60 ? "" : "s"}`}</option>
-          ))}
+          {QUIET_CHECK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </SettingRow>
-      <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
+      <SpeechSpeedChoices controls={controls} />
       <MicChoiceRow />
-      <SettingRow label="Call sounds" hint={`A soft tone while ${botLabel} is working, and one when the call connects or ends.`}>
-        <CallSoundsSwitch />
-      </SettingRow>
+      <CallSoundRows botLabel={botLabel} />
     </>
   );
 }

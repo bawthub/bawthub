@@ -36,7 +36,7 @@ def _config(**fields: Any) -> ora.SessionConfig:
 
 async def _resumed(text: str, last: str | None = None, **fields: Any) -> BawtHubHandler:
     handler = BawtHubHandler("page")
-    stt = SimpleNamespace(pause_prediction=SimpleNamespace(value=1.0))
+    stt = SimpleNamespace(received_words=0, pause_prediction=SimpleNamespace(value=1.0))
     handler.quest_manager.quests["stt"] = cast(
         Any, SimpleNamespace(get_nowait=lambda: stt)
     )
@@ -172,7 +172,9 @@ async def test_a_reread_covers_only_the_words_said_after_the_drop(
     handler.turn_live_words = ["call", "Cade"]
     monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
     monkeypatch.setattr(stt_final_pass, "reread", AsyncMock(return_value="call Caid"))
-    monkeypatch.setattr(handler.review, "_current_ahead", lambda: object())
+    monkeypatch.setattr(
+        handler.review, "_current_ahead", lambda: SimpleNamespace(words=[])
+    )
     last = handler.chatbot.chat_history[-1]
     text = await handler.review._final_speech_pass(last, last["content"])
     assert text == last["content"] == "Remind me to call Caid"

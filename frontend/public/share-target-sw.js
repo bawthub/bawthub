@@ -75,7 +75,7 @@ self.addEventListener("push", (event) => {
   const options = {
     body: data.body || "",
     icon: data.icon ? appPath(data.icon) : "/icon-192.png",
-    badge: "/icon-192.png",
+    badge: "/notification-badge.png",
     data: { url: appPath(data.url) },
   };
   if (data.image) options.image = appPath(data.image);

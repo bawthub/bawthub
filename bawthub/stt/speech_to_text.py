@@ -121,6 +121,8 @@ class SpeechToText(ServiceWithStartup):
         # TASK-3474: monotonic time of the last Step consumed, so a deaf call
         # can tell a stalled reader from a recognizer that hears no words.
         self.last_step_at: float | None = None
+        # TASK-4544: the last word it gave us; a replay goes on from there.
+        self.last_word: STTWordMessage | None = None
         self.lead_in_sec = 0.0  # silence sent before the caller's audio
         self.current_time = -STT_DELAY_SEC
         self.time_since_first_audio_sent = Stopwatch(autostart=False)
@@ -274,6 +276,10 @@ class SpeechToText(ServiceWithStartup):
                             0.0, message.start_time - self.lead_in_sec
                         )
                         yield message
+                        # Only now: a word cut off while it is being handled
+                        # has not been heard.
+                        if message.text:
+                            self.last_word = message
                     case STTPartialMessage():
                         yield message
                     case STTEndWordMessage():

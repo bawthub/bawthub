@@ -4,6 +4,7 @@ import { useTaskRetro } from "@/app/tasks/retro/useTaskRetro";
 import { GPT_CACHE_COST_NOTE, RETRO_BUTTON, retroCoverageNote, retroMoney } from "@/app/tasks/retro/RetroView";
 import type { RetroMetric, RetroSummary, RetroTotals, TaskRetro } from "@/lib/taskRetro";
 import { formatWorkTime } from "@/lib/format";
+import { busyClick } from "@/lib/pressFeedback";
 
 /* TASK-2084: popup-only compact retro. The /tasks/retro dashboard keeps RetroView's shared stack. */
 const num = (n: number | null) => n === null ? "Unmeasured" : n.toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -182,7 +183,7 @@ export default function TaskRetroSection({ taskRef }: { taskRef: string }) {
     {query.isPending && <p role="status" className="text-body text-white/75">Loading recorded usage…</p>}
     {query.error && <div role="status" className="space-y-3">
       <p className="text-body leading-6 text-white/80">{query.error.message}</p>
-      <button type="button" className={RETRO_BUTTON} onClick={() => void query.refetch()}>Retry retro</button>
+      <button type="button" className={RETRO_BUTTON} onClick={(event) => busyClick(event, () => query.refetch())}>Retry retro</button>
     </div>}
     {query.data && <TaskRetroBody retro={query.data} />}
   </section>;

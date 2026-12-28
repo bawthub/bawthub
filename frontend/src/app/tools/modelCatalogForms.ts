@@ -82,7 +82,7 @@ export const EMPTY_COMBINED = {
   price_cache_write: "",
 };
 
-export const COMPACT_THRESHOLD_ERROR = "Compact threshold must be blank (global default) or a whole number from 100,000 to 1,000,000.";
+export const COMPACT_THRESHOLD_ERROR = "Compact size must be blank (global default) or a whole number from 100,000 to 1,000,000.";
 export const PRICING_THRESHOLD_ERROR = "Long-context price threshold must be blank (200,000 default), 0 (no warning) or a whole number of tokens.";
 
 /** Keeps a saved value the list doesn't offer selectable. */

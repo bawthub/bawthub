@@ -50,6 +50,19 @@ test("reports an app failure instead of leaving the bot waiting", async () => {
   assert.match(String(r.last?.message), /gone/);
 });
 
+test("a refusal says whether the user switched control off", async () => {
+  for (const on of [true, false]) {
+    const replies: ComputerReply[] = [];
+    let acted = false;
+    await runComputerUse(event(), async (cmd) => {
+      if (cmd === "control_ready") return { computer: "DESK", on: !acted || on };
+      acted = true;
+      return { status: "refused", computer: "DESK", message: "no" };
+    }, async (r) => { replies.push(r); return true; }, NOW);
+    assert.deepEqual(replies.at(-1), { status: "refused", computer: "DESK", message: "no", on });
+  }
+});
+
 test("an app from before bot control has none", async () => {
   assert.equal(await computerReady(async () => { throw new Error("Command control_ready not found"); }), null);
   assert.equal(await computerReady(null), null);

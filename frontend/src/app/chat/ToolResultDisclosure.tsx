@@ -7,6 +7,7 @@ import { toolResultNeedsInspector, type ToolResultMeta } from "./activity/toolRe
 import ToolResultInspector from "./ToolResultInspector";
 import { useChatPaneBot } from "./chatPaneBot";
 import { useCompleteToolResult } from "./toolResults/useCompleteToolResult";
+import { useToolFullView } from "./toolFullView";
 
 interface ToolResultDisclosureProps {
   meta?: ToolResultMeta;
@@ -21,7 +22,11 @@ export default function ToolResultDisclosure({ meta, title }: ToolResultDisclosu
   // Read-only: whichever body fetched the complete result decides the marker.
   const full = useCompleteToolResult(meta, { enabled: false });
 
+  const opened = useToolFullView();
+
   if (!meta || !toolResultNeedsInspector(meta)) return null;
+  // The card already shows all of it, so there is nothing more to open.
+  if (opened && full.text != null) return null;
 
   const status = disclosureStatus(meta, full.text != null, full.failed);
 

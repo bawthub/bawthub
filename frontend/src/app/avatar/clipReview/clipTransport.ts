@@ -20,6 +20,10 @@ html:not([data-desktop-avatar]) [data-clip-review]:focus-within { opacity:1; poi
   display:flex; align-items:center; gap:4px; padding:5px; border-radius:10px;
   background:rgba(16,20,48,.94); border:1px solid rgba(138,124,255,.45); box-shadow:0 10px 28px #07081744;
 }
+/* Beside a phone's keyboard there is only room for the form, which names the clip. */
+html[data-soft-keyboard] [data-clip-row] { display:none }
+/* Sideways, the app's bars fold away while typing (globals.css): the form gets their room. */
+html[data-typing-short] [data-clip-review] { --app-nav-cover:0px; --event-row-offset:0px; --ops-strip-offset:0px }
 [data-clip-row] .clip-name { flex:1; min-width:0; padding:0 7px; font-size:var(--text-body); line-height:19px; font-variant-numeric:tabular-nums }
 [data-clip-row] .clip-name > * { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 [data-clip-row] .clip-name strong { font-weight:600 }

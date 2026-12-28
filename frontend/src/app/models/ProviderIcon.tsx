@@ -1,5 +1,6 @@
 "use client";
 
+import { splitNumbered } from "@/app/providers/useProviders";
 import React from "react";
 import { Box, Cpu, Waypoints } from "lucide-react";
 
@@ -121,6 +122,6 @@ export default function ProviderIcon({
   className?: string;
 }): React.ReactElement {
   const key = (provider ?? "other").toLowerCase();
-  const Glyph = PROVIDER_GLYPHS[key] ?? PROVIDER_GLYPHS.other;
+  const Glyph = PROVIDER_GLYPHS[key] ?? PROVIDER_GLYPHS[splitNumbered(key).base] ?? PROVIDER_GLYPHS.other;
   return <Glyph className={className} />;
 }

@@ -53,6 +53,7 @@ import {
 } from "../lib/taskPromptTemplate";
 import { dispatchTaskToLlmBawt, previewDispatchPrompt } from "../lib/taskDispatchService";
 import { settlePendingHandoff, withdrawStaleDelivery } from "../lib/taskHandoff";
+import { recordSpecApprovals } from "../lib/playgroundTasks";
 import { DISPATCH_MODES, type DispatchMode } from "@/lib/wire/tasks";
 import { recordQueuedTaskDispatch } from "../lib/taskDispatchDelivery";
 import { boardQueryOf, buildBoardView, buildFinishedView, finishedCursorOf } from "../lib/taskBoardView";
@@ -156,6 +157,8 @@ taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
     return c.json({ error: `Task is ${existing.status} and cannot be dispatched`, code: "task_not_dispatchable" }, 409);
   }
   const { claimId, before } = claimed;
+  // Out of REVIEW: a design spec it was asking about is settled (TASK-4547).
+  await recordSpecApprovals(c, existing, { ...existing, status: mode === "plan" ? "PLANNING" : "IN_PROGRESS" });
   // Nor does one already sent that the bot hasn't started.
   await withdrawStaleDelivery(id, botId).catch((err) => {
     console.error("[dispatch] earlier delivery withdrawal failed", { taskId: id, botId, err });

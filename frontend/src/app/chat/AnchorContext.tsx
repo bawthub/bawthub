@@ -25,20 +25,24 @@ interface AnchorContextValue {
 
 const ANCHOR_OFF: AnchorContextValue = { anchorMode: false };
 const ANCHOR_ON: AnchorContextValue = { anchorMode: true };
+/** Which part of the anchored message to land on (`&part=`), null for the message itself. */
+const AnchorPartContext = createContext<string | null>(null);
 const AnchorContext = createContext<AnchorContextValue>(ANCHOR_OFF);
 
 export function AnchorModeProvider({
   anchorMode,
+  part,
   children,
 }: {
   anchorMode: boolean;
+  part: string | null;
   children: ReactNode;
 }) {
   return (
     // One value object per mode: a fresh literal per render would re-render
     // every tool-card group on each streamed token (TASK-1339).
     <AnchorContext.Provider value={anchorMode ? ANCHOR_ON : ANCHOR_OFF}>
-      {children}
+      <AnchorPartContext.Provider value={part}>{children}</AnchorPartContext.Provider>
     </AnchorContext.Provider>
   );
 }
@@ -47,3 +51,5 @@ export function AnchorModeProvider({
 export function useAnchorMode(): boolean {
   return useContext(AnchorContext).anchorMode;
 }
+
+export const useAnchorPart = () => useContext(AnchorPartContext);

@@ -41,6 +41,8 @@ BOT_GONE_REASON = "This bot no longer exists, so the call ended."
 BOT_CHECK_SEC = 5.0
 # How long such a call goes on while llm-bawt can't say: long enough for a restart.
 BOT_UNKNOWN_SEC = 30.0
+# TASK-4564: how long calls to a bot whose ID is changing wait for it to be done.
+RENAME_HOLD_SEC = 45.0
 BOT_UNKNOWN_REASON = "This bot couldn't be checked, so the call ended."
 
 
@@ -104,6 +106,8 @@ class VoiceSessions:
         self._use_listener: Callable[[], None] | None = None
         self._call_listeners: dict[str, set[Callable[[], None]]] = {}
         self._end_listeners: dict[str, set[Callable[[], None]]] = {}
+        # TASK-4564: bots whose ID is changing; each resolves to the ID it then has.
+        self._renaming: dict[str, asyncio.Future[str]] = {}
 
     def on_call_open(
         self, user_id: str, listener: Callable[[], None]
@@ -282,6 +286,42 @@ class VoiceSessions:
                     listener()
                 except Exception:  # pragma: no cover - never break a call
                     logger.exception("call-open listener failed")
+
+    def hold_calls(self, bot_id: str) -> None:
+        """Keep new calls to this bot waiting while its ID changes (TASK-4564).
+
+        Raises ValueError when one is open. Ends with ``release_calls``, or by
+        itself after RENAME_HOLD_SEC, when llm-bawt has given up too.
+        """
+        bot = bot_id.strip().lower()
+        if any((c.bot_id or "").lower() == bot for c in self._connections.values()):
+            raise ValueError("The bot is on a call")
+        self.release_calls(bot)
+        loop = asyncio.get_running_loop()
+        held = self._renaming[bot] = loop.create_future()
+        loop.call_later(RENAME_HOLD_SEC, self._let_go, bot, held, bot)
+
+    def release_calls(self, bot_id: str, renamed_to: str | None = None) -> None:
+        """Calls to this bot go on, under the ID it has now."""
+        bot = bot_id.strip().lower()
+        if (held := self._renaming.get(bot)) is not None:
+            self._let_go(bot, held, renamed_to or bot)
+
+    def _let_go(self, bot: str, held: asyncio.Future[str], current: str) -> None:
+        if not held.done():
+            held.set_result(current)
+        if self._renaming.get(bot) is held:
+            del self._renaming[bot]
+
+    async def settled_bot(self, bot_id: str) -> str:
+        """``bot_id``, or the ID it gets when a change of it is under way, once that is done.
+
+        The caller names the bot (``admit``, ``call_changed_bot``) before it
+        awaits anything else, so no change can begin in between.
+        """
+        while (held := self._renaming.get(bot_id.strip().lower())) is not None:
+            bot_id = await asyncio.shield(held)
+        return bot_id
 
     async def wait_ended(self, connection_id: str) -> str:
         """Wait until the server ends this call; return the reason to show."""
@@ -548,6 +588,11 @@ class UnparkRequest(BaseModel):
     lease_id: str = Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")
 
 
+class ReleaseCallsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    renamed_to: str | None = Field(default=None, min_length=1)
+
+
 # Callers: llm-bawt directly on the internal network, or the BawtHub proxy,
 # which admits /v1/internal/* only for admins and service callers (TASK-2264).
 # Park leases protect transition ordering, not caller authentication.
@@ -560,6 +605,22 @@ async def get_voice_sessions():
 async def end_bot_calls(bot_id: str, now_private: bool = False):
     """End a bot's open calls: all when llm-bawt deletes it, non-admins' when it turns private."""
     return {"ended": voice_sessions.end_calls_for_bot(bot_id, now_private=now_private)}
+
+
+@router.post("/v1/internal/voice/bots/{bot_id}/hold-calls")
+async def hold_bot_calls(bot_id: str):
+    """llm-bawt is about to change this bot's ID; refused while it is on a call."""
+    try:
+        voice_sessions.hold_calls(bot_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"seconds": RENAME_HOLD_SEC}
+
+
+@router.post("/v1/internal/voice/bots/{bot_id}/release-calls")
+async def release_bot_calls(bot_id: str, body: ReleaseCallsRequest):
+    voice_sessions.release_calls(bot_id, body.renamed_to)
+    return {"released": True}
 
 
 @router.post("/v1/internal/voice/park")

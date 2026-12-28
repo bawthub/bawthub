@@ -22,7 +22,7 @@ import { buildVoiceSelectOptions } from "../_lib/voiceOptions";
 import { NewBotAdvanced } from "./NewBotAdvanced";
 import { NewBotFooter } from "./NewBotFooter";
 
-const NEEDS: Record<DraftField, string> = { name: "a name", model: "a model", slug: "a different ID", timeout: "a different timeout" };
+const NEEDS: Record<DraftField, string> = { name: "a name", model: "a model", slug: "a different ID", compact: "a different compact size", timeout: "a different timeout" };
 const MODELS_PAGE = "/settings/models";
 
 /** New Bot asks for a name, what the bot should do and a model. The rest waits under Advanced, already set to work. */
@@ -49,7 +49,7 @@ export function NewBotEditor({
 }) {
   const router = useRouter();
   const id = useId();
-  const ids = { name: `${id}-name`, model: `${id}-model`, slug: `${id}-slug`, timeout: `${id}-timeout`, runtime: `${id}-runtime` };
+  const ids = { name: `${id}-name`, model: `${id}-model`, slug: `${id}-slug`, compact: `${id}-compact`, timeout: `${id}-timeout`, runtime: `${id}-runtime` };
   const { bots } = useBots({ includeInactive: true });
   const used = useMemo(() => new Set(bots.map((bot) => bot.slug)), [bots]);
   const slug = draftSlug(typedSlug, draft.name, used);
@@ -92,7 +92,7 @@ export function NewBotEditor({
     if (creating) return;
     setAttempted(true);
     const [first] = Object.keys(found) as DraftField[];
-    if (first === "slug" || first === "timeout") openAdvancedAt(ids[first]);
+    if (first === "slug" || first === "compact" || first === "timeout") openAdvancedAt(ids[first]);
     else if (first) setGoTo({ id: ids[first] });
     if (first) return;
     writer.cancel();

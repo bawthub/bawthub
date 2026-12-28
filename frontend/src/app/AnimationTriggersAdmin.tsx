@@ -17,6 +17,7 @@ import {
 import { Notice } from "@/lib/ui/Notice";
 
 import { Select, type SelectOption } from "@/lib/ui";
+import { busyClick } from "@/lib/pressFeedback";
 import { GESTURE_NAMES, gestureFor } from "./avatar/creature/gestureRules";
 import { usePoseAnimations } from "./avatar/pose/poseAnimations";
 import { useAvatarStore } from "./useAvatarStore";
@@ -199,7 +200,7 @@ export default function AnimationTriggersAdmin() {
           <span>{error === "503" || error === "404" ? "Backend unavailable" : `Error: ${error}`}</span>
         </div>
         <button
-          onClick={() => void load()}
+          onClick={(event) => busyClick(event, () => load())}
           className="text-caption text-white/40 hover:text-white/70 flex items-center gap-1 transition-colors"
         >
           <RefreshCw className="w-3 h-3" /> Retry
@@ -294,7 +295,7 @@ export default function AnimationTriggersAdmin() {
                   />
                   <p className="text-caption text-white/20 flex-1">Position in catalog list</p>
                   <button
-                    onClick={() => void deleteTrigger(t.id)}
+                    onClick={(event) => busyClick(event, () => deleteTrigger(t.id))}
                     className="shrink-0 text-red-400/60 hover:text-red-400 transition-colors p-1 rounded"
                     title="Delete animation"
                   >

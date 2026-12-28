@@ -1,3 +1,4 @@
+import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -5,6 +6,7 @@ import { endCallInThread, useVoiceCallControls, type VoiceCallControls } from ".
 import { connectNativeShell } from "./NativeShellBridge";
 import { resetShellInfoForTests } from "@/lib/nativeShell";
 import { loadRoutePref, preferredRoute, speakerToggleTarget, useCallRoute } from "./callRoute";
+import { dropPhoneCall, placePhoneCall } from "./phoneCall";
 import { phoneMicOn } from "./handsFree";
 import { moveToPhoneCall } from "./phoneCallMode";
 import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivity";
@@ -60,7 +62,7 @@ function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Re
 }
 
 function controls(over: Partial<VoiceCallControls>): VoiceCallControls {
-  return { inCall: false, botLabel: "Dash", isMuted: false, toggleCall: () => {}, setMuted: () => {} , ...over } as VoiceCallControls;
+  return { inCall: false, botLabel: "Dash", isMuted: false, hangUp: () => {}, setMuted: () => {} , ...over } as VoiceCallControls;
 }
 
 test("a web call becomes a phone call and ends with it", async (t) => {
@@ -74,6 +76,26 @@ test("a web call becomes a phone call and ends with it", async (t) => {
   await setImmediate();
   assert.deepEqual(shell.methods(), ["startCall", "endCall"]);
   assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash", handsFree: false });
+});
+
+test("TASK-4539: a phone call that doesn't end is asked again, then said", async (t) => {
+  fakeShell(t);
+  const calls: string[] = [];
+  let answers = [false, true];
+  const { stopInApp } = await import("./phoneCall");
+  const said = () => JSON.stringify(useNotificationStore.getState()).includes("Still on");
+  t.after(() => useNotificationStore.getState().clear());
+  (window as unknown as { Capacitor: { nativePromise: unknown } }).Capacitor.nativePromise = async (_: string, method: string) => {
+    calls.push(method);
+    if (!answers.shift()) throw new Error("no");
+  };
+  await stopInApp("endCall", "Still on");
+  assert.deepEqual(calls, ["endCall", "endCall"]);
+  assert.equal(said(), false);
+  answers = [false, false];
+  await stopInApp("endCall", "Still on");
+  await setImmediate();
+  assert.equal(said(), true);
 });
 
 test("a hands-free call tells the phone to keep it on media", async (t) => {
@@ -92,7 +114,7 @@ test("hanging up from the car or notification ends the web call once", async (t)
   t.after(stop);
   await setImmediate();
   let toggles = 0;
-  const c = controls({ inCall: true, toggleCall: () => { toggles++; useVoiceCallControls.setState({ controls: controls({ inCall: false }) }); } });
+  const c = controls({ inCall: true, hangUp: () => { toggles++; useVoiceCallControls.setState({ controls: controls({ inCall: false }) }); } });
   useVoiceCallControls.setState({ controls: c });
   shell.emit("hangupRequested", { source: "system" });
   await setImmediate();
@@ -128,7 +150,7 @@ test("a hands-free call Android refuses in the background ends the web call", as
   t.after(stop);
   await setImmediate();
   let toggles = 0;
-  useVoiceCallControls.setState({ controls: controls({ inCall: true, toggleCall: () => { toggles++; useVoiceCallControls.setState({ controls: controls({ inCall: false }) }); } }) });
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, hangUp: () => { toggles++; useVoiceCallControls.setState({ controls: controls({ inCall: false }) }); } }) });
   await setImmediate();
   shell.emit("callState", { state: "error", reason: "handsfree_background" });
   await setImmediate();
@@ -326,10 +348,10 @@ test("picking the earpiece in a hands-free call calls again as a phone call, the
   const shell = fakeShell(t, { storage: { "bawthub.shell.phoneMic": "on" } });
   let hungUp = 0;
   const store = useVoiceCallControls;
-  const toggleCall = () => { hungUp++; store.setState({ handsFree: false }); store.getState().setControls(null); };
+  const hangUp = () => { hungUp++; store.setState({ handsFree: false }); store.getState().setControls(null); };
   const start = () => {
     store.setState({ handsFree: true, callThread: "private-1" });
-    store.getState().setControls(controls({ inCall: true, callBot: "helper", callDuration: 42, isMuted: true, isPaused: false, toggleCall }));
+    store.getState().setControls(controls({ inCall: true, callBot: "helper", callDuration: 42, isMuted: true, isPaused: false, hangUp }));
   };
   const shown = () => { const c = store.getState().controls; return c && [c.callBot, c.inCall, c.isStarting]; };
   t.after(() => { store.getState().clearStartRequest(); store.getState().setControls(null); store.setState({ handsFree: false, callThread: null, requestedBot: null }); });
@@ -427,4 +449,152 @@ test("an older app without the call notification gets no status calls", async (t
   await setImmediate();
   useVoiceCallControls.setState({ controls: controls({ inCall: true, isMuted: true }) });
   assert.deepEqual(shell.methods(), ["startCall"]);
+});
+
+const IPHONE = ["call", "handsFree", "callStatus", "systemCall", "speechOut"];
+const EAR = { id: "earpiece", name: "Earpiece", type: "earpiece" };
+const SPK = { id: "speaker", name: "Speaker", type: "speaker" };
+
+test("an iPhone call places its phone call before the mic, once, and leaves a speaker it is already on (TASK-4506)", async (t) => {
+  const shell = fakeShell(t, { caps: IPHONE, storage: { "bawthub.shell.callRoute": "speaker" } });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ isStarting: true }) });
+  assert.deepEqual(shell.methods(), []);
+  const placed = placePhoneCall(() => assert.fail("nobody hung up"));
+  await setImmediate();
+  shell.emit("routes", { available: [EAR, SPK] });
+  shell.emit("route", { current: SPK });
+  await placed;
+  assert.deepEqual(shell.methods(), ["startCall"], "no speaker move, and no status while it connects");
+  assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash", handsFree: true, route: "speaker" });
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, conversationPhase: "listening" }) });
+  dropPhoneCall(); // the call is on: too late to drop it
+  assert.deepEqual(shell.methods(), ["startCall", "callStatus"]);
+  useVoiceCallControls.setState({ controls: controls({}) });
+  assert.deepEqual(shell.methods(), ["startCall", "callStatus", "endCall"]);
+});
+
+test("an iPhone call saved to the earpiece moves there before the mic opens", async (t) => {
+  const shell = fakeShell(t, { caps: IPHONE, storage: { "bawthub.shell.callRoute": "earpiece" } });
+  const stop = connectNativeShell();
+  t.after(() => { dropPhoneCall(); stop(); });
+  await setImmediate();
+  const placed = placePhoneCall(() => {});
+  await setImmediate();
+  shell.emit("routes", { available: [EAR, SPK] });
+  shell.emit("route", { current: SPK });
+  await placed;
+  assert.deepEqual(shell.methods(), ["startCall", "selectRoute"]);
+});
+
+test("an iPhone call's mic doesn't wait for iOS to put the phone call on, unless an older app still has to move to the earpiece (TASK-4537)", async (t) => {
+  for (const [caps, waits] of [[IPHONE, true], [[...IPHONE, "startRoute"], false]] as const) {
+    const shell = fakeShell(t, { caps: [...caps], storage: { "bawthub.shell.callRoute": "earpiece" } });
+    const cap = (globalThis as unknown as { window: { Capacitor: { nativePromise: (p: string, m: string, o: unknown) => Promise<unknown> } } }).window.Capacitor;
+    const answer = cap.nativePromise;
+    const ios = Promise.withResolvers<void>();
+    cap.nativePromise = async (plugin, method, options) => {
+      const reply = await answer(plugin, method, options);
+      if (method === "startCall") await ios.promise;
+      return reply;
+    };
+    const stop = connectNativeShell();
+    await setImmediate();
+    let ready = false;
+    const placed = placePhoneCall(() => {}).then(() => { ready = true; });
+    await setImmediate();
+    assert.deepEqual(shell.methods(), ["startCall"]);
+    assert.equal(ready, !waits);
+    ios.resolve();
+    await placed;
+    dropPhoneCall();
+    stop();
+    resetShellInfoForTests();
+  }
+});
+
+test("a call that fails to start, or is hung up on the phone first, leaves no phone call", async (t) => {
+  const shell = fakeShell(t, { caps: IPHONE });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ isStarting: true }) });
+  await placePhoneCall(() => {});
+  dropPhoneCall();
+  assert.deepEqual(shell.methods(), ["startCall", "endCall"]);
+  let hungUp = 0;
+  await placePhoneCall(() => { hungUp++; });
+  shell.emit("hangupRequested", { source: "system" });
+  dropPhoneCall();
+  assert.equal(hungUp, 1);
+  assert.deepEqual(shell.methods(), ["startCall", "endCall", "startCall"], "the phone already ended it");
+});
+
+test("other apps place their phone call once the call is on, as before", async (t) => {
+  const shell = fakeShell(t, { caps: ["call", "handsFree"] });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  await placePhoneCall(() => {});
+  assert.deepEqual(shell.methods(), []);
+});
+
+test("calling back before the phone let go of the last call keeps the new phone call, and hanging up ends it (TASK-4536)", async (t) => {
+  const shell = fakeShell(t, { caps: IPHONE });
+  const ending = Promise.withResolvers<void>();
+  const cap = (globalThis as unknown as { window: { Capacitor: { nativePromise: (p: string, m: string, o: unknown) => Promise<unknown> } } }).window.Capacitor;
+  const answer = cap.nativePromise;
+  cap.nativePromise = async (plugin, method, options) => {
+    const reply = await answer(plugin, method, options);
+    if (method === "endCall") await ending.promise;
+    return reply;
+  };
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ isStarting: true }) });
+  await placePhoneCall(() => {});
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, conversationPhase: "listening" }) });
+  useVoiceCallControls.setState({ controls: controls({}) });
+  // Called back at once; the iPhone takes most of a second to end the last one.
+  const placed = placePhoneCall(() => assert.fail("nobody hung up"));
+  await setImmediate();
+  shell.emit("callState", { state: "ended" });
+  ending.resolve();
+  await placed;
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, conversationPhase: "listening" }) });
+  useVoiceCallControls.setState({ controls: controls({}) });
+  assert.deepEqual(shell.methods().filter((m) => m !== "callStatus"), ["startCall", "endCall", "startCall", "endCall"]);
+});
+
+test("a call given up while the last one is still ending places no phone call, and an app that never answers fails the start", async (t) => {
+  const shell = fakeShell(t, { caps: IPHONE });
+  const cap = (globalThis as unknown as { window: { Capacitor: { nativePromise: (p: string, m: string, o: unknown) => Promise<unknown> } } }).window.Capacitor;
+  const answer = cap.nativePromise;
+  let frozen: Promise<void> | null = null;
+  cap.nativePromise = async (plugin, method, options) => {
+    const reply = await answer(plugin, method, options);
+    if (method === "startCall" || method === "endCall") await frozen;
+    return reply;
+  };
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  await placePhoneCall(() => {});
+  const ending = Promise.withResolvers<void>();
+  frozen = ending.promise;
+  dropPhoneCall();
+  const placed = placePhoneCall(() => {});
+  dropPhoneCall();
+  ending.resolve();
+  await (await placed).on;
+  assert.deepEqual(shell.methods(), ["startCall", "endCall"]);
+  frozen = new Promise(() => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stuck = assert.rejects(placePhoneCall(() => {}).then(({ on }) => on), /stopped responding/);
+  await setImmediate();
+  t.mock.timers.tick(10_000);
+  await stuck;
 });

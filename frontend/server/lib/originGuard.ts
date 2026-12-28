@@ -40,8 +40,18 @@ export interface OriginPolicy {
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** Settings that hold the address people open. */
-const ADDRESS_SETTINGS = ["BAWTHUB_AUTH_URL", "AGENT_ORIGIN", "LLM_BAWT_PUBLIC_ORIGIN"] as const;
+/** Settings that hold the address people open, in the order the installer prefers them. */
+const ADDRESS_SETTINGS = ["BAWTHUB_AUTH_URL", "LLM_BAWT_PUBLIC_ORIGIN", "AGENT_ORIGIN"] as const;
+
+/**
+ * The address this install is configured to be opened at; never taken from a
+ * request. The first setting that is filled in decides: null when it can't be
+ * read, never the next one. A default port (`:443`) is dropped.
+ */
+export function publicOrigin(env: Record<string, string | undefined> = process.env): string | null {
+  const value = ADDRESS_SETTINGS.map((name) => env[name]?.trim()).find(Boolean);
+  return value && URL.canParse(value) ? normalizeOrigin(new URL(value).origin) : null;
+}
 
 export function parseOriginPolicy(
   env: Record<string, string | undefined> = process.env, signInRequired = false,

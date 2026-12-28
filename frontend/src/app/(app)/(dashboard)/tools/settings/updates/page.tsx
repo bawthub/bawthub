@@ -7,6 +7,7 @@ import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
+import AwayFromHomeLink from "../_components/AwayFromHomeLink";
 import PhoneAccessSetup from "../_components/PhoneAccessSetup";
 import SectionHeader from "../_components/SectionHeader";
 import LoadError from "../../_components/LoadError";
@@ -15,7 +16,7 @@ import { CopyLine } from "@/lib/ui/CopyLine";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { requestApi } from "@/lib/opsApi";
 import {
-  addressPanel, labelProblem, liveCallWarning, updateCommands, updateHeadline, upgradePanel, type UpdatesView,
+  addressPanel, labelProblem, liveCallWarning, phoneAddress, updateCommands, updateHeadline, upgradePanel, type UpdatesView,
 } from "./updatesView";
 import { UPDATES_API, UPDATES_KEY, useUpdatesView } from "./useUpdatesView";
 
@@ -104,6 +105,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
       {panel.thisComputerOnly ? (
         <div className="mt-3"><PhoneAccessSetup /></div>
       ) : null}
+      {phoneAddress(view, window.location.origin) ? <AwayFromHomeLink /> : null}
       {panel.renaming ? (
         <p role="status" className="mt-2 flex items-start gap-2 text-body text-sky-200">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />

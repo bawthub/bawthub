@@ -3,13 +3,15 @@
  * in the app-shell engine. TASK-3046: while it is live, the button grows into
  * the call capsule (Mute, time and menu, End).
  */
+import { useState } from "react";
 import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
 import { callStopNote } from "../callAudioDiagnostics";
 import { refuseMissedMicTap, sayCallBlocked } from "./callTapNotice";
 import { CallCapsule } from "./CallCapsule";
-import { callComposerKeepOnHangUp } from "../callComposer";
+import { hangUpCall } from "../callHangUp";
+import { afterPaint } from "@/lib/afterPaint";
 import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { useAvatarPreCall } from "./preCall";
 
@@ -41,7 +43,12 @@ export default function ComposerCallButton({ botId, blocked = null }: {
   /** Why a call can't start in this chat now; a call already running keeps its controls. */
   blocked?: string | null;
 }) {
-  const controls = useVoiceCallControls((s) => s.controls);
+  // This chat's call keeps its place while it ends.
+  const ending = useVoiceCallControls((s) => (s.ending && (!botId || s.ending.controls.callBot === botId) ? s.ending : null));
+  const live = useVoiceCallControls((s) => s.controls);
+  const controls = ending?.controls ?? live;
+  /** Shows the tap before the start's own work, and the browser's snapshot for it, hold up the screen. */
+  const [pressed, setPressed] = useState(false);
   const startRequested = useVoiceCallControls((s) => s.startRequested);
   const requestStart = useVoiceCallControls((s) => s.requestStart);
   // Another pane's call doesn't make this pane's button read as "in call".
@@ -49,30 +56,34 @@ export default function ComposerCallButton({ botId, blocked = null }: {
   const inCall = !!controls?.inCall && mine;
   // Any pending start (from any pane) shows as starting and blocks a second
   // request; requestStart is also first-wins in the store.
-  const starting = startRequested || (!!controls?.isStarting && mine);
+  const starting = pressed || startRequested || (!!controls?.isStarting && mine);
   // A call on another pane's bot: this pane can't start one, and hang-up
   // lives on the floating bar (which falls back here if that pane closes).
   const cannotCall = controls?.inCall && !mine ? "You're already in a call in another chat." : blocked;
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
-  const live = inCall || (mine && !!controls?.isStarting) || (startRequested && requestedBot === botId);
-  if (controls && botId && live) return <CallCapsule controls={controls} />;
+  const shown = inCall || (mine && !!controls?.isStarting) || (startRequested && requestedBot === botId);
+  if (controls && botId && shown) return <CallCapsule controls={controls} />;
   return (
     <ComposerCallButtonView
       inCall={inCall}
       starting={starting}
       blocked={cannotCall}
       onPress={() => {
+        if (ending) return;
         if (inCall) {
           callStopNote("composer-button");
-          callComposerKeepOnHangUp();
-          controls?.toggleCall();
+          hangUpCall();
         } else if (cannotCall) {
           sayCallBlocked(cannotCall);
         } else if (!starting) {
           if (refuseMissedMicTap("composer-button", botId ?? null)) return;
           // The avatar window has no chat menu, so its call button opens the pre-call view.
           if (DESKTOP_AVATAR && botId) return useAvatarPreCall.setState({ bot: botId });
-          startWithTransition(() => requestStart(botId ?? null, "composer-button"));
+          setPressed(true);
+          afterPaint(() => startWithTransition(() => {
+            setPressed(false);
+            requestStart(botId ?? null, "composer-button");
+          }));
         }
       }}
     />

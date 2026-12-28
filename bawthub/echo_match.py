@@ -17,6 +17,8 @@ from collections import deque
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from bawthub.tts.spoken_numbers import spoken_forms
+
 # Word times are estimates (client buffering, Bluetooth, the phone's held
 # pre-roll, the recognizer's own word times), so echo is looked for around them.
 EARLY_SEC = 1.0
@@ -27,13 +29,19 @@ LAG_AFTER_REPLY_SEC = 0.7
 # Heard words this close together can be one run of the reply.
 RUN_GAP_SEC = 2.5
 RUN_SKIP = 3  # reply words a run may skip (the recognizer missed some)
-KEEP_SEC = 15.0
+# Covers a recognizer that is played missed audio again (stt_link.REPLAY_MAX_SEC).
+KEEP_SEC = 45.0
 CLOSE = 0.75
 # In a run the next reply word is expected, so a mangled one still matches.
 CLOSE_IN_RUN = 0.5
 # Most of a multi-word result has to match for it to be echo.
 MATCHED_SHARE = 0.6
 RECENT_ECHO_SEC = 1.5
+# TASK-4566: after this many echo words in a row, the reply's very next word is
+# still echo even when the caller, talking over it, makes it sound like them. A
+# shorter word ("the", "a") could be the caller's own, so the next one decides.
+OWN_RUN_WORDS = 3
+OWN_WORD_LETTERS = 4
 # How loud the echo gets, learned from the words that matched it. The caller is
 # usually well above it; a sound this far over its loudest word isn't echo alone.
 ECHO_LEVEL_WORDS = 8
@@ -52,7 +60,13 @@ _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 
 
 def tokens(text: str) -> list[str]:
-    return [w.lower().replace("’", "").replace("'", "") for w in _WORD.findall(text)]
+    words: list[str] = []
+    for word in _WORD.findall(text):
+        if word.isdecimal():  # the recognizer may write "thirty" as 30
+            words += spoken_forms([word])[0].split()
+        else:
+            words.append(word.lower().replace("’", "").replace("'", ""))
+    return words
 
 
 def _clipped(heard: str, spoken: str) -> bool:
@@ -93,6 +107,7 @@ class EchoMatcher:
         self._spoken: deque[_Spoken] = deque()
         self._next_index = 0
         self._run = _Run()
+        self._run_echoed = 0  # words of the run that were dropped as echo
         self.last_echo_at = float("-inf")
         # (when the measured audio ended, its level)
         self._levels: deque[tuple[float, float]] = deque(maxlen=ECHO_LEVEL_KEEP)
@@ -106,8 +121,16 @@ class EchoMatcher:
             self._next_index += 1
 
     def cut(self, now: float) -> None:
-        """The reply stopped: words after ``now`` were never played."""
-        while self._spoken and self._spoken[-1].play_at > now + 0.2:
+        """The reply stopped: words after ``now`` were never played.
+
+        Its sound goes on for a moment, and a word that had begun by then is
+        heard, often as the whole word.
+        """
+        end = now + 0.2
+        while self._spoken and self._spoken[-1].play_at > end:
+            if len(self._spoken) > 1 and self._spoken[-2].play_at < end:
+                self._spoken[-1].play_at = max(now, self._spoken[-2].play_at)
+                break
             self._spoken.pop()
 
     def _around(self, heard_at: float, run: _Run) -> list[_Spoken]:
@@ -167,6 +190,78 @@ class EchoMatcher:
         if len(matched) < MATCHED_SHARE * len(words):
             return []
         return matched
+
+    def after_own_words(self, text: str, heard_at: float) -> tuple[str, bool]:
+        """``text`` without leading words that carry on an echoed run (TASK-4566).
+
+        And whether what is left may do so too, but is too short to be sure of.
+        Ask before ``match``, which moves the run on.
+        """
+        run = self._run
+        if self._run_echoed < OWN_RUN_WORDS or heard_at - run.heard_at > RUN_GAP_SEC:
+            return text, False
+        spoken = {s.index: s.word for s in self._around(heard_at, run)}
+        words = list(_WORD.finditer(text))
+        own = ran_on = 0
+        index = run.index
+        for i, found in enumerate(words, 1):
+            said = tokens(found.group())
+            expected = [spoken.get(index + n, "") for n in range(1, len(said) + 1)]
+            if said != expected or COMMANDS.intersection(said):
+                break
+            index += len(said)
+            ran_on = i
+            if max(map(len, said)) >= OWN_WORD_LETTERS:
+                own = i
+        if own == len(words):
+            return "", False
+        return text[words[own].start() :] if own else text, ran_on == len(words)
+
+    def after_echo(self, text: str, heard_at: float) -> tuple[str, float]:
+        """What follows the reply's own words at the start of ``text`` (TASK-4569).
+
+        And how long after ``heard_at`` it was said, going by the reply's own
+        pace, as a result only says when it began. ("", 0.0) when it doesn't
+        start with the reply. Ask before ``match``, which moves the run on.
+        """
+        words = list(_WORD.finditer(text))
+        play_at = {s.index: s.play_at for s in self._spoken}
+        run = self._run
+        first: int | None = None
+        own = 0
+        alike: set[int] = set()
+        said_at = heard_at
+        for i, found in enumerate(words, 1):
+            for word in tokens(found.group()):
+                hit, stepped = self._step(word, said_at, run)
+                if not hit or (first is not None and stepped.index <= run.index):
+                    continue
+                if first is not None and i > own + 1 and len(word) < OWN_WORD_LETTERS:
+                    continue  # past other words, "a" is as likely the caller's
+                alike.add(i)
+                if len(alike) < MATCHED_SHARE * i:
+                    continue  # mostly other words by now, so just alike
+                own = i
+                run = stepped
+                first = run.index if first is None else first
+                said_at = heard_at + play_at[run.index] - play_at[first]
+        if first is None or own == len(words):
+            return "", 0.0
+        began = play_at.get(first - 1, play_at[first])
+        return text[words[own].start() :], play_at[run.index] - began
+
+    def unlike_reply(self, text: str) -> int:
+        """How many of the words are like none the reply said lately."""
+        spoken = {s.word for s in self._spoken}
+        return sum(
+            not any(_close(word, own, CLOSE) for own in spoken) for word in tokens(text)
+        )
+
+    def judged(self, *, echo_words: int) -> None:
+        """How many words the last result added to the echoed run; 0 ends it."""
+        self._run_echoed = (
+            min(self._run_echoed + echo_words, self._run.length) if echo_words else 0
+        )
 
     def command(self, text: str, heard_at: float) -> str | None:
         """A cut-in word ("stop") the bot isn't saying around this moment."""

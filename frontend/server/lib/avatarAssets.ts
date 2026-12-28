@@ -40,6 +40,55 @@ export function writeAvatarNames(names: Record<string, string>): void {
   fs.renameSync(tmp, file);
 }
 
+export function modelPathToPhotoName(modelPath: string): string {
+  const rel = modelPath.replace(/^\/models\//, "");
+  const noExt = rel.replace(/\.[^/.]+$/, "");
+  return noExt.replace(/\//g, "__");
+}
+
+export interface AvatarModelRow { name: string; path: string; hasPhoto: boolean }
+
+/** The avatars on disk by display name, sorted; empty on an install with none yet. */
+export function listAvatarModels(): AvatarModelRow[] {
+  const MODELS_DIR = avatarModelsDir();
+  const PHOTOS_DIR = avatarPhotosDir();
+  const SKIP_DIRS = new Set(["animations"]);
+
+  let names: Record<string, string> = {};
+  try { names = readAvatarNames(); } catch (err) { console.error("Couldn't read the avatar names; listing file names:", err); }
+
+  const hasPhoto = (mp: string) => fs.existsSync(path.join(PHOTOS_DIR, `${modelPathToPhotoName(mp)}.jpg`));
+
+  const models: AvatarModelRow[] = [];
+  // A fresh install has no models yet: that is an empty list, not an error.
+  if (!fs.existsSync(MODELS_DIR)) return models;
+  const topEntries = fs.readdirSync(MODELS_DIR, { withFileTypes: true });
+
+  for (const entry of topEntries) {
+    if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if ([".vrm", ".glb", ".gltf"].includes(ext)) {
+        const mp = `/models/${entry.name}`;
+        models.push({ name: names[mp] ?? path.basename(entry.name, ext), path: mp, hasPhoto: hasPhoto(mp) });
+      }
+    }
+  }
+  for (const entry of topEntries) {
+    if (!entry.isDirectory() || SKIP_DIRS.has(entry.name)) continue;
+    const subEntries = fs.readdirSync(path.join(MODELS_DIR, entry.name), { withFileTypes: true });
+    for (const sub of subEntries) {
+      if (!sub.isFile()) continue;
+      const ext = path.extname(sub.name).toLowerCase();
+      if ([".vrm", ".fbx", ".glb", ".gltf"].includes(ext)) {
+        const mp = `/models/${entry.name}/${sub.name}`;
+        models.push({ name: names[mp] ?? `${path.basename(sub.name, ext)} (${ext.slice(1).toUpperCase()})`, path: mp, hasPhoto: hasPhoto(mp) });
+      }
+    }
+  }
+  models.sort((a, b) => a.name.localeCompare(b.name));
+  return models;
+}
+
 /**
  * TASK-3409: the BawtHub starter avatars (models, their motion files and
  * photos) ship in the image under starter-avatars/ so a fresh install has

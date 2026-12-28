@@ -169,10 +169,6 @@ class BaseTTSProvider(abc.ABC):
     # substituted, or selected as an unrelated provider's automatic fallback.
     exact_voice_required: bool = False
 
-    # TASK-2788: True when new_session() honours ``speech_rate`` (a speed
-    # multiplier, 1.0 = normal). Callers pass it only to providers that do.
-    supports_speech_rate: bool = False
-
     # What someone must add before this provider can speak ("a Moshi voice
     # server"); None reads as "<Provider> connected".
     connection_needed: str | None = None
@@ -304,7 +300,9 @@ class BaseTTSProvider(abc.ABC):
         """Return a freshly constructed, unconnected session.
 
         Concrete providers accept whatever per-call config they need
-        (get_time, ...) via keyword arguments. The base method is
+        (get_time, ...) via keyword arguments and ignore the rest.
+        ``speech_rate`` is the bot's own speed (1.0 = normal; None follows
+        the voice), used by engines that have one. The base method is
         abstract to force each provider to be explicit about what it accepts.
         """
 

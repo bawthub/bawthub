@@ -17,6 +17,7 @@ import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { ToolBodyFooter } from "../toolResults/ToolResultParts";
 import { useAgentGroup } from "../agentDock/useAgentDock";
 import { AgentSummaryCard } from "../agentDock/AgentSummaryCard";
+import { ToolCardToggleContext, useToolFullView } from "../toolFullView";
 
 // Stable fallback arrays for Zustand selectors and absent child calls.
 const EMPTY_SUBAGENTS: SubagentInfo[] = [];
@@ -84,7 +85,13 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
   // Auto (TASK-2834) resolves each child per tool family.
   const { densityFor } = useToolCardDensityResolver();
 
-  const [showAllChildren, setShowAllChildren] = React.useState(false);
+  // At Min and Med the header and the summary row open the same full view.
+  const full = useToolFullView();
+  const toggleCard = React.useContext(ToolCardToggleContext);
+  const [detailChosen, setDetailChosen] = React.useState(defaultDetailOpen);
+  const detailOpen = full || detailChosen;
+  const [allChildren, setAllChildren] = React.useState(false);
+  const showAllChildren = full || allChildren;
   const hiddenChildCount = showAllChildren ? 0 : Math.max(0, childCards.length - SUBAGENT_CHILD_WINDOW);
   const visibleChildCards = React.useMemo(
     () => (hiddenChildCount > 0 ? childCards.slice(hiddenChildCount) : childCards),
@@ -99,7 +106,6 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
   // reveals the existing detail. The popup (`resultFirst`) always shows detail.
   const summaryCalls = React.useMemo(() => (resultFirst ? NO_CALLS : [call]), [resultFirst, call]);
   const summaryEntry = useAgentGroup(botId, summaryCalls, childrenByParent).entries[0];
-  const [detailOpen, setDetailOpen] = React.useState(defaultDetailOpen);
   const showDetail = !summaryEntry || detailOpen;
 
   // The response the sub-agent handed back. Built once so it can render either
@@ -113,15 +119,18 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
   // SendMessage keeps its own closing card.
   const reportOwnsResponse = React.useContext(AgentReportOwnsResponseContext) && call.name !== "SendMessage";
 
+  // A full view shows the whole response once, first, like the popup.
+  const returnFirst = resultFirst || (full && !reportOwnsResponse);
+
   return (
     <div className="space-y-1.5">
       {summaryEntry && (
-        <AgentSummaryCard entry={summaryEntry} detailOpen={detailOpen} onToggleDetail={() => setDetailOpen((v) => !v)} />
+        <AgentSummaryCard entry={summaryEntry} detailOpen={detailOpen} onToggleDetail={toggleCard ?? (() => setDetailChosen(!detailOpen))} togglesCard={!!toggleCard} />
       )}
       {showDetail && <>
       <ToolResponse call={call}>
-        {resultFirst && returnCard ? returnCard : response ? (
-          <p className="line-clamp-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-caption text-white/75">{response.slice(0, 400)}{response.length > 400 ? "…" : ""}</p>
+        {returnFirst && returnCard ? returnCard : response ? (
+          <p className={`${full ? "" : "line-clamp-3"} whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-caption text-white/75`}>{full ? response : response.slice(0, 400)}{!full && response.length > 400 ? "…" : ""}</p>
         ) : undefined}
       </ToolResponse>
 
@@ -144,7 +153,7 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
       {hiddenChildCount > 0 && (
         <button
           type="button"
-          onClick={() => setShowAllChildren(true)}
+          onClick={() => setAllChildren(true)}
           className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-caption font-medium text-white/55 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white/75"
         >
           Show {hiddenChildCount} earlier {hiddenChildCount === 1 ? "tool" : "tools"}
@@ -177,8 +186,8 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
       {/* Closing card (inline default): caps the bracketed group so the timeline
           visibly returns to the main tool calls instead of silently reverting
           after the last nested tool (TASK-344 follow-up). Suppressed when
-          `resultFirst` already rendered it at the top. */}
-      {showDetail && !resultFirst && !reportOwnsResponse && returnCard}
+          `returnFirst` already rendered it at the top. */}
+      {showDetail && !returnFirst && !reportOwnsResponse && returnCard}
       {/* TASK-2057: Request/Raw close the body, after child activity and the hand-back. */}
       {showDetail && <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} />}
     </div>
@@ -192,6 +201,7 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
  *  cap is present even when the sub-agent returned nothing. */
 function AgentReturnCard({ call, expanded = false }: { call: ToolActivityCall; expanded?: boolean }) {
   const result = agentReport(call).text;
+  const full = useToolFullView();
   const failed = toolCallFailed(call);
   const accent = failed ? "text-rose-400/70" : "text-emerald-400/70";
   const frame = failed
@@ -206,7 +216,7 @@ function AgentReturnCard({ call, expanded = false }: { call: ToolActivityCall; e
       {result ? (
         <div
           className="markdown-body chat-markdown chat-compact overflow-y-auto scrollbar-hide text-caption leading-[1.55] text-white/70"
-          style={{ maxHeight: expanded ? "50vh" : "30vh" }}
+          style={full ? undefined : { maxHeight: expanded ? "50vh" : "30vh" }}
         >
           <RichMarkdown content={result} />
         </div>
@@ -219,6 +229,7 @@ function AgentReturnCard({ call, expanded = false }: { call: ToolActivityCall; e
 
 /** Single sub-agent row showing status, description, and progress. */
 function SubagentRow({ info, interrupted }: { info: SubagentInfo; interrupted: boolean }) {
+  const full = useToolFullView();
   const isInterrupted = info.status === "stopped" || (interrupted && (info.status === "started" || info.status === "running"));
   const isDone = isInterrupted || info.status === "completed" || info.status === "failed";
   const isFailed = info.status === "failed";
@@ -247,7 +258,7 @@ function SubagentRow({ info, interrupted }: { info: SubagentInfo; interrupted: b
       <div className="min-w-0 flex-1">
         {/* Description */}
         {info.description && (
-          <div className="truncate text-white/80">{info.description}</div>
+          <div className={`${full ? "break-words" : "truncate"} text-white/80`}>{info.description}</div>
         )}
 
         {/* Last tool / status line */}
@@ -258,7 +269,7 @@ function SubagentRow({ info, interrupted }: { info: SubagentInfo; interrupted: b
             </span>
           )}
           {isDone && info.summary && (
-            <span className="line-clamp-2 text-white/45">{info.summary}</span>
+            <span className={`${full ? "" : "line-clamp-2"} text-white/45`}>{info.summary}</span>
           )}
           {info.usage && (
             <span className="ml-auto shrink-0 tabular-nums">

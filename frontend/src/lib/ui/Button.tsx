@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { Loader2 } from "lucide-react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
+import { busyClick } from "../pressFeedback";
 
 type ButtonVariant =
   | "primary"
@@ -56,6 +57,7 @@ export function Button({
   disabled,
   className,
   children,
+  onClick,
   ...props
 }: ButtonProps) {
   const isIcon = variant === "icon";
@@ -63,6 +65,7 @@ export function Button({
   return (
     <button
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={clsx(
         "inline-flex items-center justify-center gap-1.5",
         "rounded-[var(--radius-md)]",
@@ -75,6 +78,8 @@ export function Button({
         className,
       )}
       {...props}
+      // A handler that returns its promise locks the button until it settles.
+      onClick={onClick && ((event) => busyClick(event, () => onClick(event)))}
     >
       {loading ? (
         <Loader2 className="h-3.5 w-3.5 animate-spin" />

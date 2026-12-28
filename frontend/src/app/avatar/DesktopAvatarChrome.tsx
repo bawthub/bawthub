@@ -7,8 +7,9 @@ import { Select, type SelectOption } from "@/lib/ui/Select";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { BotRecord } from "@/lib/useBots";
 import { ClipFeedbackHistory } from "../AvatarToolbar";
-import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "@/lib/desktopMode";
+import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer, useAvatarHidden } from "@/lib/desktopMode";
 import { computerReady, openComputerSwitch, type ComputerReady } from "./computerUse";
+import { isMac } from "../spotlight/SpotlightContext";
 import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
 /**
@@ -60,7 +61,7 @@ function BarPicker({ label, value, options, onChange }: {
  * TASK-3300: the desktop avatar window's frame and title bar. Hidden until the
  * cursor reaches the model; the desktop app calls `window.__setHover(on)` as
  * the cursor arrives and leaves. The bot's name picks another bot, the empty
- * space beside it drags the window, ⋯ has options, ✕ quits.
+ * space beside it drags the window, ⋯ has options, ✕ hides it (older apps quit).
  */
 export default function DesktopAvatarChrome<P extends { id: string; name: string }>({
   botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings, app,
@@ -95,6 +96,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
 }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const canHide = useAvatarHidden() !== null;
   /** TASK-3790: bot control of this computer; null in apps without it. */
   const [computer, setComputer] = useState<ComputerReady | null>(null);
   // The window widths below which the Avatar/Preset pickers, then the buttons,
@@ -243,7 +245,8 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           <button type="button" title="Open chat in browser" aria-label="Open chat in browser" style={btn} onClick={() => desktopOpenChat(activeBot)}>↗</button>
         ) : null}
         <button ref={menuButtonRef} type="button" title="Options" aria-label="Options" style={btn} onClick={() => setMenuOpen((o) => !o)}>⋯</button>
-        <button type="button" title="Close" aria-label="Close" style={btn} onClick={() => desktopCommand("quit")}>✕</button>
+        <button type="button" title={canHide ? `Hide avatar. Its icon ${isMac() ? "in the menu bar" : "by the clock"} brings it back.` : "Close"}
+          aria-label={canHide ? "Hide avatar" : "Close"} style={btn} onClick={() => desktopCommand(canHide ? "hide_avatar" : "quit")}>✕</button>
       </div>
       {/* Resize grip, bottom-right, shown with the frame. */}
       <div
@@ -371,8 +374,9 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           </>)}
           <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />
           <div style={{ padding: "6px 10px", opacity: 0.45 }}>Mute voice (coming)</div>
+          {canHide && <div role="menuitem" style={item} onClick={() => desktopCommand("hide_avatar")}>Hide avatar</div>}
           <div role="menuitem" style={{ padding: "6px 10px", cursor: "pointer" }} onClick={() => desktopCommand("quit")}>
-            Close avatar
+            {canHide ? "Quit" : "Close avatar"}
           </div>
         </div>
       )}

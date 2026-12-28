@@ -15,6 +15,7 @@ import {
   parseLookAt, parseProfileReply, profileWrite, parseSpeakers, serviceLabel, speakerName, stageLabel,
   type HistoryRow, type LookAtRow, type QueueRow, type TitleRow,
 } from "./mediaHomeResults";
+import { ResultFold } from "../toolFullView";
 
 const MUTED = "text-caption text-white/50";
 
@@ -316,12 +317,12 @@ export function LookAtBody({ call, expanded, fallback }: ToolResultBodyProps) {
             </ul>
           )}
           {view.dismissed.length > 0 && (
-            <details className="min-w-0" onClick={(event) => event.stopPropagation()}>
+            <ResultFold className="min-w-0">
               <summary className={`cursor-pointer ${LABEL}`}>Dismissed ({view.dismissed.length})</summary>
               <ul className="mt-0.5 min-w-0 list-disc space-y-0.5 pl-4 marker:text-white/20">
                 {view.dismissed.map((row) => <LookAtLine key={row.id} row={row} muted />)}
               </ul>
-            </details>
+            </ResultFold>
           )}
         </div>
       )}

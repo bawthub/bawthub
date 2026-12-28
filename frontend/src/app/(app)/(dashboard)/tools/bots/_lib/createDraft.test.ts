@@ -104,3 +104,14 @@ test("TASK-3861: a followed ID steps past a bot that has it; a typed one is refu
   assert.equal(createDraftPayload(null, ready(), [eligible], used).slug, "a-new-bot-2");
   assert.equal(draftIssues("A-New-Bot", ready(), [eligible], used).slug, "Another bot already has this ID.");
 });
+
+test("TASK-4471: a new agent's compact size is created as its setting, within what its model holds", () => {
+  const agent = { ...ready(), agent_backend: "claude-code", harness: "claude-code", agent_compact_size: "500000" };
+  const routes = [{ ...eligible, harness: "claude-code", default_context_window: 1_000_000 }];
+  assert.deepEqual(createDraftPayload("new-bot", agent, routes, none).runtime_settings, { agent_compact_size: 500_000 });
+  assert.equal(createDraftPayload("new-bot", { ...agent, agent_compact_size: "" }, routes, none).runtime_settings, undefined);
+  assert.equal(createDraftPayload("new-bot", { ...ready(), agent_compact_size: "500000" }, [eligible], none).runtime_settings, undefined);
+  assert.deepEqual(createDraftPayload("new-bot", { ...agent, agent_compact_size: "0" }, routes, none).runtime_settings, { agent_compact_size: 0 });
+  assert.match(draftIssues(null, { ...agent, agent_compact_size: "99999" }, routes, none).compact ?? "", /at least 100,000 tokens/);
+  assert.match(draftIssues(null, agent, [{ ...routes[0]!, context_window_override: 400_000 }], none).compact ?? "", /holds up to 400,000 tokens/);
+});

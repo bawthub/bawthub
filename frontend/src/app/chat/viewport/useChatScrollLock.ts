@@ -10,9 +10,11 @@ import { shareGestureEnd } from "./whenAboveView";
 import { FollowRoomSettlement } from "./followRoomSettlement";
 import { pageScrollTarget } from "./pageNavigation";
 import { useBackgroundScrollKeys } from "./useBackgroundScrollKeys";
-import { useDisclosureTaps } from "./useDisclosureTaps";
+import { useDisclosureTaps, type Refolded } from "./useDisclosureTaps";
 import { discreteScrollDirection, isKeyboardScrollKey, isEditableElement } from "./scrollInput";
 import {
+  awaitsRowMeasure,
+  hasContentFloor,
   contentViewportHeight,
   naturalContentBottom,
   recordFollowRoomHold,
@@ -206,8 +208,8 @@ export function useChatScrollLock({
   const suspendedRef = useRef(false);
   /** The locked reader is at the very bottom, below a tall queue (followedEnd.ts). */
   const atQueueFootRef = useRef(false);
-  /** A queued message was just folded: follow again if that is back at the end. */
-  const refoldedRef = useRef(false);
+  /** What the reader just folded or toggled: follow again if that is at the end. */
+  const refoldedRef = useRef<Refolded>(null);
   /** Following-mode promise (TASK-1101); null whenever locked/suspended. */
   const followHoldRef = useRef<FollowRoomHold | null>(null);
   /** Epoch ms until which shrink may create follow room (Infinity while live). */
@@ -503,9 +505,18 @@ export function useChatScrollLock({
     refreshRowFallback(container, anchor);
     heldScrollTopRef.current = container.scrollTop;
     const geometry = readScrollGeometry(container);
+    // The next scroll is judged against the page as it is now. Content that grew
+    // without moving the view (an opened card) left the old height here, and a
+    // late jump to the new bottom was undone as a browser clamp (TASK-4483).
+    lastGeometryRef.current = geometry;
     atQueueFootRef.current = isAtQueueFoot(geometry, threshold);
-    if (refoldedRef.current && isRestingAtFollowedEnd(container)) resumeFollowing();
-    refoldedRef.current = false;
+    // The end isn't known until the folded row is measured; that correction asks.
+    if (refoldedRef.current && awaitsRowMeasure(refoldedRef.current.element)) return;
+    // Room held under a closed tool card keeps its header where it was clicked;
+    // following would drop it, and the page with it (TASK-4483).
+    if (refoldedRef.current && isRestingAtFollowedEnd(container)
+      && !(refoldedRef.current.kind === "tool" && hasContentFloor(container))) resumeFollowing();
+    refoldedRef.current = null;
   }, [scrollContainerRef, noticePendingScroll, writeScrollTop, captureAnchor, resizeLockedFloor, followSettlement, resumeFollowing, threshold]);
 
   correctionRef.current = applyScrollCorrection;

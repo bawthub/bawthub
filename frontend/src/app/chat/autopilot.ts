@@ -23,6 +23,8 @@ export interface UiNavigateEvent {
   /** Server time (seconds) and lifetime, so a replayed frame is dropped. */
   ts: number;
   expires_in: number;
+  /** The user is on a live call with this bot, so only that call's device answers (TASK-4510). */
+  on_call?: boolean;
 }
 
 export type AutopilotDecision = "navigate" | "offer" | "ignore";
@@ -33,6 +35,10 @@ export interface AutopilotView {
   wide: boolean;
   pinnedBot: string | null;
   autopilotOff: readonly string[];
+  /** Bot of the live call this window runs itself. */
+  callHere?: string | null;
+  /** Bot of the live call another window on this computer runs. */
+  callBeside?: string | null;
 }
 
 /**
@@ -105,8 +111,17 @@ export function showsChat(bot: string, view: AutopilotView): boolean {
  * A bot moves the page only as the pinned chat, or as the open chat when
  * nothing is pinned (it then becomes the pin); it never replaces another
  * bot's pin.
+ *
+ * TASK-4510: the window running a live call with the bot obeys at any width and
+ * on any page, since a caller can't tap a link and the call goes on across
+ * pages. The user's other devices then stay out of it.
  */
-export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" | "task">, view: AutopilotView): AutopilotDecision {
+export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" | "task" | "on_call">, view: AutopilotView): AutopilotDecision {
+  if (view.callHere === event.bot_id) {
+    if (!taskOf(event) && !routeOf(event.path)) return "ignore";
+    return view.autopilotOff.includes(event.bot_id) ? "offer" : "navigate";
+  }
+  if (event.on_call && view.callBeside !== event.bot_id) return "ignore";
   if (taskOf(event) || artifactOf(event)) {
     // A popup opens over the current page, so the chat stays put and
     // the pin is irrelevant; a narrow tab still gets the link.
@@ -120,13 +135,15 @@ export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" |
   return supportsWorkspaceSplit(route) ? "navigate" : "offer";
 }
 
-export type AckOutcome = "claimed" | "navigated" | "released" | "offered";
+export type AckOutcome = "claimed" | "navigated" | "released" | "offered" | "no_page";
 
 export interface AutopilotDeps {
   /** This tab's live state, read fresh on every call. */
   view: () => AutopilotView;
   /** Report to the server; true only when it accepted. */
   ack: (outcome: AckOutcome) => Promise<boolean>;
+  /** Whether the app has a page at this path. */
+  hasPage: (path: string) => Promise<boolean> | boolean;
   pin: (bot: string) => void;
   /** Navigate; resolves once the router has had a turn to commit. */
   push: (path: string) => Promise<void> | void;
@@ -138,7 +155,7 @@ export interface AutopilotDeps {
   location: () => string;
 }
 
-export type AutopilotResult = "ignored" | "offered" | "refused" | "released" | "navigated";
+export type AutopilotResult = "ignored" | "offered" | "refused" | "released" | "navigated" | "no_page";
 
 /**
  * Carry out one `ui_navigate` request. A move is two-phase: claim it, then
@@ -152,6 +169,12 @@ export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps):
   const startUrl = deps.location();
   const decision = decideAutopilot(event, before);
   if (decision === "ignore") return "ignored";
+  const task = taskOf(event);
+  const artifact = artifactOf(event);
+  if (!task && !artifact && !(await deps.hasPage(event.path))) {
+    void deps.ack("no_page");
+    return "no_page";
+  }
   if (decision === "offer") {
     void deps.ack("offered");
     return "offered";
@@ -166,8 +189,6 @@ export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps):
     void deps.ack("released");
     return "released";
   }
-  const task = taskOf(event);
-  const artifact = artifactOf(event);
   if (task || artifact) {
     if (task) await deps.openTask(task);
     else if (artifact) await deps.openArtifact(artifact);
@@ -177,7 +198,9 @@ export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps):
     void deps.ack(moved ? "navigated" : "released");
     return moved ? "navigated" : "released";
   }
-  if (before.pinnedBot === null) deps.pin(event.bot_id);
+  // Pin the open chat beside a page that has room for it; a phone just moves.
+  if (before.wide && before.pinnedBot === null && showsChat(event.bot_id, before)
+      && supportsWorkspaceSplit(routeOf(event.path) ?? "")) deps.pin(event.bot_id);
   await deps.push(event.path);
   if (deps.location() !== committedForm(event.path)) {
     void deps.ack("released");

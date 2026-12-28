@@ -10,17 +10,22 @@ and never while a turn is already in flight.
 
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from bawthub.constants import (
+    FRAME_TIME_SEC,
     MIN_SILENCE_BEFORE_PAUSE_SEC,
     MIN_SPEECH_SEC,
+    PAUSE_ATTACK_TIME,
+    PAUSE_RELEASE_TIME,
     PAUSE_THRESHOLD,
     SAMPLE_RATE,
 )
 from bawthub.handler import BawtHubHandler
 from bawthub.quest_manager import Quest
+from bawthub.stt.exponential_moving_average import ExponentialMovingAverage
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,7 @@ def _make_handler(case: PauseCase) -> BawtHubHandler:
     fake_stt = SimpleNamespace(
         pause_prediction=SimpleNamespace(value=case.pause_score),
         sent_samples=int(case.speech_sec * SAMPLE_RATE),
+        received_words=0,
     )
     handler.stt_link.last_message_time = case.speech_sec - case.silence_sec
 
@@ -265,6 +271,8 @@ def test_the_turn_stays_open_while_the_callers_voice_is_heard() -> None:
         handler = _make_handler(replace(_GOOD, silence_sec=silence, speech_sec=10.0))
         handler.user_turn_last_word = " done."
         handler.review.caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
+        # A fresh connection was already tried.
+        handler.stt_link.retry_silence = lambda: False  # type: ignore[method-assign]
         assert handler.determine_pause() is expected
 
 
@@ -291,3 +299,21 @@ def test_the_turn_is_prepared_shortly_before_the_pause_ends_it(
     handler._prepare_near_pause(stt)  # pyright: ignore[reportPrivateUsage]
     assert bool(asked) is prepares
     assert handler.determine_pause() is False
+
+
+@pytest.mark.parametrize(("steps_of_silence", "prepares"), [(0, False), (1, True)])
+def test_a_turn_still_arriving_word_by_word_is_not_prepared(
+    steps_of_silence: int, prepares: bool
+) -> None:
+    """TASK-4502: Vosk sends the words of a stretch together, over a second after
+    the first was said, and only then reports the pause."""
+    handler = _make_handler(replace(_GOOD, silence_sec=1.5, word_count=2))
+    asked: list[bool] = []
+    handler.review.prepare = lambda: asked.append(True)  # type: ignore[method-assign]
+    score = ExponentialMovingAverage(PAUSE_ATTACK_TIME, PAUSE_RELEASE_TIME, 0.0)
+    for _ in range(steps_of_silence):
+        score.update(dt=FRAME_TIME_SEC, new_value=1.0)
+    stt = cast(Any, handler.stt_link.stt)
+    stt.pause_prediction = score
+    handler._prepare_near_pause(stt)  # pyright: ignore[reportPrivateUsage]
+    assert bool(asked) is prepares

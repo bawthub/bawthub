@@ -56,15 +56,19 @@ const notices = () => useNotificationStore.getState().notifications.map((notice)
 /** The call's bot and the voice each bot speaks with, as VoiceCallHost gives them to the engine. */
 let pinCall: (bot: string) => void = () => {};
 const voices: Record<string, string> = { sample: "voice-1", second: "voice-2" };
+const speeds: Record<string, number> = { second: 1.2 };
+let setSpeed: (speed: number | null) => void = () => {};
 
 function Engine() {
   const [bot, setBot] = useState("sample");
-  useEffect(() => { pinCall = setBot; }, []);
+  const [ownSpeed, setOwnSpeed] = useState<number | null>(null);
+  useEffect(() => { pinCall = setBot; setSpeed = setOwnSpeed; }, []);
   const asked = useVoiceCallControls((s) => s.callSwitch?.bot ?? null);
   const current = useVoiceCallEngine({
     activeCallBot: bot, selectedBot: "sample", userId: "sam", voice: voices[bot], voiceName: "Voice One",
+    speed: speeds[bot] ?? ownSpeed,
     backendServerUrl: "https://example.test/api",
-    nextCallBot: asked && asked in voices ? { bot: asked, voice: voices[asked], voiceName: undefined } : null,
+    nextCallBot: asked && asked in voices ? { bot: asked, voice: voices[asked], voiceName: undefined, speed: speeds[asked] ?? null } : null,
   });
   useEffect(() => { engine = current; });
   return null;
@@ -91,7 +95,7 @@ afterEach(async () => {
 
 /** Press Call and let the socket connect. */
 async function startCall(): Promise<FakeSocket> {
-  await act(async () => { assert.equal(await engine.onConnectButtonPress(), true); });
+  await act(async () => { assert.equal(await engine.startCall(), true); });
   const socket = FakeSocket.all.at(-1);
   assert.ok(socket);
   await act(async () => socket.open());
@@ -114,7 +118,7 @@ test("a call stops playback, opens the mic, then the socket, and sends audio onl
 
 test("a refused microphone starts no call and says why", async () => {
   microphone = false;
-  await act(async () => { assert.equal(await engine.onConnectButtonPress(), false); });
+  await act(async () => { assert.equal(await engine.startCall(), false); });
   assert.equal(FakeSocket.all.length, 0);
   assert.equal(engine.shouldConnect, false);
   assert.equal(engine.isStartingCall, false);
@@ -124,7 +128,7 @@ test("a refused microphone starts no call and says why", async () => {
 test("hanging up closes the socket and the mic, reloads the chat, and reports no failure", async () => {
   const socket = await startCall();
   log = [];
-  await act(async () => { await engine.onConnectButtonPress(); });
+  await act(async () => { engine.hangUp(); });
   assert.equal(socket.readyState, FakeSocket.CLOSED);
   assert.deepEqual(log, ["mic closed", "not in call"]);
   assert.equal(engine.shouldConnect, false);
@@ -437,7 +441,7 @@ test("TASK-4330: a failed turn stays marked until its failure is told or it is t
   await state("listening");
   assert.equal(failed(), false);
   await fail();
-  await act(async () => { await engine.onConnectButtonPress(); });
+  await act(async () => { engine.hangUp(); });
   assert.equal(failed(), false, "the next call starts afresh");
 });
 
@@ -445,7 +449,7 @@ test("End while reconnecting stops at once and says nothing", async (t) => {
   const first = await liveCall(t);
   await act(async () => first.drop(1006));
   assert.equal(engine.reconnecting, true);
-  await act(async () => { await engine.onConnectButtonPress(); });
+  await act(async () => { engine.hangUp(); });
   assert.equal(engine.reconnecting, false);
   assert.deepEqual(log, ["mic closed", "not in call"]);
   await later(t, 60_000);
@@ -500,7 +504,7 @@ test("a call speaks in the private conversation it starts from, and in one opene
   await act(async () => useVoiceCallControls.setState({ callThread: "private-1" }));
   assert.equal(thread(ordinary), "private-1");
   // Hanging up repaints from the private conversation, not the saved history.
-  await act(async () => { await engine.onConnectButtonPress(); });
+  await act(async () => { engine.hangUp(); });
   assert.match(historyReads.at(-1)!, /session_id=private-1/);
   assert.equal(thread(await startCall()), "private-1");
   useVoiceCallControls.setState({ callThread: null });
@@ -537,6 +541,16 @@ test("a history reply that lands after switching conversations is not drawn into
   }
 });
 
+test("the call speaks at its bot's own speed, and blank is the voice's again", async () => {
+  const socket = await startCall();
+  const speed = (m: Record<string, unknown>) => (m.session as Record<string, unknown>).bot_speed;
+  assert.equal(speed(socket.sent[0]), null);
+  const before = socket.sent.length;
+  await act(async () => setSpeed(1.3));
+  await act(async () => setSpeed(null));
+  assert.deepEqual(socket.sent.slice(before).map(speed), [1.3, null]);
+});
+
 /** The server asks to move the call, and moves it. */
 async function moveCall(socket: FakeSocket, id: string, bot: string) {
   await act(async () => socket.receive({ type: "bawthub.call_switch_prepare", switch_id: id, bot_id: bot }));
@@ -559,7 +573,7 @@ test("a call goes on with another bot, and back, over the same connection and mi
     const before = socket.sent.length;
     await act(async () => socket.receive({ type: "bawthub.call_switch_prepare", switch_id: "s1", bot_id: "second" }));
     assert.deepEqual(socket.sent.slice(before), [
-      { type: "bawthub.call_switch_ready", switch_id: "s1", voice: "voice-2", session_id: "private-2" },
+      { type: "bawthub.call_switch_ready", switch_id: "s1", voice: "voice-2", bot_speed: 1.2, session_id: "private-2" },
     ]);
     assert.deepEqual(moved, []);
     await act(async () => socket.receive({ type: "bawthub.call_switched", switch_id: "s1", bot_id: "second" }));

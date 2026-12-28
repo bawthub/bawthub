@@ -26,6 +26,7 @@
 
 import { useEffect } from "react";
 import { onAppResync } from "@/lib/appResync";
+import { pageIdle } from "@/lib/desktopMode";
 import { isSpeechPending, onSpeechPendingChange } from "@/app/nativeShell/speechActivity";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
 import { BUILD_ID } from "@/lib/buildId";
@@ -68,7 +69,7 @@ let inFlight: Promise<boolean> | null = null;
 export function checkForNewBuild(): Promise<boolean> {
   if (CURRENT === "dev") return Promise.resolve(false);
   inFlight ??= (async () => {
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    if (pageIdle()) {
       return false; // no point checking a backgrounded tab
     }
     try {

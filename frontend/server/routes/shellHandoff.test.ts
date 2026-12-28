@@ -110,6 +110,45 @@ test("the iPhone app gets its code through its own link, other devices never do"
   assert.equal((await claim(app, code)).status, 200);
 });
 
+test("the Android app gets the same link only on an install configured with a port", async () => {
+  const ch = `${challenge}.android`;
+  const install = (address: Record<string, string>) => createShellHandoffRoutes({ env: { ...trusted, ...address } });
+  const start = (app: App, headers: Record<string, string>) => app.request(`/api/shell/handoff/start?challenge=${ch}`, { headers });
+  const withPort = "https://hub.example.com:8443";
+
+  // The configured address decides, also behind a proxy that drops the port from Host.
+  for (const host of ["hub.example.com:8443", "hub.example.com"]) {
+    const app = install({ BAWTHUB_AUTH_URL: "", LLM_BAWT_PUBLIC_ORIGIN: withPort });
+    const headers = { ...signedIn, host };
+    assert.ok((await (await start(app, headers)).text()).includes(`name="challenge" value="${ch}"`), host);
+    const res = await confirm(app, headers, ch);
+    const code = codeOf(res);
+    const done = await app.request(res.headers.get("location") ?? "", { headers });
+    assert.ok((await done.text()).includes(`url=bawthub-app://handoff?code=${code}"`), host);
+    assert.equal((await claim(app, code)).status, 200, host);
+  }
+
+  // A request can't ask for it by naming a port.
+  const refused: Record<string, string>[] = [
+    {},
+    { BAWTHUB_AUTH_URL: "https://hub.example.com" },
+    { BAWTHUB_AUTH_URL: "https://hub.example.com:443" },
+    { LLM_BAWT_PUBLIC_ORIGIN: "https://hub.example.com", AGENT_ORIGIN: withPort },
+    { BAWTHUB_AUTH_URL: "https://hub.example.com:443", LLM_BAWT_PUBLIC_ORIGIN: withPort },
+    { BAWTHUB_AUTH_URL: "hub.example.com", LLM_BAWT_PUBLIC_ORIGIN: withPort },
+    { AGENT_ORIGIN: "http://10.0.0.5:3000" },
+  ];
+  for (const address of refused) {
+    const app = install(address);
+    const headers = { ...signedIn, host: "hub.example.com:8443", "x-forwarded-host": "hub.example.com:8443" };
+    const label = JSON.stringify(address);
+    assert.equal((await start(app, headers)).status, 400, label);
+    assert.equal((await confirm(app, headers, ch)).status, 400, label);
+    const done = await app.request(`${SHELL_HANDOFF_DONE_PATH}?code=${"c".repeat(43)}&app=android`, { headers });
+    assert.doesNotMatch(await done.text(), /bawthub-app:/, label);
+  }
+});
+
 test("phone: with BawtHub's own sign-in, signs in first, then claiming creates the app's own session once", async () => {
   const made: unknown[] = [];
   let who: string | null = null;

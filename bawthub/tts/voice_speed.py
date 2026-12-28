@@ -1,4 +1,5 @@
-"""A saved playback speed per Moshi voice (TASK-3838).
+"""Speech speed: the one a page asks for its bot (TASK-4523), and the one saved
+on a Moshi voice (TASK-3838).
 
 Moshi has no speed control, so its audio is time-stretched as it arrives:
 faster or slower speech at the same pitch.
@@ -7,6 +8,7 @@ faster or slower speech at the same pitch.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import Any, Sequence, cast
 
@@ -15,6 +17,17 @@ import av.filter
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+
+def asked_speech_rate(websocket: Any) -> float | None:
+    """The bot's own speed in a chat voice URL (``bot_speed``); None follows
+    the voice, as does anything that isn't a speed."""
+    params = getattr(websocket, "query_params", None)
+    try:
+        rate = float(params.get("bot_speed", "") if isinstance(params, Mapping) else "")
+    except ValueError:
+        return None
+    return rate if 0.5 <= rate <= 2.0 else None
 
 
 def saved_voice_config(path: str | None) -> dict[str, Any]:

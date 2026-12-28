@@ -41,6 +41,13 @@ test("a request its own bot took back says so, without the stored code", () => {
   assert.doesNotMatch(html, /requester:|Cancelled/);
 });
 
+test("a request nobody needs any more says so, not that someone decided it", () => {
+  const html = markup([{ ...row, status: "cancelled", resolved_by_bot: null, resolved_by: "system:not-needed" }]);
+  assert.match(html, /No longer needed/);
+  assert.match(html, /Its task or chat was already over/);
+  assert.doesNotMatch(html, /system:|Cancelled|Decided by/);
+});
+
 test("unknown history cannot look like a confirmed decision; pending fallback stays explicit", () => {
   assert.match(markup([]), /Status unavailable/);
   assert.match(markup([]), /Open to check current status/);

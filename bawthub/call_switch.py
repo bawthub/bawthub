@@ -171,6 +171,11 @@ class CallSwitch:
                         return
                     if call.turn_in_flight:
                         continue  # One was just starting; it ends the same way.
+                    # TASK-4564: its ID may have changed since the caller asked.
+                    profile = await call_bot_profile(pending.bot_id) or {}
+                    pending.bot_id = await voice_sessions.settled_bot(
+                        profile.get("slug") or pending.bot_id
+                    )
                     # Named first, so its turning private from here on ends the call.
                     voice_sessions.call_changed_bot(self, pending.bot_id)
                     if not await voice_sessions.may_move(self):
@@ -183,6 +188,7 @@ class CallSwitch:
                         agent_bot=pending.agent_bot,
                         live_voice=pending.live_voice,
                         voice=page.voice,
+                        speech_rate=page.bot_speed,
                         session_id=page.session_id,
                     )
                     call_windows.call_changed_bot(call.page_id, pending.bot_id)

@@ -16,6 +16,7 @@ import { notify } from "@/lib/notifications/notify";
 import { usePreference } from "@/lib/preferences";
 import { useAppStore } from "@/lib/useAppStore";
 import { isAgentBot, type BotRecord } from "@/lib/useBots";
+import { busyClick } from "@/lib/pressFeedback";
 import { declinePhone } from "./reportStore";
 import { CARD, PRIMARY, SECONDARY } from "./styles";
 
@@ -61,7 +62,7 @@ export default function PhoneOffer({ bot, declined }: { bot: BotRecord; declined
       {declined ? (
         <p role="status" className="flex min-h-11 flex-wrap items-center gap-x-3 text-body text-white/65">
           <span>OK, you won’t be asked again. It’s in Settings › Phone app if you want it later.</span>
-          <button type="button" className="min-h-11 font-semibold text-cyan-300 hover:underline" onClick={() => void answer(false)}>Undo</button>
+          <button type="button" className="min-h-11 font-semibold text-cyan-300 hover:underline" onClick={(event) => busyClick(event, () => answer(false))}>Undo</button>
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-3.5">
@@ -74,7 +75,7 @@ export default function PhoneOffer({ bot, declined }: { bot: BotRecord; declined
           </div>
           <div className="flex gap-2 max-sm:w-full max-sm:[&>*]:flex-1">
             <button type="button" className={PRIMARY} onClick={setUp}>Set it up</button>
-            <button type="button" className={SECONDARY} onClick={() => void answer(true)}>No thanks</button>
+            <button type="button" className={SECONDARY} onClick={(event) => busyClick(event, () => answer(true))}>No thanks</button>
           </div>
         </div>
       )}

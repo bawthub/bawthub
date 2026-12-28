@@ -1,28 +1,23 @@
 "use client";
 
-import clsx from "clsx";
-import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
 import { DeviceOauthFlow, HealthLine } from "@/app/providers/ProviderConnections";
 import { formatTimeUntil as formatRenewal, isClaudeAccountId, type ProviderDescriptor, type ProviderHealthEntry } from "@/app/providers/useProviders";
-import { reportsOwnBalance, type ProviderUsage, type UsageLimit } from "@/app/chat/useUsage";
-import { bannerQuotas, formatUsd, uncountedTurns, uncountedTurnsNote } from "@/app/chat/usage/providerQuota";
+import { canSetManualBalance, reportName, reportsOwnBalance, type ProviderUsage, type UsageLimit } from "@/app/chat/useUsage";
+import { balanceAmount, bannerQuotas, formatUsd } from "@/app/chat/usage/providerQuota";
 import BalanceCostNotice from "@/app/chat/usage/BalanceCostNotice";
-import { useQuotaWarningAcknowledgment } from "@/app/chat/usage/quotaWarningDismissals";
-import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
+import ProviderBalanceControl, { ProviderKeyForm } from "@/app/providers/ProviderBalanceControl";
+import { CreditBreakdown, CreditHeader, CreditRow, DetailLine, Expandable, readText, rowAction, RowIssue } from "@/app/providers/creditRows";
 import { formatDuration } from "@/lib/dates";
-import { Bar, ColumnLabels, dialogAccentButton, dialogButton, Pairs, ReportRow, RowChevron, Sheet, SheetNote, type Pair } from "./usageParts";
+import { isUsageProblem, quotaLimitLabel, shownLimits } from "../../_components/quotaCards";
+import { Bar, ColumnLabels, DetailDialog, dialogAccentButton, dialogButton, Pairs, RowChevron, Sheet, type Pair } from "./usageParts";
 import { Notice } from "@/lib/ui/Notice";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 
-/** usage-provider id → connect-adapter id (for credential health lookup). */
-export const USAGE_TO_ADAPTER: Record<string, string> = {
-  claude: "claude",
-  openai_chatgpt: "codex",
-  anthropic_api: "anthropic-api",
-  openai_api: "openai-api",
-};
+/** The provider account a usage report belongs to: its API key's, or the login's. */
+export const accountId = (report: ProviderUsage): string =>
+  report.key?.id ?? (report.provider === "openai_chatgpt" ? "codex" : report.provider);
 
 export interface Account {
   provider: ProviderUsage;
@@ -48,7 +43,7 @@ function limitFill(limit: UsageLimit): string {
 }
 
 export function isConnected({ provider, descriptor }: Account): boolean {
-  return descriptor?.connection.connected ?? provider.available;
+  return descriptor?.connection.connected ?? (provider.available || isUsageProblem(provider.status));
 }
 
 /** Prepaid API credit rather than a subscription window. Old services may
@@ -61,7 +56,7 @@ export function isApiCredit(account: Account): boolean {
 }
 
 /** The limit closest to stopping work, from the windows the chat banner uses. */
-export function headlineLimit(provider: ProviderUsage): UsageLimit | null {
+function headlineLimit(provider: ProviderUsage): UsageLimit | null {
   return bannerQuotas({ ...provider, available: true })
     .reduce<UsageLimit | null>((best, limit) => !best || limit.used_pct! > best.used_pct! ? limit : best, null);
 }
@@ -82,7 +77,7 @@ const needsReconnect = (health?: ProviderHealthEntry) =>
 export function accountIssue(account: Account, canReconnect = true): { text: string; tone: "warning" | "error" } | null {
   if (!isConnected(account)) return null;
   const { provider, health } = account;
-  const headline = headlineLimit(provider);
+  const headline = isApiCredit(account) ? null : headlineLimit(provider);
   const hasValue = headline != null || provider.balance != null;
   const status = STATUS_TEXT[provider.status];
   if (status) return { tone: status.tone, text: hasValue ? `${status.text} · Last known value` : status.text };
@@ -94,89 +89,159 @@ export function accountIssue(account: Account, canReconnect = true): { text: str
   return other ? { tone: "warning", text: `${other.label}: ${Math.round(other.used_pct!)}% used` } : null;
 }
 
-const SUBSCRIPTION_COLUMNS = "grid-cols-[minmax(0,1.32fr)_minmax(0,1fr)_3.5rem_1rem] @[28rem]:grid-cols-[minmax(0,1.42fr)_minmax(0,1fr)_4.5rem_1rem]";
-const CREDIT_COLUMNS = "grid-cols-[minmax(0,1fr)_4.75rem_5.5rem_1rem] @[28rem]:grid-cols-[minmax(0,1fr)_7rem_7rem_1rem]";
+const SUBSCRIPTION_COLUMNS = "grid-cols-[minmax(0,1.6fr)_minmax(76px,1fr)_56px_12px] @[31rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_90px_14px]";
 
-export function AccountRow({ account, showLimitLabel = false, readOnly = false, onOpen }: { account: Account; showLimitLabel?: boolean; readOnly?: boolean; onOpen: () => void }) {
+/** What an account's row says while it has no value to show. */
+export function missingValue(account: Account): string {
   const { provider } = account;
-  const acknowledgment = useQuotaWarningAcknowledgment(provider);
-  const connected = isConnected(account);
-  const credit = isApiCredit(account);
-  const limit = credit ? null : headlineLimit(provider);
-  const balance = credit ? provider.balance : null;
-  const note = balance && !acknowledgment.acknowledged ? uncountedTurnsNote(balance) : null;
-  const problem = accountIssue(account, !readOnly);
-  // A caveat about the estimate, not a problem: worded, but the row is not tinted.
-  const issue = problem ?? (note ? { tone: "warning" as const, text: `${note} · Real credit may be lower` } : null);
-  const left = balance ? `${uncountedTurns(balance) > 0 ? "≈ " : ""}${formatUsd(balance.remaining_usd)}` : null;
-  const missing = !connected ? "Not connected"
+  return !isConnected(account) ? "Not connected"
     : provider.status === "not_implemented" ? "Not tracked"
-      : credit ? provider.balance_supported && !provider.error ? "Not set" : "Unavailable"
+      : isApiCredit(account) ? provider.balance_supported && !provider.error && provider.manual_balance_supported !== false ? "Not set" : "Unavailable"
         : provider.status === "ok" ? "No limits reported" : "Unknown";
-  const source = !balance ? null : balance.source === "provider_reported" ? "Reported" : "Estimated";
-  const reset = limit?.resets_at ? formatTimeUntil(limit.resets_at) : null;
-  const label = [
-    provider.display_name,
-    limit ? `${limit.label}: ${Math.round(limit.used_pct!)}% used` : left ? `${left} left` : missing,
-    reset && `resets in ${reset}`, source, provider.cached && "cached", issue?.text,
-  ].filter(Boolean).join(" · ");
+}
 
+function limitValue(limit: UsageLimit): string {
+  if (limit.id !== "credit_balance" || limit.limit == null) return `${Math.round(limit.used_pct ?? 0)}%`;
+  return limit.unit === "USD" ? formatUsd(limit.limit) : `${limit.limit.toFixed(2)} ${limit.unit ?? ""}`.trim();
+}
+
+const resetText = (limit: UsageLimit) => limit.resets_at ? formatTimeUntil(limit.resets_at) : null;
+
+/** One row per limit of a subscription; each opens its exact reset below it. */
+function SubscriptionRows({ account, readOnly, onReconnected, onDetails }: AccountRowsProps) {
+  const { provider, health } = account;
+  const issue = accountIssue(account, !readOnly);
+  const signInBroken = isClaudeAccountId(provider.provider) &&
+    (needsReconnect(health) || provider.status === "stale" || provider.status === "unauthorized");
+  const limits = isConnected(account) ? shownLimits(provider) : [];
+  const actions = onDetails && <button type="button" className={rowAction} onClick={() => onDetails(provider.provider)}>Account details</button>;
+  const problem = <>
+    {provider.error && <p className="text-red-300">{provider.error}</p>}
+    {signInBroken && !readOnly && <ClaudeUsageReconnect providerId={provider.provider} onReconnected={onReconnected} />}
+  </>;
+  if (!limits.length) {
+    const missing = missingValue(account);
+    return (
+      <Expandable columns={SUBSCRIPTION_COLUMNS} label={[provider.display_name, missing, issue?.text].filter(Boolean).join(" · ")} tone={issue?.tone}
+        startOpen={signInBroken && !readOnly} details={<><DetailLine left={missing} right={readText(provider)} />{problem}{actions}</>}>
+        <span className="min-w-0 break-words font-medium text-white/90">{provider.display_name}</span>
+        <span className="col-span-2 text-right text-caption text-white/65">{missing}</span>
+        <RowChevron />
+        {issue && <RowIssue issue={issue} />}
+      </Expandable>
+    );
+  }
+  return limits.map((limit, index) => {
+    const credit = limit.id === "credit_balance";
+    const name = quotaLimitLabel(limit), value = limitValue(limit), reset = resetText(limit);
+    const rowIssue = index === 0 ? issue : null;
+    const at = limit.resets_at ? new Date(limit.resets_at * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
+    return (
+      <Expandable key={limit.id} columns={SUBSCRIPTION_COLUMNS} tone={rowIssue?.tone} startOpen={index === 0 && signInBroken && !readOnly}
+        label={[provider.display_name, `${name}: ${value}${credit ? "" : " used"}`, reset && `resets in ${reset}`, provider.cached && "cached", rowIssue?.text].filter(Boolean).join(" · ")}
+        details={<>
+          <DetailLine left={at ? `Resets ${at}` : "No reset time reported"} right={readText(provider)} />
+          {index === 0 && problem}
+          {actions}
+        </>}>
+        <span className="min-w-0 break-words">
+          <span className="font-medium text-white/90">{provider.display_name}</span>
+          <span className="block text-caption text-white/65">{name}</span>
+        </span>
+        {credit ? <span className="col-span-2 text-right font-semibold tabular-nums text-white">{value}</span> : <>
+          <span className="grid grid-cols-[minmax(0,1fr)_2.25rem] items-center gap-1.5">
+            <Bar value={limit.used_pct ?? 0} max={100} fill={limitFill(limit)} />
+            <span className="text-right text-caption tabular-nums text-white/90">{value}</span>
+          </span>
+          <span className="text-right text-caption tabular-nums text-white/80">{reset ?? "—"}</span>
+        </>}
+        <RowChevron />
+        {rowIssue && <RowIssue issue={rowIssue} />}
+      </Expandable>
+    );
+  });
+}
+
+interface AccountRowsProps {
+  account: Account;
+  /** For someone who can't change or reconnect an account. */
+  readOnly: boolean;
+  onReconnected?: () => void;
+  /** Opens everything about the account (Limits page). */
+  onDetails?: (provider: string) => void;
+}
+
+function CreditAccountRow({ account, several, readOnly, onDetails, onEditBalance }: AccountRowsProps & {
+  /** Its provider has other keys too, so the row is named after the key. */
+  several: boolean;
+  onEditBalance: (provider: string) => void;
+}) {
+  const { provider } = account;
+  const { key } = provider;
+  const named = !!key && (several || reportName(provider) !== provider.display_name);
+  const editable = !readOnly && canEditBalance(account);
+  const verb = provider.balance || provider.error ? "Update balance" : "Set balance";
   return (
-    <ReportRow columns={credit ? CREDIT_COLUMNS : SUBSCRIPTION_COLUMNS} label={label} onOpen={onOpen} tone={problem?.tone}>
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2 py-1 font-medium leading-tight">
-        <span className="min-w-0 break-words">{provider.display_name}</span>
-        {provider.cached && <span className="text-caption font-normal text-amber-200">Cached</span>}
-        {showLimitLabel && limit && <span className="w-full text-caption font-normal text-white/65">{limit.label}</span>}
-      </span>
-      {limit ? <>
-        <span className="grid grid-cols-[minmax(0,1fr)_2.5rem] items-center gap-1.5">
-          <Bar value={limit.used_pct!} max={100} fill={limitFill(limit)} />
-          <b className="text-right font-semibold tabular-nums text-white">{Math.round(limit.used_pct!)}%</b>
-        </span>
-        <span className="text-right text-caption tabular-nums text-white/65">{reset ?? "—"}</span>
-      </> : left ? <>
-        <span className="text-right text-caption text-white/65">{source}</span>
-        <b aria-label="API credit left" className="whitespace-nowrap text-right font-semibold tabular-nums text-white">{left}</b>
-      </> : <span className="col-span-2 text-right text-caption text-white/65">{missing}</span>}
-      <RowChevron />
-      {issue && (
-        <span className={clsx("col-span-full flex items-center gap-1.5 pb-2 text-caption", issue.tone === "error" ? "text-red-300" : "text-amber-200")}>
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{issue.text}
-        </span>
-      )}
-    </ReportRow>
+    <CreditRow title={named ? key!.name : provider.display_name} note={named ? provider.display_name : null} last4={key?.last4}
+      report={provider} left={missingValue(account)} issue={accountIssue(account, !readOnly)}
+      details={<CreditBreakdown report={provider} name={provider.display_name} actions={(editable || onDetails) && <>
+          {onDetails && <button type="button" className={rowAction} onClick={() => onDetails(provider.provider)}>Account details</button>}
+          {editable && <button type="button" className={rowAction} aria-haspopup="dialog" aria-label={`${verb} for ${reportName(provider)}`}
+            onClick={() => onEditBalance(provider.provider)}>{verb}</button>}
+        </>} />} />
   );
 }
 
-/** Subscriptions beside API credit; one row per account. */
-export function AccountLists({ accounts, readOnly = false, onOpen }: {
+/** Someone types this balance in; the provider doesn't report it. */
+export const canEditBalance = (account: Account) =>
+  isConnected(account) && canSetManualBalance(account.provider) && !reportsOwnBalance(account.provider);
+
+/** API credit beside subscriptions: one row per key and per limit, on Home and the Limits page. */
+export function AccountLists({ accounts, readOnly = false, onReconnected, onRenamed, onDetails, linked, onLinkedClosed }: {
   accounts: Account[];
-  /** For someone who can't reconnect an account. */
   readOnly?: boolean;
-  onOpen: (provider: string) => void;
+  onReconnected?: () => void;
+  /** A key got another name: read the reports that carry it again. */
+  onRenamed: () => void | Promise<void>;
+  onDetails?: (provider: string) => void;
+  /** The account a link asks to set the balance of (the chat links to one). */
+  linked?: string | null;
+  onLinkedClosed?: () => void;
 }) {
+  // Which opening of the form is on screen, so a slow save from one that was
+  // closed can't close the next.
+  const [editing, setEditing] = useState<{ provider: string; opening: number } | null>(null);
+  const openings = useRef(0);
+  const shown = editing ?? (linked ? { provider: linked, opening: 0 } : null);
+  const editAccount = shown && !readOnly ? accounts.find((account) => account.provider.provider === shown.provider && canEditBalance(account)) : undefined;
+  const close = () => { setEditing(null); onLinkedClosed?.(); };
+  const current = useRef(shown?.opening);
+  useEffect(() => { current.current = shown?.opening; });
+
   const credit = accounts.filter(isApiCredit);
   const subscriptions = accounts.filter((account) => !isApiCredit(account));
-  // One shared window is named once in the header; mixed windows are named per row.
-  const windows = new Set(subscriptions.map(({ provider }) => headlineLimit(provider)?.label).filter(Boolean));
-  const shared = windows.size === 1 ? [...windows][0] : null;
-  const row = (account: Account) => (
-    <AccountRow key={account.provider.provider} account={account} showLimitLabel={!shared} readOnly={readOnly} onOpen={() => onOpen(account.provider.provider)} />
-  );
+  const several = (account: Account) => !!account.provider.key && credit.some((other) =>
+    other !== account && other.provider.key?.provider === account.provider.key!.provider);
   return (
-    <div className="grid items-start gap-3 @[58rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @[58rem]:gap-4">
-      <Sheet title="Subscriptions" label="Subscriptions" aside={shared}>
-        {subscriptions.length ? <>
-          <ColumnLabels columns={SUBSCRIPTION_COLUMNS}><span>Account</span><span>Used</span><span className="text-right">Resets in</span><span /></ColumnLabels>
-          {subscriptions.map(row)}
-        </> : <SheetNote>No subscriptions to show.</SheetNote>}
-      </Sheet>
-      <Sheet title="API credit" label="API credit" aside="USD">
-        {credit.length ? <>
-          <ColumnLabels columns={CREDIT_COLUMNS}><span>Account</span><span className="text-right">Source</span><span className="text-right">Left</span><span /></ColumnLabels>
-          {credit.map(row)}
-        </> : <SheetNote>No API accounts to show.</SheetNote>}
-      </Sheet>
+    <div className="grid items-start gap-3 @[58rem]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      {credit.length > 0 && <Sheet title="API credit" label="API credit" aside="USD">
+        <CreditHeader />
+        {credit.map((account) => <CreditAccountRow key={account.provider.provider} account={account} several={several(account)} readOnly={readOnly} onDetails={onDetails}
+          onEditBalance={(provider) => setEditing({ provider, opening: ++openings.current })} />)}
+      </Sheet>}
+      {subscriptions.length > 0 && <Sheet title="Subscriptions" label="Subscriptions">
+        <ColumnLabels columns={SUBSCRIPTION_COLUMNS}><span>Account</span><span>Used</span><span className="text-right">Resets in</span><span /></ColumnLabels>
+        {subscriptions.map((account) => <SubscriptionRows key={account.provider.provider} account={account} readOnly={readOnly} onReconnected={onReconnected} onDetails={onDetails} />)}
+      </Sheet>}
+      {shown && editAccount && (
+        <DetailDialog key={shown.opening} title={reportName(editAccount.provider)} onClose={close}>
+          <ProviderKeyForm provider={editAccount.provider} focusOnMount onCancel={close}
+            onSaved={async ({ renamed }) => {
+              if (renamed) await onRenamed();
+              if (current.current === shown.opening) close();
+            }} />
+        </DetailDialog>
+      )}
     </div>
   );
 }
@@ -189,22 +254,19 @@ function limitPairs(limit: UsageLimit): Pair[] {
 }
 
 /** Everything about one account: limits or balance math, sign-in, and actions. */
-export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisibility, hidden = false, updating, editBalance = false }: {
+export function AccountDetails({ account, onReconnected, onBalanceRefresh, onVisibility, hidden = false, updating }: {
   account: Account;
   onReconnected?: () => void;
-  onBalanceSaved: () => void | Promise<void>;
+  /** Read the credit a provider reports itself again. */
+  onBalanceRefresh: () => void | Promise<void>;
   /** Hide from, or show again in, the usage screens. */
   onVisibility: () => void;
   hidden?: boolean;
   updating: boolean;
-  /** Open with the balance form showing (the chat links here to set one). */
-  editBalance?: boolean;
 }) {
   const { provider, health, descriptor } = account;
   const isAdmin = useIsAdmin();
-  const acknowledgment = useQuotaWarningAcknowledgment(provider);
   const [deviceFlow, setDeviceFlow] = useState(false);
-  const [editing, setEditing] = useState(editBalance);
   const connected = isConnected(account);
   const credit = isApiCredit(account);
   const { balance, spend } = provider;
@@ -213,11 +275,6 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
   // Always offered: health can read "ok" while upstream still rejects the
   // credential, and the chat credential card needs a reachable reconnect.
   const deviceReconnect = !claudeReconnect && !!descriptor?.auth_methods.includes("device_oauth");
-  // Provider-reported credit has a refresh button here, not a form; an account
-  // with no balance yet has nothing else to show, so its form is already open.
-  const manual = !!balance && balance.source !== "provider_reported" && provider.manual_balance_supported !== false;
-  // Anyone may refresh reported credit; the form would only repeat the admin note below.
-  const showBalanceControl = credit && connected && (!manual || editing) && (isAdmin || reportsOwnBalance(provider));
   const quiet = descriptor?.connection.auth_method === "api_key";
   const renews = health?.state === "ok" && !quiet ? formatRenewal(health.expires_at) : null;
   const renewed = health?.state === "ok" && !quiet && health.last_refresh_at
@@ -250,14 +307,14 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
         ] : [
           ["Balance entered", `${formatUsd(balance.amount_usd ?? 0)}${balance.as_of ? ` · ${new Date(balance.as_of * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}`],
           ["Estimated API use since", formatUsd(balance.used_usd ?? 0)],
-          ["API credit left", `${uncountedTurns(balance) > 0 ? "≈ " : ""}${formatUsd(balance.remaining_usd)}`],
+          ["API credit left", balanceAmount(balance)],
         ]} />
         {balance.source === "provider_reported" && (balance.amount_usd == null || balance.used_usd == null) && (
           <p>{balance.amount_usd == null
             ? "Reported by the provider. Original deposit and account-wide charges are unknown."
             : "Reported by the provider. Account-wide charges are not reported."}</p>
         )}
-        <BalanceCostNotice balance={balance} acknowledgment={acknowledgment} />
+        <BalanceCostNotice balance={balance} />
       </> : <p>{provider.error || provider.manual_balance_supported === false ? "Balance unavailable." : provider.balance_supported ? "No balance set yet." : "API balance needs the llm-bawt update."}</p>)}
       {credit && provider.balance_supported && spend && <div>
         <Pairs title={spend.source === "anthropic_reported" ? "Organization spend" : "Estimated spend in this app"} rows={[
@@ -271,7 +328,7 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
       </div>}
       {credit && signIn.length > 0 && <Pairs title="Sign-in" rows={signIn} />}
 
-      {showBalanceControl && <ProviderBalanceControl provider={provider} anchorId={`balance-${provider.provider}`} onSaved={onBalanceSaved} focusOnMount={editing} />}
+      {credit && connected && reportsOwnBalance(provider) && <ProviderBalanceControl provider={provider} onSaved={onBalanceRefresh} />}
       {isAdmin && claudeReconnect && <ClaudeUsageReconnect providerId={provider.provider} onReconnected={onReconnected} />}
       {deviceReconnect && deviceFlow && descriptor && (
         <DeviceOauthFlow providerId={descriptor.id}
@@ -291,10 +348,9 @@ export function AccountDetails({ account, onReconnected, onBalanceSaved, onVisib
       </p> : <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onVisibility} disabled={updating} className={dialogButton}
           title={hidden ? undefined : "Hides this account from usage screens; its models stay available"}>
-          {hidden ? "Show in Usage" : "Hide from Usage"}
+          {hidden ? "Show in Limits" : "Hide from Limits"}
         </button>
         {deviceReconnect && !deviceFlow && <button type="button" onClick={() => setDeviceFlow(true)} className={dialogAccentButton}>Reconnect</button>}
-        {credit && connected && manual && !editing && <button type="button" onClick={() => setEditing(true)} className={dialogAccentButton}>Enter balance</button>}
       </div>}
     </>
   );

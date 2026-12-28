@@ -1,5 +1,5 @@
 import { cronText, everyInterval } from "@/lib/comingUp";
-import { viewerTimeZone } from "@/lib/viewerTimeZone";
+import { viewerTimeZone, zonedLocal } from "@/lib/viewerTimeZone";
 import { scheduleRequest, type PromptSchedule, type ScheduleTiming, type TimingKind } from "./api";
 
 export interface TimingDraft {
@@ -12,11 +12,6 @@ export interface TimingDraft {
   starts: string;
   ends: string;
   offsets: Record<string, string>;
-}
-export function zonedLocal(instant: string, timezone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(instant));
-  const part = (key: string) => parts.find((p) => p.type === key)?.value ?? "";
-  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
 }
 export function initialTiming(schedule?: PromptSchedule): TimingDraft {
   const t = schedule?.timing;

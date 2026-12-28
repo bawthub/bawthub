@@ -99,6 +99,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
 
   return <div className="space-y-6">
     <form onSubmit={(event) => void save(event)} className="space-y-3">
+      {item.limitations && <p className="text-body leading-6 text-amber-200">{item.limitations}</p>}
       <h3 className={section}>Credentials</h3>
       {fields.map((f) => {
         const stored = f.kind === "secret" && f.set;

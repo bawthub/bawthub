@@ -1,6 +1,9 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
+import { useAnchorPart } from "../AnchorContext";
 import { rowLanding } from "./rowLanding";
+
+const READER_INPUTS = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
 
 /**
  * Deep-link landing — scroll the anchor row into view once it lands, then
@@ -25,6 +28,9 @@ import { rowLanding } from "./rowLanding";
  *     middle of a wall of text). Those are TOP-aligned instead, so the start
  *     of the message and the ring's top edge are visible.
  *
+ * A link can name a part of the message (`&part=`): then that element is what
+ * lands, so a question asked at the end of a long reply is in view.
+ *
  * The final landing is applied as a DIRECT scrollTop correction measured from
  * the row's real DOM rect rather than trusting `virtualizer.scrollToIndex`'s
  * math. scrollToIndex derives its target from the virtualizer's height cache,
@@ -35,16 +41,21 @@ import { rowLanding } from "./rowLanding";
  * scroll controller is SUSPENDED during the landing (useChatHistory keys it to
  * anchorLandingId), so these scrollTop writes aren't fought.
  *
- * `messages` is only the restart signal: a new array re-runs the landing.
+ * `messages` and `activity` are only restart signals: a new one re-runs the
+ * landing. A named part drawn from tool activity can arrive long after the
+ * message on a slow connection. The curtain doesn't wait for it, but the
+ * landing does, until the reader scrolls.
  */
 export function useAnchorLanding(
   anchorMessageId: string | null | undefined,
   targetIndex: number,
   messages: readonly unknown[],
+  activity: unknown,
   scrollContainerRef: RefObject<HTMLDivElement | null>,
   virtualizer: Pick<Virtualizer<HTMLDivElement, Element>, "scrollToIndex">,
   onAnchorReady?: () => void,
 ) {
+  const part = useAnchorPart();
   const landedAnchorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!anchorMessageId) {
@@ -68,16 +79,19 @@ export function useAnchorLanding(
     // for measureElement to settle before signaling ready — otherwise we'd
     // declare success while the row is still at its 120px estimate and then
     // watch the layout jolt as the real height fills in).
-    const probeAnchorAlignment = (): { aligned: boolean; delta: number; height: number } | null => {
+    const probeAnchorAlignment = (): { aligned: boolean; delta: number; height: number; found: boolean } | null => {
       const el = scrollContainerRef.current;
       if (!el) return null;
       const row = el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(anchorMessageId)}"]`);
       if (!row) return null;
-      const { tall, delta, height } = rowLanding(el, row);
+      const parts = part ? row.querySelectorAll<HTMLElement>(`[data-message-part="${CSS.escape(part)}"]`) : [];
+      const { tall, delta, height } = rowLanding(el, parts[parts.length - 1] ?? row);
+      // Tool cards load after the message, so a named part may still be on its way.
+      const found = !part || parts.length > 0;
       // 200px tolerance so a partial off-center is forgiven — exact pixel
       // landing isn't necessary for "I've arrived."
       const tolerance = tall ? 8 : Math.max(200, height * 0.25);
-      return { aligned: Math.abs(delta) <= tolerance, delta, height };
+      return { aligned: Math.abs(delta) <= tolerance, delta, height, found };
     };
 
     let cancelled = false;
@@ -94,8 +108,10 @@ export function useAnchorLanding(
       if (cancelled) return;
       if (attempts >= 24) {
         // Safety: land anyway after enough attempts so the curtain can't trap
-        // a slow / broken layout indefinitely.
-        markLanded();
+        // a slow / broken layout indefinitely. A part that hasn't arrived
+        // stays wanted: the activity that brings it re-runs this effect.
+        if (probeAnchorAlignment()?.found === false) onAnchorReady?.();
+        else markLanded();
         return;
       }
       attempts += 1;
@@ -135,7 +151,7 @@ export function useAnchorLanding(
         // Declare ready only when the row is landed AND its measured height has
         // held still for a few consecutive frames (the measureElement /
         // markdown / code-highlight cascade has settled).
-        if (after.aligned && stableFrames >= STABILITY_FRAMES) {
+        if (after.aligned && after.found && stableFrames >= STABILITY_FRAMES) {
           markLanded();
           return;
         }
@@ -144,8 +160,17 @@ export function useAnchorLanding(
     };
     requestAnimationFrame(settle);
 
+    // The reader's own scrolling ends the wait for a late part.
+    const takeOver = () => {
+      cancelled = true;
+      markLanded();
+    };
+    const scroller = part ? scrollContainerRef.current : null;
+    for (const input of READER_INPUTS) scroller?.addEventListener(input, takeOver, { passive: true, once: true });
+
     return () => {
       cancelled = true;
+      for (const input of READER_INPUTS) scroller?.removeEventListener(input, takeOver);
     };
-  }, [anchorMessageId, targetIndex, messages, virtualizer, scrollContainerRef, onAnchorReady]);
+  }, [anchorMessageId, part, targetIndex, messages, activity, virtualizer, scrollContainerRef, onAnchorReady]);
 }

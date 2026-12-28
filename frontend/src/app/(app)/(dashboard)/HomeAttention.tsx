@@ -3,8 +3,8 @@
 /**
  * HomeAttention — "Needs you" panel on the home screen.
  * ─────────────────────────────────────────────────────
- * Surfaces the two things that otherwise sit buried inside a chat thread and
- * require the user's decision: pending tool APPROVALS and pending AskUserQuestions,
+ * Surfaces the things that otherwise sit buried inside a chat thread and
+ * require the user's decision: tool APPROVALS, AskUserQuestions and requests to use this computer,
  * across every agent bot — and lets them resolve them IN PLACE without opening
  * a chat.
  *
@@ -40,6 +40,7 @@ import {
   type ProviderHealthEntry,
 } from "@/app/providers/useProviders";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
+import ComputerAccessAttention, { useWaitingForComputer } from "./ComputerAccessAttention";
 import { useSystemHealth } from "@/app/system/useSystemHealth";
 import SystemHealthAttention from "@/app/system/SystemHealthAttention";
 import { emitAppEvent } from "@/lib/appEvents";
@@ -159,7 +160,9 @@ export default function HomeAttention() {
       0,
     ),
   );
-  const total = approvalCount + questionCount + credentialProblems.length + systemHealthAlerts.length;
+  // One decision however many bots wait on it.
+  const computerRequests = useWaitingForComputer();
+  const total = (computerRequests.length > 0 ? 1 : 0) + approvalCount + questionCount + credentialProblems.length + systemHealthAlerts.length;
 
   // The <BotAttention> list is rendered in ONE place always (so the bot cards
   // never remount when the queue flips empty↔non-empty). Only
@@ -192,6 +195,7 @@ export default function HomeAttention() {
           {credentialProblems.map((p) => (
             <CredentialProblem key={p.id} problem={p} />
           ))}
+          {computerRequests.length > 0 && <ComputerAccessAttention requests={computerRequests} />}
           {agentBots.map((b) => (
             <BotAttention key={b.slug} botId={b.slug} />
           ))}

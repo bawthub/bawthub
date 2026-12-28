@@ -21,6 +21,7 @@ def speaking_handler(
     stt = SimpleNamespace(
         pause_prediction=SimpleNamespace(value=0.0),  # VAD says "user talking"
         send_audio=AsyncMock(),
+        received_words=0,
     )
     handler.quest_manager.quests["stt"] = cast(
         Any, SimpleNamespace(get_nowait=lambda: stt)

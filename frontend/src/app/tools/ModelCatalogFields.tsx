@@ -3,7 +3,7 @@ import { Plus, X } from "lucide-react";
 import { Button, Input, PopupShell, Select, Textarea, Notice } from "@/lib/ui";
 import { accessPathQualifier, providerDisplayName } from "@/app/models/modelProviders";
 import { isLocalAccess } from "@/app/models/modelProviders";
-import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
+import ProviderAccountsPanel from "@/app/providers/ProviderAccounts";
 import { adaptersForVendor } from "@/app/providers/useProviders";
 import { type CatalogModel, type ModelAccessPath, type ModelEndpoint } from "@/app/tools/api";
 import { accessKeyFor, withCurrentOption, AUTH_OPTIONS, ENGINE_OPTIONS, PROVIDER_OPTIONS, PROTOCOL_OPTIONS, TOOL_SUPPORT_OPTIONS, EMPTY_ACCESS, EMPTY_COMBINED, EMPTY_ENDPOINT, EMPTY_MODEL } from "./modelCatalogForms";
@@ -30,7 +30,7 @@ export function ValidationError({ message }: { message?: string }) {
 }
 function EditorShell({ title, onSave, saving, children }: { title: string; onSave: () => void; saving: boolean; children: React.ReactNode }) { return <div><div className="mb-3 flex items-center gap-2"><Plus className="h-4 w-4 text-emerald-300" /><h3 className="text-body font-semibold text-[var(--text-primary)]">{title}</h3></div><div className="space-y-3">{children}</div><Button className="mt-4 w-full" variant="primary" onClick={onSave} loading={saving}>Save</Button></div>; }
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="grid gap-1 text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]">{label}{children}</label>; }
-function CompactThresholdField({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <Field label="Compact threshold"><Input type="number" value={value} onChange={(event) => onChange(event.target.value)} placeholder="Global default" /></Field>; }
+function CompactThresholdField({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <Field label="Compact size"><Input type="number" value={value} onChange={(event) => onChange(event.target.value)} placeholder="Global default" /></Field>; }
 /** Input tokens at which the provider bills its long-context rate (can reprice the whole request); only drives a usage warning. */
 function PricingThresholdField({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <Field label="Long-context price from (tokens)"><Input type="number" value={value} onChange={(event) => onChange(event.target.value)} placeholder="200,000 (0 = off)" /></Field>; }
 function ReadOnlyValue({ label, value }: { label: string; value: string }) { return <div><p className="text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]">{label}</p><code className="mt-1 block truncate rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 text-caption text-white/45">{value}</code></div>; }

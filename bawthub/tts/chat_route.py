@@ -57,6 +57,7 @@ from bawthub.tts.utterance import (
     stream_utterance,
 )
 from bawthub.tts.voice_add_route import router as voice_add_router
+from bawthub.tts.voice_speed import asked_speech_rate
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,9 @@ MAX_ATTEMPTS = 2
 
 
 class _ConnectionState:
-    def __init__(self) -> None:
+    def __init__(self, speech_rate: float | None = None) -> None:
+        # The bot's own speed (TASK-4523); None follows the voice's.
+        self.speech_rate = speech_rate
         self.queue: asyncio.Queue[dict] = asyncio.Queue()
         self.current: asyncio.Task | None = None
 
@@ -130,7 +133,7 @@ async def tts_chat_route(websocket: WebSocket):
     chat_gain = get_store().get(PlaybackSettings).chat_output_gain
     await _send_json(websocket, {"type": "ready", "voice": voice, "gain": chat_gain})
 
-    state = _ConnectionState()
+    state = _ConnectionState(asked_speech_rate(websocket))
     # One continuous opus stream per connection — the browser-side decoder
     # is initialized once and consumes utterances back to back.
     opus_writer = sphn.OpusStreamWriter(SAMPLE_RATE)
@@ -212,7 +215,11 @@ async def _synth_loop(
                 extra_seqs,
             )
 
-        synth_item = {"seq": item["seq"], "text": combined_text}
+        synth_item = {
+            "seq": item["seq"],
+            "text": combined_text,
+            "speech_rate": state.speech_rate,
+        }
         task = asyncio.create_task(
             _synthesize_one(websocket, voice, synth_item, opus_writer),
             name=f"tts_chat.utterance.{item['seq']}",
@@ -263,6 +270,7 @@ async def _synthesize_one(
                     voice,
                     text,
                     strict=True,
+                    session_kwargs={"speech_rate": item.get("speech_rate")},
                     on_open=lambda limit=deadline: limit.reschedule(
                         clock() + FIRST_AUDIO_TIMEOUT_S
                     ),

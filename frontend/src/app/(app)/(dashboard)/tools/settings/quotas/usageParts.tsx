@@ -8,7 +8,7 @@ import { formatTokens as formatTokenLabel } from "@/lib/format";
 
 export const formatTokens = (tokens: number): string => formatTokenLabel(tokens, { m: 1, whole: 10 });
 
-/** Shared pieces of the Ops → Usage report: every ranked list uses the same
+/** Shared pieces of the Ops → Limits report: every ranked list uses the same
  * sheet, row and detail dialog, so accounts, helpers, bots and tools read alike. */
 
 /** Each sheet is its own container: its rows fold to its width, not the page's. */
@@ -46,17 +46,22 @@ export function ColumnLabels({ columns, children }: { columns: string; children:
   return <div aria-hidden="true" className={clsx(GRID, columns, "min-h-7 border-t border-white/10 bg-black/15 text-caption text-white/60")}>{children}</div>;
 }
 
-/** The whole row opens its details; `label` carries every value by name. */
-export function ReportRow({ columns, label, onOpen, tone, children }: {
+/** The whole row opens its details, in a dialog or, with `expanded`, right below
+ * it; `label` carries every value by name. */
+export function ReportRow({ columns, label, onOpen, expanded, controls, tone, children }: {
   columns: string;
   label: string;
   onOpen: () => void;
+  /** Set when the details open below the row, in the element `controls`. */
+  expanded?: boolean;
+  controls?: string;
   tone?: "warning" | "error";
   children: ReactNode;
 }) {
   return (
-    <button type="button" onClick={onOpen} aria-label={label} aria-haspopup="dialog" title={label}
-      className={clsx(GRID, columns, "min-h-11 border-t border-white/[0.07] text-left text-body text-white/85 transition-colors hover:bg-sky-300/[0.07] active:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300",
+    <button type="button" onClick={onOpen} aria-label={label} title={label}
+      aria-haspopup={expanded === undefined ? "dialog" : undefined} aria-expanded={expanded} aria-controls={expanded ? controls : undefined}
+      className={clsx(GRID, columns, expanded === undefined ? "min-h-11 text-body" : "min-h-[46px] py-1 text-label leading-tight", "group border-t border-white/[0.07] text-left text-white/85 transition-colors hover:bg-sky-300/[0.07] active:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300",
         tone === "warning" && "bg-amber-500/[0.08]", tone === "error" && "bg-red-500/[0.08]")}>
       {children}
     </button>
@@ -64,7 +69,7 @@ export function ReportRow({ columns, label, onOpen, tone, children }: {
 }
 
 export function RowChevron() {
-  return <ChevronRight className="h-4 w-4 justify-self-end text-white/50" aria-hidden="true" />;
+  return <ChevronRight className="h-4 w-4 justify-self-end text-white/50 transition-transform group-aria-expanded:rotate-90" aria-hidden="true" />;
 }
 
 export function Bar({ value, max, fill = "bg-sky-500" }: { value: number; max: number; fill?: string }) {

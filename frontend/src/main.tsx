@@ -10,6 +10,7 @@ import { BUILD_ID } from "./lib/buildId";
 import { useVersionGate } from "./app/useVersionGate";
 import RootErrorBoundary from "./app/RootErrorBoundary";
 import { registerShareTargetWorker } from "./app/chat/sharedImages";
+import { installPressFeedback } from "./lib/pressFeedback";
 import { installQuietFocus } from "./lib/quietFocus";
 import UserGate from "./app/UserGate";
 import SignInGate from "./app/auth/SignInGate";
@@ -77,6 +78,9 @@ window.addEventListener("vite:preloadError", (event) => {
 
 // TASK-3925: no focus ring on a button that was clicked, not tabbed to.
 installQuietFocus(document);
+
+// TASK-4540: every button looks pressed the moment it is touched.
+installPressFeedback(document);
 
 // TASK-2778: receives images from the OS share sheet; caches nothing else.
 registerShareTargetWorker();

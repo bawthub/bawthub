@@ -10,6 +10,12 @@ test("TASK-3892: a press on End ends the call", () => {
   assert.equal(at(336, 842), null);
 });
 
+test("TASK-4539: a press a little past End's edge ends the call, but not on the side of the button before it", () => {
+  assert.equal(at(341, 859), null, "Nick-sized miss: 1 px below");
+  assert.equal(at(358, 820), null);
+  assert.equal(at(318, 842), "press-elsewhere");
+});
+
 test("TASK-3892: a tap near End that the phone hands to it is ignored", () => {
   assert.equal(at(336, 866), "press-elsewhere", "just below it");
   assert.equal(at(336, 800, { onButton: false }), "press-elsewhere");

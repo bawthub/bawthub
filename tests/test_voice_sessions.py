@@ -361,6 +361,15 @@ def test_internal_routes_trust_network_and_preserve_atomic_admission(
         )
         assert not client.get("/v1/internal/voice/sessions").json()["parked"]
 
+        bot = "/v1/internal/voice/bots/some-bot"
+        held = client.post(f"{bot}/hold-calls")
+        assert held.status_code == 200 and held.json()["seconds"] > 0
+        released = client.post(f"{bot}/release-calls", json={"renamed_to": None})
+        assert released.status_code == 200
+        connection = registry.connect(_socket_task())
+        registry.admit(connection, "some-bot", "sample-user")
+        assert client.post(f"{bot}/hold-calls").status_code == 409
+
 
 @pytest.mark.asyncio
 async def test_deleting_a_bot_ends_only_its_calls():
@@ -571,6 +580,68 @@ async def test_existence_is_checked_once_per_bot_not_per_update(
             _session_socket("kept", [partial]), _handler(), asyncio.Queue(), connection
         )
     assert asked == ["kept"]
+
+
+@pytest.mark.asyncio
+async def test_calls_wait_while_a_bots_id_changes_and_go_on_under_the_new_one():
+    """TASK-4564: no call can start on an ID that is being retired."""
+    registry = VoiceSessions()
+    task = asyncio.current_task()
+    assert task is not None
+    open_call = registry.connect(task)
+    registry.admit(open_call, "Old-Name", "sample-user")
+    with pytest.raises(ValueError):
+        registry.hold_calls("old-name")
+    registry.disconnect(open_call)
+
+    registry.hold_calls("old-name")
+    waiting = asyncio.create_task(registry.settled_bot("Old-Name"))
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    assert await registry.settled_bot("other-bot") == "other-bot"
+    registry.release_calls("old-name", "new-name")
+    assert await waiting == "new-name"
+
+
+@pytest.mark.asyncio
+async def test_calls_go_on_by_themselves_when_the_id_change_never_ends(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(sessions_module, "RENAME_HOLD_SEC", 0.01)
+    registry = VoiceSessions()
+    registry.hold_calls("old-name")
+    assert await asyncio.wait_for(registry.settled_bot("old-name"), 1) == "old-name"
+
+
+@pytest.mark.asyncio
+async def test_a_call_to_a_renamed_bots_old_id_runs_under_its_new_one(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-4564: everything the call sends and checks names the bot as it is now."""
+    from bawthub.exceptions import WebSocketClosedError
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(ws, "voice_sessions", registry)
+
+    async def renamed(_bot_id: str) -> dict[str, object]:
+        return {"slug": "new-name", "tags": []}
+
+    monkeypatch.setattr(ws, "call_bot_profile", renamed)
+    task = asyncio.current_task()
+    assert task is not None
+    connection = registry.connect(task)
+    handler = _handler()
+
+    async def updated(session: Any) -> None:
+        assert registry.bot_of(connection) == "new-name"
+        assert session.bot_id == "new-name"
+
+    handler.update_session.side_effect = updated
+    with pytest.raises(WebSocketClosedError):
+        await ws.receive_loop(
+            _session_socket("old-name", []), handler, asyncio.Queue(), connection
+        )
+    handler.update_session.assert_awaited_once()
 
 
 @pytest.mark.asyncio

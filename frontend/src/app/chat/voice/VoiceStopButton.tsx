@@ -13,7 +13,7 @@ import { Play, Square, Volume2, VolumeX } from "lucide-react";
 import { isSettledStopPress } from "../turns/stopGuard";
 import { onAppResync } from "@/lib/appResync";
 import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voicePlaybackStore";
-import { useSpeakerMuteStore, useSpeakerMuted } from "./speakerMute";
+import { useSpeakerMuteStore, useSpeakerMuted } from "@/lib/speakerMute";
 import { useChatVoicePrefs } from "./useChatVoicePrefs";
 
 /**

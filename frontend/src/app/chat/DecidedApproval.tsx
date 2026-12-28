@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAppStore } from "@/lib/useAppStore";
+import { busyClick } from "@/lib/pressFeedback";
 import ApprovalHistoryContent from "../notifications/ApprovalHistoryContent";
 import { loadApprovalHistory } from "../notifications/approvalHistory";
 import { addApprovalRow } from "./approvalHost";
@@ -44,7 +45,7 @@ export default function DecidedApproval({ botId, requestId }: { botId: string; r
       {isError ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
           <span>Couldn&apos;t load this approval.</span>
-          <button type="button" onClick={() => void refetch()}
+          <button type="button" onClick={(event) => busyClick(event, () => refetch())}
             className="min-h-11 rounded-md border border-white/10 px-3 text-white/80 transition-colors hover:bg-white/10">
             Try again
           </button>

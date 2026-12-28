@@ -7,11 +7,13 @@ import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "@/lib/nativeShell";
 import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type CallRoute } from "./callRoute";
+import { setPhoneCallPlacer, stopInApp } from "./phoneCall";
 import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
 import { notify } from "@/lib/notifications/notify";
 import { refreshAppDevice } from "@/lib/notifications/webPush";
 import { connectCallSounds } from "./callSounds";
+import { setWorkingTone } from "./earcons";
 import { watchSoundMode } from "./soundMode";
 import { callNotificationKey, callNotificationStatus } from "./callNotification";
 import { connectDownloads } from "./downloads";
@@ -21,7 +23,8 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
 import { readDevicePreference } from "@/lib/devicePreference";
-import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { usePreference } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS, DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { closeTopOverlay } from "@/lib/ui/overlayStack";
 import { useNavigateUncovered } from "@/lib/useNavigateUncovered";
 
@@ -57,6 +60,8 @@ export default function NativeShellBridge() {
     [],
   );
   useEffect(() => connectCallSounds(), []);
+  const [workingTone] = usePreference(ACCOUNT_PREF_KEYS.callWorkingTone, true);
+  useEffect(() => setWorkingTone(workingTone), [workingTone]);
   useEffect(() => connectDownloads(), []);
   // TASK-3096: the shell asks this on the phone's Back. True: something on top
   // (a menu, popup or viewer) closed. False: the shell goes back a page.
@@ -88,24 +93,24 @@ function ShellResourceViewer() {
  * Keeps the phone's Direct Share and launcher shortcuts to this install's bots
  * in Home's order (pins first, then recent activity), re-ranked as it changes,
  * and tells the phone which bot was just used. The iPhone also shows each bot's
- * icon; Android ignores it.
+ * icon, there and with its color on its own call screen; Android ignores both.
  */
 function useShareTargets(lastBot: string | null) {
   // Only fetch activity inside the app shell.
   const { sortedBots: ordered } = useHomeBotOrder({ enabled: inNativeShell() });
   const colors = useBotColors();
   const bots = ordered.map((b) => ({
-    id: b.slug, name: b.name, picture: b.avatar_render, palette: getPalette(colors, b.display_color ?? b.color),
+    id: b.slug, name: b.name, avatar: b.avatar, avatar_render: b.avatar_render, palette: getPalette(colors, b.display_color ?? b.color),
   }));
-  const key = bots.map((b) => [b.id, b.name, b.picture, b.palette.hex].join("\u0000")).join("\u0001");
+  const key = bots.map((b) => [b.id, b.name, b.avatar, b.avatar_render, b.palette.hex].join("\u0000")).join("\u0001");
   useEffect(() => {
     if (!inNativeShell() || bots.length === 0) return;
     let replaced = false;
     void (async () => {
       if (!hasCapability(await shellInfo(), "share")) return;
-      const targets = await Promise.all(bots.map(async ({ id, name, picture, palette }) => {
-        const icon = picture ? await drawShareIcon(picture, palette) : null;
-        return icon ? { id, name, icon } : { id, name };
+      const targets = await Promise.all(bots.map(async ({ id, name, palette, ...bot }) => {
+        const icon = await drawShareIcon(bot, palette);
+        return { id, name, color: palette.hex, ...(icon && { icon }) };
       }));
       if (!replaced) await shellCall("setShareTargets", { bots: targets });
     })().catch(() => {});
@@ -152,7 +157,18 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
   let notificationKey = "";
   let focusHeld = false;
 
-  const syncCall = (inCall: boolean, label: string) => {
+  /** TASK-4506: a call is starting and its phone call goes first; what to do if that is hung up. */
+  let placing: { onHangUp: () => void } | null = null;
+  /** The app's answer to the last start or end. */
+  let placed: Promise<unknown> = Promise.resolve();
+  /** Counts places and drops, so a start given up while it waited places nothing. */
+  let placeRequest = 0;
+
+  const syncCall = () => {
+    const c = useVoiceCallControls.getState().controls;
+    if (c?.inCall) placing = null;
+    const inCall = Boolean(c?.inCall || placing);
+    const label = c?.botLabel ?? "";
     if (!inCall) nativeDone = false;
     if (!hasCapability(infoRef.current, "call") || inCall === nativeCall || (inCall && nativeDone)) return;
     nativeCall = inCall;
@@ -160,9 +176,12 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     notificationKey = "";
     // The saved route goes along, so the phone starts there and never moves twice (TASK-4142).
     const route = loadRoutePref();
-    void shellCall(inCall ? "startCall" : "endCall", inCall ? { label, handsFree: useVoiceCallControls.getState().handsFree, ...(route && { route }) } : {}).catch(() => {
-      // The web call carries on without the phone call around it.
-    });
+    const handsFree = Boolean(placing) || useVoiceCallControls.getState().handsFree;
+    placed = inCall
+      ? shellCall("startCall", { label, handsFree, ...(route && { route }) }).catch(() => {
+        // The web call carries on without the phone call around it.
+      })
+      : stopInApp("endCall", "The phone may still show the call. End it there, or close BawtHub.");
   };
 
   const syncFocus = (force = false) => {
@@ -183,7 +202,8 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     if (!current || available.length === 0) return;
     routePrefApplied = true;
     const route = preferredRoute(loadRoutePref(), current, available);
-    if (route) selectCallRoute(route, "pref");
+    // An iPhone restarts the call's audio even to stay where it is.
+    if (route && !(route.id === current.id && hasCapability(infoRef.current, "systemCall"))) selectCallRoute(route, "pref");
   };
 
   // TASK-3049: the ongoing-call notification's one-word state and Mute button.
@@ -193,10 +213,11 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       return;
     }
     const c = useVoiceCallControls.getState().controls;
-    const muted = Boolean(c?.isMuted);
-    const status = callNotificationStatus(c?.conversationPhase, muted, Boolean(c?.isPaused));
+    if (!c?.inCall) return; // still starting
+    const muted = Boolean(c.isMuted);
+    const status = callNotificationStatus(c.conversationPhase, muted, Boolean(c.isPaused));
     // Another bot can take over a running call.
-    const label = c?.botLabel ?? "";
+    const label = c.botLabel ?? "";
     const key = callNotificationKey(status, muted, label);
     if (key === notificationKey) return;
     notificationKey = key;
@@ -230,8 +251,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     if (cancelled) return;
     infoRef.current = info;
     unsubs.push(watchSoundMode(info));
-    const c = useVoiceCallControls.getState().controls;
-    syncCall(Boolean(c?.inCall), c?.botLabel ?? "");
+    syncCall();
     // TASK-3330: the shell outlives the page. A reload mid-reply drops this
     // page's state while the phone still holds focus for it, keeping music
     // paused until the next reply; a fresh page states its focus once.
@@ -251,8 +271,28 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
   });
 
   unsubs.push(
-    useVoiceCallControls.subscribe((s) => {
-      syncCall(Boolean(s.controls?.inCall), s.controls?.botLabel ?? "");
+    setPhoneCallPlacer({
+      place: async (onHangUp) => {
+        if (!hasCapability(infoRef.current, "systemCall")) return { on: Promise.resolve() };
+        const request = ++placeRequest;
+        // The last call's end is reported first; heard during this call, it would pass for this one's (TASK-4536).
+        await placed;
+        if (request !== placeRequest || cancelled) return { on: Promise.resolve() };
+        placing = { onHangUp };
+        syncCall();
+        const on = placed;
+        // An app that can't start at the earpiece is moved there by its route events, which come before its answer.
+        if (loadRoutePref() === "earpiece" && !hasCapability(infoRef.current, "startRoute")) await on;
+        return { on };
+      },
+      drop: () => {
+        placeRequest += 1;
+        placing = null;
+        syncCall();
+      },
+    }),
+    useVoiceCallControls.subscribe(() => {
+      syncCall();
       syncFocus();
       syncNotification();
     }),
@@ -261,10 +301,13 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       const c = useVoiceCallControls.getState().controls;
       nativeCall = false;
       callStopNote(`phone-${d?.source ?? "unknown"}`, { code: d?.code ?? null, reason: d?.reason ?? null, inCall: Boolean(c?.inCall) });
+      const starting = placing;
+      placing = null;
+      if (starting && !c?.inCall) starting.onHangUp();
       if (c?.inCall) {
         nativeDone = true;
         callComposerKeepOnHangUp();
-        c.toggleCall();
+        c.hangUp();
         // Android.DisconnectCause.LOCAL (2) is the user (headset, car, call screen); anything else ended by itself.
         if (d?.source === "system" && d.code !== 2) {
           notify.error(`The phone ended the call${d.reason ? ` (${d.reason})` : ""}`, { source: "voice", dedupeKey: "call-ended-by-phone" });
@@ -292,14 +335,14 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       // and release the mic rather than leave a half-working call running.
       if (d.state === "error" && d.reason === "handsfree_background") {
         const c = useVoiceCallControls.getState().controls;
-        if (c?.inCall) c.toggleCall();
+        if (c?.inCall) c.hangUp();
         notify.error("Open BawtHub on screen to start a hands-free call", { source: "voice", dedupeKey: "handsfree-background" });
         return;
       }
       // The phone call is over (or Android refused it) while the web call goes
       // on: don't place it again until this web call ends, or every state
       // change re-places it and Android re-shows its "call connecting" dialog.
-      if (useVoiceCallControls.getState().controls?.inCall) nativeDone = true;
+      if (placing || useVoiceCallControls.getState().controls?.inCall) nativeDone = true;
     }),
     onShellEvent("muted", (d: { muted?: boolean }) => {
       const muted = Boolean(d?.muted);

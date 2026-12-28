@@ -8,6 +8,7 @@ import { ToolResponse } from "./toolResults/ToolRequestResponse";
 import { ToolBodyFooter } from "./toolResults/ToolResultParts";
 import { MONO, OPEN_TEXT_MAX_H, PaneLabel, WrapPre, commandOverflowClass, commandWhitespaceClass, wrapWhitespaceClass } from "./toolBodies/ToolBodyLayout";
 import { useReasoningTailFollow } from "./reasoning/useReasoningTailFollow";
+import { useToolFullView } from "./toolFullView";
 
 function activeToolInput(call: ToolActivityCall): string {
   const args = asRecord(call.arguments);
@@ -81,6 +82,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
   expanded?: boolean;
 }) {
   const wrap = useContext(ToolResultWrapContext);
+  const full = useToolFullView();
   const shell = call.name === "Bash" || call.name === "shell";
   const input = shell ? activeToolInput(call) : "";
   // TASK-2094: a running shell card is its command block. The header already
@@ -92,7 +94,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
   return (
     <div data-active-tool-preview className="tool-pane min-w-0 space-y-0.5 bg-slate-950/60 px-1 py-0.5">
       {shell && input ? (
-        <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible text-tool leading-[1.5] text-white/75 font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace] ${commandWhitespaceClass(wrap)} ${expanded ? `${commandOverflowClass(wrap)} ${OPEN_TEXT_MAX_H} overflow-y-auto scrollbar-thin` : wrap ? "line-clamp-4" : "max-h-[6em] overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-hide md:line-clamp-4 md:max-h-none"}`}>
+        <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible text-tool leading-[1.5] text-white/75 font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace] ${commandWhitespaceClass(wrap)} ${expanded ? `${commandOverflowClass(wrap)} ${full ? "" : `${OPEN_TEXT_MAX_H} overflow-y-auto`} scrollbar-thin` : wrap ? "line-clamp-4" : "max-h-[6em] overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-hide md:line-clamp-4 md:max-h-none"}`}>
           {shell && <span aria-hidden="true" className="select-none text-cyan-400">$ </span>}
           {shell ? <HighlightedCode code={input} language="bash" drafting={isWritingArgs(call)} /> : input}
         </pre>
@@ -108,7 +110,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
       ) : null) : (
         <>
           <ToolResponse call={call} />
-          <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} />
+          <ToolBodyFooter args={call.arguments} requestShown={!!(shell && input)} result={call.result} expanded={expanded} />
         </>
       )}
     </div>

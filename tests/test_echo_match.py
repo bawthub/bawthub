@@ -14,7 +14,14 @@ import pytest
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.echo_match import LAG_AFTER_REPLY_SEC, EchoMatcher
 from bawthub.handler import BawtHubHandler
-from bawthub.voice_filter import ENROLL_SEC, VoiceFilter, VoiceProfile, loudest_part
+from bawthub.speaker_level_gate import SpeakerLevelGate
+from bawthub.voice_filter import (
+    ENROLL_SEC,
+    WORD_BEFORE_SEC,
+    VoiceFilter,
+    VoiceProfile,
+    loudest_part,
+)
 from tests.call_reply import start_reply
 
 REPLY: list[str] = re.findall(
@@ -90,7 +97,23 @@ def test_quick_answer_with_the_last_word_is_not_echo() -> None:
 def test_words_cut_before_playing_never_match() -> None:
     m = matcher()
     m.cut(at("Samsung"))
-    assert not m.match("phones", at("Samsung") + 0.3)
+    assert not m.match("holds", at("Samsung") + 0.3)
+    assert m.match("phones", at("Samsung") + 0.3)  # begun as the sound stopped
+
+
+@pytest.mark.parametrize(
+    ("text", "after"),
+    [
+        ("phones holds a pointer. I also", "I also"),
+        ("phones holds a printer. I also", "I also"),  # misheard
+        ("mumble holds a pointer. I also", "I also"),
+        ("phones holds... Was it raining there", "Was it raining there"),
+        ("phones holds a pointer", ""),
+        ("Was it raining there", ""),
+    ],
+)
+def test_what_follows_the_replys_words(text: str, after: str) -> None:
+    assert matcher().after_echo(text, at("phones") + 0.3)[0] == after
 
 
 def test_loudest_part_keeps_the_loud_word() -> None:
@@ -244,6 +267,219 @@ async def test_other_words_over_echo_need_less_voice(
 
 
 @pytest.mark.asyncio
+async def test_a_misheard_word_right_after_echo_does_not_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4565: a new bot's first line, cut by a word of its own misheard."""
+    call = Call(monkeypatch, 0.25)
+    await call.word("pointer")  # the reply's own word, heard back
+    await call.word("bars")
+    assert not call.cut
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("score", "mic_db", "text"),
+    [(0.4, -38.0, "banana"), (0.25, -28.0, "banana"), (0.25, -38.0, "stop")],
+    ids=["their voice", "louder than the echo", "a cut-in word"],
+)
+async def test_the_caller_right_after_echo_still_interrupts(
+    monkeypatch: pytest.MonkeyPatch, score: float, mic_db: float, text: str
+) -> None:
+    call = Call(monkeypatch, score)
+    echo_level(call, -39.0, mic_db)
+    await call.word(text)
+    assert call.cut and call.said == text
+
+
+@pytest.mark.asyncio
+async def test_a_caller_who_keeps_talking_after_echo_interrupts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.25)
+    echo_level(call, -39.0, -38.0)
+    for text in ("banana", "bread"):
+        await call.word(text)
+        assert not call.cut
+    await call.word("actually")
+    assert call.cut
+
+
+async def talk_over(call: Call, words: list[str], *echoed: str) -> None:
+    """The mic hears ``echoed`` from the bot; then the caller's voice is in it."""
+    for text in echoed:
+        call.now = at(text) + 0.3
+        await call.word(text)
+    assert not call.cut
+    call.handler.voice_filter.score_over_playback = AsyncMock(return_value=0.5)
+    for text in words:
+        call.now += STEP
+        await call.word(text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["phones", "holds", "Actually,", "the garden"],
+        ["phones holds. Actually, the garden"],
+        ["phones", "holds a pointer. Actually,", "the garden"],
+        ["phones", "holds", "a", "pointer", "to", "the picture. Actually, the garden"],
+    ],
+    ids=["word by word", "in one result", "a short word between", "short words alone"],
+)
+async def test_bots_last_words_do_not_start_the_callers_message(
+    monkeypatch: pytest.MonkeyPatch, words: list[str]
+) -> None:
+    """TASK-4566: they scored as the caller, whose voice came right after them."""
+    call = Call(monkeypatch, 0.05)
+    await talk_over(call, words, "clipboard", "on", "Samsung")
+    assert call.said == "Actually, the garden"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("echoed", "words"),
+    [
+        (["Samsung"], ["phones", "are", "bad"]),
+        (["clipboard", "on", "Samsung"], ["Samsung", "phones", "holds"]),
+        (["on", "Samsung", "phones", "holds"], ["a", "question", "please"]),
+        (["on", "Samsung", "phones", "holds"], ["a", "to", "do"]),
+        (["app", "deletes", "its"], ["files", "are", "gone"]),
+        (["the", "paste", "should"], ["stop", "working"]),
+    ],
+    ids=[
+        "no run",
+        "repeating the bot",
+        "a short word",
+        "two short words",
+        "nearly the word",
+        "a cut-in",
+    ],
+)
+async def test_the_callers_words_after_echo_are_all_kept(
+    monkeypatch: pytest.MonkeyPatch, echoed: list[str], words: list[str]
+) -> None:
+    call = Call(monkeypatch, 0.05)
+    await talk_over(call, words, *echoed)
+    assert call.said == " ".join(words)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("around", "close", "said"),
+    [
+        (0.6, 0.2, "banana split please"),
+        (0.6, 0.0, "split please"),  # the bot's, just before the caller began
+        (0.1, 0.2, "split please"),
+    ],
+)
+async def test_first_word_turned_away_is_judged_again_after_the_next(
+    monkeypatch: pytest.MonkeyPatch, around: float, close: float, said: str
+) -> None:
+    """TASK-4566: too little of the caller was in yet when it was judged."""
+    call = Call(monkeypatch, 0.05)
+    h = call.handler
+    h.voice_filter.score_over_playback = AsyncMock(
+        side_effect=[0.0, 0.5, around, close, 0.5]
+    )
+    first_sec = h.audio_received_sec() - 0.3
+    await call.word("banana")
+    assert not call.cut
+    for text in ("split", "please"):
+        for _ in range(3):
+            call._audio()
+        await call.word(text)
+    assert call.said == said
+    # The re-read of the turn starts from its first word.
+    assert (h.turn_word_secs[0] == pytest.approx(first_sec)) == ("banana" in said)
+
+
+@pytest.mark.asyncio
+async def test_a_word_turned_away_long_before_stays_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.05)
+    call.handler.voice_filter.score_over_playback = AsyncMock(
+        side_effect=[0.0, 0.5, 0.6, 0.6]
+    )
+    await call.word("banana")
+    for _ in range(25):
+        call._audio()
+    await call.word("split")
+    assert call.said == "split"
+
+
+@pytest.mark.asyncio
+async def test_the_callers_words_after_the_bots_in_one_result_are_not_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = Call(monkeypatch, 0.05)
+    for text in ("clipboard", "on", "Samsung"):
+        call.now = at(text) + 0.3
+        await call.word(text)
+    call.handler.voice_filter.score_over_playback = AsyncMock(
+        side_effect=[0.0, 0.5, 0.6, 0.2]
+    )
+    call.now += STEP
+    await call.word("phones. Can we eat some")
+    await call.word("banana")
+    assert call.said == "Can we eat some banana"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "echoed", [(), ("clipboard", "on", "Samsung")], ids=["no run", "in a run"]
+)
+@pytest.mark.parametrize(
+    ("around", "close", "said"),
+    [
+        (0.6, 0.2, "I also had a question"),
+        (0.0, 0.0, "had a question"),  # the bot's own words, misheard
+    ],
+    ids=["the caller's", "the bot's"],
+)
+async def test_the_callers_words_ending_a_mostly_echo_result_are_judged_again(
+    monkeypatch: pytest.MonkeyPatch,
+    echoed: tuple[str, ...],
+    around: float,
+    close: float,
+    said: str,
+) -> None:
+    """TASK-4569: dropping the bot's words took the caller's first ones along."""
+    call = Call(monkeypatch, 0.05)
+    for text in echoed:
+        call.now = at(text) + 0.3
+        await call.word(text)
+    call.now = at("phones") + 0.3
+    score = AsyncMock(side_effect=[0.0, 0.5, around, close, 0.5, 0.5])
+    call.handler.voice_filter.score_over_playback = score
+    chunk_sec = call.handler.audio_received_sec() - 0.3
+    await call.word("phones holds a pointer. I also")
+    assert not call.cut
+    for text, frames in (("had", 30), ("a question", 5)):
+        for _ in range(frames):
+            call._audio()
+        call.now += frames * SAMPLES_PER_FRAME / SAMPLE_RATE
+        await call.word(text)
+    assert call.said == said
+    # Judged where those words were said, after the bot's, not where the result
+    # began.
+    around_window = score.await_args_list[2].args
+    assert around_window[0] + WORD_BEFORE_SEC > chunk_sec + 2 * STEP
+
+
+def test_a_number_written_in_digits_carries_on_the_reply() -> None:
+    m = EchoMatcher()
+    for i, word in enumerate("she lived there for thirty years".split()):
+        m.add(word, START + i * STEP)
+    for i, word in enumerate(["she", "lived", "there"]):
+        m.judged(echo_words=len(m.match(word, START + i * STEP + 0.3)))
+    left = m.after_own_words("for 30 years. Actually, no", START + 3 * STEP + 0.3)
+    assert left == ("Actually, no", False)
+
+
+@pytest.mark.asyncio
 async def test_caller_repeating_the_bots_word_interrupts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -354,6 +590,148 @@ async def test_no_voice_profile_misheard_echo_is_ignored(
     assert not call.cut
     await call.word("actually")  # nobody mishears for this long: a person
     assert call.cut and call.said == "actually"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("after_sec", "said"), [(0.5, ""), (1.2, "brother")], ids=["echo tail", "later"]
+)
+async def test_no_voice_profile_words_after_the_cut_are_not_echo(
+    monkeypatch: pytest.MonkeyPatch, after_sec: float, said: str
+) -> None:
+    """TASK-4569: a cut reply stops sounding, so what follows is the caller."""
+    call = Call(monkeypatch, 0.1, profile=False)
+    echo_level(call, -39.0, -38.0)
+    await call.handler.interrupt_bot()
+    frames = round(after_sec * SAMPLE_RATE / SAMPLES_PER_FRAME)
+    for _ in range(frames):
+        call._audio()
+    call.now += frames * SAMPLES_PER_FRAME / SAMPLE_RATE
+    await call.word("brother")
+    assert call.said == said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    ["phones holds a pointer. I also", "phones holds... I have a question"],
+    ids=["mostly echo", "mostly the caller"],
+)
+@pytest.mark.parametrize("mic_db", [-28.0, -38.0], ids=["louder", "no louder"])
+async def test_no_voice_profile_loudness_is_judged_where_the_callers_words_are(
+    monkeypatch: pytest.MonkeyPatch, text: str, mic_db: float
+) -> None:
+    """TASK-4569: "on the island... I have a question" was judged at "on"."""
+    call = Call(monkeypatch, 0.1, profile=False)
+    call.now = at("phones") + 0.3
+    echo_level(call, -39.0, -38.0)
+    began = call.handler.audio_received_sec() - 0.3
+    # The sound rises only once the caller starts, after the bot's words.
+    call.handler.speaker_gate.peak_db = lambda start_sec, end_sec: (
+        mic_db if end_sec > began + 0.6 + STEP / 2 else -38.0
+    )
+    await call.word(text)
+    # A whole sentence is a person, however quiet.
+    kept = mic_db > -38.0 or text.endswith("question")
+    assert call.cut == kept
+    assert call.said == (text[text.index("I ") :] if kept else "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("phones holds... Was it raining there", "Was it raining there"),
+        ("Was it raining there", "Was it raining there"),
+        ("proof in", ""),
+        ("phones holds... proof in", ""),
+    ],
+    ids=["after the bot's", "alone", "misheard", "misheard after the bot's"],
+)
+async def test_no_voice_profile_a_quiet_sentence_is_not_misheard_echo(
+    monkeypatch: pytest.MonkeyPatch, text: str, said: str
+) -> None:
+    """TASK-4569: a sentence in one result counted as one misheard word."""
+    call = Call(monkeypatch, 0.1, profile=False)
+    call.now = at("phones") + 0.3
+    echo_level(call, -39.0, -38.0)
+    await call.word(text)
+    assert call.said == said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("begun_sec", [0.05, -0.1], ids=["begun", "about to"])
+async def test_a_word_the_cut_stopped_partway_is_still_the_bots(
+    monkeypatch: pytest.MonkeyPatch, begun_sec: float
+) -> None:
+    """TASK-4569: "on the island. I also" was kept whole: "island" was forgotten."""
+    call = Call(monkeypatch, 0.1, profile=False)
+    echo_level(call, -39.0, -38.0)
+    for text in ("holds", "a", "pointer"):
+        call.now = at(text) + 0.3
+        await call.word(text)
+    assert not call.cut
+    call.now = at("picture") - STEP + begun_sec
+    await call.handler.interrupt_bot()
+    echo_level(call, -39.0, -28.0)
+    call.now += 0.3
+    await call.word("to the picture. I also")
+    assert call.said == "I also"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", [True, False], ids=["known voice", "no voice"])
+@pytest.mark.parametrize("quiet_db", [0.0, 25.0], ids=["the caller", "a TV"])
+@pytest.mark.parametrize("earlier", ["", "Actually,"], ids=["alone", "rescued"])
+async def test_the_level_gate_judges_the_callers_words_not_the_bots_before_them(
+    monkeypatch: pytest.MonkeyPatch, profile: bool, quiet_db: float, earlier: str
+) -> None:
+    """TASK-4569: the quiet echo a result began with got the caller's part dropped."""
+    call = Call(monkeypatch, 0.05, profile=profile)
+    h = call.handler
+    for text in ("the", "clipboard", "on"):
+        call.now = at(text) + 0.3
+        await call.word(text)
+    assert not call.cut
+    for _ in range(3):
+        h.barge_in.echo.heard_echo(call.now, -60.0, measured_until=call.now - 5)
+    h.voice_filter.score_over_playback = AsyncMock(return_value=0.5)
+    call.now = at("Samsung") + 0.3
+    if earlier:  # turned away at first, and rescued by the result below
+        h.barge_in._turned_away = [(earlier, h.audio_received_sec() - 0.6)]
+    began = h.audio_received_sec() - 0.3
+
+    def hear(start_sec: float, end_sec: float, level_db: float) -> None:
+        for end in np.arange(start_sec + 0.02, end_sec, 0.02):
+            h.speaker_gate.add_frame(
+                float(end), np.full(480, 10 ** (level_db / 20), np.float32)
+            )
+
+    # The caller spoke earlier; then echo alone, until they cut in.
+    h.speaker_gate = SpeakerLevelGate(margin_db=15)
+    hear(began - 2.6, began - 2.0, -20.0)
+    assert h.speaker_gate.accept_word(began - 2.3)
+    hear(began - 2.0, began + 3 * STEP, -55.0)
+    hear(began + 3 * STEP, began + 3.0, -20.0 - quiet_db)
+    await call.word("Samsung phones holds. I also")
+    assert call.said == ("" if quiet_db else f"{earlier} I also".strip())
+
+
+@pytest.mark.asyncio
+async def test_no_voice_profile_quiet_words_after_a_kept_one_are_the_callers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4569: "A coal [fire] was crackling" lost its quiet word."""
+    call = Call(monkeypatch, 0.1, profile=False)
+    echo_level(call, -39.0, -28.0)
+    await call.word("banana")  # well over the echo: cuts the reply
+    assert call.cut
+    call.handler.speaker_gate.peak_db = lambda start_sec, end_sec: -38.0
+    for _ in range(4):
+        call._audio()
+    call.now += 4 * SAMPLES_PER_FRAME / SAMPLE_RATE
+    await call.word("fire")
+    assert call.said == "banana fire"
 
 
 @pytest.mark.asyncio

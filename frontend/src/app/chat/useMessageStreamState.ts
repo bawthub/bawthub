@@ -1,8 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { onAppResync } from "@/lib/appResync";
+import { runResumeScan } from "./history/resumeScan";
 import { useChatStream, type ActiveStream } from "./stream/ChatStreamContext";
-import { isPrivateSession } from "./threads/privateSessions";
+import { isPrivateSession, threadShowsSession } from "./threads/privateSessions";
+import { useSideChats } from "./sideChat/sideChatStore";
+import { liveTurns } from "./turns/liveTurns";
+import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
 import { useChatStore } from "./useChatStore";
 import { optimisticReplyStartedAt, useOptimisticReply } from "./stream/optimisticReply";
 import { mergeActivityCalls } from "./activity/agentActivity";
@@ -277,4 +282,131 @@ export function useInFlightTurn(
   }
 
   return NOT_IN_FLIGHT;
+}
+
+/** A bot's newest reply, whichever way it reached this window. */
+export type NewestReply = Pick<ActiveStream, "userMessageId" | "content" | "status"> & {
+  userMessage: Pick<ActiveStream["userMessage"], "content">;
+  /** Set while the words are still arriving in this bot's chat store. `content`
+   *  is empty then: read them with useReplyText or replyTextNow, so a token
+   *  re-renders only what shows it, not the whole avatar page. */
+  arrivingFor?: string;
+};
+
+const replyTextIn = (s: ReturnType<typeof useChatStore.getState>, reply: NewestReply | null) =>
+  (reply?.arrivingFor ? s.bots[reply.arrivingFor]?.partialResponseByUserMsgId[reply.userMessageId] : reply?.content) ?? "";
+
+/** The reply's words so far, re-rendering the caller as they arrive. */
+export const useReplyText = (reply: NewestReply | null) => useChatStore((s) => replyTextIn(s, reply));
+
+/** The reply's words so far, for code that reads them every frame. */
+export const replyTextNow = (reply: NewestReply | null) => replyTextIn(useChatStore.getState(), reply);
+
+interface Followed {
+  botId: string;
+  userMessageId: string;
+  assistantMessageId: string | null;
+}
+
+/**
+ * The bot's newest reply, wherever this window receives it (TASK-4607).
+ *
+ * A plain bot answers on the send's own stream. An agent bot's send only gets
+ * a queue receipt there, which removes the stream; its turn then arrives on the
+ * app stream, into the chat store, as every reply this window didn't ask for
+ * does. The chat reads both; this is the same for the avatar page, which may
+ * have no chat open. Once a turn ends, its saved message is the reply until
+ * another starts. Main only: a Side or private reply shows in its own chat.
+ */
+export function useNewestReply({ botId, userId, isAgentBot, inCall, chatShown }: {
+  botId: string;
+  userId: string;
+  isAgentBot: boolean;
+  /** In a call with this bot, whose turns the call itself reports. */
+  inCall: boolean;
+  /** This bot's chat is mounted, and recovers running turns itself. */
+  chatShown: boolean;
+}): { reply: NewestReply | null; ownStream: ActiveStream | null } {
+  const { streams } = useChatStream();
+  const sideSessions = useSideChats((s) => s.sessions);
+  const sideTurns = useSideChats((s) => s.sideTurns);
+  const sideMessages = useSideChats((s) => s.sideMessages);
+  const inMain = (messageId: string, sessionId: string | null | undefined) =>
+    !sideMessages[messageId] && !(sessionId && sideSessions[sessionId]) && threadShowsSession(null, sessionId);
+  const direct = Object.values(streams)
+    .filter((stream) => stream.botId === botId && inMain(stream.userMessageId, stream.sessionId))
+    .reduce<ActiveStream | null>((a, b) => (a && a.startedAt >= b.startedAt ? a : b), null);
+
+  const running = useChatStore((s) => liveTurns(botId, s)
+    .findLast((turn) => turn.userMessageId && !sideTurns[turn.turnId] && inMain(turn.userMessageId, turn.sessionId))?.turnId ?? null);
+  const info = useChatStore((s) => (running ? s.liveTurnInfo[running] : undefined));
+  const startingId = useStartingOrdinaryTurns((s) =>
+    startingQueuedMessageIds(
+      Object.fromEntries(Object.entries(s.messages).filter(([id]) => !sideMessages[id])), botId, { isAgentBot, botBusy: !!running }).values().next().value ?? null);
+
+  const ownTurn = !!direct && direct.userMessageId === info?.userMessageId;
+  // The send's own stream counts once it has words: an agent bot's turn marks it
+  // streaming, but may write only to the store. A stream that just closed still
+  // holds its turn's words until turn_complete.
+  const directLive = direct?.content ? direct.status === "streaming" || ownTurn
+    : direct?.status === "streaming" && !!info && !ownTurn;
+  // With nothing running, that send is the newest turn from the moment it's sent.
+  // One still being admitted may only be queued behind the running reply.
+  const sending = !inCall && !info && !directLive && (direct?.status === "admitting" || direct?.status === "streaming");
+  const liveId = inCall || directLive || sending ? null : info?.userMessageId ?? startingId;
+  const liveReplyId = info?.assistantMessageId ?? null;
+
+  const [followed, setFollowed] = useState<Followed | null>(null);
+  if (liveId) {
+    if (followed?.botId !== botId || followed.userMessageId !== liveId || followed.assistantMessageId !== liveReplyId) {
+      setFollowed({ botId, userMessageId: liveId, assistantMessageId: liveReplyId });
+    }
+  } else if (sending) {
+    // Its turn can finish before the send is answered (which also ends the
+    // stream): follow the send itself, so its reply isn't dropped.
+    if (followed?.botId !== botId || followed.userMessageId !== direct.userMessageId) {
+      setFollowed({ botId, userMessageId: direct.userMessageId, assistantMessageId: null });
+    }
+  } else if (followed && (directLive || inCall || followed.botId !== botId)) {
+    setFollowed(null);
+  }
+
+  const shownId = liveId ?? (followed?.botId === botId ? followed.userMessageId : null);
+  const replyId = liveId ? liveReplyId : followed?.assistantMessageId;
+  const prompt = useChatStore((s) => {
+    const message = shownId ? s.bots[botId]?.messages.find((m) => m.id === shownId) : undefined;
+    // The bubble says "Sent": another bot's message isn't the user's to have sent.
+    return message && message.author?.entityType !== "bot" ? message.content : "";
+  });
+  const saved = useChatStore((s) => (shownId && !liveId
+    ? s.bots[botId]?.messages.findLast((m) => m.role === "assistant"
+      && (replyId ? m.id === replyId : m.replyToMessageId === shownId))?.content ?? ""
+    : ""));
+
+  // Opened while a reply is running: read its words so far, as the chat does.
+  useEffect(() => {
+    if (!botId || !userId || chatShown) return;
+    let current = true;
+    const recover = () => void runResumeScan({
+      selectedBot: botId, selectedUser: userId, isAgent: isAgentBot, isCurrent: () => current,
+      mappedMessages: useChatStore.getState().getBotState(botId).messages,
+      unlockAndFollow: () => {}, followOnResume: false,
+    });
+    recover();
+    const off = onAppResync(recover);
+    return () => { current = false; off(); };
+  }, [botId, userId, isAgentBot, chatShown]);
+
+  const reply = useMemo<NewestReply | null>(() => {
+    if (liveId) {
+      return { userMessageId: liveId, userMessage: { content: prompt }, content: "", status: "streaming", arrivingFor: botId };
+    }
+    if (!shownId || !saved) {
+      // No reply in the store: the send's own stream, if it is the one shown.
+      if (shownId && direct?.userMessageId !== shownId) return null;
+      return direct && sending ? { ...direct, status: "streaming" } : direct;
+    }
+    return { userMessageId: shownId, userMessage: { content: prompt }, content: saved, status: "idle" };
+  }, [botId, shownId, liveId, direct, sending, saved, prompt]);
+  return { reply, ownStream: direct };
 }

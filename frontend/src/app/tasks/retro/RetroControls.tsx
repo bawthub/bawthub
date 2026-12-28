@@ -1,6 +1,6 @@
 "use client";
 
-// TASK-2752: Weekly Retro options in the Tasks page header row (menu layers,
+// TASK-2752: the Usage page's options in the Tasks page header row (menu layers,
 // TASK-2168). Range, bots and roles live in the URL (retroFilters).
 
 import { useState } from "react";

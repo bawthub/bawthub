@@ -23,6 +23,7 @@ import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
 import { ArtifactReplyButtons } from "@/app/(app)/(dashboard)/playground/ArtifactReplyButtons";
 import { useAppStyledHtml } from "@/app/(app)/(dashboard)/playground/useAppStyledHtml";
 import { openArtifactPopup } from "@/lib/openArtifactPopup";
+import { busyClick } from "@/lib/pressFeedback";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {
   fetchArtifactMeta,
@@ -108,7 +109,7 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
       </button>
       {live && meta.data && <ArtifactReplyButtons artifact={meta.data} className="mt-0.5" />}
       {folder === "trash" && (
-        <button type="button" onClick={(event) => { event.stopPropagation(); void act({ id: receipt.id, title }, "restore"); }}
+        <button type="button" onClick={(event) => busyClick(event, () => { event.stopPropagation(); return act({ id: receipt.id, title }, "restore"); })}
           className="mt-1 text-caption text-pink-200/85 underline-offset-2 hover:underline">
           Restore from Trash
         </button>

@@ -5,9 +5,10 @@ import { ChevronRight } from "lucide-react";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { toolCallFailed } from "../activity/agentActivity";
 import { isToolQueued } from "../activity/toolTiming";
-import { requestSummary, requestText } from "./requestSummary";
+import { requestFieldsText, requestSummary, requestText } from "./requestSummary";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 import { WrapContext } from "../toolBodies/ToolBodyLayout";
+import { useToolFullView } from "../toolFullView";
 
 const LABEL = "shrink-0 text-caption font-medium uppercase tracking-widest text-white/65";
 const TEXT = "min-w-0 break-words whitespace-pre-wrap [overflow-wrap:anywhere] text-tool leading-[1.45] text-white/85";
@@ -34,6 +35,7 @@ export function ToolRequest({ args, defaultExpanded = false }: {
   const [override, setOverride] = useContext(RequestExpansionContext) ?? localState;
   const opened = override ?? defaultExpanded;
   const wrap = useContext(WrapContext);
+  const full = useToolFullView();
   return (
     <details open={opened} data-tool-request="1" className="group/request min-w-0"
       onClick={event => event.stopPropagation()}
@@ -47,10 +49,10 @@ export function ToolRequest({ args, defaultExpanded = false }: {
         <ChevronRight className="h-3 w-3 shrink-0 text-white/50 group-open/request:rotate-90" aria-hidden />
         <span className={LABEL}>Request</span>
         {/* TASK-3396: wrap on shows the whole summary line; off keeps one line. */}
-        <span className={`min-w-0 flex-1 text-tool text-cyan-100/85 ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}
-          data-tool-request-summary={wrap ? "wrap" : "line"}>{requestSummary(args)}</span>
+        {!(full && opened) && <span className={`min-w-0 flex-1 text-tool text-cyan-100/85 ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}
+          data-tool-request-summary={wrap ? "wrap" : "line"}>{requestSummary(args)}</span>}
       </summary>
-      {opened && <pre className={`${TEXT} tool-pane max-h-[30vh] overflow-y-auto rounded border border-white/[0.06] bg-black/20 px-2 py-1 font-mono`} data-tool-request-full="1">{requestText(args)}</pre>}
+      {opened && <pre className={`${TEXT} tool-pane ${full ? "" : "max-h-[30vh] overflow-y-auto"} rounded border border-white/[0.06] bg-black/20 px-2 py-1 font-mono`} data-tool-request-full="1">{full ? requestFieldsText(args) : requestText(args)}</pre>}
     </details>
   );
 }

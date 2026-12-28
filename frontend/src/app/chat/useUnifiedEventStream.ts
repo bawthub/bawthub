@@ -3,7 +3,7 @@
 import { noteDreams } from "./dreams/dreams"; import { applyReplyHeardEvent } from "./heard/heardReply"; import { handleMessagesRemoved } from "./history/messagesRemoved"; import { showSavedMessage } from "./history/savedMessage";
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
 import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent, noteTurnPrompt } from "./responseAudio/responseAudioStore";
-import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
+import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery, reconnectDelayMs } from "./stream/sseResumeLifecycle";
 import { handleSideChatEvent } from "./sideChat/sideChatStore";
 import { useThreadStore } from "./threads/useThreadStore";
 import { handleTopicReport } from "../start/reportStore";
@@ -16,7 +16,7 @@ import { chatDebug } from "./chatDebug";
 import { commitServerOriginatedTurn, forgetTurnAssistantAuthor, handleTurnStart } from "./commitServerOriginatedTurn";
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
-import { openLiveStream, type LiveStream } from "@/lib/liveStream";
+import { openLiveStream, type LiveStream } from "@/lib/liveStream"; import { pageIdle } from "@/lib/desktopMode";
 import { getSseConsumerId } from "./stream/sseConsumerId";
 import { isServerOutage, notePathHealthy } from "../notifications/serverOutage";
 import { recordResumeCursor, resumeQuery, seedResumeCursors } from "./stream/resumeCursor";
@@ -557,7 +557,7 @@ export function useUnifiedEventStream({
     const scheduleReconnect = (immediate = false) => {
       if (cancelled || st.reconnectTimer) return;
       if (scopeKey !== "config-only") useChatStore.getState().setSseStatus("reconnecting");
-      const delay = immediate ? 120 : Math.min(1000 * Math.pow(2, st.attempt), 30_000);
+      const delay = immediate ? 120 : reconnectDelayMs(st.attempt);
       if (!immediate) st.attempt++;
       st.reconnectTimer = setTimeout(() => {
         st.reconnectTimer = null;
@@ -634,7 +634,7 @@ export function useUnifiedEventStream({
 
     st.watchdogTimer = setInterval(() => {
       if (cancelled) return;
-      if (document.visibilityState !== "visible") return;
+      if (pageIdle()) return;
       if (!st.es || st.es.readyState !== EventSource.OPEN) return;
 
       const idleMs = Date.now() - st.lastActivityAt;

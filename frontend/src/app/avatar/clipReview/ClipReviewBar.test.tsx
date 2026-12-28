@@ -12,6 +12,7 @@ Object.defineProperties(globalThis, {
   document: { configurable: true, value: window.document },
   navigator: { configurable: true, value: window.navigator },
   localStorage: { configurable: true, value: window.localStorage },
+  ResizeObserver: { configurable: true, value: window.ResizeObserver },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 let touch = false;
@@ -33,7 +34,10 @@ test("the view makes room only for a bar that is always on screen in its usual p
   rows.length = 0; touch = true; localStorage.clear();
   const phone = mount({ onFixedRow });
   await phone.render({});
+  const floats = () => phone.host.querySelector("[data-clip-review]")!.hasAttribute("data-floats-over-page");
+  assert.ok(floats(), "hidden while a message is typed on a phone");
   await phone.press("Thumbs down");
+  assert.ok(!floats(), "but not while its own form is typed in");
   assert.deepEqual(rows, ["row"], "touch, and the feedback form changes nothing");
   await phone.render({ offset: { x: 0, y: 90 } });
   assert.deepEqual(rows, ["row", null], "dragged away");
@@ -181,4 +185,27 @@ test("TASK-3661: a dragged clip bar stays inside the window", () => {
   assert.deepEqual(clampOffset({ x: 5000, y: 5000 }, natural, 1440, 900), { x: 1132, y: 752 });
   // Wider than the window: pinned to the left edge.
   assert.deepEqual(clampOffset({ x: 100, y: 0 }, { ...natural, width: 500 }, 390, 800), { x: -8, y: 0 });
+  // With its form open, all of it stays above the keyboard.
+  assert.deepEqual(clampOffset({ x: 0, y: 330 }, natural, 390, 416, 44), { x: 0, y: 196 });
+  // Never up under the app's bars, even when it is taller than the room left.
+  assert.deepEqual(clampOffset({ x: 0, y: -100 }, natural, 390, 416, 44), { x: 0, y: -56 });
+  assert.deepEqual(clampOffset({ x: 0, y: 0 }, natural, 390, 110, 44), { x: 0, y: -56 });
+});
+
+test("TASK-4606: a dragged clip bar never covers the message box, and keeps its saved place", async () => {
+  const saved: unknown[] = [];
+  const bar = mount({ offset: { x: 0, y: 700 }, onOffset: (o) => saved.push(o) });
+  await bar.render({});
+  const el = bar.host.querySelector("[data-clip-review]") as unknown as HTMLElement;
+  const moved = () => Number(/, (-?\d+)px/.exec(el.style.transform)?.[1] ?? 0);
+  el.getBoundingClientRect = () => ({ left: 8, top: 100 + moved(), width: 300, height: 60 }) as DOMRect;
+  const bottom = () => 160 + moved();
+  await bar.render({ boxHeight: 120 });
+  assert.equal(bottom(), window.innerHeight - 120, "all of it sits on the box");
+  await bar.render({ boxHeight: 200 });
+  assert.equal(bottom(), window.innerHeight - 200, "and moves up as the box grows");
+  await bar.render({ boxHeight: 0 });
+  assert.equal(100 + moved(), window.innerHeight - 48, "no box: its top row stays in the window");
+  assert.deepEqual(saved, []);
+  await bar.unmount();
 });

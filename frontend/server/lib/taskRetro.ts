@@ -49,7 +49,7 @@ async function readUsage(userId: string, refs?: string[], window?: Window) {
       } } },
       take: LIMIT + 1, orderBy: { id: "asc" },
     });
-    if (links.length > LIMIT) throw new TaskRetroReadError("More than 20,000 relevant exact task links; retro is unavailable rather than silently undercounted.", 413);
+    if (links.length > LIMIT) throw new TaskRetroReadError("More than 20,000 relevant exact task links; usage is unavailable rather than silently undercounted.", 413);
     return links.filter((l) => l.taskSession.botId === l.taskSession.identity.botId);
   };
   // Seed only the requested task, not the user's lifetime link corpus. For a
@@ -65,7 +65,7 @@ async function readUsage(userId: string, refs?: string[], window?: Window) {
           task_ref: l.taskSession.task.shortId })),
       }),
     });
-    if (!response.ok) throw new TaskRetroReadError("Task usage is unavailable. The retro read API may not be active yet.");
+    if (!response.ok) throw new TaskRetroReadError("Task usage is unavailable. The usage read API may not be active yet.");
     const result = await response.json() as ReadResult;
     if (!Array.isArray(result.turns) || !Array.isArray(result.messages)) throw new TaskRetroReadError("Invalid task usage response.");
     return result;

@@ -1,8 +1,9 @@
 /**
  * llm-bawt's computer access switch (TASK-4073), called with the service token:
  *
- *   GET /v1/admin/computer-access                  → {allowed, changed_at, changed_by}
- *   PUT /v1/admin/computer-access {allowed, actor} → the same
+ *   GET  /v1/admin/computer-access                          → {allowed, changed_at, changed_by, requests}
+ *   PUT  /v1/admin/computer-access {allowed, actor}         → the same
+ *   POST /v1/admin/computer-access/dismiss {turn_id, actor} → the same
  *
  * llm-bawt admits only this bearer, never a bot's turn. BawtHub decides who may
  * ask (routes/computer-access.ts). Keep it out of the proxied LLM_RULES bearer
@@ -32,6 +33,7 @@ export function createComputerAccessClient(deps: LlmServiceDeps = defaultLlmServ
   return {
     read: () => call("GET", ""),
     set: (allowed: boolean, actor: string) => call("PUT", "", { allowed, actor }),
+    dismiss: (turnId: string, actor: string) => call("POST", "/dismiss", { turn_id: turnId, actor }),
   };
 }
 

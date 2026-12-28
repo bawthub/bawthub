@@ -294,7 +294,7 @@ export function StartPanel(props: PanelProps) {
 }
 
 export function LocalPanel({ provider, address, onConnected, problem, onUseAnyway }: PanelProps & {
-  /** Connects a model that setup warned is slow. */
+  /** Connects a model that setup warned is slow or very small. */
   onUseAnyway: (modelId: string) => void;
   provider?: string;
   /** Where this server normally runs, as the install sees it. */

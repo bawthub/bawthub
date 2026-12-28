@@ -16,6 +16,7 @@ import { ApiError } from "@/lib/apiClient";
 import { api, requestApi } from "@/lib/opsApi";
 import { JobOutcomeError, ops } from "../../approvals/_lib/useGovernance";
 import { copyToClipboard } from "@/lib/clipboard";
+import { busyClick } from "@/lib/pressFeedback";
 
 /**
  * Settings > Host access (TASK-2430): the hosts the bots may SSH into, the
@@ -336,7 +337,7 @@ export default function HostAccessPage() {
         description={canManage ? "Manage registered hosts and check whether bots can sign in over SSH with this installation’s key."
           : `The computers bots may sign in to over SSH. ${ADMIN_ONLY_NOTE}`}
         rightSlot={canManage && editing === null && (
-          <button onClick={() => void edit("new")} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80">
+          <button onClick={(event) => busyClick(event, () => edit("new"))} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80">
             <Plus className="h-4 w-4" /> Add host
           </button>
         )}
@@ -456,7 +457,7 @@ export default function HostAccessPage() {
                     </button>
                   )}
                   {canCheck && pinned && opButton(h, "remove", "Revoke key")}
-                  <button aria-label={`Edit ${h.label}`} onClick={() => void edit(h.id)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-white/70"><Pencil className="h-4 w-4" /></button>
+                  <button aria-label={`Edit ${h.label}`} onClick={(event) => busyClick(event, () => edit(h.id))} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-white/70"><Pencil className="h-4 w-4" /></button>
                   <button aria-label={`Delete ${h.label}`} disabled={deleting === h.id} onClick={() => remove(h)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-red-300/80 disabled:opacity-50">{deleting === h.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}</button>
                 </div>}
                 {canCheck && !pinned && (

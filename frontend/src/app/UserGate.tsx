@@ -131,7 +131,7 @@ function UserGateDialog({
   onPick: (profile: UserProfileSummary) => void;
 }) {
   useUsablePage();
-  useDesktopFrame();
+  useDesktopFrame(true, state.phase === "pick");
   const dialogRef = useRef<HTMLDivElement>(null);
   const copy = gateDialogCopy(state);
 

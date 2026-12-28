@@ -20,8 +20,9 @@ import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import { uiNavigateLink, type UiNavigateOutcome } from "./uiNavigateCard";
 
 const STATUS: Record<UiNavigateOutcome, string> = {
-  navigated: "Opened beside the chat",
+  navigated: "Opened",
   offered: "Tap to open",
+  unconfirmed: "Tap to open",
   no_client: "Not opened",
 };
 
@@ -74,7 +75,7 @@ export default function UiNavigateChip({ call }: { call: ToolActivityCall }) {
             {botIcon(link.botId)} {botName} → {link.label}
           </span>
           <span className="block truncate text-caption text-cyan-200/70">
-            {link.reason ? `${link.reason} · ${status}` : status}
+            {link.reason ? `${status} · ${link.reason}` : status}
           </span>
         </span>
         <ArrowUpRight className="h-4 w-4 shrink-0 opacity-70 group-hover:opacity-100" aria-hidden="true" />

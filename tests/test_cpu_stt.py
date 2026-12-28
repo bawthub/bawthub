@@ -3,7 +3,9 @@
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import msgpack
 import numpy as np
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
+from cpu_stt_service import final_pass
 from cpu_stt_service.app import create_app, run_cpu
 from cpu_stt_service.final_pass import FinalReader
 from cpu_stt_service.runtime import CpuRuntime, SpeechSession
@@ -237,7 +240,7 @@ async def test_cancellation_waits_for_native_work_before_releasing_slot():
 
 
 class Reader(FinalReader):
-    """TASK-3527: stands in for faster-whisper small.en."""
+    """TASK-3527: stands in for faster-whisper."""
 
     def __init__(self, ready: bool = True):
         super().__init__(Path("/nonexistent"))
@@ -273,3 +276,85 @@ def test_transcribe_unavailable_or_malformed_keeps_live_words():
     with TestClient(create_app(Runtime(), Reader())) as client:
         assert client.post("/api/transcribe", content=b"nope").status_code == 400
         assert client.post("/api/transcribe", content=_clip(31)).status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("window_sec", "broken", "expected"),
+    [
+        (0.30, None, "faster-whisper-small.en"),
+        (0.49, None, "faster-whisper-base.en"),
+        (0.30, "faster-whisper-small.en", "faster-whisper-base.en"),
+        (0.30, "faster-whisper-base.en", None),
+    ],
+)
+def test_a_slow_cpu_keeps_the_quick_reread_model(
+    monkeypatch: pytest.MonkeyPatch,
+    window_sec: float,
+    broken: str | None,
+    expected: str | None,
+):
+    """TASK-4502: small.en takes about 4 s on a slow CPU, when the call gives up."""
+    loads: list[str] = []
+
+    def load(self: FinalReader, model: final_pass.FinalModel) -> None:
+        loads.append(model.name)
+        if model.name == broken:
+            raise final_pass.FinalModelError("no download")
+        self.model, self.model_name = object(), model.name
+
+    monkeypatch.setattr(FinalReader, "load", load)
+    monkeypatch.setattr(FinalReader, "window_sec", lambda self: window_sec)
+    monkeypatch.setattr("cpu_stt_service.app.ensure_model", lambda path: path)
+    monkeypatch.setattr("cpu_stt_service.app.CpuRuntime", lambda path: Runtime())
+    with TestClient(create_app()) as client:
+        wanted = ["faster-whisper-base.en"]
+        if window_sec <= 0.35 and broken != "faster-whisper-base.en":
+            wanted.append("faster-whisper-small.en")
+        deadline = time.monotonic() + 5
+        while (
+            loads != wanted
+            or client.get("/health").json()["final_pass_model"] != expected
+        ):
+            assert time.monotonic() < deadline, loads
+            time.sleep(0.01)
+        assert client.get("/health").json()["final_pass_ready"] is bool(expected)
+    assert loads == wanted
+
+
+def test_a_reread_that_loops_is_cut_short():
+    """TASK-4502: Whisper's retries turned a 0.8 s re-read into 24 s."""
+    asked: dict[str, object] = {}
+
+    class Whisper:
+        def transcribe(self, audio: np.ndarray, **options: object):
+            asked.update(options)
+            return iter(()), None
+
+    reader = FinalReader(Path("/nonexistent"))
+    reader.model = Whisper()
+    assert reader.transcribe_words(np.zeros(16000 * 5, np.float32), None) == []
+    assert asked["temperature"] == 0.0
+    assert asked["max_new_tokens"] == 50
+
+
+def test_words_whisper_is_unsure_of_are_left_to_the_live_ones():
+    """TASK-4502: it wrote "have a second" over the silence after a sentence."""
+
+    def segment(*words: tuple[str, float]) -> SimpleNamespace:
+        return SimpleNamespace(
+            words=[
+                SimpleNamespace(word=w, start=0.0, end=0.2, probability=p)
+                for w, p in words
+            ]
+        )
+
+    class Whisper:
+        def transcribe(self, audio: np.ndarray, **options: object):
+            said = segment((" a", 0.98), (" lighthouse.", 0.45))
+            made_up = segment((" have", 0.17), (" a", 0.45), (" second.", 0.17))
+            return iter((said, made_up, segment())), None
+
+    reader = FinalReader(Path("/nonexistent"))
+    reader.model = Whisper()
+    words = reader.transcribe_words(np.zeros(16000, np.float32), None)
+    assert [w["text"] for w in words] == ["a", "lighthouse."]

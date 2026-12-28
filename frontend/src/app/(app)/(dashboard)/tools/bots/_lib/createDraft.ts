@@ -1,6 +1,7 @@
 import type { BotCreateRequest, ModelEndpoint } from "@/app/tools/api";
 import { profilePayload } from "./botPayload";
 import { missingModel, modelOptional, pickedEndpointUsable } from "./modelRule";
+import { COMPACT_SIZE_KEY, compactSizeSetting } from "./compactSize";
 import { TIMEOUT_KEY, timeoutSetting, toForm } from "./botForm";
 import type { BotEditorForm } from "./types";
 import { freeBotSlug, isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
@@ -29,7 +30,7 @@ export function draftSlug(typedSlug: string | null, name: string, used: Readonly
   return typedSlug === null ? freeBotSlug(name, used) : typedSlug.trim().toLowerCase();
 }
 
-export type DraftField = "name" | "model" | "slug" | "timeout";
+export type DraftField = "name" | "model" | "slug" | "compact" | "timeout";
 
 /** Every field that still needs the user, in the order they appear, with the message shown beside it. */
 export function draftIssues(
@@ -50,6 +51,7 @@ export function draftIssues(
     else if (used.has(slug)) issues.slug = "Another bot already has this ID.";
   }
   if (form.agent_backend !== "default") {
+    try { compactSizeSetting(form.agent_compact_size, endpoints?.find((item) => item.id === form.endpoint_id)); } catch (error) { issues.compact = (error as Error).message; }
     try { timeoutSetting(form.agent_timeout); } catch (error) { issues.timeout = (error as Error).message; }
   }
   return issues;
@@ -84,6 +86,9 @@ export function createDraftPayload(
   }
   const timeout = form.agent_backend === "default" ? null : timeoutSetting(form.agent_timeout);
   if (timeout !== null) runtime_settings[TIMEOUT_KEY] = timeout;
+  const compactSize = form.agent_backend === "default" ? null
+    : compactSizeSetting(form.agent_compact_size, endpoints?.find((item) => item.id === form.endpoint_id));
+  if (compactSize !== null) runtime_settings[COMPACT_SIZE_KEY] = compactSize;
   return {
     ...profile, slug, name: profile.name, system_prompt: form.system_prompt.trim() ? form.system_prompt : STARTER_PROMPT,
     endpoint_id: profile.endpoint_id ?? null, tags: profile.tags,

@@ -66,7 +66,9 @@ export async function runComputerUse(
   if (!(await reply({ status: "claimed", computer }))) return;
   const answer = await invoke("control_act", { request: event.request_id, bot: event.bot_id, action: event.action })
     .catch((e) => ({ status: "refused", computer, message: String(e).slice(0, 300) })) as ComputerReply;
-  await reply(answer);
+  // After a refusal, say whether Stop caused it: that frees the computer for other bots.
+  const on = answer.status === "refused" ? (await computerReady(invoke))?.on : undefined;
+  await reply(on === undefined ? answer : { ...answer, on });
 }
 
 async function postReply(event: ComputerUseEvent, claim: string, body: ComputerReply): Promise<boolean> {

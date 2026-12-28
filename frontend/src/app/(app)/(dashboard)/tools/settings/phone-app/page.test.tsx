@@ -43,8 +43,10 @@ test("the download waits until the phone has an address it can open (TASK-4376)"
   const page = () => renderToStaticMarkup(
     <MemoryRouter><QueryClientProvider client={client}><PhoneAppSettingsPage /></QueryClientProvider></MemoryRouter>);
   const download = /href="\/api\/shell\/app\/download"/;
+  const awayLinks = (html: string) => html.split("#away-from-home").length - 1;
 
   const pending = page();
+  assert.equal(awayLinks(pending), 0);
   assert.match(pending, /Checking address…/);
   assert.doesNotMatch(pending, download);
 
@@ -62,10 +64,18 @@ test("the download waits until the phone has an address it can open (TASK-4376)"
   assert.match(needed, /configure --managed-https/);
   assert.doesNotMatch(needed, download);
   assert.doesNotMatch(needed, /localhost|127\.0\.0\.1/);
+  assert.equal(awayLinks(needed), 0);
 
   client.setQueryData(UPDATES_KEY, { address: { origin: "https://hub.example.test" } });
   const ready = page();
   assert.match(ready, download);
   assert.match(ready, /open <span[^>]*>https:\/\/hub\.example\.test<\/span>/);
   assert.match(ready, /Settings › Phone app/);
+  assert.equal(awayLinks(ready), 1);
+
+  // The steps don't depend on the Android download (TASK-4508).
+  client.setQueryData(["shell-app-build"], { available: false });
+  const noDownload = page();
+  assert.doesNotMatch(noDownload, download);
+  assert.equal(awayLinks(noDownload), 1);
 });

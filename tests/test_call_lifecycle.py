@@ -41,6 +41,7 @@ class FakeStt:
     delay_sec = 0.5
     current_time = 0.0
     received_words = 0
+    last_word = None
     last_step_at = None
 
     def __init__(self) -> None:

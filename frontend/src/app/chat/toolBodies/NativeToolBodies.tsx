@@ -16,6 +16,7 @@ import { MONO, BLOCK_BG, FilePath, WrapPre } from "./ToolBodyLayout";
 import { useOpenCardTextFit } from "./useOpenCardTextFit";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 import { computeDiffStats, DiffStatChips, editOutcome, multiEditStats, type EditOutcome } from "./appliedFileSummary";
+import { ResultFold, useToolFullView } from "../toolFullView";
 
 const LazyToolDiffViewer = dynamic(() => import("../ToolDiffViewer"));
 
@@ -49,14 +50,14 @@ function cleanReadResult(text: string): string {
 type NativeProps = { call: ToolActivityCall; expanded?: boolean };
 
 /** Only supplied result data belongs in Response, never the requested edit. */
-function NativeExchange({ call, response, children, expanded = false, hideResponse = false }: NativeProps & {
-  response?: ReactNode; children?: ReactNode; expanded?: boolean; hideResponse?: boolean;
+function NativeExchange({ call, response, children, expanded = false, hideResponse = false, requestShown }: NativeProps & {
+  response?: ReactNode; children?: ReactNode; expanded?: boolean; hideResponse?: boolean; requestShown?: boolean;
 }) {
   return (
     <div className="min-w-0 space-y-0.5">
       {!hideResponse && <ToolResponse call={call}>{response}</ToolResponse>}
       {children}
-      <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} />
+      <ToolBodyFooter args={call.arguments} requestShown={requestShown} result={call.result} expanded={expanded} />
     </div>
   );
 }
@@ -67,12 +68,13 @@ function NativeResult({ call, text = str(call.result), filePath, plain = false, 
   /** Set for a sentence, which wraps whatever the card's output toggle says. */
   wrap?: boolean;
 }) {
+  const full = useToolFullView();
   if (call.result == null || text === "") return undefined;
   return (
     <div className={`group/block relative min-w-0 rounded-md border border-white/[0.06] ${BLOCK_BG} overflow-hidden`}>
       <WrapPre
         className={`px-2 py-0.5 text-tool leading-[1.55] text-white/80 scrollbar-hide ${MONO}`}
-        style={{ maxHeight: "30vh" }}
+        style={full ? undefined : { maxHeight: "30vh" }}
         wrap={wrap}
       >
         {plain ? text : <HighlightedCode code={text} filePath={filePath} autoDetect={!filePath} />}
@@ -169,10 +171,11 @@ export function ViewBody({ call, expanded = false }: NativeProps) {
 function WrittenContent({ call, content, filePath, expanded }: {
   call: ToolActivityCall; content: string; filePath: string; expanded: boolean;
 }) {
-  const fitRef = useOpenCardTextFit<HTMLPreElement>(expanded, "30vh", call.status);
+  const full = useToolFullView();
+  const fitRef = useOpenCardTextFit<HTMLPreElement>(expanded && !full, "30vh", call.status);
   return (
     <div className={`group/block relative rounded-md border border-violet-500/15 ${BLOCK_BG} overflow-hidden`}>
-      <WrapPre preRef={fitRef} className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={{ maxHeight: "30vh" }}>
+      <WrapPre preRef={fitRef} className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={full ? undefined : { maxHeight: "30vh" }}>
         <HighlightedCode code={content} filePath={filePath} drafting={isWritingArgs(call)} />
       </WrapPre>
     </div>
@@ -189,7 +192,7 @@ export function WriteBody({ call, expanded = false }: NativeProps) {
   // (TASK-3873); the header carries its status.
   const quiet = call.status === "pending" || (call.status === "completed" && !call.error && str(call.result) !== "");
   return (
-    <NativeExchange call={call} expanded={expanded} response={resultContent(call)} hideResponse={quiet}>
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call)} hideResponse={quiet} requestShown>
       <RequestedChange label={`Requested content (${lineCount} lines)`} defaultOpen={expanded}>
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           <span className="rounded border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-caption font-semibold text-violet-300">write requested</span>
@@ -215,7 +218,7 @@ function EditContent({ call, expanded = false, fullscreen = false }: NativeProps
     </AppliedEdit>
   );
   return (
-    <NativeExchange call={call} expanded={expanded || fullscreen} response={editResponse(call, outcome)}>
+    <NativeExchange call={call} expanded={expanded || fullscreen} response={editResponse(call, outcome)} requestShown>
       <RequestedChange label={outcome === "applied" ? "Diff" : "Requested diff"}
         defaultOpen={expanded || fullscreen || outcome !== "unapplied"}>
         <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -264,12 +267,12 @@ export function FileChangeBody({ call, expanded = false }: NativeProps) {
           {exitCode !== 0 && <p className="text-caption text-white/45 italic">No successful patch recorded.</p>}
           {exitCode !== 0 && reason && <p className="whitespace-pre-wrap break-words text-caption text-rose-100/85 [overflow-wrap:anywhere]">{reason}</p>}
           {output && (
-            <details className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+            <ResultFold>
               <summary className="flex min-h-6 cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden">
                 <span aria-hidden className="transition-transform group-open:rotate-90">›</span>Output
               </summary>
               <pre className="min-w-0 whitespace-pre-wrap break-words font-mono text-caption text-white/70 [overflow-wrap:anywhere]">{output}</pre>
-            </details>
+            </ResultFold>
           )}
         </div>
       } />
@@ -312,7 +315,7 @@ function MultiEditContent({ call, expanded = false, fullscreen = false }: Native
     <AppliedEdit call={call} expanded={expanded}>{diffs}</AppliedEdit>
   );
   return (
-    <NativeExchange call={call} expanded={expanded || fullscreen} response={editResponse(call, outcome)}>
+    <NativeExchange call={call} expanded={expanded || fullscreen} response={editResponse(call, outcome)} requestShown>
       <RequestedChange label={outcome === "applied" ? `Diffs (${count})` : `Requested diffs (${count})`}
         defaultOpen={expanded || fullscreen || outcome !== "unapplied"}>
         <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -423,12 +426,12 @@ export function TaskStopBody({ call, expanded = false, fallback }: NativeProps &
       <div className="min-w-0 space-y-1">
         <p className="min-w-0 truncate text-tool text-white/85">Stopped <span className="font-mono">{id}</span>
           <span className="text-white/55"> · {command.slice(0, 80)}{command.length > 80 ? "…" : ""}</span></p>
-        <details className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+        <ResultFold>
           <summary className="flex min-h-6 cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden">
             <span aria-hidden className="transition-transform group-open:rotate-90">›</span>Command
           </summary>
           <pre className="min-w-0 whitespace-pre-wrap break-words font-mono text-caption text-white/70 [overflow-wrap:anywhere]">{command}</pre>
-        </details>
+        </ResultFold>
       </div>
     } />
   );

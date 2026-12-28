@@ -13,9 +13,8 @@ import { useViewerAuthor } from "./useViewerAuthor";
  * Sends a short message as the viewer to the bot whose chat a tool card sits
  * in, so a press on the card lets the bot continue. Null where there is no
  * chat to send to. The shared stream context shows a send error itself.
- * `afterTurn` waits for a turn of its own instead of joining the running one.
  */
-export function useSendFromCard({ afterTurn = false }: { afterTurn?: boolean } = {}): ((content: string) => Promise<unknown>) | null {
+export function useSendFromCard(): ((content: string) => Promise<unknown>) | null {
   const botId = useChatPaneBot();
   const userId = useAppStore((state) => state.selectedUser) || null;
   const viewerAuthor = useViewerAuthor(userId);
@@ -34,6 +33,5 @@ export function useSendFromCard({ afterTurn = false }: { afterTurn?: boolean } =
     },
     assistantAuthor: resolvedAuthorOr("bot", botId, null),
     isAgentBot: isAgentBot(bots.find((bot) => bot.slug === botId)),
-    ...(afterTurn ? { afterTurn } : {}),
   });
 }

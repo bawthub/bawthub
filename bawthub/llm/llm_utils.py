@@ -182,7 +182,7 @@ async def speak_list_items(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
         yield buf
 
 
-_SENTENCE_END_RE = re.compile(r"[.!?:;][\"')\]]*$")
+_SENTENCE_END_RE = re.compile(r"[.!?:;。！？؟।][\"'”’」』)\]]*$")
 # The speech session's own wait for more text follows this one, and both must
 # pass before the words already playing run out (about 1.4 s, TASK-4083).
 RECHUNK_IDLE_FLUSH_S = 0.3

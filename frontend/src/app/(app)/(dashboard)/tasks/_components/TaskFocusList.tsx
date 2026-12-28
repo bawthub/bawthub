@@ -25,6 +25,7 @@ import type { FocusOp } from "@/lib/taskFocus";
 import { ViewportOverlay, Notice } from "@/lib/ui";
 import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
+import { busyClick } from "@/lib/pressFeedback";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { focusListEntries, focusOpForSlot, focusStep } from "./focusChipState";
 import { useTasksGrid, type AllTasksRow } from "./useTasksGrid";
@@ -150,7 +151,7 @@ function FocusListBody({ task, busy, error, onMove, onClose }: Props) {
       ) : grid.error ? (
         <div role="alert" className="mx-2.5 flex items-center gap-2 text-caption text-rose-200">
           Focus order unavailable.
-          <button type="button" onClick={() => void grid.refetch()} className="underline">Retry</button>
+          <button type="button" onClick={(event) => busyClick(event, () => grid.refetch())} className="underline">Retry</button>
         </div>
       ) : (
         <div role="list" aria-label="Focus order">

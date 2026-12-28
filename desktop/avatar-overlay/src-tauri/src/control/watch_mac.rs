@@ -25,16 +25,16 @@ extern "C" {
     fn CGRequestScreenCaptureAccess() -> bool;
 }
 
-/// What macOS hasn't allowed yet, asking for it on the way. Called only when
-/// the user switches bot control on.
-pub fn ask_permissions() -> Vec<&'static str> {
+/// What macOS hasn't allowed yet. `ask` for it on the way only when the user
+/// has just switched bot control on.
+pub fn missing_permissions(ask: bool) -> Vec<&'static str> {
     let mut missing = Vec::new();
     unsafe {
-        if !CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess() {
+        if !CGPreflightScreenCaptureAccess() && !(ask && CGRequestScreenCaptureAccess()) {
             missing.push("Screen Recording");
         }
         let prompt = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
-        let options = CFDictionary::from_CFType_pairs(&[(prompt, CFBoolean::true_value())]);
+        let options = CFDictionary::from_CFType_pairs(&[(prompt, CFBoolean::from(ask))]);
         if !AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) {
             missing.push("Accessibility");
         }

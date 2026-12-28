@@ -9,6 +9,7 @@ import {
   saveHomeNetworkSettings, untrustedProxies, verifiedDevice, type HomeNetworkSettings as Settings,
 } from "@/lib/auth/homeNetworkSettings";
 import type { HomeNetworkConfig } from "@/lib/wire/settings";
+import { busyClick } from "@/lib/pressFeedback";
 
 const UNAVAILABLE = {
   off: "This only works once BawtHub requires people to sign in, which is off on this site.",
@@ -29,7 +30,7 @@ export function HomeNetworkSettings() {
       {query.isError ? (
         <div className="space-y-2">
           <p role="alert" className="text-reading text-rose-200">{query.error.message}</p>
-          <Button className="min-h-11" onClick={() => void query.refetch()}>Retry</Button>
+          <Button className="min-h-11" onClick={(event) => busyClick(event, () => query.refetch())}>Retry</Button>
         </div>
       ) : null}
       {query.data?.kind === "admin" ? <Editor settings={query.data.settings} />

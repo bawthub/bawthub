@@ -17,6 +17,7 @@ import type {
   NavigationMenuKey,
   NavigationRevision,
 } from "@/lib/navigation/types";
+import { busyClick } from "@/lib/pressFeedback";
 
 const MENU_LABELS: Record<NavigationMenuKey, string> = {
   home: "Home",
@@ -91,7 +92,7 @@ export default function NavigationHistoryControls({ menuKey }: { menuKey: Naviga
           <div className="mx-auto max-w-2xl">
             {error ? (
               <Notice tone="error" className="mb-4" title={<>Could not update {label.toLowerCase()} navigation</>} action={error.status === 409 ? (
-                  <Button type="button" variant="secondary" size="md" className="min-h-11" onClick={() => void revisions.refetch()}>
+                  <Button type="button" variant="secondary" size="md" className="min-h-11" onClick={(event) => busyClick(event, () => revisions.refetch())}>
                     Reload history
                   </Button>
                 ) : null}>{error.message}</Notice>

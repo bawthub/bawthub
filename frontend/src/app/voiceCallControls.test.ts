@@ -27,7 +27,7 @@ test("a call takes the private conversation on screen, and ends with it (TASK-40
   let hungUp = 0;
   const sent: string[] = [];
   const inCall = {
-    inCall: true, callBot: "bot-a", toggleCall: () => { hungUp += 1; }, sendText: (text: string) => { sent.push(text); return true; },
+    inCall: true, callBot: "bot-a", hangUp: () => { hungUp += 1; }, sendText: (text: string) => { sent.push(text); return true; },
   } as unknown as VoiceCallControls;
 
   const hide = showPrivateThread("bot-a", "private-1");

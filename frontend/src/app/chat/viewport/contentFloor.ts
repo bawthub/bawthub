@@ -45,6 +45,10 @@ export function writeContentFloor(container: HTMLElement, floor: number): void {
   else content.style.removeProperty("min-height");
 }
 
+export function hasContentFloor(container: HTMLElement): boolean {
+  return !!floorElement(container)?.style.minHeight;
+}
+
 /** What the following pin promised, relative to a row anchor so content
  *  removed/added ABOVE the anchor moves the promise with it. */
 type ToolGeometry = {
@@ -78,6 +82,14 @@ function sameAutomaticPolicy(previous: ToolGeometry, current: ToolGeometry): boo
  * TanStack's next measurement commit. */
 function virtualGap(row: HTMLElement): number {
   return row.style.position === "absolute" ? Math.max(0, Number(row.dataset.virtualSize || 0) - row.offsetHeight) : 0;
+}
+
+/** This row changed height and the transcript has yet to hear of it: the end of
+ *  the chat is still where the old height put it. A live row is in normal flow. */
+export function awaitsRowMeasure(inside: Element): boolean {
+  const row = inside.closest<HTMLElement>("[data-msg-id]");
+  return row?.style.position === "absolute" && !!row.dataset.virtualSize
+    && Math.abs(Number(row.dataset.virtualSize) - row.offsetHeight) > 1;
 }
 
 /** The streaming wrapper and the virtualizer's measured-size lag can defer a

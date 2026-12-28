@@ -46,7 +46,7 @@ export interface BotChipProps {
   uppercase?: boolean;
   className?: string;
   title?: string;
-  /** Keep a bounded plain chip on one line; its parent supplies the full label. */
+  /** Keep a bounded chip on one line; its parent supplies the full label. */
   truncateName?: boolean;
   /** Overlay anchored to the avatar (status badge, ring). Rendered inside a
    *  relative wrapper so it positions against the avatar, not the chip. */
@@ -100,6 +100,8 @@ export function BotChip({
   const avatarEl = avatarBubble && avatarAdornment
     ? <span className="relative shrink-0">{avatarBubble}{avatarAdornment}</span>
     : avatarBubble;
+  // Only the label yields space; the avatar keeps its identity size.
+  const label = truncateName ? <span className="truncate">{name}</span> : name;
 
   // `plain` = header-style text label: no surface, no padding.
   if (variant === "plain") {
@@ -112,8 +114,7 @@ export function BotChip({
         title={title}
       >
         {avatarEl}
-        {/* Only the label yields space; the avatar keeps its identity size. */}
-        {truncateName ? <span className="truncate">{name}</span> : name}
+        {label}
         {inTurn && <InTurnMark />}
       </span>
     );
@@ -123,12 +124,12 @@ export function BotChip({
     <span
       className={`inline-flex items-center ${s.gap} rounded-md ${
         showAvatar ? s.pad : "px-2 py-0.5"
-      } ${s.text} font-semibold tracking-wide ${uppercase ? "uppercase" : ""} ${className}`}
+      } ${s.text} font-semibold tracking-wide ${uppercase ? "uppercase" : ""} ${truncateName ? "min-w-0 max-w-full" : ""} ${className}`}
       style={botChipStyle(palette, variant)}
       title={title}
     >
       {avatarEl}
-      {name}
+      {label}
       {inTurn && <InTurnMark />}
     </span>
   );

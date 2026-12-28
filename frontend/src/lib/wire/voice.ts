@@ -24,7 +24,8 @@ export interface VoiceSessionConfig {
   paused?: boolean | null;
   review_seconds?: number | null;
   send_keyword?: string | null;
-  speech_rate?: number | null;
+  /** The bot's own speech speed; null follows its voice's. */
+  bot_speed?: number | null;
   quiet_check_seconds?: number | null;
   voice_filter?: boolean | null;
   tts_mode?: boolean | null;
@@ -70,4 +71,4 @@ export type ClientVoiceEvent =
   | { type: "bawthub.cancel_pending" }
   | { type: "bawthub.start_over" }
   | { type: "bawthub.interrupt" }
-  | { type: "bawthub.call_switch_ready"; switch_id: string; voice?: string | null; session_id?: string | null };
+  | { type: "bawthub.call_switch_ready"; switch_id: string; voice?: string | null; bot_speed?: number | null; session_id?: string | null };

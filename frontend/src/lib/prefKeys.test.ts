@@ -32,7 +32,6 @@ const DIRECT_STORAGE: Record<string, string> = {
   [`${DASHBOARD}/tasks/useTaskViewPrefs.ts`]: "per-user copy of an account setting, for a first paint",
   [`${DASHBOARD}/tasks/TasksViewContext.tsx`]: "finds the storage for old task view values",
   [`${DASHBOARD}/tasks/board/BoardViewControls.tsx`]: "per-user copy of an account setting, for a first paint",
-  "src/app/chat/usage/quotaWarningDismissals.ts": "dismissals kept here until the account copy loads",
   // One value per bot, model or pane, not one setting
   [`${DASHBOARD}/tools/bots/_lib/revisions.ts`]: "undo history per bot",
   "src/app/avatar/styleLocks.ts": "locks per avatar model",
@@ -50,6 +49,7 @@ const DIRECT_STORAGE: Record<string, string> = {
   "src/app/setup/wizardStorage.ts": "setup progress",
   "src/app/setup/useFirstBotDraft.ts": "setup progress",
   "src/app/setup/useSetupLineup.ts": "setup progress",
+  "src/app/setup/useSetupSteps.ts": "setup progress",
   "src/lib/notifications/webPush.ts": "the push address Apple gave this phone",
   // Diagnostics
   "src/app/ClientConsoleBoot.tsx": "key diagnostics flag",

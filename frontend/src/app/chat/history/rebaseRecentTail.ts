@@ -16,7 +16,7 @@ function continues(existing: Message[], tail: Message[]): boolean {
  * Old rows have not been revalidated here; preserve the reader's position
  * until they navigate rather than deleting the text under their scroll lock. */
 export function resolveRecentHistory({
-  existing, tail, authoritativeTail, showLoading, scopeMatches,
+  existing: loaded, tail, authoritativeTail, showLoading, scopeMatches,
   hasMore, oldest, previousHasMore, previousOldest, isPendingLocal,
 }: {
   existing: Message[];
@@ -32,6 +32,11 @@ export function resolveRecentHistory({
   previousHasMore: boolean;
   previousOldest: number | null;
 }): { messages: Message[]; hasMore: boolean; oldest: number | null } {
+  // TASK-4542: once saved, a queued bubble drawn from its delivery gives way to
+  // the saved copy, which sits where the bot got it.
+  const saved = new Set(tail.map((message) => message.id));
+  const replaced = loaded.some((message) => message.unsent && saved.has(message.id));
+  const existing = replaced ? loaded.filter((message) => !message.unsent || !saved.has(message.id)) : loaded;
   const keepPending = (messages: Message[]): Message[] => {
     if (!isPendingLocal || !scopeMatches) return messages;
     const ids = new Set(messages.map((message) => message.id));

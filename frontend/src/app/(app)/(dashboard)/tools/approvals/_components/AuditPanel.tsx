@@ -3,7 +3,7 @@ import { History, Search, Terminal, Zap } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { Select } from "@/lib/ui";
-import { withdrawnByRequester } from "@/app/notifications/approvalHistory";
+import { noLongerNeeded, withdrawnByRequester } from "@/app/notifications/approvalHistory";
 import { DelegatedDecisionBadge } from "@/app/chat/OpsApproverBadge";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 
@@ -119,7 +119,7 @@ function Row({ entry, now, icon }: { entry: AuditEntry; now: number; icon: React
     <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <Icon className="h-3 w-3 shrink-0 text-white/25" />
-        <span className="text-caption text-white/60">{entry.kind === "run" ? "Operation run" : entry.kind === "decision" ? (entry.resolvedByBot ? "Delegated resolution" : withdrawnByRequester(entry.resolvedBy) ? "Withdrawn request" : "Human resolution") : "Policy evaluation"}</span>
+        <span className="text-caption text-white/60">{entry.kind === "run" ? "Operation run" : entry.kind === "decision" ? (entry.resolvedByBot ? "Delegated resolution" : withdrawnByRequester(entry.resolvedBy) ? "Withdrawn request" : noLongerNeeded(entry.resolvedBy) ? "No longer needed" : "Human resolution") : "Policy evaluation"}</span>
         <span
           className={clsx("rounded px-1.5 py-0.5 text-caption font-semibold uppercase", TONE[entry.tone])}
         >
@@ -134,7 +134,7 @@ function Row({ entry, now, icon }: { entry: AuditEntry; now: number; icon: React
         {/* The join made visible: this ran BECAUSE someone approved it. */}
         {entry.resolvedBy && !entry.resolvedByBot && (
           <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-caption text-white/45">
-            {withdrawnByRequester(entry.resolvedBy) ? "taken back by the bot that asked" : `${entry.request?.status || "resolved"} by ${entry.resolvedBy}`}
+            {withdrawnByRequester(entry.resolvedBy) ? "taken back by the bot that asked" : noLongerNeeded(entry.resolvedBy) ? "its task or chat was already over" : `${entry.request?.status || "resolved"} by ${entry.resolvedBy}`}
           </span>
         )}
         {entry.at && (

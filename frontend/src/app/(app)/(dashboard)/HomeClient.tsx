@@ -114,10 +114,13 @@ export default function HomeClient({
         </header>
 
         <div className="home-content-grid">
-          <div className="home-content-grid__agents flex min-w-0 flex-col gap-5 empty:hidden sm:gap-6">
-            {widgets.isOn("bots") ? <HomeBotBand /> : null}
-            {/* Pending approvals and questions stay above the launcher. */}
-            {widgets.isOn("needsYou") ? <HomeAttention /> : null}
+          <div className="home-content-grid__top">
+            <div className="home-content-grid__agents flex min-w-0 flex-col gap-5 empty:hidden sm:gap-6">
+              {widgets.isOn("bots") ? <HomeBotBand /> : null}
+              {/* Pending approvals and questions stay above the launcher. */}
+              {widgets.isOn("needsYou") ? <HomeAttention /> : null}
+            </div>
+            {widgets.isOn("lookAt") ? <HomeLookAt /> : null}
           </div>
           <nav aria-label="Main menu" className="home-content-grid__tiles min-w-0">
             <div className="space-y-4">
@@ -164,7 +167,6 @@ export default function HomeClient({
           {widgets.isOn("taskActivity") ? <HomeTaskActivity /> : null}
           <div className="home-content-grid__side">
             {widgets.isOn("comingUp") ? <HomeComingUp /> : null}
-            {widgets.isOn("lookAt") ? <HomeLookAt /> : null}
             {widgets.isOn("quotas") ? (
               <aside aria-label="Subscription quotas" className="home-content-grid__quotas min-w-0">
                 <QuotaSummary />

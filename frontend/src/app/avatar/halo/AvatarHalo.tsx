@@ -9,12 +9,8 @@ import { desktopMask } from "@/lib/desktopMode";
 import { findHead } from "../emotes/AvatarEmote";
 import { lookUp } from "../glance";
 import { buildHalo, disposeHalo, fadeHalo, haloPalette, type HaloBody, type HaloBot, type HaloFit } from "./haloModel";
-import { HaloClock, haloPose } from "./haloMotion";
+import { HaloClock, arrowLow, bandTop, clearOfBar, haloPose, overEyes, underControls, type Bar } from "./haloMotion";
 import { guessHead, measureHead, type HeadSize } from "./measureHead";
-
-/** The bot last seen in this window. Outlives the canvas, which is made again
- *  after a graphics reset: that isn't a switch, but one missed meanwhile is. */
-let lastBot: string | null = null;
 
 /** The halo's own lights and reflections, so it looks the same whatever the
  *  avatar's lighting is set to. */
@@ -53,6 +49,18 @@ function drawRound(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Ca
   gl.autoClear = autoClear;
 }
 
+/** The bot bar down the page's edge, pixels. */
+const BOT_BAR = 42;
+
+/** The idle-clip bar while it's showing over the canvas; it comes and goes with the mouse. */
+function floatingBar(canvas: HTMLCanvasElement): Bar | null {
+  const row = document.querySelector("[data-clip-row]");
+  if (!row || getComputedStyle(row.closest("[data-clip-review]") ?? row).opacity === "0") return null;
+  const b = row.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+  const midX = c.left + c.width / 2, midY = c.top + c.height / 2;
+  return { left: b.left - midX, right: b.right - midX, top: midY - b.top, bottom: midY - b.bottom };
+}
+
 /** Her head bone turns up a moment after she does. Past this many seconds she hasn't got one. */
 const HEAD_WAIT = 2;
 
@@ -61,13 +69,19 @@ const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 
 /**
- * TASK-4110: names the bot you're hearing when the desktop avatar switches.
- * Mounted in the desktop window only; from then on it does the drawing, since
- * the halo goes round her head: its far half behind her, its near half over
- * ears, hats and hair so they never cover the name.
+ * TASK-4110: names the bot you're hearing when the avatar switches. While
+ * mounted it does the drawing, since the halo goes round her head: its far
+ * half behind her, its near half over ears, hats and hair so they never cover
+ * the name.
  */
-export default function AvatarHalo({ bot, lightRef, emoteRef }: {
+export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, emoteRef }: {
   bot: BotRecord | undefined;
+  /** The switch to announce, from useHaloTurn; 0 for none. */
+  turn: number;
+  /** That switch's halo has come and gone. */
+  onDone: (turn: number) => void;
+  /** Share of the canvas height that controls cover at the top; the band stays below them. */
+  coveredTop: number;
   /** A light in her scene for the halo to shine on her with. */
   lightRef: RefObject<THREE.DirectionalLight | null>;
   /** The thinking mark, which sits where the halo goes. */
@@ -84,6 +98,8 @@ export default function AvatarHalo({ bot, lightRef, emoteRef }: {
   const builtFor = useRef(0);
   const head = useRef<{ bone: THREE.Object3D | null; size: HeadSize } | null>(null);
   const center = useRef(new THREE.Vector3());
+  /** The canvas the band's place was worked out for. */
+  const placedIn = useRef({ width: 0, height: 0 });
   const time = useRef(0);
   const planes = useMemo(() => ({ near: [new THREE.Plane()], far: [new THREE.Plane()] }), []);
 
@@ -107,15 +123,14 @@ export default function AvatarHalo({ bot, lightRef, emoteRef }: {
     : null;
   const latest = useRef(record);
   useEffect(() => { latest.current = record; });
-  const slug = bot?.slug ?? null;
+  /** The switch being shown, 0 once it's over. */
+  const showing = useRef(0);
   useEffect(() => {
-    if (!slug) return;
-    if (lastBot && lastBot !== slug && latest.current) {
-      clock.show(latest.current, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-      head.current = null;
-    }
-    lastBot = slug;
-  }, [slug, clock]);
+    if (!turn || !latest.current) return;
+    clock.show(latest.current, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    showing.current = turn;
+    head.current = null;
+  }, [turn, clock]);
 
   const build = (what: HaloBot, fit: HaloFit) => {
     const old = body.current;
@@ -123,6 +138,8 @@ export default function AvatarHalo({ bot, lightRef, emoteRef }: {
     stage.current!.root.add(made.group);
     // Old one last: its shaders stay loaded for the new one.
     if (old) disposeHalo(old.group);
+    // A new band is already where the old one had moved to.
+    made.moved = clock.kind === "in" || old?.aside ? 1 : 0;
     shown.current = what;
     builtFor.current = fit.head;
     accent.current.copy(haloPalette(what.color).accent);
@@ -134,8 +151,12 @@ export default function AvatarHalo({ bot, lightRef, emoteRef }: {
     const dt = Math.min(delta, 0.1);
     time.current += dt;
     const idle = clock.kind === "off";
-    // One unseen frame as she appears loads the halo's shaders, so the first
-    // switch doesn't stutter.
+    if (idle && showing.current) {
+      onDone(showing.current);
+      showing.current = 0;
+    }
+    // Kept mounted with nothing to show (the desktop window), one unseen frame
+    // loads the halo's shaders, so the first switch doesn't stutter.
     const warm = !!s && idle && !body.current && !!latest.current;
 
     let on = false;
@@ -185,13 +206,48 @@ export default function AvatarHalo({ bot, lightRef, emoteRef }: {
 
         const b = body.current;
         if (on && b) {
-          const p = haloPose(clock, time.current);
           const hh = h.size.hh / px;
           const headX = rel.dot(right) / px, headY = rel.dot(up) / px;
-          // On her crown, but always whole inside the window.
-          const y = Math.min(headY + hh * 0.98, size.height / 2 - 34 * unit - b.r * unit * 0.3);
+          // On her crown, but always whole inside the window and below its controls.
+          const focal = depth / px;
+          const limit = size.height * (0.5 - coveredTop) - 2;
+          const highest = coveredTop > 0
+            ? bandTop(limit, b.r, unit, focal)
+            : size.height / 2 - 34 * unit - b.r * unit * 0.3;
+          let y = Math.min(headY + hh * 0.98, highest);
           const room = Math.max(0, size.width / 2 - 10 - b.r * unit * 1.2);
-          const x = Math.max(-room, Math.min(room, headX));
+          let x = Math.max(-room, Math.min(room, headX));
+          // Its wider way across, whichever way she's facing.
+          const seen = { x: headX, y: headY, hw: Math.max(h.size.hw, h.size.hd) / px, hh, hd: h.size.hd / px };
+          let ceiling = limit;
+          // In a window of another size, both choices below are made afresh.
+          if (placedIn.current.width !== size.width || placedIn.current.height !== size.height) {
+            placedIn.current = { width: size.width, height: size.height };
+            b.aside = null;
+            b.tucked = false;
+            b.arrow.scale.setScalar(1);
+          }
+          if (coveredTop > 0) {
+            // Once it has made way for the bar it stays there, whatever the mouse does.
+            const bar = b.aside || warm ? null : floatingBar(gl.domElement);
+            if (bar) b.aside = clearOfBar(bar, x, y, b.wide, size.width / 2 - BOT_BAR, b.r, unit, focal, seen);
+            if (b.aside) {
+              b.moved = Math.min(1, b.moved + dt * 4);
+              if (b.aside.x !== undefined) x = THREE.MathUtils.lerp(x, b.aside.x, b.moved);
+              if (b.aside.limit !== undefined) {
+                ceiling = THREE.MathUtils.lerp(limit, b.aside.limit, b.moved);
+                y = Math.min(y, bandTop(ceiling, b.r, unit, focal));
+              }
+            } else if (clock.kind !== "in") b.moved = 0;
+          }
+          const pose = haloPose(clock, time.current);
+          const p = coveredTop > 0 ? underControls(pose, y, grown, ceiling, b.r, unit, focal) : pose;
+          // Pushed down over a small head, the arrow would hide her face, and
+          // beside her it points at nothing. Once away it stays away, so her
+          // sway can't make it flicker.
+          if (coveredTop > 0 && (overEyes(y, arrowLow(b.tip), b.r, unit, focal, seen) || b.aside?.x !== undefined)) b.tucked = true;
+          if (b.tucked) b.arrow.scale.setScalar(Math.max(0, b.arrow.scale.x - dt * 6));
+          b.arrow.visible = b.arrow.scale.x > 0;
           s.root.position.copy(center.current).addScaledVector(right, (x - headX) * px).addScaledVector(up, (y - headY + p.up * grown) * px);
           s.root.quaternion.copy(cam.quaternion).multiply(_q.setFromEuler(_e.set(p.tilt, p.spin, 0, "XYZ")));
           s.root.scale.setScalar(px * unit * p.scale);

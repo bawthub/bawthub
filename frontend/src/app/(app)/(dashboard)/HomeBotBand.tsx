@@ -8,6 +8,7 @@ import { requestBotActions } from "@/app/(app)/botActionsRequest";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import Link from "@/lib/AppLink";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
+import { arrangeAvatarPage } from "@/app/avatar/avatarPane";
 import { getPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
 import { HOME_PINNED_BOTS_KEY, toggleHomePin } from "./homeBotGroups";
@@ -188,12 +189,18 @@ export default function HomeBotBand() {
       <FloatingBotList actionsOnly />
       {menuBot && menu && (
         <HomeBotMenu
+          slug={menuBot.slug}
           name={menuBot.name || menuBot.slug}
           avatar={menuBot.avatar}
           avatarRender={menuBot.avatar_render}
           palette={getPalette(colors, menuBot.color)}
           pinned={pinSet.has(menuBot.slug)}
           anchor={menu.anchor}
+          onViewAvatar={() => {
+            // As the Chat menu's Avatar layout: this bot alone, with no chat beside or over it.
+            arrangeAvatarPage({ conversation: false, aside: true });
+            navigateToBot(menuBot.slug as BotSlug, { surface: "avatar" });
+          }}
           onTogglePin={() => prefs.set(HOME_PINNED_BOTS_KEY, toggleHomePin(pins, menuBot.slug))}
           onMoreActions={() => requestBotActions(menuBot.slug as BotSlug, menu.anchor)}
           onClose={closeMenu}

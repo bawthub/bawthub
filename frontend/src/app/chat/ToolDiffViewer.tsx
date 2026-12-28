@@ -3,6 +3,7 @@
 import React, { useContext } from "react";
 import DiffView from "@/app/diffs/DiffView";
 import { ToolResultWrapContext } from "./toolResultWrapContext";
+import { useToolFullView } from "./toolFullView";
 
 /**
  * Chat tool-card diff rendering. Thin wrapper over the shared DiffView in
@@ -19,7 +20,8 @@ function ToolDiffViewerImpl({
   fullscreen?: boolean;
 }) {
   const lineWrap = useContext(ToolResultWrapContext);
-  return <DiffView oldValue={oldValue} newValue={newValue} fullscreen={fullscreen} lineWrap={lineWrap} />;
+  const uncapped = useToolFullView();
+  return <DiffView oldValue={oldValue} newValue={newValue} fullscreen={fullscreen} lineWrap={lineWrap} uncapped={uncapped} />;
 }
 
 const ToolDiffViewer = React.memo(ToolDiffViewerImpl);

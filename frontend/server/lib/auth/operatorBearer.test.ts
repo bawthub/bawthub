@@ -89,6 +89,10 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("GET", "/v1/integrations/google-keep/callback"), null);
   assert.equal(operatorRoute("POST", "/v1/providers/openai-api/connect/api-key"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/providers/github/app-config"), "admin");
+  // TASK-4548: adding, renaming and removing a named API key.
+  assert.equal(operatorRoute("POST", "/v1/providers/anthropic-api/keys"), "admin");
+  assert.equal(operatorRoute("PATCH", "/v1/providers/anthropic-api-2/key"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/providers/anthropic-api-2"), "admin");
 
   // TASK-3999: account sign-in, the user's notes and rooms, and deleting a bot.
   for (const [method, target] of [

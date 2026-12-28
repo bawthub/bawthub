@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Routes, Route, useParams } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useNavigate, useParams } from "react-router-dom";
 import { Window } from "happy-dom";
 import { BOTS_QUERY_KEY, useBots, type BotRecord } from "@/lib/useBots";
 import { useBotRouteState } from "../(app)/(fullscreen)/_botShell/useBotRouteState";
@@ -16,8 +16,9 @@ const slug = "first-chat";
 const firstBot: BotRecord = { slug, name: "First Chat", aliases: null, tags: [] };
 
 function SetupFixture({ start }: { start?: boolean }) {
+  const navigate = useNavigate();
   const { isLoading } = useBots(); // The optional integration panels load this during Setup.
-  const openSetupChat = useOpenSetupChat(() => {});
+  const openSetupChat = useOpenSetupChat(() => {}, (to) => { void navigate(to, { replace: true }); });
   return <button disabled={isLoading} onClick={async () => {
     await createOrResumeFirstBot({ slug, name: firstBot.name, endpointId: 42, systemPrompt: "Be helpful", voiceEnabled: false }, null);
     emitAppEvent("app:bots-updated"); // App shell listeners are not mounted yet.

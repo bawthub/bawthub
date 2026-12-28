@@ -41,6 +41,20 @@ export interface NativeSpeech {
   close: () => void;
 }
 
+const TAKES_SOUND_EVERY_MS = 100;
+const TAKES_SOUND_WITHIN_MS = 3_000;
+
+/** Whether the app takes sound now, or soon: it drops what comes while iOS hands the audio to a call or back. */
+export async function appTakesSound(stream: SpeechStream): Promise<boolean> {
+  const pcm = base64EncodeOpus(new Uint8Array(FRAME_SECONDS * 24_000 * 2)); // silence
+  for (let waited = 0; waited <= TAKES_SOUND_WITHIN_MS; waited += TAKES_SOUND_EVERY_MS) {
+    const answer = await shellCall<{ left?: number }>("speechFrame", { pcm, stream }).catch(() => null);
+    if (answer?.left) return true;
+    await new Promise((resolve) => setTimeout(resolve, TAKES_SOUND_EVERY_MS));
+  }
+  return false;
+}
+
 /** What the app still has to play, counted here as it plays as fast as the page
  * sends, and corrected by the app when it started late. */
 export class SentSpeech {

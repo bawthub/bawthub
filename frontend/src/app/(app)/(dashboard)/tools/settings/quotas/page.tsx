@@ -7,11 +7,12 @@ import { CalendarDays, Loader2, RefreshCw } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useProviderHealth, useProviders } from "@/app/providers/useProviders";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
-import type { ProviderUsage } from "@/app/chat/useUsage";
+import { reportName, type ProviderUsage } from "@/app/chat/useUsage";
 import { mergeProviderBalance, mergePushedReport, mergeRecentBalanceUpdates, pushedReport, type ProviderUsagePush } from "@/app/chat/usage/balanceEvents";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { Select } from "@/lib/ui/Select";
-import { AccountDetails, accountIssue, AccountLists, USAGE_TO_ADAPTER, type Account } from "./accounts";
+import { AccountDetails, accountId, accountIssue, AccountLists, canEditBalance, type Account } from "./accounts";
+import { byAccount } from "../../_components/quotaCards";
 import { ToolWastePanel, toolRangeText } from "./ToolWastePanel";
 import { helperRangeText, UtilityUsagePanel } from "./UtilityUsagePanel";
 import { DetailDialog, dialogAccentButton, dialogButton } from "./usageParts";
@@ -19,6 +20,7 @@ import { Notice } from "@/lib/ui/Notice";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { asSentence } from "@/lib/asSentence";
+import { busyClick } from "@/lib/pressFeedback";
 
 interface AllUsage {
   fetched_at: number;
@@ -196,30 +198,36 @@ function QuotasPage() {
   }, [load, refreshHealth, refreshProviders]);
 
   const accounts: Account[] = (data?.providers ?? []).map((provider) => {
-    const adapter = USAGE_TO_ADAPTER[provider.provider] ?? provider.provider;
+    const adapter = accountId(provider);
     return { provider, health: health?.find((h) => h.id === adapter), descriptor: descriptors?.find((d) => d.id === adapter) };
   });
   const hiddenAccounts = accounts.filter((account) => inactive.has(account.provider.provider));
   const rank = (account: Account) => ({ error: 0, warning: 1, none: 2 })[accountIssue(account)?.tone ?? "none"];
   const visible = accounts.filter((account) => !inactive.has(account.provider.provider))
-    .sort((a, b) => rank(a) - rank(b) || a.provider.display_name.localeCompare(b.provider.display_name));
+    .sort((a, b) => rank(a) - rank(b) || byAccount(a.provider, b.provider));
   const issues = visible.filter((account) => accountIssue(account)).length;
   const cached = visible.filter((account) => account.provider.cached).length;
-  const current = accounts.find((account) => account.provider.provider === (opened ?? linked));
+  // A link to a balance nobody can enter shows the account instead.
+  const linkedAccount = accounts.find((account) => account.provider.provider === linked);
+  const linkedForm = isAdmin && !!linkedAccount && visible.includes(linkedAccount) && canEditBalance(linkedAccount);
+  const current = accounts.find((account) => account.provider.provider === opened) ?? (linkedForm ? undefined : linkedAccount);
 
-  const closeAccount = () => {
-    setOpened(null);
+  const closeLinked = () => {
     if (!linked) return;
     setLinked(null);
     // Drop the used link so following it again opens the form again.
     window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  };
+  const closeAccount = () => {
+    setOpened(null);
+    closeLinked();
   };
 
   return (
     <div className="@container mx-auto w-full max-w-[1500px] pb-6">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3">
-          <h1 className="text-subtitle font-semibold text-white">Usage</h1>
+          <h1 className="text-subtitle font-semibold text-white">Limits</h1>
           {data && (
             <p className="flex items-center gap-1.5 text-caption text-white/70">
               <span aria-hidden="true" className={clsx("h-2 w-2 rounded-full", issues || error ? "bg-amber-400" : "bg-emerald-400")} />
@@ -250,7 +258,7 @@ function QuotasPage() {
       )}
 
       {error && (
-        <Notice tone="error" className="mb-3" action={<button type="button" onClick={() => void load(false)}
+        <Notice tone="error" className="mb-3" action={<button type="button" onClick={(event) => busyClick(event, () => load(false))}
             className="min-h-9 rounded-lg px-2 text-caption font-medium underline underline-offset-2 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 pointer-coarse:min-h-11">
             Try again
           </button>}>{asSentence(error)}{data ? " Showing the last loaded values." : ""}</Notice>
@@ -264,20 +272,21 @@ function QuotasPage() {
 
       {data && (accounts.length === 0
         ? <p className="rounded-xl border border-white/10 px-4 py-6 text-center text-body text-white/65">No accounts connected</p>
-        : <AccountLists accounts={visible} readOnly={!isAdmin} onOpen={setOpened} />)}
+        : <AccountLists accounts={visible} readOnly={!isAdmin} onDetails={setOpened} onReconnected={handleReconnected}
+            onRenamed={async () => { await Promise.all([load(true), refreshProviders()]); }}
+            linked={linkedForm && !opened ? linked : null} onLinkedClosed={closeLinked} />)}
 
       <UsageBreakdown />
 
       {current && (
-        <DetailDialog title={current.provider.display_name} onClose={closeAccount}>
+        <DetailDialog title={reportName(current.provider)} onClose={closeAccount}>
           <AccountDetails
             key={current.provider.provider}
             account={current}
-            editBalance={!opened && linked != null}
             hidden={inactive.has(current.provider.provider)}
             updating={updatingProvider !== null}
             onReconnected={handleReconnected}
-            onBalanceSaved={async () => {
+            onBalanceRefresh={async () => {
               void queryClient.invalidateQueries({ queryKey: ["provider-usage"] });
               if (!await load(true)) throw new Error("Current credit could not be refreshed.");
             }}
@@ -296,8 +305,8 @@ function QuotasPage() {
           <ul>
             {hiddenAccounts.map(({ provider }) => (
               <li key={provider.provider} className="flex min-h-14 items-center justify-between gap-3 border-b border-white/[0.07]">
-                <span className="min-w-0 break-words text-white">{provider.display_name}</span>
-                {isAdmin && <button type="button" disabled={updatingProvider !== null} aria-label={`Show ${provider.display_name}`}
+                <span className="min-w-0 break-words text-white">{reportName(provider)}</span>
+                {isAdmin && <button type="button" disabled={updatingProvider !== null} aria-label={`Show ${reportName(provider)}`}
                   onClick={() => void updateVisibility(provider.provider, false)} className={dialogButton}>Show</button>}
               </li>
             ))}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CallSettingRows, SpeechSpeedChoices } from "./callSettings";
+import { CallSettingRows } from "./callSettings";
 import { ComposerCallButtonView } from "./ComposerCallButton";
 import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
@@ -14,7 +14,7 @@ const base: VoiceCallControls = {
   isMuted: false,
   isPaused: false,
   conversationPhase: "listening",
-  toggleCall: () => {},
+  hangUp: () => {},
   setMuted: () => {},
   setPaused: () => {},
   sendNow: () => true,
@@ -26,20 +26,9 @@ const base: VoiceCallControls = {
   voices: [{ id: "v1", name: "Sample Voice · azure" }],
   voiceId: "v1",
   setVoice: () => {},
+  speed: null,
+  setSpeed: () => {},
 };
-
-test("TASK-2788: speech speed shows only for a voice that honours it and is saved per browser", () => {
-  const voices = [{ id: "v1", name: "Sample Voice · azure", speed: true }, { id: "v2", name: "Other Voice · pocket", speed: false }];
-  const shown = renderToStaticMarkup(createElement(SpeechSpeedChoices, { controls: { ...base, voices, voiceId: "v1" }, speechRate: 1.15, onPick: () => {} }));
-  assert.match(shown, /Speech speed/);
-  assert.match(shown, /Normal/);
-  assert.match(shown, /<option value="1.15" selected="">1\.15×/);
-  const hidden = renderToStaticMarkup(createElement(SpeechSpeedChoices, { controls: { ...base, voices, voiceId: "v2" }, speechRate: 1, onPick: () => {} }));
-  assert.equal(hidden, "");
-  useVoiceCallControls.getState().setSpeechRate(0.9);
-  assert.equal(useVoiceCallControls.getState().speechRate, 0.9);
-  useVoiceCallControls.getState().setSpeechRate(1);
-});
 
 test("TASK-2785: review seconds are saved per browser and the server event is held in the store", () => {
   const s = useVoiceCallControls.getState();

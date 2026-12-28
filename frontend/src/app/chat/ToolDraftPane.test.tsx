@@ -3,6 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ToolCardDensity } from "./toolCardDensity";
 import type { ToolActivityCall } from "./activity/agentActivity";
 
 const win = new Window({ url: "http://localhost/" });
@@ -50,7 +51,7 @@ const draft = (name: string, count: number): ToolActivityCall => ({
 });
 
 /** Starts short: a long call opens by itself (TASK-3873), and these cover a card the reader opened. */
-async function mount(name: string, count = 2) {
+async function mount(name: string, count = 2, density: ToolCardDensity = "minimal") {
   const { createRoot } = await import("react-dom/client");
   const { default: ClaudeToolCallCard } = await import("./ClaudeToolCallCard");
   const host = document.createElement("div");
@@ -59,7 +60,7 @@ async function mount(name: string, count = 2) {
   const client = new QueryClient();
   const render = (call: ToolActivityCall) => act(async () => root.render(
     <QueryClientProvider client={client}>
-      <ClaudeToolCallCard call={call} defaultExpanded={false} groupViewLevel="minimal" />
+      <ClaudeToolCallCard call={call} defaultExpanded={false} groupViewLevel={density} />
     </QueryClientProvider>,
   ));
   await render(draft(name, count));
@@ -115,15 +116,19 @@ test("scrolling up stops following; returning to the end resumes it", async () =
   } finally { await ui.cleanup(); }
 });
 
-test("collapsing while it is written goes back to one line", async () => {
-  const ui = await mount("Bash");
-  try {
-    await ui.clickHeader();
-    await ui.clickHeader();
-    await ui.render(draft("Bash", 40));
-    assert.equal(ui.host.querySelector(".tool-card-body") === null, true);
-  } finally { await ui.cleanup(); }
-});
+for (const density of ["minimal", "preview"] as const) {
+  test(`${density}: closed while it is written, a growing draft does not reopen it`, async () => {
+    const ui = await mount("Bash", 2, density);
+    try {
+      await ui.clickHeader();
+      await ui.render(draft("Bash", 40));
+      await ui.clickHeader();
+      await ui.render(draft("Bash", 60));
+      assert.equal(ui.pane() === null, true);
+      assert.equal(ui.host.querySelector(".tool-card-body") === null, density === "minimal", "one line at Min, the preview at Med");
+    } finally { await ui.cleanup(); }
+  });
+}
 
 test("Agent: its prompt shows as the small draft until the reader opens it", async () => {
   const ui = await mount("Agent", 20);
@@ -136,13 +141,16 @@ test("Agent: its prompt shows as the small draft until the reader opens it", asy
   } finally { await ui.cleanup(); }
 });
 
-test("Write: the finished text shares the open card's height with the rows around it", async () => {
-  const ui = await mount("Write");
-  try {
-    await ui.clickHeader();
-    await ui.render({ ...draft("Write", 40), argsSeq: undefined });
-    const text = [...ui.host.querySelectorAll<HTMLElement>("pre")].find((el) => /line 39/.test(el.textContent ?? ""))!;
-    assert.match(text.style.maxHeight, /30vh.*min\(50dvh, 26rem\) - 90px/);
-    assert.match(text.textContent ?? "", /line 0\n/, "every line is still there");
-  } finally { await ui.cleanup(); }
+test("Write: the finished text shares a self-opened card's height, and is whole in one the reader opened", async () => {
+  for (const density of ["expanded", "minimal"] as const) {
+    const ui = await mount("Write", 2, density);
+    try {
+      if (density === "minimal") await ui.clickHeader();
+      await ui.render({ ...draft("Write", 40), argsSeq: undefined });
+      const text = [...ui.host.querySelectorAll<HTMLElement>("pre")].find((el) => /line 39/.test(el.textContent ?? ""))!;
+      if (density === "minimal") assert.equal(text.style.maxHeight, "");
+      else assert.match(text.style.maxHeight, /30vh.*min\(50dvh, 26rem\) - 90px/);
+      assert.match(text.textContent ?? "", /line 0\n/, "every line is still there");
+    } finally { await ui.cleanup(); }
+  }
 });

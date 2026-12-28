@@ -2,7 +2,7 @@
  * TASK-4278: Reply on a "Look at" line. It puts the line in the message box of
  * the bot that added it and opens that chat; the user asks and sends himself.
  */
-import { lookAtTaskRef, type LookAtItem } from "@/lib/lookAt";
+import { lookAtFullText, lookAtTaskRef, type LookAtItem } from "@/lib/lookAt";
 import { artifactIdFromLink } from "@/lib/playgroundPath";
 import type { PlaygroundArtifact } from "./playground/api";
 import { artifactReference } from "./playground/artifactReply";
@@ -11,14 +11,14 @@ import { artifactReference } from "./playground/artifactReply";
 const LOOKUP_MS = 1500;
 
 /** The line as the bot reads it: what it says, and its card or link when it has one. */
-export function lineReference({ text, link }: Pick<LookAtItem, "text" | "link">): string {
-  const about = lookAtTaskRef(link) ?? link;
-  return `Re: "${text}"${about ? ` (${about})` : ""}\n`;
+export function lineReference(item: Pick<LookAtItem, "text" | "ask" | "link">): string {
+  const about = lookAtTaskRef(item.link) ?? item.link;
+  return `Re: "${lookAtFullText(item)}"${about ? ` (${about})` : ""}\n`;
 }
 
 /** A Playground line names the exact version, like Reply in the Playground; when that fails or is slow, the line's own text and link. */
 export async function lookAtReference(
-  item: Pick<LookAtItem, "text" | "link">,
+  item: Pick<LookAtItem, "text" | "ask" | "link">,
   look: (id: string) => Promise<PlaygroundArtifact | null>,
 ): Promise<string> {
   const id = item.link ? artifactIdFromLink(item.link) : null;

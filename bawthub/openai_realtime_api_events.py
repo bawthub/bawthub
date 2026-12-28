@@ -96,8 +96,10 @@ class SessionConfig(BaseModel):
     # TASK-4094: only this phrase (or Send now) sends; a pause just holds the
     # words. "" = off, None = unchanged.
     send_keyword: str | None = Field(default=None, max_length=60)
-    # TASK-2788: reply speech speed (1.0 = normal) for voices that support it.
-    speech_rate: float | None = Field(default=None, ge=0.5, le=2.0)
+    # TASK-4523: the bot's own reply speed (1.0 = normal) for voices that
+    # support it. An explicit null follows the voice's own speed. (Older apps
+    # send a per-device `speech_rate`, always 1; it is ignored.)
+    bot_speed: float | None = Field(default=None, ge=0.5, le=2.0)
     # TASK-2863: seconds of caller silence before the bot checks in. 0 = off.
     quiet_check_seconds: float | None = Field(default=None, ge=0, le=600)
     # TASK-2957: keep only the caller's own voice. None = unchanged.
@@ -175,6 +177,8 @@ class BawtHubCallSwitchReady(BaseEvent[Literal["bawthub.call_switch_ready"]]):
     switch_id: str
     # The new bot's voice on this page; None speaks with the default voice.
     voice: str | None = None
+    # The new bot's own speed; None follows its voice's speed.
+    bot_speed: float | None = Field(default=None, ge=0.5, le=2.0)
     # The private conversation open with that bot, if any.
     session_id: str | None = None
 

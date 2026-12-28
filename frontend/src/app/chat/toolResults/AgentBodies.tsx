@@ -15,6 +15,7 @@ import {
   contextTone, groupedNumber, parseContextHealth, parseContextReset, parseSelfModel, parseSelfRecap, parseSelfTail, parseSessions,
   parseSystemPrompt, policyLabel, tokenCount, type ModelRef, type SessionRow,
 } from "./agentResults";
+import { useToolFullView } from "../toolFullView";
 
 const BAR = { good: "bg-emerald-400/70", wait: "bg-amber-300/70", bad: "bg-rose-400/75" } as const;
 const MONO = "min-w-0 break-all font-mono text-white/85";
@@ -100,6 +101,7 @@ export function ContextResetBody(props: ToolResultBodyProps) {
 /* ─── sessions_* ─────────────────────────────────────── */
 
 function SessionLine({ row }: { row: SessionRow }) {
+  const full = useToolFullView();
   const tone = row.status === "active" ? "good" : "wait";
   return (
     <li className={ROW} data-session-id={row.id}>
@@ -109,7 +111,7 @@ function SessionLine({ row }: { row: SessionRow }) {
         <span className="font-mono text-white/50" title={row.id}>{short(row.id)}</span>
         <span className="ml-auto"><When at={row.startedAt} /></span>
       </div>
-      {row.title && <p className={`${TEXT} line-clamp-2`}>{row.title}</p>}
+      {row.title && <p className={`${TEXT} ${full ? "" : "line-clamp-2"}`}>{row.title}</p>}
       {(row.model || row.messages != null) && (
         <p className={MUTED}>
           {[row.model, row.messages != null ? `${plural(row.messages, "message")} seeded` : null,

@@ -16,6 +16,7 @@ import {
 } from "./controlResults";
 import { playgroundFacts } from "../playgroundCard";
 import { FieldPairs } from "./ReadableFields";
+import { useToolFullView } from "../toolFullView";
 
 export const TONES = { good: GOOD, bad: BAD, wait: WAIT } as const;
 export const ROW = "min-w-0 space-y-0.5 rounded px-1.5 py-1 odd:bg-white/[0.03]";
@@ -90,6 +91,7 @@ export function DeliveryGetBody(props: ToolResultBodyProps) {
 /* ─── Wake-ups ───────────────────────────────────────── */
 
 function WakeupLine({ row }: { row: WakeupRow }) {
+  const full = useToolFullView();
   const tone = /cancel|fail/i.test(row.lifecycle ?? "") ? "bad" : /active|scheduled/i.test(row.lifecycle ?? "") ? "wait" : "good";
   return (
     <li className={ROW} data-wakeup-id={row.id}>
@@ -100,7 +102,7 @@ function WakeupLine({ row }: { row: WakeupRow }) {
         {row.repeat && <span className="text-white/45">{row.repeat}</span>}
         <span className="ml-auto"><When at={row.at} /></span>
       </div>
-      <p className={`${TEXT} line-clamp-2`}>{row.label}</p>
+      <p className={`${TEXT} ${full ? "" : "line-clamp-2"}`}>{row.label}</p>
     </li>
   );
 }

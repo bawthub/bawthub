@@ -14,6 +14,7 @@ import { notify } from "@/lib/notifications/notify";
 import { tagChipClassName } from "@/lib/botTagColors";
 import { Button } from "@/lib/ui";
 import { useIsAdmin } from "@/lib/useIsAdmin";
+import { busyClick } from "@/lib/pressFeedback";
 import { TagEditDialog } from "../../bot-tags/_components/TagEditDialog";
 import { TAG_INSTRUCTIONS_QUERY_KEY } from "../../bot-tags/_components/tagInstructions";
 import { ContextFold } from "../../settings/context/_components/ContextSection";
@@ -63,7 +64,7 @@ export function ReadyToolsSection({ slug, name, number: at, active, user, onTagR
           : bot.error ? (
             <p role="alert" className="flex flex-wrap items-center gap-2 text-caption text-red-300">
               Its tools didn’t load: {errorText(bot.error)}
-              <button type="button" className={ROW_BUTTON} onClick={() => void bot.refetch()}>Try again</button>
+              <button type="button" className={ROW_BUTTON} onClick={(event) => busyClick(event, () => bot.refetch())}>Try again</button>
             </p>
           ) : !bot.data.supported ? (
             <p className="text-body text-white/70">
@@ -215,11 +216,12 @@ function ReadyToolsBody({ bot, name, user, readOnly, onTagRenamed }: {
       {!readOnly && <AddToolsButton onClick={() => setOpen("add")} />}
     </Group>
 
-    {bot.local_model ? (
+    {bot.local_model ? (<>
       <p className="border-t border-white/[0.06] pt-2.5 text-caption text-white/65">
-        {name} runs a local model, which has room for few tools. So it gets only the ones added here, not those from its tags or the default list.
+        {name} runs a local model, so tags and the usual default list don’t apply. Only tools added here{defaults.length ? " or switched on below" : ""} stay ready.
       </p>
-    ) : (<>
+      {defaults.length > 0 && switches(defaults)}
+    </>) : (<>
       {chips.map((chip) => {
         const tools = under(`tag:${chip.slug}`);
         const count = chip.catalog?.used_by.length ?? 0;

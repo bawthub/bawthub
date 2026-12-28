@@ -43,6 +43,8 @@ async function reads(t: { mock: typeof mock }, answer: () => Response) {
     await settle();
     const before = asked;
     release();
+    // The answer takes as long as the machine needs; the test's own timeout ends a hang.
+    while (client.isFetching()) await settle();
     await settle();
     const after = asked;
     await act(async () => refresh());
@@ -53,14 +55,14 @@ async function reads(t: { mock: typeof mock }, answer: () => Response) {
   }
 }
 
-test("an admin's batches load once the check answers, and again when one changes", async (t) => {
+test("an admin's batches load once the check answers, and again when one changes", { timeout: 10_000 }, async (t) => {
   assert.deepEqual(await reads(t, () => Response.json({ isAdmin: true })), [0, 1, 2]);
 });
 
-test("someone who isn't an admin never asks for the batches", async (t) => {
+test("someone who isn't an admin never asks for the batches", { timeout: 10_000 }, async (t) => {
   assert.deepEqual(await reads(t, () => Response.json({ isAdmin: false })), [0, 0, 0]);
 });
 
-test("a failed admin check doesn't hide the batches from an admin", async (t) => {
+test("a failed admin check doesn't hide the batches from an admin", { timeout: 10_000 }, async (t) => {
   assert.deepEqual(await reads(t, () => Response.json({ error: "down" }, { status: 503 })), [0, 1, 2]);
 });

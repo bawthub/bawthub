@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aliasRedirectPath, botAliasTarget, botRouteState } from "./botRouteState";
+import { aliasRedirectPath, botAliasTarget, botRouteState, currentBotId } from "./botRouteState";
 
 const bots = [{ slug: "al" }, { slug: "dash" }];
 
@@ -30,6 +30,7 @@ test("a retired slug llm-bawt recorded resolves to its bot, cleaned forms includ
   assert.equal(botRouteState("Fixture_Old", renamed, false, false), "alias");
   assert.equal(botAliasTarget("fixture_old", renamed), "fixture-new");
   assert.equal(botAliasTarget("nosuch", renamed), null);
+  assert.equal(botAliasTarget("fixture@_old", renamed), null, "a connected install's bot is not ours");
 });
 
 test("a live slug wins over any alias, and unmatched slugs still fail closed", () => {
@@ -46,4 +47,10 @@ test("unreadable aliases make an unmatched slug unavailable, never unknown", () 
 test("the redirect keeps the path tail, query and hash", () => {
   assert.equal(aliasRedirectPath("/chat/fixture_old", "?thread=t1", "#m2", "fixture-new"), "/chat/fixture-new?thread=t1#m2");
   assert.equal(aliasRedirectPath("/voice/fixture_old/x", "", "", "fixture-new"), "/voice/fixture-new/x");
+});
+
+test("a saved old ID becomes the bot's new one; a live or unknown ID stays", () => {
+  assert.equal(currentBotId("fixture_old", renamed), "fixture-new");
+  assert.equal(currentBotId("al", renamed), "al");
+  assert.equal(currentBotId("nosuch", renamed), "nosuch");
 });

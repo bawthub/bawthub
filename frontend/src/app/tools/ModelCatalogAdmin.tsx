@@ -11,7 +11,7 @@ import RetryButton from "@/app/(app)/(dashboard)/tasks/_components/RetryButton";
 import { AddLibraryModelDialog, type AddModelStart, type ModelKind } from "@/app/models/AddLibraryModelDialog";
 import { providerDisplayName } from "@/app/models/modelProviders";
 import type { SuggestedModel } from "@/app/models/AddModelDialog";
-import { ProviderAccountCard } from "@/app/providers/ProviderConnections";
+import { ProviderAccountList } from "@/app/providers/ProviderAccounts";
 import { accountsForVendor, accountsState, unclaimedModelAccounts, useProviders, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { Link } from "react-router-dom";
 import { toolsApi, type CatalogModel, type ModelEndpoint } from "@/app/tools/api";
@@ -75,6 +75,12 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
   }, { onSuccess: () => setManaging(null) });
   const openAdd = (kind: ModelKind, provider?: string, accessKey?: string, model?: SuggestedModel) =>
     setAdding({ kind, provider, accessKey, accessLabel: accessKey ? laneLabels.get(accessKey) : undefined, model });
+  /** An account may have been connected in the window, with or without adding a model. */
+  const closeAdd = () => {
+    setAdding(null);
+    void refreshAccounts();
+    void qc.invalidateQueries({ queryKey: ["model-catalog", "access-paths"] });
+  };
   /** From a window that needs a provider's key: open that provider's accounts and go there. */
   const showAccounts = (vendor: string) => {
     if (!providers.some((provider) => provider.key === vendor)) return newAccess(vendor);
@@ -226,7 +232,7 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
               <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
             </summary>
             <div className="space-y-2 border-t border-[var(--border-default)] p-3 sm:p-4">
-              {otherAccounts.map((d) => <ProviderAccountCard key={d.id} descriptor={d} onChanged={() => void refreshAccounts()} />)}
+              <ProviderAccountList accounts={otherAccounts} onChanged={() => void refreshAccounts()} />
             </div>
           </details> : null}
           <p className="mt-3 px-1 text-caption text-white/35">Provider accounts sit under each provider. Release, GitHub and search accounts are under <Link to="/settings/integrations" className="underline decoration-white/20 underline-offset-2 hover:text-white/60">Settings → Integrations</Link>. <button type="button" onClick={() => newAccess()} className="underline decoration-white/20 underline-offset-2 hover:text-white/60">Add a provider</button></p>
@@ -243,7 +249,7 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
         onRouteSettings={() => { const { row } = managing; setManaging(null); editEndpoint(row.route); }}
         onRemove={() => removeFromLane(managing)}
         onClose={() => setManaging(null)} /> : null}
-      {adding ? <AddLibraryModelDialog start={adding} onClose={() => setAdding(null)} onSetUp={showAccounts} /> : null}
+      {adding ? <AddLibraryModelDialog start={adding} onClose={closeAdd} onSetUp={showAccounts} /> : null}
       <ModelCatalogSheets editors={editors} models={models} accessPaths={accessPaths} />
     </div>
   );

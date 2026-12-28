@@ -47,6 +47,8 @@ export interface UseChatHistoryArgs {
   sessionId: string | null;
   /** Deep-link anchor from `?message=<id>` (null when landing at the tail). */
   anchorMessageId: string | null;
+  /** What the link points at inside that message, if it says. */
+  anchorPart?: string | null;
   /** True when any HTTP stream for the selected bot is mid-flight. */
   anyBotStreamActive: boolean;
   fetchToolActivity: (
@@ -100,6 +102,7 @@ export function useChatHistory({
   selectedUser,
   sessionId,
   anchorMessageId,
+  anchorPart = null,
   anyBotStreamActive,
   fetchToolActivity,
   suppressResumeRef,
@@ -546,7 +549,8 @@ export function useChatHistory({
         // newest-first load so the user lands on something rather than an
         // empty screen.
         console.warn(`[deep-link] around fetch failed (${response.status}); falling back to recent history`);
-        if (response.status === 404) {
+        // A bot's question can be opened before its reply is saved; the end of the chat shows it.
+        if (response.status === 404 && !anchorPart) {
           notify.info("That message isn't here any more. This is the end of the chat.", { source: "chat" });
         }
         await showEnd();
@@ -610,7 +614,7 @@ export function useChatHistory({
         setHistoryPrimed(true);
       }
     }
-  }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, lockScroll, updateScrollGeometry, scrollContainerRef]);
+  }, [owner, selectedBot, selectedUser, sessionId, anchorPart, fetchToolActivity, lockScroll, updateScrollGeometry, scrollContainerRef]);
 
   // Forward-declare refs so the mount effect (above) and the around helper
   // (above) can reference loadRecentHistory + loadHistoryAroundMessage

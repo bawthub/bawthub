@@ -499,9 +499,14 @@ class MoshiTTSProvider(BaseTTSProvider):
         lead_s: float = DEFAULT_LEAD_S,
         voice_embedding: Any = None,
         speed: float | None = None,
+        speech_rate: float | None = None,
         **_unused: Any,
     ) -> "MoshiTTSProvider":
         """Mint a fresh, unconnected MoshiTTSProvider session.
+
+        ``speed`` is an unsaved voice's (a preview); ``speech_rate`` is the
+        speaking bot's own (TASK-4523). Without either the voice's saved
+        speed counts.
 
         The new session inherits the TTS server URL and voice catalog from
         the template (this instance) but starts with no websocket and its
@@ -517,7 +522,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             paced=paced,
             lead_s=lead_s,
             voice_embedding=voice_embedding,
-            speed=speed,
+            speed=speed if speed is not None else speech_rate,
         )
 
     # ------------------------------------------------------------------
@@ -687,6 +692,11 @@ class MoshiTTSProvider(BaseTTSProvider):
                 url,
                 additional_headers=server.headers,
                 close_timeout=_CLOSE_TIMEOUT_S,
+                # TASK-4568: a reply's next stretch waits unread while the one
+                # before it is spoken. With a queue limit the library then
+                # stops reading, misses the server's pongs and drops the
+                # connection after 40 s. SESSION_MAX_CHARS bounds the audio.
+                max_queue=None,
             )
         except (OSError, websockets.WebSocketException) as exc:
             logger.warning("Moshi server did not accept a stream: %r", exc)

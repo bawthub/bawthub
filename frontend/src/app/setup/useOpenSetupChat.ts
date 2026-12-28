@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
 import { subjectHeaders } from "@/lib/preferences";
 import { REASONING_FOLD_AT_END_KEY } from "@/app/chat/reasoning/reasoningWindowMode";
@@ -41,9 +40,8 @@ async function foldThinkingAtEnd(): Promise<void> {
  * Hand off a saved Setup bot and its shared bot catalog: to the start page
  * after a new install's first setup, otherwise to the bot's chat.
  */
-export function useOpenSetupChat(clearWizardStorage: () => void) {
+export function useOpenSetupChat(clearWizardStorage: () => void, leaveSetup: (to: string) => void) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
 
   return async (slug: string, options: { speak?: boolean; start?: boolean } = {}) => {
     if (options.speak) await speakResponsesFor(slug);
@@ -53,6 +51,6 @@ export function useOpenSetupChat(clearWizardStorage: () => void) {
     // waits for the live roster instead of validating against the cached empty one.
     await queryClient.resetQueries({ queryKey: BOTS_QUERY_KEY, exact: true });
     clearWizardStorage();
-    navigate(options.start ? "/start" : `/chat/${encodeURIComponent(slug)}`, { replace: true });
+    leaveSetup(options.start ? "/start" : `/chat/${encodeURIComponent(slug)}`);
   };
 }

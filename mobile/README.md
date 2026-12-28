@@ -39,7 +39,8 @@ without a new app build. The shell adds what a browser tab can't do:
   opens the server's handoff page in Chrome's Auth Tab (RFC 8252). The person
   confirms there; Chrome returns the one-time code only to this app (checked
   against the server's `/.well-known/assetlinks.json`), and the app redeems it
-  with its PKCE verifier. See `frontend/server/routes/shellHandoff.ts`. A sign-in
+  with its PKCE verifier. Chrome makes that check on port 443 only, so a server
+  with another port returns the code through a `bawthub-app:` link instead. See `frontend/server/routes/shellHandoff.ts`. A sign-in
   that is closed, fails or can't start (no Chrome 137 or newer) shows
   `www/index.html` with the reason and a Sign in button; the iPhone app asks in
   an alert. A server

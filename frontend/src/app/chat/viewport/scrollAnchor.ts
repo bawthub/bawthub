@@ -30,7 +30,7 @@
  * controller silently re-based at the shifted position.
  */
 
-import { captureContentAnchor, contentAnchorTop, type ContentAnchor } from "./contentAnchor";
+import { captureContentAnchor, captureToolCardAnchor, contentAnchorTop, type ContentAnchor } from "./contentAnchor";
 
 export interface ScrollAnchor {
   content?: ContentAnchor;
@@ -121,7 +121,8 @@ function readRowTops(container: HTMLElement): RowTop[] {
 export function captureScrollAnchor(container: HTMLElement, preferred?: HTMLElement): ScrollAnchor | null {
   const containerTop = container.getBoundingClientRect().top;
   const row = pickAnchorRow(readRowTops(container), containerTop, containerTop + container.clientHeight);
-  const content = captureContentAnchor(container, preferred);
+  const content = preferred?.matches(".tool-card")
+    ? captureToolCardAnchor(container, preferred) : captureContentAnchor(container, preferred);
   return content ? { msgId: row?.msgId ?? "", offset: row?.offset ?? 0, content } : row;
 }
 

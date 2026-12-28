@@ -14,7 +14,7 @@ The menu has these sections. Open the arrow beside a section to see its pages.
 | **Repos** | Your code, and the changes your bots made to it |
 | **Studio** | Make images and videos, and find the ones you made |
 | **Bots** | Create bots and change their model, instructions, tags, skills and memory |
-| **Ops** | Approvals, schedules, usage and the health of your install |
+| **Ops** | Approvals, schedules, account limits and the health of your install |
 | **Settings** | Your account, models, connections, voices, look and updates |
 
 You can rearrange the menu and the Home page in **Settings › Navigation**.
@@ -99,6 +99,48 @@ Rules are a safety net, not a wall. Agent bots can also reach the computer BawtH
 
 Open BawtHub's `https://` address in your phone's browser while you're on the same network. For Android there's also an app: **Settings › Phone app**, then **Download for Android**.
 
+### Away from home
+
+BawtHub's address only opens on your home network. To use it anywhere, put your phone and the BawtHub computer on a private network with [Tailscale](https://tailscale.com/download), a separate app that's free for personal use. You keep the same address, sign-in, chats and calls.
+
+Use a personal Tailscale network that only you belong to. By default, other people on a shared Tailscale network can reach this computer too. Reaching it doesn't sign them in to BawtHub, but they can open its sign-in page.
+
+You need an `https://` address that already works on your phone at home. If you don't have one, **Settings › Phone app** shows how to get it.
+
+**On the BawtHub computer**
+
+1. Install [Tailscale](https://tailscale.com/download) and sign in. On Windows, install it in Windows itself, not in the BawtHub Linux terminal.
+2. Open **PowerShell** from the Start menu on Windows, or **Terminal** on a Mac or Linux.
+3. Find the computer's home address. Type `ping`, a space, then the name in your BawtHub address: leave out `https://` and anything after the name, such as `:8443`. For `https://hub.bawthub.net`, type this and press **Enter**:
+
+   ```
+   ping hub.bawthub.net
+   ```
+
+   Copy the dotted number next to the name on the first line, such as `192.168.1.20`, without its brackets. Press **Ctrl+C** if it keeps going. If no number appears, stop here: check the name and that BawtHub opens at that address on this computer. Don't use the example number.
+4. Share only that address. In your computer's command, replace `192.168.1.20` with your number, keep the `/32` right after it, and press **Enter**:
+
+   | Computer | Command |
+   | --- | --- |
+   | Windows | `tailscale set --advertise-routes=192.168.1.20/32` |
+   | Mac | `/Applications/Tailscale.app/Contents/MacOS/Tailscale set --advertise-routes=192.168.1.20/32` |
+   | Linux | `sudo tailscale set --advertise-routes=192.168.1.20/32` |
+
+5. Open [Machines](https://console.tailscale.com/admin/machines) on Tailscale's website and select this computer. Under **Subnets**, choose **Review**, tick only the number you just shared, ending in `/32`, and choose **Save**. It doesn't work until you do this.
+6. On Windows, right-click the Tailscale icon by the clock and turn on **Preferences › Run unattended**, so it works when nobody is signed in to the PC.
+
+**On your phone**
+
+1. Install Tailscale from the App Store or Google Play, sign in with the same account, and allow the VPN when the phone asks.
+2. Turn off Wi-Fi to test it, then open your usual BawtHub address or the BawtHub app.
+
+**Good to know**
+
+- The computer has to be on, awake and online, and Tailscale has to be on at both ends. On a Mac, stay signed in too.
+- If it works at home but stops working away, your router may have given the computer a new number. Repeat steps 2 to 5. To prevent it, reserve the computer's address in your router's settings.
+- Tailscale asks you to sign in on the computer again after 180 days, and away access stops until you do. If you'd rather it didn't, open the computer's menu in **Machines** and choose **Disable key expiry**. This is optional.
+- Don't open or forward a port for BawtHub on your router. That puts its sign-in page on the public internet, and this doesn't need it.
+
 ## From a terminal
 
 The installer adds a `bh` command:
@@ -124,6 +166,6 @@ Set your own for opening pages in **Settings › Navigation › Shortcuts**.
 
 ## If something isn't working
 
-- **A bot doesn't answer:** check in **Settings › Models** that its provider is still connected, and in **Ops › Usage** that you haven't reached a limit.
+- **A bot doesn't answer:** check in **Settings › Models** that its provider is still connected, and in **Ops › Limits** that you haven't reached a limit.
 - **Something looks down:** **Ops › Services** shows what's running.
 - **You're behind on updates:** **Settings › Updates** shows the version you have and how to get the next one.

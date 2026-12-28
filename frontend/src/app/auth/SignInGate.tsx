@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { onUserRequired } from "@/lib/selectedUser";
 import { useQueryClient } from "@tanstack/react-query";
 import { forgetSignedInData, resolveSignInState, type SignInState } from "@/lib/auth/signInState";
-import { allowAutoSignIn } from "@/lib/auth/autoSignIn";
+import { allowAutoSignIn, showSignInScreen } from "@/lib/auth/autoSignIn";
 import { AuthScreen, GateLoadingScreen, OwnerSetupForm, SignInForm } from "./SignInScreens";
 import { RecoverySurface } from "@/lib/RecoverySurface";
+import { useVoiceCallControls } from "../voiceCallControls";
 
 /**
  * SignInGate (TASK-1467 slice 2b) sits outside UserGate. With BawtHub sign-in
@@ -31,13 +32,29 @@ export default function SignInGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [gate, setGate] = useState<GateState>({ phase: "checking" });
 
+  // TASK-4587: the session ended during a call in this window, which ends with the app.
+  const [callCut, setCallCut] = useState(false);
+  const settle = useCallback((next: GateState) => {
+    if (next.phase === "resolved" && next.state.kind === "signed-in") setCallCut(false);
+    setGate(next);
+  }, []);
+
   // Only sessions-on paths re-check, and the account may change across one:
   // unmount the app and forget its cached data before resolving again.
   const recheck = useCallback(() => {
     setGate({ phase: "checking" });
     forgetSignedInData(queryClient);
-    void load().then(setGate);
-  }, [queryClient]);
+    void load().then(settle);
+  }, [queryClient, settle]);
+
+  const sessionEnded = useCallback(() => {
+    if (useVoiceCallControls.getState().localControls?.inCall) {
+      setCallCut(true);
+      // Going straight to a provider would leave before the reason is read.
+      showSignInScreen();
+    }
+    recheck();
+  }, [recheck]);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +75,7 @@ export default function SignInGate({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => {
       void load().then((next) => {
         if (!active) return;
-        setGate(next);
+        settle(next);
         const stillDown = next.phase === "error" || (next.phase === "resolved" && next.state.kind === "unavailable");
         setRetryCount((n) => (stillDown ? n + 1 : 0));
       });
@@ -67,11 +84,11 @@ export default function SignInGate({ children }: { children: ReactNode }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [unavailable, retryCount]);
+  }, [unavailable, retryCount, settle]);
 
   // Only a sessions-on load re-checks: legacy 401s stay UserGate's business.
   const sessionsOn = gate.phase === "resolved" && gate.state.kind !== "legacy";
-  useEffect(() => (sessionsOn ? onUserRequired(recheck) : undefined), [sessionsOn, recheck]);
+  useEffect(() => (sessionsOn ? onUserRequired(sessionEnded) : undefined), [sessionsOn, sessionEnded]);
 
   if (gate.phase === "resolved" && (gate.state.kind === "legacy" || gate.state.kind === "signed-in")) {
     return <>{children}</>;
@@ -92,7 +109,7 @@ export default function SignInGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthScreen title="Sign in to BawtHub">
+    <AuthScreen title="Sign in to BawtHub" description={callCut ? "Your call ended because you were signed out." : undefined}>
       <SignInForm onDone={recheck} />
     </AuthScreen>
   );

@@ -7,6 +7,7 @@ import { ApprovalCard } from "../ApprovalCard";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { ToolBodyFooter } from "../toolResults/ToolResultParts";
 import { requestText } from "../toolResults/requestSummary";
+import { useToolFullView } from "../toolFullView";
 
 export function PendingApprovalToolBody({ call, botId, requestId, expanded = false }: {
   call: ToolActivityCall; botId: string; requestId: string; expanded?: boolean;
@@ -80,11 +81,12 @@ export function DelegatedApprovalFooter({ call }: { call: ToolActivityCall }) {
 }
 
 export function ResolvedApprovalBody({ call, expanded = false }: { call: ToolActivityCall; expanded?: boolean }) {
+  const full = useToolFullView();
   const style = APPROVAL_STATUS_STYLE[call.approvalStatus ?? ""] ?? APPROVAL_STATUS_STYLE.approved;
   return (
     <div className="min-w-0 space-y-1.5">
       <ToolResponse call={call}>
-        {call.result != null ? <pre className="max-h-[30vh] overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-caption text-white/75">{requestText(call.result)}</pre> : undefined}
+        {call.result != null ? <pre className={`${full ? "" : "max-h-[30vh] overflow-auto"} whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-caption text-white/75`}>{requestText(call.result)}</pre> : undefined}
       </ToolResponse>
       <div className={`rounded-lg border px-3 py-2.5 ${style.border} ${style.bg}`}>
       <div className="flex items-center gap-2">

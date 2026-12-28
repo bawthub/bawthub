@@ -106,6 +106,7 @@ class TurnSynth:
         seq_box: list[int],
         on_done: Callable[[TurnSynth], None] | None = None,
         recorder: ResponseRecorder | None = None,
+        speech_rate: float | None = None,
     ) -> None:
         # TASK-3274: every connection listening to this turn (the same chat
         # open on two devices) gets this one Moshi stream's audio, each through
@@ -127,6 +128,7 @@ class TurnSynth:
         # TASK-453 §3 pacing decision.
         self._template = template
         self._engine_voice = engine_voice
+        self._speech_rate = speech_rate
         self._drain_task: asyncio.Task | None = None
         self._idle_task: asyncio.Task | None = None
         self._last_text = ""
@@ -200,7 +202,9 @@ class TurnSynth:
                 sink.on_wait()
         session, _ = await open_stream(
             self._template,
-            lambda: self._template.new_session(voice=self._engine_voice, paced=True),
+            lambda: self._template.new_session(
+                voice=self._engine_voice, paced=True, speech_rate=self._speech_rate
+            ),
             server_down_s=SERVER_DOWN_S,
             on_wait=lambda: logger.info(
                 "tts_turns: %s waits for a speech stream", self.turn_id

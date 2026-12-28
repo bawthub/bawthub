@@ -47,6 +47,7 @@ import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useChatVoiceControls } from "./useChatVoiceControls";
 import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
 import type { ManualGrant } from "./voice/outputArbiter";
+import { botSpeedQuery } from "./voice/speakerClaims";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
@@ -113,7 +114,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     suspendOutput,
   } = voiceCall.audioOutput;
 
-  const { effectiveVoiceId, ttsUp } = useChatVoiceControls(
+  const { effectiveVoiceId, speed, ttsUp } = useChatVoiceControls(
     selectedBot,
     botDefaultVoice,
     botLoading,
@@ -299,7 +300,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
 
       const url =
         `${toWsUrl(backendServerUrl)}/v1/tts/chat` +
-        `?voice=${encodeURIComponent(effectiveVoiceId)}`;
+        `?voice=${encodeURIComponent(effectiveVoiceId)}` +
+        botSpeedQuery(speed);
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
@@ -402,6 +404,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     },
     [
       effectiveVoiceId,
+      speed,
       backendServerUrl,
       arbiter,
       setupOutput,

@@ -7,6 +7,7 @@
  * so those calls keep the generic body.
  */
 
+import { lookAtFullText } from "@/lib/lookAt";
 import { asRecord, clip, finishedResult, humanize, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 import { uploadUrl } from "./webMediaResults";
 
@@ -359,7 +360,7 @@ export interface LookAtView { items: LookAtRow[]; dismissed: LookAtRow[] }
 
 function lookAtRows(value: unknown, at: "setAt" | "dismissedAt"): LookAtRow[] {
   return records(value).flatMap((raw, index) => {
-    const text = str(raw.text);
+    const text = lookAtFullText(raw);
     return text ? [{ id: str(raw.id) ?? String(index), text, link: str(raw.link), setBy: str(raw.setBy), at: str(raw[at]) }] : [];
   });
 }

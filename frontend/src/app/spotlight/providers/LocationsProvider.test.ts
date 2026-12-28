@@ -22,6 +22,17 @@ test("ops-style queries find Approvals", () => {
   }
 });
 
+test("Usage and Limits are found by their names, their old names and what they show", () => {
+  const index = buildLocationIndex(payload());
+  const find = (query: string) => searchLocations(index, query, 20).results;
+  for (const [query, href] of [["retro", "/tasks/retro"], ["weekly retro", "/tasks/retro"], ["cost", "/tasks/retro"],
+    ["quota", "/ops/usage"], ["quotas", "/ops/usage"]]) {
+    assert.ok(find(query).some((item) => item.href === href), `${query} should find ${href}`);
+  }
+  assert.equal(find("usage")[0]?.href, "/tasks/retro");
+  assert.equal(find("limits")[0]?.href, "/ops/usage");
+});
+
 test("custom menu labels, nested context and catalog names remain searchable without duplicate links", () => {
   const nav = payload();
   nav.main.items = [{ id: "tools", target: { kind: "DESTINATION", destinationKey: "tools" }, label: "Workshop", children: [

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "@/lib/AppLink";
 import DiffView from "@/app/diffs/DiffView";
 import { toolsApi, type PromptRecord, type PromptSummary } from "@/app/tools/api";
+import { busyClick } from "@/lib/pressFeedback";
 import { getErrorMessage, type EditorTab } from "../_lib/promptEditor";
 import { usePromptEditor, type PromptEditorScope } from "../_lib/usePromptEditor";
 import PromptEditorDialog from "./PromptEditorDialog";
@@ -55,7 +56,7 @@ export default function ScopedPromptEditor(props: ScopedPromptEditorProps) {
         {contextLoading ? <p className="text-white/50">Loading scope details…</p> : contextError ? (
           <div role="alert" className="text-red-200">
             {contextError}{" "}
-            <button type="button" onClick={() => void loadContext()} className="min-h-11 underline focus-visible:ring-2 focus-visible:ring-cyan-300">Retry</button>
+            <button type="button" onClick={(event) => busyClick(event, () => loadContext())} className="min-h-11 underline focus-visible:ring-2 focus-visible:ring-cyan-300">Retry</button>
           </div>
         ) : scopeType === "bot" && globalPrompt ? (
           <details className="min-w-0">

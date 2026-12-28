@@ -8,7 +8,11 @@
  * as its design spec, that exact revision is approved, the same as pressing
  * Approve; `card_state` says whether a card still asks the user about it.
  */
+import type { Context } from "hono";
 import { cardStateOf, namesArtifact } from "@/lib/playgroundCardState";
+import { readSpecArtifacts, type SpecArtifact } from "@/lib/taskSpecArtifacts";
+import { requestUser } from "./identity/requestUser";
+import { llmFetch, logLlmFailure } from "./llmFetch";
 import { prisma } from "./prisma";
 
 const ID = /^pg_[0-9A-Za-z]+$/;
@@ -42,6 +46,64 @@ export function applyCards(artifact: Artifact, cards: CardRow[]): void {
     .filter((spec) => spec?.id === id && Number.isInteger(spec.revision)).map((spec) => spec.revision as number);
   const recorded = Array.isArray(artifact.approved_revisions) ? artifact.approved_revisions as number[] : [];
   artifact.approved_revisions = [...new Set([...recorded, ...specs])];
+}
+
+type CardStanding = { status: string; specArtifacts?: unknown; checkLinks?: unknown };
+
+/**
+ * The artifacts a card write may have approved: a design spec it added, moved
+ * to another revision or `named` again, and any the card asked about until
+ * this write. Naming one again is safe: an approval already recorded changes nothing.
+ */
+export function settledBy(before: CardStanding | null, after: CardStanding, named: readonly SpecArtifact[] = []): string[] {
+  const known = new Set(readSpecArtifacts(before?.specArtifacts).map((spec) => `${spec.id}@${spec.revision}`));
+  const attached = readSpecArtifacts(after.specArtifacts)
+    .filter((spec) => spec.revision && (!known.has(`${spec.id}@${spec.revision}`) || named.some((n) => n.id === spec.id)))
+    .map((spec) => spec.id);
+  const asked = (JSON.stringify(before?.checkLinks ?? null).match(/pg_[0-9A-Za-z]+/g) ?? [])
+    .filter((id) => before && cardStateOf(id, before) === "needs_you" && cardStateOf(id, after) !== "needs_you");
+  return [...new Set([...attached, ...asked])];
+}
+
+/**
+ * TASK-4547: a yes given in chat or on a call reaches the Playground as a
+ * design spec. Record it the way pressing Approve does, so llm-bawt archives
+ * the artifact by the same rules. The card is already saved, so a failure
+ * never reaches the writer: it is tried again, long enough to outlast a restart.
+ */
+export async function recordSpecApprovals(
+  c: Context, before: CardStanding | null, after: CardStanding, named?: readonly SpecArtifact[],
+): Promise<void> {
+  await approveSpecs(c, settledBy(before, after, named), [...approvalRetryMs]);
+}
+
+export const approvalRetryMs = [5_000, 30_000, 120_000, 600_000];
+
+/** Reads the cards afresh each time, so a retry never approves what a card has since asked about. */
+async function approveSpecs(c: Context, ids: string[], retries: number[]): Promise<void> {
+  if (!ids.length) return;
+  let failed = false;
+  try {
+    const cards = await cardsFor(ids, []);
+    const user = requestUser(c);
+    for (const id of ids) {
+      const artifact: Artifact = { id };
+      applyCards(artifact, cards);
+      for (const revision of (artifact.approved_revisions ?? []) as number[]) {
+        const response = await llmFetch(c, `/v1/playground/${id}/approve${user ? `?${new URLSearchParams({ user })}` : ""}`, {
+          method: "POST", timeoutMs: 5_000, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }),
+        });
+        if (response.ok) continue;
+        console.warn(`[playground] spec approval of ${id} v${revision} not recorded: ${response.status}`);
+        failed ||= response.status >= 500;
+      }
+    }
+  } catch (error) {
+    logLlmFailure(c, error);
+    failed = true;
+  }
+  const [wait, ...later] = retries;
+  if (failed && wait !== undefined) setTimeout(() => void approveSpecs(c, ids, later), wait).unref();
 }
 
 /** Fill in every artifact from its cards; a lookup failure leaves them as they are. */

@@ -20,6 +20,7 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { completionRows } from "./viewport/completionRows";
 import { useAnchorLanding } from "./viewport/useAnchorLanding";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
+import { TranscriptTopBars, virtualRowStyle } from "./viewport/transcriptRows";
 import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
 import { useHeardReplies, wholeReply } from "./heard/heardReply";
 import { NATURAL_CONTENT_STYLE } from "./viewport/contentFloor";
@@ -671,7 +672,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   configureChatVirtualizer(virtualizer);
 
   // In-phase scroll correction — the real fix for "moves then snaps back up".
-  // Virtual rows sit at a translateY from the virtualizer's React state, so a
+  // Virtual rows sit at an offset from the virtualizer's React state, so a
   // row resize repositions the rows below it one frame LATE (re-render), and
   // the controller's ResizeObserver corrects scrollTop a frame later still:
   // frame B paints the shift (the "move"), frame C writes it back (the "snap").
@@ -696,7 +697,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
     return messages.findIndex((m) => m.id === hostId);
   };
   const anchorIndex = anchorMessageId ? hostIndexOf(anchorMessageId) : -1;
-  useAnchorLanding(anchorMessageId, anchorIndex, messages, scrollContainerRef, virtualizer, onAnchorReady);
+  useAnchorLanding(anchorMessageId, anchorIndex, messages, activityForMessage, scrollContainerRef, virtualizer, onAnchorReady);
 
   const promptTargetIndex = promptJumpRequest ? hostIndexOf(promptJumpRequest.messageId) : -1;
   usePromptJump(promptJumpRequest, promptTargetIndex, scrollContainerRef, virtualizer, onPromptJumpSettled);
@@ -788,6 +789,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
         {/* Left/right gradient drag handles — resize --chat-content-max-width.
             Renders sticky zero-height container; handles stay visible during scroll. */}
         <ChatWidthHandle />
+        <TranscriptTopBars />
         <div
           data-chat-natural-content="true"
           className="space-y-2 wide-chat:space-y-3"
@@ -876,7 +878,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
               `virtualizer.getTotalSize()` so the scroll container sees the
               full content height (and the existing prepend-anchor /
               auto-scroll logic in ChatUI.tsx keeps working). Children are
-              absolutely positioned at `transform: translateY(${start}px)`
+              absolutely positioned (virtualRowStyle)
               and only the virtual window + overscan is mounted. */}
           {messages.length > 0 && (
             <div
@@ -953,11 +955,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                     data-msg-key={String(vi.key)}
                     data-anchor={messageId === anchorMessageId ? "true" : undefined}
                     style={{
-                      position: livePrompt ? "relative" : "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: livePrompt ? undefined : `translateY(${vi.start}px)`,
+                      ...(livePrompt ? { position: "relative", width: "100%" } : virtualRowStyle(vi.start)),
                       // Reproduce the inter-row gap that `space-y-2 wide-chat:space-y-3`
                       // used to provide between siblings. Building it into the
                       // measured height keeps the virtualizer's totalSize +

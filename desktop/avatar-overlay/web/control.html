@@ -12,7 +12,7 @@
   ul { margin: 0 0 14px; padding-left: 18px; }
   li { margin-bottom: 4px; }
   #server { font-weight: 600; color: #fff; overflow-wrap: anywhere; }
-  #error, #ended { margin: 0 0 12px; color: #ffb3b3; }
+  #error, #ended, #stuck { margin: 0 0 12px; color: #ffb3b3; }
   fieldset { display: flex; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
   legend { margin-bottom: 4px; font-size: 12px; opacity: .85; }
   fieldset label { flex: 1; padding: 8px 0; text-align: center; border-radius: 8px; border: 1px solid rgba(160,152,234,.5); cursor: pointer; }
@@ -28,24 +28,34 @@
 <h1 id="title">Let bots use this computer</h1>
 <div id="off">
   <p id="ended" role="status" hidden></p>
+  <p id="stuck" role="alert" hidden>It's off, but this computer won't let the app save that, so it could come back on after a restart. The app keeps trying; leave it open until this message goes away.</p>
   <p>Bots on <span id="server"></span> will be able to see your main screen, and click and type on it.</p>
-  <ul>
+  <ul data-for="timed">
     <li>Screenshots go to the company that runs the bot's AI model. Passwords aren't hidden, so close anything private.</li>
-    <li>A banner stays at the top while this is on. You'll hear a ding when a bot starts, and the screen stays on while it works.</li>
+    <li>You'll hear a ding when a bot starts, and a small bar at the top shows its name and Stop while it works. The screen stays on then. The rest of the time, the avatar's icon <span class="tray"></span> has a dot.</li>
     <li>To stop, press Stop or Esc twice. Using your own mouse or keyboard while a bot is working also turns it off.</li>
   </ul>
+  <ul data-for="always" hidden>
+    <li>Any of your bots there can start whenever it wants, also while you're away, until you turn this off.</li>
+    <li>It comes back after a restart: the avatar opens by itself when you sign in to this computer.</li>
+    <li>Screenshots go to the company that runs the bot's AI model. Passwords and anything else on the screen aren't hidden.</li>
+    <li>You'll hear a ding when a bot starts, and a small bar at the top shows its name and Stop while it works. The rest of the time, the avatar's icon <span class="tray"></span> has a dot.</li>
+    <li>When you use your mouse or keyboard, the bot waits until you've stopped for 30 seconds.</li>
+    <li>Stop, or Esc twice while a bot works, turns this off until you turn it on again.</li>
+  </ul>
   <fieldset>
-    <legend>Turn it off after</legend>
+    <legend>Keep it on for</legend>
     <label><input type="radio" name="minutes" value="15" />15 minutes</label>
     <label><input type="radio" name="minutes" value="60" checked />1 hour</label>
     <label><input type="radio" name="minutes" value="240" />4 hours</label>
+    <label><input type="radio" name="minutes" value="always" />Always</label>
   </fieldset>
   <p id="error" role="alert" hidden></p>
   <button id="start" type="button" disabled>Turn on</button>
 </div>
 <div id="on" hidden>
-  <p>It's on. You can close this window; the banner stays until it's off.</p>
-  <button id="stop" type="button">Stop</button>
+  <p id="now"></p>
+  <button id="stop" type="button"></button>
 </div>
 <script>
   const { invoke } = window.__TAURI__.core;
@@ -56,6 +66,8 @@
     watch_lost: "Turned off because the app could no longer watch for Stop.",
     page_left: "Turned off because the avatar moved to another page.",
   };
+  for (const icon of document.querySelectorAll(".tray")) icon.textContent = /Mac/.test(navigator.platform) ? "in the menu bar" : "by the clock";
+  const chosen = () => document.querySelector("[name=minutes]:checked").value;
   let server = null;
   const opened = innerHeight;
   const fit = () => {
@@ -64,20 +76,34 @@
   };
   const say = (id, text) => { $(id).textContent = text || ""; $(id).hidden = !text; };
   const show = (s) => {
-    $("on").hidden = !s.on;
-    $("off").hidden = s.on;
-    $("title").textContent = s.on ? "Bots can use this computer" : "Let bots use this computer";
+    const on = s.on || s.always;
+    $("on").hidden = !on;
+    $("off").hidden = on;
     server = s.server;
-    $("server").textContent = server ? server.replace(/^https:\/\//, "") : "your BawtHub";
+    const name = server ? server.replace(/^https:\/\//, "") : "your BawtHub";
+    $("server").textContent = name;
+    $("title").textContent = s.on ? "Bots can use this computer" : on ? "Bots can't use this computer right now" : "Let bots use this computer";
+    $("now").textContent = !s.always
+      ? "It's on. You can close this window; the avatar's icon keeps its dot until it's off."
+      : s.on
+        ? `Any of your bots on ${name} can, whenever it wants, until you turn this off. You can close this window.`
+        : s.problem || `It's set to always, and comes back on once the avatar from ${name} has loaded.`;
+    $("stop").textContent = s.always ? "Turn off" : "Stop";
     $("start").disabled = !server;
     say("ended", ENDED[s.ended]);
+    $("stuck").hidden = !s.stuck;
     fit();
   };
+  document.querySelector("fieldset").addEventListener("change", () => {
+    const always = chosen() === "always";
+    for (const list of document.querySelectorAll("[data-for]")) list.hidden = (list.dataset.for === "always") !== always;
+    fit();
+  });
   $("start").addEventListener("click", async () => {
     $("start").disabled = true;
     say("error");
     try {
-      await invoke("control_start", { minutes: Number(document.querySelector("[name=minutes]:checked").value), server });
+      await invoke("control_start", { ...(chosen() === "always" ? { always: true } : { minutes: Number(chosen()) }), server });
     } catch (e) {
       say("ended");
       say("error", String(e));

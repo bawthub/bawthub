@@ -44,6 +44,9 @@
 
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
+    ; "Always let bots use this computer" ends here, also when the other
+    ; settings are kept: installing again must not bring it back.
+    Delete "$APPDATA\${BUNDLEID}\control.json"
     ; The browser part of the app can hold its files for a moment after the
     ; app closes, so a chosen "remove my settings" is retried until it's done.
     ${If} $DeleteAppDataCheckboxState = 1

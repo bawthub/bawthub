@@ -32,6 +32,96 @@ export function keepCallAudioRunning(contexts: (AudioContext | null | undefined)
   };
 }
 
+/** Audio whose clock stood still this long is stuck. Under the second of sound its mic node keeps, so words survive the restart. */
+const STUCK_MS = 600;
+/** How long a restart gets before the next one. */
+const RESTART_EVERY_MS = 1_000;
+/** Stuck audio may never answer that it paused, so it is resumed anyway. */
+const PAUSE_ANSWER_MS = 200;
+
+/**
+ * TASK-4506: restarts a call's audio when it says it runs but its clock stands still.
+ *
+ * iOS puts the app in the background for a moment as a phone call starts. Once
+ * the page's audio came back "running" with its clock stopped: the call showed
+ * as connected, and heard nothing until it was hung up. No state change says
+ * so, and resuming audio that already "runs" does nothing, so it is paused first.
+ *
+ * Call the result each time the app's mic sends sound. Off screen it waits:
+ * iOS stops the audio there itself (see `silentLoop`).
+ */
+export function restartStuckAudio(ctx: AudioContext, onRestart: (stuckMs: number) => void): () => void {
+  let clock = -1;
+  let since = 0;
+  let restartedAt = -Infinity;
+  return () => {
+    const now = Date.now();
+    if (ctx.state !== "running" || document.visibilityState !== "visible" || ctx.currentTime !== clock) {
+      clock = ctx.state === "running" && document.visibilityState === "visible" ? ctx.currentTime : -1;
+      since = 0;
+      return;
+    }
+    since ||= now;
+    if (now - since < STUCK_MS || now - restartedAt < RESTART_EVERY_MS) return;
+    restartedAt = now;
+    onRestart(now - since);
+    void Promise.race([ctx.suspend(), new Promise((done) => setTimeout(done, PAUSE_ANSWER_MS))])
+      .catch(() => undefined)
+      .then(() => ctx.state === "closed" ? undefined : ctx.resume())
+      .catch(() => undefined);
+  };
+}
+
+/** How often a silent loop that iOS stopped is started again. */
+const LOOP_RETRY_MS = 1_000;
+
+/** One second of silence as a WAV file. */
+function silentWav(): Blob {
+  const rate = 8_000;
+  const view = new DataView(new ArrayBuffer(44 + rate * 2));
+  const text = (at: number, value: string) => [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + rate * 2, true);
+  text(8, "WAVEfmt "); view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); view.setUint16(22, 1, true); // PCM, mono
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, rate * 2, true);
+  return new Blob([view.buffer as ArrayBuffer], { type: "audio/wav" });
+}
+
+/**
+ * TASK-4554: keeps a call's audio running while the iPhone app is off screen.
+ *
+ * iOS stops a page's AudioContext about a second after its app leaves the
+ * screen, even mid-call, unless the page also plays a media element. Measured
+ * on an iPhone: `navigator.audioSession.type` doesn't change that ("playback"
+ * stops too, "play-and-record" never starts), and a silent loop does.
+ *
+ * `play` is cheap to call often: it only starts a loop that isn't playing.
+ */
+export function silentLoop(): { play: () => void; stop: () => void } {
+  const url = URL.createObjectURL(silentWav());
+  const loop = new Audio(url);
+  loop.loop = true;
+  let triedAt = -Infinity;
+  let stopped = false;
+  return {
+    play: () => {
+      if (stopped || !loop.paused || Date.now() - triedAt < LOOP_RETRY_MS) return;
+      triedAt = Date.now();
+      void loop.play().catch(() => undefined);
+    },
+    stop: () => {
+      stopped = true;
+      loop.pause();
+      // Only paused, it stays on the iPhone's lock screen as a player that does nothing.
+      loop.removeAttribute("src");
+      loop.load();
+      URL.revokeObjectURL(url);
+    },
+  };
+}
+
 /** What the call's microphone is doing, for the diagnostics snapshot. */
 export function micSnapshot(recorder: { audioContext?: AudioContext; stream?: MediaStream; encodedSamplePosition?: number } | null | undefined) {
   if (!recorder) return null;

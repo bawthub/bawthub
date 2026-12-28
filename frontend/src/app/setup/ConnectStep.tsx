@@ -8,10 +8,11 @@ import { PRIMARY, SECONDARY } from "@/app/start/styles";
 import { randomUuid } from "@/lib/randomUuid";
 import { AddModelDialog } from "@/app/models/AddModelDialog";
 import { RadioGroup } from "@/lib/ui/RadioGroup";
+import { busyClick } from "@/lib/pressFeedback";
 import { TENANT_AGENT_BACKEND } from "./api";
 import { ChatGptAppPanel, ChatGptPanel, ClaudePanel, KeyPanel, LocalPanel, ProblemBox, SmallJobsCard, StartPanel } from "./ConnectPanels";
 import {
-  ANSWERS, checkProblem, connectionName, haveFor, MORE, seeAllLabel, smallJobsText,
+  ANSWERS, checkProblem, connectionName, haveFor, MORE, seeAllLabel, smallJobsText, waitingText,
   type Answer, type PanelKind, type Problem,
 } from "./connectOptions";
 import { checkConnection, dropCheck, type ConnectionResult, type FailedConnection, type ModelPick, type ReadyConnection } from "./connection";
@@ -79,6 +80,8 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
   onDeciding: (deciding: boolean) => void;
 }) {
   const [failure, setFailure] = useState<FailedConnection | null>(null);
+  /** Minutes the slow model being tested was said to need. */
+  const [wait, setWait] = useState<number | undefined>();
   /** A refused sign-in needs a new one. */
   const [signIn, setSignIn] = useState(0);
   // Counts answers and tests, so one that finishes late is ignored.
@@ -169,6 +172,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
   };
 
   const test = async (provider: string, pick?: ModelPick) => {
+    setWait(pick && "accept_slow" in pick ? failure?.minutes : undefined);
     onTesting(true);
     onDeciding(false);
     const result = await check(provider, pick);
@@ -180,7 +184,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
       return;
     }
     setFailure(result);
-    onDeciding(result.status === "too_slow" && !!result.can_continue);
+    onDeciding(!!result.can_continue);
     if (result.status === "refused") setSignIn((count) => count + 1);
   };
 
@@ -199,7 +203,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
       {testing && (
         <div role="status" className="flex min-h-28 items-center gap-3 text-reading text-white/80">
           <Loader2 className="h-5 w-5 shrink-0 animate-spin text-cyan-200 motion-reduce:animate-none" aria-hidden="true" />
-          Connected. Sending a test message…
+          {waitingText("Connected. Sending a test message…", wait)}
         </div>
       )}
       {!testing && answer && <AnswerBar have={answer.have} onChange={() => choose(null)} />}
@@ -214,7 +218,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
       {!testing && !answer && kept && (
         <div className="mb-5 flex min-h-11 flex-wrap items-center justify-between gap-x-4 border-b border-white/10 pb-3">
           <p className="text-body text-white/60">Still connected: <b className="font-medium text-white/90">{connectionName(kept.provider_id)}</b></p>
-          <button type="button" onClick={() => void keep()} className={LINK}>Keep it</button>
+          <button type="button" onClick={(event) => busyClick(event, () => keep())} className={LINK}>Keep it</button>
           {keepFailed && <p role="alert" className="basis-full text-body text-amber-200">Couldn’t reach BawtHub. Press Keep it to try again.</p>}
         </div>
       )}
@@ -317,7 +321,7 @@ function Connected({ connection, onConnection, check }: {
   const queryClient = useQueryClient();
   const [changing, setChanging] = useState(false);
   const [browsing, setBrowsing] = useState(false);
-  const [trying, setTrying] = useState<string | null>(null);
+  const [trying, setTrying] = useState<{ name: string; minutes?: number } | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   // The offer stays on screen once a key answers it, to say that it's on.
   const [offersSmallJobs] = useState(!connection.small_jobs);
@@ -325,8 +329,8 @@ function Connected({ connection, onConnection, check }: {
   const inUse = connection.options.find((option) => option.model_id === connection.model_id);
   const picked = connection.options[0]?.model_id === connection.model_id;
 
-  const change = async (pick: ModelPick, name: string) => {
-    setTrying(name);
+  const change = async (pick: ModelPick, name: string, minutes?: number) => {
+    setTrying({ name, minutes });
     setProblem(null);
     const result = await check(connection.provider_id, pick);
     if (!result) return;
@@ -335,7 +339,7 @@ function Connected({ connection, onConnection, check }: {
       onConnection(result);
       return;
     }
-    if (result.status === "too_slow" || result.status === "no_room") {
+    if (result.model_id) {
       setProblem(checkProblem(result, inUse?.name ?? "the model you had"));
       return;
     }
@@ -370,10 +374,10 @@ function Connected({ connection, onConnection, check }: {
               }} />
             {trying && (
               <p role="status" className="flex items-center gap-2 text-body text-white/70">
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Sending {trying} a test message…
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> {waitingText(`Sending ${trying.name} a test message…`, trying.minutes)}
               </p>
             )}
-            {problem && <ProblemBox problem={problem} onUseAnyway={(model_id) => void change({ model_id, accept_slow: true }, model_id)} />}
+            {problem && <ProblemBox problem={problem} onUseAnyway={(model_id) => void change({ model_id, accept_slow: true }, model_id, problem.minutes)} />}
             <button type="button" disabled={trying !== null} onClick={() => setBrowsing(true)} className={`${LINK} disabled:opacity-50`}>{seeAllLabel(connection)}</button>
           </div>
         )}

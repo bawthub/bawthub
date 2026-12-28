@@ -8,7 +8,8 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } 
 
 import ProviderIcon from "@/app/models/ProviderIcon";
 import { accessPathQualifier, isLocalAccess, isOllamaAccess, isSameConnection, LLAMA_SERVER_ACCESS, providerDisplayName } from "./modelProviders";
-import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
+import ProviderAccountsPanel from "@/app/providers/ProviderAccounts";
+import { accountLabel, adaptersForVendor, isInferenceAccount, useProviders } from "@/app/providers/useProviders";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
 import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady, oneRoutePerServer } from "./addModelRoutes";
 import { EligibilityDot } from "./pickerParts";
@@ -71,8 +72,6 @@ interface UpstreamModelEntry {
   description?: string;
   /** Missing when the provider doesn't report it. */
   context_length?: number;
-  /** Other ids of this same model, left out of the list. */
-  aliases?: string[];
   /** The server can't report the real window yet; context_length is a cautious guess. */
   context_estimated?: boolean;
   /** Ollama: the most this model can be set to. */
@@ -107,8 +106,6 @@ export interface AddModelDialogProps {
   lockedAccessLabel?: string;
   /** Admin catalog preparation remains permissive; onboarding requires a usable route. */
   requireUsableRoute?: boolean;
-  /** Inline setup recovery keeps the model form mounted and its draft intact. */
-  connectionSetup?: ReactNode;
   targetLabel?: string;
   /** Chat, Pictures or Video, when the caller adds any of them. Hidden for a locked account. */
   kinds?: ReactNode;
@@ -128,7 +125,6 @@ export function AddModelDialog({
   lockAccess = false,
   lockedAccessLabel,
   requireUsableRoute = false,
-  connectionSetup,
   targetLabel = "your model library",
   kinds,
   onAdded,
@@ -137,7 +133,7 @@ export function AddModelDialog({
   // The provider tile is chosen before (and independently of) its route.
   const [provider, setProvider] = useState("");
   const { providers: accounts } = useProviders();
-  const accountName = (access: ModelAccessPath) => claudeAccountLabel(access.key, accounts ?? []) || connectionLabel(access);
+  const accountName = (access: ModelAccessPath) => accountLabel(access.key, accounts ?? []) || connectionLabel(access);
   const [accessPaths, setAccessPaths] = useState<ModelAccessPath[]>([]);
   const [catalogModels, setCatalogModels] = useState<CatalogModel[]>([]);
   const [existingEndpoints, setExistingEndpoints] = useState<ModelEndpoint[]>([]);
@@ -461,7 +457,7 @@ export function AddModelDialog({
   // before the model, and models it already has are not offered (TASK-3709).
   const locked = lockAccess && Boolean(suggestedAccessKey);
   const showRoutes = !locked && Boolean(selectedProvider) && !(providerPaths.length === 1 && selectedAccess && isRouteEligible(selectedAccess));
-  const alreadyAdded = (model: UpstreamModelEntry) => [model.id, ...(model.aliases ?? [])].some((id) => existingEndpoints.some((endpoint) => endpoint.access_path_key === form.access_key && (endpoint.upstream_model_id === id || (!endpoint.upstream_model_id && endpoint.model_key === defaultAlias(id)))));
+  const alreadyAdded = (model: UpstreamModelEntry) => existingEndpoints.some((endpoint) => endpoint.access_path_key === form.access_key && (endpoint.upstream_model_id === model.id || (!endpoint.upstream_model_id && endpoint.model_key === defaultAlias(model.id))));
   const offeredModels = locked ? filteredModels.filter((model) => !alreadyAdded(model)) : filteredModels;
   const hiddenAdded = locked ? upstream.filter(alreadyAdded).length : 0;
   const modelCount = upstream.length - hiddenAdded;
@@ -517,7 +513,8 @@ export function AddModelDialog({
           {repairing && <div className="space-y-4">
             <h3 className="text-title font-semibold">Fix your connection</h3>
             <p className="text-body text-white/70">Connect or reconnect here, then check again. Your model choice and entered details are kept.</p>
-            {connectionSetup}
+            {/* Every account when nothing is chosen, or the provider (e.g. Custom) has none of its own. */}
+            <ProviderAccountsPanel vendor={adaptersForVendor(selectedProvider).length ? selectedProvider : null} include={isInferenceAccount} />
           </div>}
           <div hidden={repairing}>
           {locked ? (loadingProviders ? <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-caption text-white/40"><Loader2 className="h-4 w-4 animate-spin" /> Loading account…</div>
@@ -545,7 +542,8 @@ export function AddModelDialog({
             {selectedAccess && !routeReady(selectedAccess) && <p role="status" className="mt-2 text-body leading-6 text-amber-100">{requireUsableRoute ? "Fix this connection or select a ready one before adding your bot's model. Your details are kept." : "You can prepare this model now, but bots can't use this connection until it's fixed."}</p>}
           </div> : null}
           {requireUsableRoute && !locked && !showRoutes && selectedAccess && routeReady(selectedAccess) && <p role="status" className="mt-3 flex items-center gap-2 text-body text-white/75"><EligibilityDot eligibility={selectedAccess.eligibility} />Connected with {accountName(selectedAccess)}</p>}
-          {connectionSetup && <button type="button" onClick={() => setRepairing(true)} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
+          {/* A locked account only needs it when that account isn't ready. The form stays mounted meanwhile, so nothing entered is lost. */}
+          {(!locked || (selectedAccess && !routeReady(selectedAccess))) && <button type="button" onClick={() => setRepairing(true)} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
 
           {selectedAccess ? <div ref={modelStep} className="mt-5 border-t border-white/[0.08] pt-5">
             <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{locked ? "Model" : `${showRoutes ? "3" : "2"} · Model`}</p>

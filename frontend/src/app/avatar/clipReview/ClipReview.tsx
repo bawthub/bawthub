@@ -22,8 +22,9 @@ import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
  * so it can be watched and rated; TASK-3642: Loop holds the one showing. Play
  * goes back to automatic clips.
  */
-export default function ClipReview({ botSlug, top, position, onEdit, onFixedRow }: {
+export default function ClipReview({ botSlug, top, position, boxHeight, onEdit, onFixedRow }: {
   botSlug?: string | null; top?: number | string; position?: "fixed" | "absolute";
+  boxHeight?: number;
   /** TASK-3655: open the idle clip showing now in the pose editor. */
   onEdit?: (clip: NowPlaying) => void;
   onFixedRow?: React.ComponentProps<typeof ClipReviewBar>["onFixedRow"];
@@ -156,7 +157,7 @@ export default function ClipReview({ botSlug, top, position, onEdit, onFixedRow 
   return (
     <ClipReviewBar
       current={shown.current} previous={shown.previous} top={top} position={position} onVote={onVote}
-      offset={offset} onOffset={setOffset} onFixedRow={onFixedRow}
+      offset={offset} onOffset={setOffset} boxHeight={boxHeight} onFixedRow={onFixedRow}
       held={browse != null} heldId={heldClip(browse)?.clipId ?? null}
       onLoop={onLoop}
       canBack={canStepBack(browse, history, showingIdle)}

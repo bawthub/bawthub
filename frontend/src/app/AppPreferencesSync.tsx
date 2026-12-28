@@ -29,6 +29,7 @@ import { useBots } from "@/lib/useBots";
 import { useToolChipColorSync } from "@/lib/useToolChipColors";
 import { useAppStore } from "@/lib/useAppStore";
 import { botAliasTarget, type RoutableBot } from "./(app)/(fullscreen)/_botShell/botRouteState";
+import { followRenamedBots, showCurrentBots } from "./followRenamedBots";
 import { useSetSelectedBot } from "./useSetSelectedBot";
 import { VOICE_OVERRIDE_PREF_KEY } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
@@ -161,6 +162,12 @@ export default function AppPreferencesSync() {
     if (fallback === null) return;
     selectBot(fallback);
   }, [bots, allBots, prefs.loading, selectBot]);
+
+  // What this browser keeps for a bot follows a change of its ID.
+  useEffect(() => {
+    followRenamedBots(allBots);
+    showCurrentBots(allBots);
+  }, [allBots]);
 
   // ── 4. Retire the global voice pick into the per-bot map (TASK-2428) ──────
   const legacyVoiceId = useAppStore((s) => s.selectedVoiceId);

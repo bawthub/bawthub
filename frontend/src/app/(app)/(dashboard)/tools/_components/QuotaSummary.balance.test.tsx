@@ -34,6 +34,13 @@ const saved = (provider: string, name: string, amount: number) => ({ ...base, pr
 
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 const control = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+/** Opens an account's row, unless it is open. */
+const expand = (name: string) => act(async () => document.querySelector<HTMLButtonElement>(`button[aria-expanded="false"][aria-label^="${name}"]`)?.click());
+/** Opens the row, then its balance form. */
+async function edit(name: string, verb = "Update") {
+  await expand(name);
+  await act(async () => control(`${verb} balance for ${name}`)!.click());
+}
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
 async function home(t: TestContext, providers: object[], { admin = true, save, read }: { admin?: boolean; save?: (url: string, init: RequestInit) => Response | Promise<Response>; read?: () => Promise<Response> } = {}) {
@@ -77,7 +84,7 @@ async function enter(amount: string) {
   await flush();
 }
 
-test("Update saves the real credit: the amount changes and the uncounted note goes, without reading usage again", async (t) => {
+test("Update saves the real credit: the amount changes and Balance details go, without reading usage again", async (t) => {
   const writes: unknown[] = [];
   const { host, reads } = await home(t, [{ ...base, provider: "typed_one", display_name: "Typed One", balance: estimate }], {
     save: (url, init) => {
@@ -86,21 +93,25 @@ test("Update saves the real credit: the amount changes and the uncounted note go
     },
   });
   assert.match(host.textContent!, /≈ \$22\.99/);
-  assert.match(host.textContent!, /331 turns uncounted/);
+  assert.doesNotMatch(host.textContent!, /uncounted/);
+  await expand("Typed One");
+  const details = [...host.querySelectorAll("details")];
+  assert.deepEqual(details.map((d) => [d.open, /331 turns uncounted/.test(d.textContent!)]), [[false, true]]);
   const before = reads();
-  await act(async () => control("Update balance for Typed One")!.click());
+  await edit("Typed One");
   await enter("80");
-  assert.deepEqual(writes, [["PUT", "/api/chat/proxy/v1/usage/typed_one/balance", { amount_usd: 80 }]]);
+  assert.deepEqual(writes, [["PUT", "/api/chat/proxy/v1/usage/typed_one/balance", { credits: [{ amount_usd: 80, expires_at: null }] }]]);
   assert.ok(!dialog(), "a saved balance closes the popup");
   assert.match(host.textContent!, /\$80\.00/);
   assert.doesNotMatch(host.textContent!, /uncounted|≈/);
   assert.equal(reads(), before);
 });
 
-test("a card with no balance opens the same popup from Set balance", async (t) => {
+test("an account with no balance opens the same popup from Set balance", async (t) => {
   const { host } = await home(t, [{ ...base, provider: "typed_two", display_name: "Typed Two", balance: null }], {
     save: () => Response.json(saved("typed_two", "Typed Two", 12.5)),
   });
+  await expand("Typed Two");
   const set = control("Set balance for Typed Two")!;
   assert.equal(set.textContent, "Set balance");
   await act(async () => set.click());
@@ -110,11 +121,11 @@ test("a card with no balance opens the same popup from Set balance", async (t) =
   assert.ok(control("Update balance for Typed Two"));
 });
 
-test("a refused save keeps the popup open with the reason, and the card unchanged", async (t) => {
+test("a refused save keeps the popup open with the reason, and the row unchanged", async (t) => {
   const { host } = await home(t, [{ ...base, provider: "typed_three", display_name: "Typed Three", balance: estimate }], {
     save: () => Response.json({ error: "Balance store is offline" }, { status: 503 }),
   });
-  await act(async () => control("Update balance for Typed Three")!.click());
+  await edit("Typed Three");
   await enter("80");
   assert.match(dialog()!.querySelector('[role="alert"]')!.textContent!, /Balance store is offline/);
   assert.equal(useNotificationStore.getState().notifications.length, 0, "said once, in the form");
@@ -131,7 +142,7 @@ test("a slow save reply and an older usage read can't undo a newer balance", asy
   });
   await act(async () => read!(Response.json({ fetched_at: at + 200, providers: [old] })));
   await flush();
-  await act(async () => control("Update balance for Typed Six")!.click());
+  await edit("Typed Six");
   await enter("80");
   // A read from before the save is still on its way.
   read = null;
@@ -154,7 +165,7 @@ test("Clear beats a balance from earlier in the same second, and one saved later
   const { host } = await home(t, [provider], {
     save: () => Response.json({ ...provider, fetched_at: at + 900, balance: null, balance_updated_at: at + 900.1 }),
   });
-  await act(async () => control("Update balance for Typed Seven")!.click());
+  await edit("Typed Seven");
   await press("Clear");
   await flush();
   await press("Remove estimate");
@@ -171,11 +182,11 @@ test("Clear beats a balance from earlier in the same second, and one saved later
 });
 
 for (const change of ["save", "clear"] as const) {
-  test(`a slow ${change} from a closed popup updates the card but leaves the reopened popup and its text alone`, async (t) => {
+  test(`a slow ${change} from a closed popup updates the row but leaves the reopened popup and its text alone`, async (t) => {
     let reply!: (response: Response) => void;
     const name = `Slow ${change}`, provider = { ...base, provider: `slow_${change}`, display_name: name, balance: estimate };
     const { host } = await home(t, [provider], { save: () => new Promise((resolve) => { reply = resolve; }) });
-    const update = () => act(async () => control(`Update balance for ${name}`)!.click());
+    const update = () => edit(name);
     await update();
     if (change === "save") await enter("80");
     else { await press("Clear"); await flush(); await press("Remove estimate"); await flush(); }
@@ -196,7 +207,7 @@ test("a save refused after its popup closed is said in a notice", async (t) => {
     save: () => new Promise((resolve) => { reply = resolve; }),
   });
   useNotificationStore.getState().clear();
-  await act(async () => control("Update balance for Typed Eight")!.click());
+  await edit("Typed Eight");
   await enter("80");
   await act(async () => control("Close")!.click());
   await act(async () => reply(Response.json({ error: "Balance store is offline" }, { status: 503 })));
@@ -214,6 +225,7 @@ test("credit the provider reports itself gets no control, with or without an amo
   ]);
   assert.match(host.textContent!, /\$22\.99/);
   assert.match(host.textContent!, /Unavailable/);
+  for (const name of ["Own One", "Own Two"]) await expand(name);
   assert.ok(!document.querySelector('button[aria-haspopup="dialog"]'));
 });
 
@@ -224,5 +236,6 @@ test("someone who isn't an admin sees the balances but no control", async (t) =>
   ], { admin: false });
   assert.match(host.textContent!, /\$22\.99/);
   assert.match(host.textContent!, /Not set/);
+  for (const name of ["Typed Four", "Typed Five"]) await expand(name);
   assert.ok(!document.querySelector('button[aria-haspopup="dialog"]'));
 });

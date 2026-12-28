@@ -18,7 +18,7 @@ Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { 
 
 const call = {
   inCall: true, isStarting: false, isMuted: false, isPaused: false, callDuration: 5, callBot: null, botLabel: "Ada",
-  conversationPhase: "listening", voices: [], voiceId: null, micLevel: () => 0, setMuted: () => {}, setPaused: () => {}, toggleCall: () => {},
+  conversationPhase: "listening", voices: [], voiceId: null, micLevel: () => 0, setMuted: () => {}, setPaused: () => {}, hangUp: () => {},
 } as unknown as VoiceCallControls;
 
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);

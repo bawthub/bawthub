@@ -203,7 +203,7 @@ test("provider keeps explicit disclosure state across independent body mounts", 
   } finally { await ui.cleanup(); }
 });
 
-test("compact turn keeps Min header-only until reader opens a card, then shows a collapsed Request", async () => {
+test("compact turn keeps Min header-only until reader opens a card, then writes out a Request its summary cuts", async () => {
   const ui = await mount(960);
   const model: TurnModel = { items: [{ kind: "toolrun", calls: [{ call: base, key: base.key }], start: 0 }], childrenByParent: new Map() };
   try {
@@ -215,9 +215,9 @@ test("compact turn keeps Min header-only until reader opens a card, then shows a
     const header = ui.host.querySelector<HTMLElement>('[role="button"][aria-expanded="false"]');
     assert.ok(header);
     await act(async () => header.click());
-    assertOpen(ui.host, false);
+    assertOpen(ui.host, true);
     await resize(375);
-    assertOpen(ui.host, false);
+    assertOpen(ui.host, true);
   } finally { await ui.cleanup(); }
 });
 

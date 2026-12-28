@@ -78,6 +78,7 @@ class FakePage:
                     ora.BawtHubCallSwitchReady(
                         switch_id=event.switch_id,
                         voice=f"voice-{event.bot_id}",
+                        bot_speed={"beta": 1.2}.get(event.bot_id),
                         session_id=self.session_id,
                     )
                 )
@@ -216,9 +217,30 @@ async def test_the_call_moves_and_the_new_bot_speaks_first(call: LiveCall) -> No
     assert call.page.spoken().startswith("Sure.")
     assert call.bots.moves == [{"moved": True}]
     assert call.page.moves() == ["beta"]
+    assert call.handler.speech_rate == 1.2
     assert call.handler.tts_voice == "voice-beta" and call.handler.agent_bot
     assert voice_sessions.calls_with("sample", "beta")
     assert not voice_sessions.calls_with("sample", "alpha")
+
+
+@pytest.mark.asyncio
+async def test_a_bot_that_only_hands_over_sends_no_sound(call: LiveCall) -> None:
+    """TASK-4565: phones hold their mic at a call's first sound.
+
+    A silent frame from the old bot used that up before the new one spoke.
+    """
+
+    async def only_moves(bots: Bots, message_id: str) -> AsyncIterator[str]:
+        await bots.ask_to_move(message_id)
+        for nothing in ():
+            yield nothing
+
+    call.bots.answers["alpha"] = only_moves
+    await call.say("Put beta on.")
+    await call.until(lambda: "beta" in call.bots.finished)
+    await call.until(lambda: not call.handler.turn_in_flight)
+    assert call.page.moves() == ["beta"]
+    assert not [e for e in call.page.told if isinstance(e, tuple)]
 
 
 @pytest.mark.asyncio
@@ -247,6 +269,7 @@ async def test_there_and_back(call: LiveCall) -> None:
     await call.say("Give me alpha again.")
     await call.until(lambda: call.sent_to("alpha") == ["Put beta on.", ""])
     assert call.page.moves() == ["beta", "alpha"]
+    assert call.handler.speech_rate is None, "beta's speed stays with beta"
     # A request from before the first move is no reason for another one.
     assert (await call.bots.ask_to_move("m1"))["reason"] == "not_asked"
 

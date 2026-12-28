@@ -1,7 +1,7 @@
 "use client";
 
-// TASK-3960: the Weekly Retro as three overview panels and sortable tables. Every row
-// shows cost, tokens, turns and requests together; exact figures open inside it.
+// TASK-3960: the Usage page ("weekly retro" in code) as three overview panels and
+// sortable tables. Every row shows cost, tokens, turns and requests together; exact figures open inside it.
 // Layout approved as "Weekly Retro · Cost and usage", revision 6.
 
 import { useState, type CSSProperties, type ReactNode } from "react";
@@ -190,7 +190,7 @@ function Quota({ quota }: { quota: WeeklyRetro["quota"] }) {
 export function WeeklyRetroFrame({ range, scope, children }: { range: { from: string; to: string }; scope: string; children: ReactNode }) {
   return <main className={styles.retro}>
     <div className={`${styles.line} ${styles.heading}`}>
-      <h1>Cost &amp; usage</h1>
+      <h1>Usage</h1>
       <span className={styles.light}>{dateRange(range.from, range.to)} · UTC{scope && ` · ${scope}`}</span>
     </div>
     {children}

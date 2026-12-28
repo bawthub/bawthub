@@ -192,12 +192,26 @@ async def test_an_avatar_that_never_starts_must_stop_before_the_browser_runs(
     short_waits: None,
 ):
     browser, avatar = FakePage(), FakePage(avatar=True)
+    now = asyncio.get_running_loop().time
+    seen: list[tuple[str, float]] = []
+    browser_runs = asyncio.Event()
+
+    def to_avatar(frame: cw.Frame) -> None:
+        seen.append((f"avatar {frame['type']}", now()))
+
+    def to_browser(frame: cw.Frame) -> None:
+        if frame["type"] == "run":
+            seen.append(("browser run", now()))
+            browser_runs.set()
+
+    avatar.send, browser.send = to_avatar, to_browser
+    avatar.close = lambda: seen.append(("avatar cut", now()))
     hub = _open(browser, avatar)
     hub.receive(browser, {"type": "start", "bot_id": "bot-a"})
-    await asyncio.sleep(0.03)
-    assert avatar.last() == {"type": "stop"} and not browser.got("run")
-    await asyncio.sleep(0.03)
-    assert avatar.cut and browser.got("run")
+    await asyncio.wait_for(browser_runs.wait(), 5)
+    steps, times = zip(*seen, strict=True)
+    assert steps == ("avatar run", "avatar stop", "avatar cut", "browser run")
+    assert times[2] - times[1] > cw.STOP_S / 2, "it gets time to stop by itself"
 
 
 async def test_buttons_reach_the_window_running_the_call_and_its_state_comes_back():

@@ -18,6 +18,7 @@ import { ExternalMarkdown } from "@/lib/MarkdownRenderer";
 import {
   parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, readablePageText, type FetchView, type PageView, type SearchView,
 } from "./webMediaResults";
+import { useShowAll } from "../toolFullView";
 
 /**
  * TASK-3096: image thumbnails open the in-app viewer. A link to the raw image
@@ -68,7 +69,7 @@ const PAGE_PREVIEW = 4000;
 
 /** Written text from the web, formatted. A long page starts as its beginning. */
 export function WebProse({ text, baseUrl, limit = Infinity }: { text: string; baseUrl?: string; limit?: number }) {
-  const [all, setAll] = useState(false);
+  const { all, fixed, toggle } = useShowAll();
   const long = text.length > limit;
   // Cut at a line end, so no link or emphasis is split.
   const shown = long && !all ? text.slice(0, Math.max(text.lastIndexOf("\n", limit), limit / 2)) : text;
@@ -76,7 +77,7 @@ export function WebProse({ text, baseUrl, limit = Infinity }: { text: string; ba
     <div className="min-w-0" data-web-prose="1">
       <ExternalMarkdown content={shown} baseUrl={baseUrl}
         className="markdown-body chat-markdown chat-compact text-tool leading-[1.5] text-white/85" />
-      {long && <ShowMore label={all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`} onClick={() => setAll(!all)} />}
+      {long && !fixed && <ShowMore label={all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`} onClick={toggle} />}
     </div>
   );
 }

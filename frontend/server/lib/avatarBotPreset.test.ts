@@ -1,64 +1,115 @@
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { AvatarPresetError, applyBotPreset, botAvatarModel, listBotPresets } from "./avatarBotPreset";
+import { changeBotAvatar, listBotPresets } from "./avatarBotPreset";
 
 const PRESETS = [
   { id: "p1", modelPath: "/models/sample.vrm", name: "Sweater", description: "grey sweater, jeans", sortOrder: 0, meshVisibility: { Coat: false }, morphOverrides: { "Body::Smile": 0.5 }, materialOverrides: null },
   { id: "p2", modelPath: "/models/sample.vrm", name: "Dress", description: null, sortOrder: 1, meshVisibility: { Dress: true }, morphOverrides: {}, materialOverrides: { shininess: 1 } },
 ];
 
-function fakeDb(opts: { linked?: string; pref?: string; active?: string } = {}) {
+const MODELS = [
+  { name: "MossFox", path: "/models/sample.vrm", hasPhoto: false },
+  { name: "Night Owl (VRM)", path: "/models/owl/owl.vrm", hasPhoto: false },
+  { name: "Robot (GLB)", path: "/models/robot/robot.glb", hasPhoto: false },
+  { name: "Robot (VRM)", path: "/models/robot/robot.vrm", hasPhoto: false },
+];
+const models = () => MODELS;
+
+function fakeDb(opts: { pref?: string; active?: string } = {}) {
   const upsert = mock.fn(async (_args: unknown) => ({}));
+  const savePref = mock.fn(async (_args: { update: { value: string } }) => ({}));
   const db = {
     avatarSettings: {
-      findFirst: async () => (opts.linked ? { modelPath: opts.linked } : null),
       findUnique: async () => ({ modelPath: "/models/sample.vrm", activePresetId: opts.active ?? null, meshVisibility: { Hat: true, Coat: true } }),
       upsert,
     },
-    avatarSettingsPreset: { findMany: async () => PRESETS },
-    userPreference: { findUnique: async () => (opts.pref === undefined ? null : { value: opts.pref }) },
+    avatarSettingsPreset: { findMany: async (q: { where: { modelPath: string } }) => PRESETS.filter((p) => p.modelPath === q.where.modelPath) },
+    userPreference: { findUnique: async () => (opts.pref === undefined ? null : { value: opts.pref }), upsert: savePref },
   };
   const tx = { ...db, $executeRaw: async () => 0 };
-  return { db: { ...db, $transaction: (run: (t: typeof tx) => unknown) => run(tx) } as never, upsert };
+  return { db: { ...db, $transaction: (run: (t: typeof tx) => unknown) => run(tx) } as never, upsert, savePref };
+}
+const SHOWN = { pref: '"/models/sample.vrm"' };
+function publisher() {
+  return { model: mock.fn(async (_user: string, _path: string) => {}), preset: mock.fn(async (_evt: Record<string, unknown>) => {}) };
 }
 
 describe("bot avatar presets (TASK-3460)", () => {
-  it("uses the model linked to the bot before the user's shown model", async () => {
-    assert.equal(await botAvatarModel(fakeDb({ linked: "/models/linked.vrm", pref: '"/models/sample.vrm"' }).db, "u", "b"), "/models/linked.vrm");
-    assert.equal(await botAvatarModel(fakeDb({ pref: '"/models/sample.vrm"' }).db, "u", "b"), "/models/sample.vrm");
-    assert.equal(await botAvatarModel(fakeDb().db, "u", "b"), null);
+  it("lists the avatars, the one shown, its presets with descriptions and the active one", async () => {
+    assert.deepEqual(await listBotPresets("u", fakeDb({ ...SHOWN, active: "p2" }).db, models), {
+      avatar: "MossFox", avatars: MODELS.map((m) => m.name),
+      presets: [{ name: "Sweater", description: "grey sweater, jeans" }, { name: "Dress" }], active: "Dress",
+    });
   });
 
-  it("lists presets with their descriptions and the active one", async () => {
-    assert.deepEqual(await listBotPresets("u", "b", fakeDb({ pref: '"/models/sample.vrm"', active: "p2" }).db),
-      { modelPath: "/models/sample.vrm", presets: [{ name: "Sweater", description: "grey sweater, jeans" }, { name: "Dress" }], active: "Dress" });
+  it("still lists the avatars when none is chosen yet", async () => {
+    const out = await listBotPresets("u", fakeDb().db, models);
+    assert.equal(out.avatar, null);
+    assert.equal(out.avatars.length, MODELS.length);
   });
 
   it("applies a preset by name, case-insensitively, and tells viewers", async () => {
-    const { db, upsert } = fakeDb({ pref: '"/models/sample.vrm"' });
-    const publish = mock.fn(async (_evt: Record<string, unknown>) => {});
-    const out = await applyBotPreset("u", "b", " sweater ", db, publish);
-    assert.equal(out.applied, "Sweater");
+    const { db, upsert, savePref } = fakeDb(SHOWN);
+    const publish = publisher();
+    const out = await changeBotAvatar("u", "b", { preset: " sweater " }, db, publish, models);
+    assert.deepEqual(out, { avatar: "MossFox", applied: "Sweater", presets: ["Sweater", "Dress"] });
     assert.equal(upsert.mock.callCount(), 1);
     const update = (upsert.mock.calls[0].arguments[0] as { update: Record<string, unknown> }).update;
     assert.equal(update.activePresetId, "p1");
     assert.deepEqual(update.meshVisibility, { Hat: true, Coat: false });
     assert.deepEqual(update.morphOverrides, { "Body::Smile": 0.5 });
-    assert.equal(publish.mock.callCount(), 1);
-    const evt = publish.mock.calls[0].arguments[0];
+    assert.equal(publish.preset.mock.callCount(), 1);
+    const evt = publish.preset.mock.calls[0].arguments[0];
     assert.equal(evt._type, "avatar_preset_changed");
     assert.equal(evt.user_id, "u");
     assert.equal(evt.by, "b");
     assert.equal(evt.modelPath, "/models/sample.vrm");
+    assert.equal(savePref.mock.callCount() + publish.model.mock.callCount(), 0);
   });
 
   it("refuses an unknown preset and lists the real ones", async () => {
-    const publish = mock.fn(async () => {});
-    await assert.rejects(applyBotPreset("u", "b", "Cape", fakeDb({ pref: '"/models/sample.vrm"' }).db, publish), /Presets: Sweater, Dress/);
-    assert.equal(publish.mock.callCount(), 0);
+    const publish = publisher();
+    await assert.rejects(changeBotAvatar("u", "b", { preset: "Cape" }, fakeDb(SHOWN).db, publish, models), /Presets: Sweater, Dress/);
+    assert.equal(publish.preset.mock.callCount(), 0);
   });
 
-  it("refuses when the bot has no avatar", async () => {
-    await assert.rejects(listBotPresets("u", "b", fakeDb().db), (e) => e instanceof AvatarPresetError);
+  it("refuses a preset when no avatar is chosen, and an empty change", async () => {
+    await assert.rejects(changeBotAvatar("u", "b", { preset: "Sweater" }, fakeDb().db, publisher(), models), /hasn't picked an avatar/);
+    await assert.rejects(changeBotAvatar("u", "b", {}, fakeDb().db, publisher(), models), /required/);
+  });
+});
+
+describe("changing the avatar by name (TASK-4510)", () => {
+  it("saves the choice and tells open viewers, matching a name as it is spoken", async () => {
+    for (const [said, path] of [["moss fox", "/models/sample.vrm"], ["Night-Owl", "/models/owl/owl.vrm"], ["robot (glb)", "/models/robot/robot.glb"]]) {
+      const { db, savePref } = fakeDb(SHOWN);
+      const publish = publisher();
+      await changeBotAvatar("u", "b", { avatar: said }, db, publish, models);
+      assert.equal(savePref.mock.calls[0].arguments[0].update.value, JSON.stringify(path), said);
+      assert.deepEqual(publish.model.mock.calls[0].arguments, ["u", path], said);
+      assert.equal(publish.preset.mock.callCount(), 0);
+    }
+  });
+
+  it("puts on a preset of the new avatar in the same change", async () => {
+    const { db } = fakeDb({ pref: '"/models/owl/owl.vrm"' });
+    const publish = publisher();
+    const out = await changeBotAvatar("u", "b", { avatar: "mossfox", preset: "Dress" }, db, publish, models);
+    assert.deepEqual([out.avatar, out.applied], ["MossFox", "Dress"]);
+    assert.equal(publish.model.mock.callCount() + publish.preset.mock.callCount(), 2);
+  });
+
+  it("changes nothing for an unknown or ambiguous avatar, or a preset the new one lacks", async () => {
+    for (const [change, error] of [
+      [{ avatar: "Dragon" }, /No avatar named "Dragon"\. Avatars: MossFox, Night Owl/],
+      [{ avatar: "robot" }, /More than one avatar matches "robot": Robot \(GLB\), Robot \(VRM\)/],
+      [{ avatar: "..." }, /No avatar named/],
+      [{ avatar: "night owl", preset: "Sweater" }, /No preset named "Sweater"\. Presets: none saved/],
+    ] as const) {
+      const { db, savePref } = fakeDb(SHOWN);
+      const publish = publisher();
+      await assert.rejects(changeBotAvatar("u", "b", change, db, publish, models), error);
+      assert.equal(savePref.mock.callCount() + publish.model.mock.callCount(), 0);
+    }
   });
 });

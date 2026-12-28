@@ -23,6 +23,7 @@ export function useChatPaneNavigation({ botId, routeBot, userId }: { botId: stri
 /** Change only the anchor; retain the route's thread and unrelated query state. */
 export function messageAnchorUrl(pathname: string, search: URLSearchParams, messageId: string | null): string {
   const params = new URLSearchParams(search);
+  params.delete("part");
   if (messageId) params.set("message", messageId);
   else params.delete("message");
   const query = params.toString();
@@ -44,10 +45,12 @@ export function usePaneAnchor({ scope, ownsUrl }: { scope: string; ownsUrl: bool
   if (ownsUrl && local !== null) setLocal(null);
   const urlAnchor = search.get("message")?.trim() || null;
   const anchorMessageId = ownsUrl ? urlAnchor : local?.scope === scope ? local.messageId : null;
+  /** The element of that message to land on, when the link names one. */
+  const anchorPart = ownsUrl && urlAnchor ? search.get("part") : null;
   const navigateToMessage = useCallback((messageId: string | null) => {
     if (ownsUrl) router.push(messageAnchorUrl(pathname, search, messageId));
     else setLocal({ scope, messageId });
   }, [ownsUrl, router, pathname, search, scope]);
   const clearAnchor = useCallback(() => navigateToMessage(null), [navigateToMessage]);
-  return { anchorMessageId, navigateToMessage, clearAnchor };
+  return { anchorMessageId, anchorPart, navigateToMessage, clearAnchor };
 }

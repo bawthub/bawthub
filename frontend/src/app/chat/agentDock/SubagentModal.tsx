@@ -11,6 +11,7 @@ import type { AgentDockEntry } from "./useAgentDock";
 import { useChatScrollLock } from "../viewport/useChatScrollLock";
 import { NATURAL_CONTENT_STYLE } from "../viewport/contentFloor";
 import ScrollToBottomButton from "../viewport/ScrollToBottomButton";
+import { ToolFullViewContext } from "../toolFullView";
 
 interface SubagentModalProps {
   entries: AgentDockEntry[];
@@ -126,7 +127,10 @@ export default function SubagentModal({ entries, initialId, onClose }: SubagentM
             )}
           </div>
           <ChildToolCallsContext.Provider value={childCtx}>
-            <AgentSubagentBody call={active.call} expanded resultFirst />
+            {/* A portal keeps the card's context; the viewer has its own limits. */}
+            <ToolFullViewContext.Provider value={false}>
+              <AgentSubagentBody call={active.call} expanded resultFirst />
+            </ToolFullViewContext.Provider>
           </ChildToolCallsContext.Provider>
         </div>
         </div>

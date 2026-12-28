@@ -3,6 +3,7 @@
  * its seeded slug (or provider id). A check someone added themselves has no
  * line; the page then shows only its name.
  */
+import { splitNumbered } from "@/app/providers/useProviders";
 import type { HealthCheckResult } from "@/lib/systemHealth";
 
 const CHECK_DESCRIPTION: Record<string, string> = {
@@ -39,7 +40,7 @@ const PROVIDER_DESCRIPTION: Record<string, string> = {
   openrouter: "One key for many hosted models.",
   ollama: "Models running on your own machine.",
   xai: "Grok models and image generation.",
-  "xai-management": "Reads the xAI balance for the Usage page.",
+  "xai-management": "Reads the xAI balance for the Limits page.",
   zai: "Z.AI's GLM models.",
   "kimi-coding": "Moonshot's Kimi coding models.",
   brave: "Web search for the bots.",
@@ -58,7 +59,7 @@ const PROVIDER_GROUP: Record<string, string> = {
 
 /** Providers with model in their category, and every shipped model provider, are AI models. */
 export function providerGroup(check: HealthCheckResult): string {
-  const id = check.provider?.id ?? check.slug.replace(/^provider\./, "");
+  const id = splitNumbered(check.provider?.id ?? check.slug.replace(/^provider\./, "")).base;
   if (PROVIDER_GROUP[id]) return PROVIDER_GROUP[id];
   if (PROVIDER_DESCRIPTION[id]) return "AI models";
   const category = check.provider?.category?.toLowerCase() ?? "";
@@ -69,7 +70,7 @@ export function providerGroup(check: HealthCheckResult): string {
 
 export function checkDescription(check: HealthCheckResult): string | null {
   if (check.kind === "provider") {
-    const id = check.provider?.id ?? check.slug.replace(/^provider\./, "");
+    const id = splitNumbered(check.provider?.id ?? check.slug.replace(/^provider\./, "")).base;
     return check.provider?.description ?? PROVIDER_DESCRIPTION[id] ?? null;
   }
   return CHECK_DESCRIPTION[check.slug] ?? null;

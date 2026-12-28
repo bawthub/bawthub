@@ -3,10 +3,10 @@
 
 use block2::Block;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Imp, Sel};
+use objc2::runtime::{AnyObject, Imp, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSEvent, NSTextField, NSWindow};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{ns_string, NSActivityOptions, NSPoint, NSProcessInfo, NSRect, NSSize, NSString};
 use objc2_web_kit::WKWebView;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -25,6 +25,11 @@ fn on_main<T: Send + 'static>(win: &WebviewWindow, f: impl FnOnce(&NSWindow) -> 
     })
     .ok()?;
     rx.recv_timeout(Duration::from_secs(5)).ok()
+}
+
+/// Show it above the others or hide it, without making it the one in use.
+pub fn show_quietly(win: &WebviewWindow, on: bool) {
+    on_main(win, move |w| if on { w.orderFrontRegardless() } else { w.orderOut(None) });
 }
 
 fn button_held() -> bool {
@@ -66,6 +71,27 @@ pub fn resize(win: WebviewWindow) {
         }) == Some(true)
         {
             std::thread::sleep(Duration::from_millis(16));
+        }
+    });
+}
+
+/// Hidden, the app has only its icon in the menu bar, and macOS must not slow
+/// it down as one nobody is using.
+pub fn run_hidden(app: &tauri::AppHandle, hidden: bool) {
+    thread_local! {
+        static AWAKE: std::cell::RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { std::cell::RefCell::new(None) };
+    }
+    let policy = if hidden { tauri::ActivationPolicy::Accessory } else { tauri::ActivationPolicy::Regular };
+    let _ = app.set_activation_policy(policy);
+    AWAKE.with_borrow_mut(|awake| {
+        let info = NSProcessInfo::processInfo();
+        if hidden && awake.is_none() {
+            let why = ns_string!("Passes on what bots ask of this computer");
+            *awake = Some(info.beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, why));
+        } else if !hidden {
+            if let Some(token) = awake.take() {
+                unsafe { info.endActivity(&token) };
+            }
         }
     });
 }

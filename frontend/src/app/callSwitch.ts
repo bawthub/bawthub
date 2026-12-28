@@ -15,12 +15,15 @@ export interface NextCallBot {
   bot: string;
   voice: string | null;
   voiceName: string | undefined;
+  /** Its own speech speed; null follows the voice's. */
+  speed: number | null;
 }
 
 interface Answered {
   id: string;
   bot: string;
   voice: string | null;
+  speed: number | null;
   thread: string | null;
 }
 
@@ -30,8 +33,8 @@ export function useCallSwitch(next: NextCallBot | null, send: (event: ClientVoic
   useEffect(() => {
     if (!asked || !next || next.bot !== asked.bot || answered.current?.id === asked.id) return;
     const thread = privateThreadOnScreen(asked.bot);
-    answered.current = { ...asked, voice: next.voice, thread };
-    send({ type: "bawthub.call_switch_ready", switch_id: asked.id, voice: next.voice, session_id: thread });
+    answered.current = { ...asked, voice: next.voice, speed: next.speed, thread };
+    send({ type: "bawthub.call_switch_ready", switch_id: asked.id, voice: next.voice, bot_speed: next.speed, session_id: thread });
   }, [asked, next, send]);
 
   /** The call moved: what this page answered, once. */

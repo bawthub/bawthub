@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import collections
 import itertools
 import logging
 import os
@@ -51,9 +52,18 @@ LEARN_THRESHOLD = 0.45
 # TASK-3074: the stored profile is an average over every route the caller has
 # used, so on a phone/earpiece route his own words can score 0.0-0.33 against
 # it (a whole 11 s utterance was dropped that way). This call's own voiceprint,
-# built from words that clearly matched, is on the same mic and route; a word
+# built from words that matched, is on the same mic and route; a word
 # that matches either print is the caller.
-CALL_PRINT_MAX_WORDS = 40
+# TASK-4535: it follows the last words, as a call can move from a quiet room to
+# a car or a hands-free microphone. Kept from the first 40 words, it lost 24% of
+# the caller's words once a clean call turned noisy (26 speakers); this loses 7%.
+CALL_PRINT_WORDS = 20
+# It learns a word the stored profile accepts, or one this close to itself, so
+# another voice let in by mistake doesn't pull it along.
+CALL_LEARN_THRESHOLD = 0.5
+# Another voice on the same noisy line is a little like it too, so a word must
+# match it this much better than the stored profile.
+CALL_PRINT_MARGIN = 0.03
 # Speech needed before the filter starts dropping words.
 ENROLL_SEC = 20.0
 # Cap on the profile's weight, so it keeps adapting (new mic, a cold).
@@ -261,9 +271,10 @@ class VoiceFilter:
         self.confirmed = False
         self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
         self._scores: dict[tuple[int, int], tuple[float, np.ndarray]] = {}
-        # TASK-3074: sum of this call's clearly-the-caller word embeddings.
-        self._call_sum: np.ndarray | None = None
-        self._call_words = 0
+        # TASK-3074: the voiceprints of the caller's last words on this call.
+        self._call_vecs: collections.deque[np.ndarray] = collections.deque(
+            maxlen=CALL_PRINT_WORDS
+        )
         # TASK-3836: what the voice speaking the replies sounds like.
         self._bot_voice: str | None = None
         self._bot_sum: np.ndarray | None = None
@@ -363,20 +374,14 @@ class VoiceFilter:
         return await asyncio.to_thread(self._embedder, resample_to_16k(samples))
 
     def _reset_call_print(self) -> None:
-        self._call_sum = None
-        self._call_words = 0
+        self._call_vecs.clear()
 
     @property
     def call_print(self) -> np.ndarray | None:
-        if self._call_sum is None:
+        if not self._call_vecs:
             return None
-        return self._call_sum / (np.linalg.norm(self._call_sum) or 1.0)
-
-    def _learn_call_print(self, vec: np.ndarray) -> None:
-        if self._call_words >= CALL_PRINT_MAX_WORDS:
-            return  # enough; stop so a long call can't drift
-        self._call_sum = vec.copy() if self._call_sum is None else self._call_sum + vec
-        self._call_words += 1
+        total = np.sum(self._call_vecs, axis=0)
+        return total / (np.linalg.norm(total) or 1.0)
 
     @property
     def bot_print(self) -> np.ndarray | None:
@@ -540,13 +545,16 @@ class VoiceFilter:
         if scored is None:
             return True
         # The best match: the stored profile or this call's voiceprint.
-        score, vec = scored
-        call = self.call_print
+        profile_score, vec = scored
+        score, call = profile_score, self.call_print
         if call is not None:
-            score = max(score, float(vec @ call))
-        if score >= LEARN_THRESHOLD:
-            self._learn_call_print(vec)
-        if score >= LEARN_THRESHOLD and not self.confirmed:
+            call_score = float(vec @ call)
+            score = max(score, call_score - CALL_PRINT_MARGIN)
+        else:
+            call_score = -1.0
+        if profile_score >= self.threshold or call_score >= CALL_LEARN_THRESHOLD:
+            self._call_vecs.append(vec)
+        if profile_score >= LEARN_THRESHOLD and not self.confirmed:
             self.confirmed = True
             logger.info("Voice filter: caller confirmed (score %.2f)", score)
         # A profile learned on another audio route (headset vs speakerphone)
@@ -583,7 +591,7 @@ class VoiceFilter:
                 return False
             score = float(vec @ profile.embedding)
             if call is not None:
-                score = max(score, float(vec @ call))
+                score = max(score, float(vec @ call) - CALL_PRINT_MARGIN)
             if score < self.threshold or (
                 bot is not None and float(vec @ bot) - score >= BOT_VOICE_MARGIN
             ):

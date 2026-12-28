@@ -39,6 +39,7 @@ export const VOICE_OVERRIDE_PREF_KEY = ACCOUNT_PREF_KEYS.voiceOverrides;
 const NO_VOICES: CatalogVoice[] = [];
 const NO_CATALOG: MultiProviderVoice[] = [];
 const NO_OVERRIDES: Record<string, string> = {};
+const NO_SPEEDS: Record<string, number> = {};
 
 type ProviderHealth = { name: string; healthy: boolean };
 
@@ -134,6 +135,9 @@ export interface ChatVoiceControls {
   effectiveVoiceId: string | null;
   /** Set (voiceId) or clear (null / === default) the override for this bot. */
   setOverrideVoiceId: (voiceId: string | null) => void;
+  /** TASK-4523: this bot's own speech speed; null follows its voice's. */
+  speed: number | null;
+  setSpeed: (speed: number | null) => void;
   /** Refetch the catalog (after adding a voice); resolves to the new list. */
   reloadVoices: () => Promise<MultiProviderVoice[]>;
 }
@@ -192,13 +196,14 @@ export function useChatVoiceControls(
   const voiceConfigured = useVoiceConfigured();
   const backendUrl = useBackendServerUrl();
   const backendServerUrl = voiceConfigured ? backendUrl : null;
-  const { loading: preferencesLoading } = usePreferences();
+  const { loading: preferencesLoading, setEntry } = usePreferences();
   const [overrides, setOverrides] = usePreference<Record<string, string>>(
     VOICE_OVERRIDE_PREF_KEY,
     // Shared, not `{}`: a new object each render would change setOverrideVoiceId
     // each render, and the Voices page keeps that function in state.
     NO_OVERRIDES,
   );
+  const [speeds] = usePreference<Record<string, number>>(ACCOUNT_PREF_KEYS.voiceSpeeds, NO_SPEEDS);
   const queryClient = useQueryClient();
   const { voices, voicesLoading, voicesFailed, reloadVoices } = useVoiceCatalog(backendServerUrl);
 
@@ -238,6 +243,13 @@ export function useChatVoiceControls(
   const ttsUp = selectedVoiceProviderUp(effectiveVoiceId, voiceOwners, providers);
   const voiceUnavailableReason = selectedVoiceUnavailableReason(effectiveVoiceId, voiceOwners);
 
+  const savedSpeed = voiceLoading ? undefined : speeds[selectedBot];
+  const speed = typeof savedSpeed === "number" && savedSpeed >= 0.5 && savedSpeed <= 2 ? savedSpeed : null;
+  const setSpeed = useCallback(
+    (next: number | null) => setEntry(ACCOUNT_PREF_KEYS.voiceSpeeds, selectedBot, next),
+    [setEntry, selectedBot],
+  );
+
   // usePreference's setter takes a value (no functional updater), so derive the
   // next map from the current `overrides` snapshot. Selecting the bot default
   // clears the override rather than pinning a redundant value.
@@ -264,6 +276,8 @@ export function useChatVoiceControls(
     overrideVoiceId,
     effectiveVoiceId,
     setOverrideVoiceId,
+    speed,
+    setSpeed,
     reloadVoices,
   };
 }

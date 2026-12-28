@@ -42,7 +42,7 @@ async function run(owner: string | null, fields: PatchTaskInput["fields"] = {}, 
   } as unknown as WriteScope;
   const result = await patchTask(scope, {
     taskId: row.id, fields: { status: "REVIEW", checkLinks: links, ...fields },
-    ...(fallback && { reviewOwnerFallback: { botId: "bot-a", modelId: "model-a" } }),
+    ...(fallback && { ownerFallback: { botId: "bot-a", modelId: "model-a" } }),
   });
   assert.deepEqual(events, ["lock", "update"]);
   return { result, audits, writes };
@@ -92,8 +92,11 @@ test("an owner removed before the lock cannot leave a new REVIEW unowned", async
   await assert.rejects(run(null, {}, false), /without an assigned bot/);
 });
 
-test("fallback cannot claim an unrelated status update", async () => {
-  const { result } = await run(null, { status: "IN_PROGRESS" });
-  assert.equal(result.task.agentBotId, null);
-  assert.equal(result.task.modelId, "model-b");
+test("starting work claims an unowned row, and never one a competing write just assigned", async () => {
+  const unowned = await run(null, { status: "IN_PROGRESS" }, true, "QUEUED");
+  assert.equal(unowned.result.task.agentBotId, "bot-a");
+  assert.equal(unowned.result.task.modelId, "model-a");
+  const taken = await run("bot-b", { status: "IN_PROGRESS" }, true, "QUEUED");
+  assert.equal(taken.result.task.agentBotId, "bot-b");
+  assert.equal(taken.audits.some((a) => a.type === "task.assigned"), false);
 });

@@ -17,6 +17,8 @@ import { MAX_HIGHLIGHT_CHARS } from "../HighlightedCode";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 import { ToolReadableRequest, ToolRequest } from "./ToolRequestResponse";
 import { readableResultRequest } from "./readableResultRequest";
+import { requestIsCut } from "./requestSummary";
+import { ResultFold, useToolFullView } from "../toolFullView";
 
 export const RESULT_FRAME =
   "tool-pane min-w-0 space-y-0.5 rounded-md border border-white/[0.06] bg-slate-950/60 px-1 py-0.5";
@@ -77,7 +79,7 @@ export function ToolNotes({ notes, label = "Notes" }: { notes: string[]; label?:
   if (notes.length === 0) return null;
   const more = notes.length - 1;
   return (
-    <details className="group min-w-0 text-caption leading-[1.45] text-white/50" onClick={(event) => event.stopPropagation()}>
+    <ResultFold className="group min-w-0 text-caption leading-[1.45] text-white/50">
       <summary className={`flex ${TOOL_DISCLOSURE_TARGET} min-w-0 cursor-pointer list-none items-center gap-1 rounded px-1 hover:text-white/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 [&::-webkit-details-marker]:hidden`}>
         <Info className="h-3 w-3 shrink-0" aria-hidden />
         <span className="sr-only">{label}: </span>
@@ -88,7 +90,7 @@ export function ToolNotes({ notes, label = "Notes" }: { notes: string[]; label?:
       <ul className="mt-0.5 space-y-0.5 pl-5">
         {notes.map((note, index) => <li key={`${index}:${note}`}>{note}</li>)}
       </ul>
-    </details>
+    </ResultFold>
   );
 }
 
@@ -163,10 +165,12 @@ export function RawToggle({ result, args, expanded, request = true }: { result: 
  * height first and Request may be cut off (Max reaches it); Raw stays the
  * footer. Pass `raw={false}` where the body has no Raw toggle.
  */
-export function ToolBodyFooter({ args, requestArgs = args, result, expanded = false, raw = true }: {
+export function ToolBodyFooter({ args, requestArgs = args, requestShown = false, result, expanded = false, raw = true }: {
   args: unknown;
   /** Request shown in the disclosure when it differs from the recorded args (AskUserQuestion). */
   requestArgs?: unknown;
+  /** The body already shows what was asked (a diff, a sent message), so a full view needn't open it again. */
+  requestShown?: boolean;
   result?: unknown;
   expanded?: boolean;
   raw?: boolean;
@@ -174,9 +178,10 @@ export function ToolBodyFooter({ args, requestArgs = args, result, expanded = fa
   // The disclosure yields to Raw only when Raw exists to carry the exact request;
   // without Raw (e.g. while the complete result loads) it stays inspectable.
   const readableShown = useContext(ReadableRequestShown) && raw;
+  const full = useToolFullView();
   return (
     <>
-      {!readableShown && <ToolRequest args={requestArgs} />}
+      {!readableShown && <ToolRequest args={requestArgs} defaultExpanded={full && !requestShown && requestIsCut(requestArgs)} />}
       {raw && <RawToggle result={result} args={args} expanded={expanded} request={readableShown || requestArgs !== args} />}
     </>
   );

@@ -3,8 +3,8 @@ import test from "node:test";
 import { createElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AccountDetails, accountIssue, AccountLists, AccountRow, headlineLimit, isApiCredit, USAGE_TO_ADAPTER, type Account } from "./accounts";
-import { balanceRequest } from "@/app/providers/ProviderBalanceControl";
+import { AccountDetails, accountId, accountIssue, AccountLists, isApiCredit, type Account } from "./accounts";
+import { balanceRequest, ProviderKeyForm } from "@/app/providers/ProviderBalanceControl";
 import type { ProviderDescriptor } from "@/app/providers/useProviders";
 import type { ProviderUsage } from "@/app/chat/useUsage";
 
@@ -24,10 +24,11 @@ const descriptor: ProviderDescriptor = {
 const account = (usage: Partial<ProviderUsage> = {}, connected = true, over: Partial<Account> = {}): Account => ({
   provider: { ...report, ...usage }, descriptor: { ...descriptor, connection: { ...descriptor.connection, connected } }, ...over,
 });
-const details = (value: Account, editBalance = false) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(AccountDetails, {
-  account: value, onBalanceSaved: () => {}, onVisibility: () => {}, updating: false, editBalance,
+const details = (value: Account) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(AccountDetails, {
+  account: value, onBalanceRefresh: () => {}, onVisibility: () => {}, updating: false,
 })));
-const row = (value: Account) => renderToStaticMarkup(createElement(AccountRow, { account: value, onOpen: () => {} }));
+const rows = (...accounts: Account[]) => renderToStaticMarkup(createElement(AccountLists, { accounts, onRenamed: () => {} }));
+const visible = (html: string) => html.replace(/ (?:aria-label|title)="[^"]*"/g, "");
 
 const windows: Partial<ProviderUsage> = { kind: "subscription_windows", balance: null, balance_supported: false, limits: [
   { id: "five_hour", label: "5-hour", used_pct: 12, resets_at: null, window: "5h", severity: "normal", active: true },
@@ -37,31 +38,35 @@ const subscription = (over: Partial<ProviderUsage> = {}) => account({ ...windows
   { descriptor: { ...descriptor, auth_methods: ["device_oauth"], connection: { ...descriptor.connection, auth_method: null } } });
 
 test("an API account shows its credit in the row and the balance math in its details", () => {
-  assert.match(row(account()), /Estimated/);
-  assert.match(row(account()), /\$43\.75/);
+  assert.match(rows(account()), /\$43\.75/);
   const html = details(account());
   assert.match(html, /Balance entered/);
   assert.match(html, /\$50\.00/);
   assert.match(html, /\$6\.25/);
   assert.match(html, /API credit left/);
-  assert.match(html, /Enter balance/);
   assert.doesNotMatch(html, /<input/);
 });
 
-test("the balance form opens from a balance link, and directly when no balance is set", () => {
-  for (const html of [details(account(), true), details(account({ balance: null }))]) {
-    assert.match(html, /id="balance-sample"/);
-    assert.match(html, /<input[^>]*type="number"[^>]*>/);
-    assert.match(html, /Set balance as of now/);
-  }
-  assert.match(row(account({ balance: null })), /Not set/);
-  assert.doesNotMatch(row(account({ balance: null })), /\$0/);
+test("an account with no balance says so, never zero", () => {
+  assert.match(rows(account({ balance: null })), /Not set/);
+  assert.doesNotMatch(rows(account({ balance: null })), /\$0/);
+});
+
+test("several keys of one provider are named after the key; a lone default key after its provider", () => {
+  const key = (number: number, name: string) => account({ provider: `sample-${number}`,
+    key: { id: `sample-api-${number}`, provider: "sample-api", number, name, last4: `000${number}` } });
+  assert.match(visible(rows(key(1, "Account 1"))), /Sample API/);
+  assert.doesNotMatch(visible(rows(key(1, "Account 1"))), /Account 1/);
+  const both = visible(rows(key(1, "Account 1"), key(2, "Team key")));
+  assert.match(both, /Account 1.*•••• 0001.*Team key.*•••• 0002/s);
+  assert.equal(accountId(key(2, "Team key").provider), "sample-api-2");
+  assert.equal(accountId({ ...report, provider: "openai_chatgpt" }), "codex");
 });
 
 test("provider-reported credit shows supplied total and account usage", () => {
   const usage = account({ manual_balance_supported: false,
     balance: { amount_usd: 80, remaining_usd: 73.5, used_usd: 6.5, as_of: null, source: "provider_reported" } });
-  assert.match(row(usage), /Reported/);
+  assert.match(rows(usage), /\$73\.50/);
   const html = details(usage);
   assert.match(html, /Total credit.*\$80\.00/);
   assert.match(html, /Used.*\$6\.50/);
@@ -74,57 +79,47 @@ test("provider-reported remaining credit without a total keeps unknown-total cop
   /Original deposit and account-wide charges are unknown/);
 });
 
-test("connected API-key accounts keep the input visible against an older usage service", () => {
-  const html = details(account({ kind: "subscription_windows", balance_supported: undefined, balance: undefined }));
-  assert.match(html, /<input[^>]*type="number"[^>]*disabled=""[^>]*>/);
+test("an older usage service can't save a balance, and the form says so", () => {
+  const old = account({ kind: "subscription_windows", balance_supported: undefined, balance: undefined });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(ProviderKeyForm, { provider: old.provider, onSaved: () => {} })));
   assert.match(html, /update is needed before a balance can be saved/);
+  assert.match(html, /<button[^>]*disabled=""/);
 });
 
 test("a disconnected account says so and offers no balance writes, even when usage reports available", () => {
   const usage = { ...report, provider: "openai_api", display_name: "OpenAI API", balance: null };
-  assert.equal(USAGE_TO_ADAPTER[usage.provider], "openai-api");
   const off = account(usage, false);
-  assert.match(row(off), /Not connected/);
+  assert.match(rows(off), /Not connected/);
   assert.equal(accountIssue(off), null);
-  assert.doesNotMatch(details(off), /<input|Enter balance/);
+  assert.doesNotMatch(details(off), /<input/);
 });
 
-test("a subscription leads with its fullest limit and lists every limit in its details", () => {
+test("a subscription gets a row per limit and lists them in its details", () => {
   const sub = subscription();
   assert.equal(isApiCredit(sub), false);
-  assert.equal(headlineLimit(sub.provider)?.label, "Weekly");
-  assert.match(row(sub), /91%/);
+  assert.match(visible(rows(sub)), /5-hour.*12%.*Weekly.*91%/s);
   assert.match(details(sub), /12% used/);
   assert.match(details(sub), /91% used/);
 });
 
 test("unknown usage is worded, never shown as zero", () => {
-  const html = row(subscription({ limits: [], status: "error", error: "offline" }));
+  const html = rows(subscription({ limits: [], status: "error", error: "offline" }));
   assert.match(html, /Unknown/);
   assert.match(html, /Could not check usage/);
   assert.doesNotMatch(html, /0%/);
 });
 
-test("only shared limit windows are named once in the header", () => {
-  const list = (accounts: Account[]) => renderToStaticMarkup(createElement(AccountLists, { accounts, onOpen: () => {} }));
-  const other = subscription({ provider: "other", display_name: "Other", limits: [{ ...windows.limits![0], used_pct: 40 }] });
-  const visible = (html: string) => html.replace(/ (?:aria-label|title)="[^"]*"/g, "");
-  assert.equal(visible(list([subscription(), subscription({ provider: "b" })])).match(/Weekly/g)?.length, 1);
-  const mixed = visible(list([subscription(), other]));
-  assert.match(mixed, /Weekly/);
-  assert.match(mixed, /5-hour/);
-});
-
-test("generic balance writes send only the current amount; clear uses DELETE", async (t) => {
+test("balance writes send the dated credits; clear uses DELETE", async (t) => {
   const requests: Array<{ url: string; method: string; body: unknown }> = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
     return new Response(null, { status: 204 });
   });
-  await balanceRequest(report, 75.5);
-  await balanceRequest(report, null);
+  await balanceRequest("sample", [{ amount_usd: 75.5, expires_at: 200 }]);
+  await balanceRequest("sample", null);
   assert.deepEqual(requests, [
-    { url: "/api/chat/proxy/v1/usage/sample/balance", method: "PUT", body: { amount_usd: 75.5 } },
+    { url: "/api/chat/proxy/v1/usage/sample/balance", method: "PUT", body: { credits: [{ amount_usd: 75.5, expires_at: 200 }] } },
     { url: "/api/chat/proxy/v1/usage/sample/balance", method: "DELETE", body: null },
   ]);
 });

@@ -20,6 +20,8 @@ export interface CallRoute {
 interface CallRouteState {
   current: CallRoute | null;
   available: CallRoute[];
+  /** TASK-4539: the output just tapped, shown until the phone says where the call plays. */
+  wanted: CallRoute | null;
   setCurrent: (route: CallRoute | null) => void;
   setAvailable: (routes: CallRoute[]) => void;
   reset: () => void;
@@ -28,22 +30,34 @@ interface CallRouteState {
 export const useCallRoute = create<CallRouteState>((set) => ({
   current: null,
   available: [],
-  setCurrent: (current) => set({ current }),
+  wanted: null,
+  setCurrent: (current) => set({ current, wanted: null }),
   setAvailable: (available) => set({ available }),
-  reset: () => set({ current: null, available: [] }),
+  reset: () => set({ current: null, available: [], wanted: null }),
 }));
 
 /**
  * Asks the app to move the call to `route` and logs the request with what
  * Telecom answered, so a route that won't change can be explained afterwards.
  */
+/** The phone says where the call plays well within this. */
+const MOVE_MS = 3_000;
+
 export function selectCallRoute(route: CallRoute, why: "button" | "pref"): void {
   const { current, available } = useCallRoute.getState();
   const from = current?.type ?? null;
   const offered = available.map((r) => r.type);
+  const notMoved = () => { if (useCallRoute.getState().wanted === route) useCallRoute.setState({ wanted: null }); };
+  setTimeout(notMoved, MOVE_MS);
   void shellCall<{ ok?: boolean }>("selectRoute", { id: route.id })
-    .then((r) => callRouteNote({ select: route.type, why, from, offered, ok: r?.ok ?? null }))
-    .catch((e: unknown) => callRouteNote({ select: route.type, why, from, offered, error: String((e as Error)?.message ?? e) }));
+    .then((r) => {
+      if (r?.ok === false) notMoved();
+      callRouteNote({ select: route.type, why, from, offered, ok: r?.ok ?? null });
+    })
+    .catch((e: unknown) => {
+      notMoved();
+      callRouteNote({ select: route.type, why, from, offered, error: String((e as Error)?.message ?? e) });
+    });
 }
 
 const PRIVATE_ORDER: RouteType[] = ["bluetooth", "wired", "earpiece"];
@@ -58,6 +72,13 @@ export function loadRoutePref(): RoutePref | null {
 
 export function saveRoutePref(pref: RoutePref): void {
   writeDevicePreference(DEVICE_PREF_KEYS.callRoute, pref);
+}
+
+/** The caller chose where the call plays: move it there and remember it for the next one. */
+export function pickCallRoute(route: CallRoute): void {
+  saveRoutePref(route.type === "speaker" ? "speaker" : "earpiece");
+  useCallRoute.setState({ wanted: route });
+  selectCallRoute(route, "button");
 }
 
 /**

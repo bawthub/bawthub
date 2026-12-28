@@ -1,5 +1,5 @@
 /**
- * TASK-4110: when the desktop avatar switches bots, a lit band with the bot's
+ * TASK-4110: when the avatar switches bots, a lit band with the bot's
  * picture and name turns round her head for a few seconds. This is its timing
  * and movement, without any drawing.
  */
@@ -89,6 +89,89 @@ export interface HaloPose {
 }
 
 const TILT = rad(13);
+/** How far the arrow dips toward her as it arrives. */
+const DIP = 5;
+/** Pixels above its resting place that it arrives from. */
+const DROP = 130;
+
+/** How far the bot's picture reaches above and below the middle of the band, in halo units. */
+const PICTURE = 24;
+
+/**
+ * The highest the middle of a band can be with all of it under `limit`.
+ * Pixels up from the middle of the canvas; `focal` is the camera's distance in
+ * pixels. The near side leans down but looks bigger, the far side the reverse.
+ */
+export function bandTop(limit: number, r: number, unit: number, focal: number, tilt = TILT): number {
+  const deep = r * unit * Math.cos(tilt), lean = r * unit * Math.sin(tilt), picture = PICTURE * unit;
+  return Math.min(limit * (1 - deep / focal) + lean, limit * (1 + deep / focal) - lean) - picture;
+}
+
+/**
+ * Keep a moving band under `limit` too. It drops in and lifts away only as far
+ * as there's room above `rest`, its resting height; with none it turns and
+ * fades where it is. `grown` is how much bigger than designed it moves.
+ */
+export function underControls(p: HaloPose, rest: number, grown: number, limit: number, r: number, unit: number, focal: number): HaloPose {
+  const room = clamp01((bandTop(limit, r, unit, focal) - rest) / (DROP * grown));
+  const scale = lerp(1, p.scale, room), tilt = lerp(TILT, p.tilt, room);
+  const up = Math.min(p.up * room, (bandTop(limit, r, unit * scale, focal, tilt) - rest) / grown);
+  return { ...p, scale, tilt, up };
+}
+
+/** A head on screen, in pixels: its middle, right of and up from the canvas's, and its half sizes. */
+export interface SeenHead { x: number; y: number; hw: number; hh: number; hd: number }
+
+/** The arrow at its lowest, `tip` being its point at rest. */
+export const arrowLow = (tip: number) => tip - DIP;
+
+/**
+ * Whether something on the band's near side, `low` halo units from the band's
+ * middle, hangs down to her eyes when the band rests at `rest`.
+ */
+export function overEyes(rest: number, low: number, r: number, unit: number, focal: number, head: Pick<SeenHead, "y" | "hh" | "hd">): boolean {
+  const seen = ((rest + (low * Math.cos(TILT) - r * Math.sin(TILT)) * unit) * focal) / (focal - (r * Math.cos(TILT) + low * Math.sin(TILT)) * unit);
+  // Measured with hair and all, a head's eyes sit about halfway down its lower half; lids a little higher.
+  return seen < ((head.y - head.hh * 0.4) * focal) / (focal - head.hd);
+}
+
+/** A bar floating over the canvas, in pixels right of and up from its middle. */
+export interface Bar { left: number; right: number; top: number; bottom: number }
+
+/** A place out of a floating bar's way: across to `x`, down under `limit`, or both. */
+export interface Aside { x?: number; limit?: number }
+
+/** Pixels between her head and a band beside it. */
+const BESIDE = 6;
+
+/**
+ * Where the band goes when a floating bar would hide its picture or name, or
+ * null when it wouldn't. Under the bar if that leaves her eyes clear; else
+ * beside the bar; else under it and beside her head; over her eyes only when
+ * none of those fit. `wide` is half the width of picture and name in halo
+ * units, `edge` how far out the band may reach in pixels.
+ */
+export function clearOfBar(bar: Bar, x: number, y: number, wide: number, edge: number, r: number, unit: number, focal: number, head: SeenHead): Aside | null {
+  const near = focal / (focal - r * unit * Math.cos(TILT));
+  const front = (y - r * unit * Math.sin(TILT)) * near, tall = PICTURE * unit * near;
+  // Its slow sway swings the name a little to each side.
+  const half = (wide + r * 0.07) * unit * near + 4;
+  if (bar.bottom >= front + tall || bar.top <= front - tall || bar.left >= x * near + half || bar.right <= x * near - half) return null;
+  const limit = bar.bottom - 2;
+  if (overEyes(Math.min(y, bandTop(limit, r, unit, focal)), -PICTURE, r, unit, focal, head)) {
+    const [beside] = [bar.right + half, bar.left - half].filter((v) => Math.abs(v) + half <= edge)
+      .map((v) => v / near).sort((a, b) => Math.abs(a - x) - Math.abs(b - x));
+    if (beside !== undefined) return { x: beside };
+    // The rim's outline is where the view just grazes it, so it reaches further the further out it is.
+    const rim = (r + 4) * unit, reach = (at: number) => rim * Math.hypot(1, at / focal);
+    const [past] = [1, -1].map((side) => {
+      const from = head.x + side * (head.hw + BESIDE);
+      return from + side * reach(from);
+    }).filter((v) => Math.abs(v) + reach(edge) <= edge).sort((a, b) => Math.abs(a - x) - Math.abs(b - x));
+    if (past !== undefined) return { x: past, limit };
+  }
+  return { limit };
+}
 
 /** The band's pose at this moment. `time` is a running clock for the slow sway. */
 export function haloPose({ kind, t, still }: { kind: HaloKind; t: number; still: boolean }, time: number): HaloPose {
@@ -105,7 +188,7 @@ export function haloPose({ kind, t, still }: { kind: HaloKind; t: number; still:
     const drop = spring(seg(t, 0, 0.75), 1, 5.5);
     p.spin = lerp(-Math.PI * 2.2, 0, outCubic(e));
     p.scale = lerp(1.5, 1, drop);
-    p.up = lerp(130, 0, drop);
+    p.up = lerp(DROP, 0, drop);
     p.tilt = lerp(rad(-20), TILT, outCubic(e));
     p.alpha = seg(t, 0, 0.18);
     p.light = Math.sin(Math.PI * seg(t, 0.15, IN)) * 0.8 + seg(t, 0.4, IN) * 0.35;
@@ -114,7 +197,7 @@ export function haloPose({ kind, t, still }: { kind: HaloKind; t: number; still:
     const ease = seg(t, 0, 0.6);
     p.spin = Math.sin(time * 1.1) * 0.07 * ease;
     p.tilt += Math.sin(time * 1.4) * 0.02 * ease;
-    if (t < 1.4) p.dip = Math.abs(Math.sin((t * Math.PI) / 0.7)) * 5;
+    if (t < 1.4) p.dip = Math.abs(Math.sin((t * Math.PI) / 0.7)) * DIP;
   } else if (kind === "flip") {
     p.spin = t < FLIP / 2
       ? Math.PI * inCubic(t / (FLIP / 2))

@@ -2188,7 +2188,7 @@ case "$VOICE" in
         FILES+=("-f" "$COMPOSE_DIR/docker-compose.whisper-gpu.yml")
         log "voice: Whisper large-v3-turbo re-reads finished speech on the GPU ($WHISPER_IMAGE_REF)"
       elif [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then
-        log "voice: Whisper small.en re-reads finished speech on CPU"
+        log "voice: Whisper re-reads finished speech on CPU"
       fi
     elif [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then
       FILES+=("-f" "$COMPOSE_DIR/docker-compose.cpu-stt.yml")

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "@/lib/apiClient";
 import { copiedPrompt, newerRevision, scheduleRequest, schedulesKey, schedulesUrl, type PromptSchedule } from "./api";
-import { initialTiming, LocalTimeError, resolveTiming, timingSummary, zonedLocal, type TimingDraft } from "./timing";
+import { zonedLocal } from "@/lib/viewerTimeZone";
+import { initialTiming, LocalTimeError, resolveTiming, timingSummary, type TimingDraft } from "./timing";
 
 const draft = (overrides: Partial<TimingDraft> = {}): TimingDraft => ({ kind: "once", timezone: "America/New_York", local: "2027-01-15T09:00", interval: "2", unit: "hours", cron: "0 9 * * *", starts: "", ends: "", offsets: {}, ...overrides });
 test("every nested request and cache key is explicitly user scoped", () => {

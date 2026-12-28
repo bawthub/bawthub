@@ -117,8 +117,10 @@ describe("chat voice socket connect timeout (TASK-3461)", () => {
     g.window = new EventTarget();
     globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
     try {
-      const stuck = openChatVoiceSocket("wss://example.test", "dash", "u", "v") as unknown as FakeSocket;
-      const opened = openChatVoiceSocket("wss://example.test", "dash", "u", "v") as unknown as FakeSocket;
+      const stuck = openChatVoiceSocket("wss://example.test", "dash", "u", "v", null) as unknown as FakeSocket;
+      const opened = openChatVoiceSocket("wss://example.test", "dash", "u", "v", 1.2) as unknown as FakeSocket;
+      assert.equal(new URL(opened.url).searchParams.get("bot_speed"), "1.2");
+      assert.ok(!stuck.url.includes("bot_speed"), "blank follows the voice");
       opened.readyState = 1;
       opened.dispatchEvent(new Event("open"));
       mock.timers.tick(CHAT_VOICE_CONNECT_TIMEOUT_MS - 1);

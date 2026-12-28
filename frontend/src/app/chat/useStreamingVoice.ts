@@ -50,6 +50,8 @@ interface UseStreamingVoiceArgs {
   enabled: boolean;
   /** The selected bot's catalog voice id (BotRecord.default_voice). */
   voiceId: string | null;
+  /** The bot's own speech speed; null follows the voice's. */
+  speed?: number | null;
   /** The bot whose turns to subscribe to (its event stream drives audio). */
   botId: string | null;
   /**
@@ -91,6 +93,7 @@ interface UseStreamingVoiceResult {
 export function useStreamingVoice({
   enabled,
   voiceId,
+  speed = null,
   botId,
   volume = 1,
 }: UseStreamingVoiceArgs): UseStreamingVoiceResult {
@@ -448,7 +451,7 @@ export function useStreamingVoice({
   // reconnect if the socket drops while still active.
   useEffect(() => {
     if (!active || !voiceId || !botId || !userId || !backendServerUrl) return;
-    const key = `${botId}|${userId}|${voiceId}`;
+    const key = `${botId}|${userId}|${voiceId}|${speed}`;
     const existing = wsRef.current;
     if (
       existing &&
@@ -475,7 +478,7 @@ export function useStreamingVoice({
       closeWs();
       // TASK-3276: the socket also reports this page's sends and input, so
       // one device reads each reply aloud.
-      const ws = openChatVoiceSocket(toWsUrl(backendServerUrl), botId, userId, voiceId);
+      const ws = openChatVoiceSocket(toWsUrl(backendServerUrl), botId, userId, voiceId, speed);
       wsRef.current = ws;
       wsKeyRef.current = key;
       registerSocket(instanceId, ws, botId);
@@ -505,7 +508,7 @@ export function useStreamingVoice({
       closeWs();
       if (activeChatVoiceLeases.get(botId) === lease) activeChatVoiceLeases.delete(botId);
     };
-  }, [active, voiceId, botId, userId, backendServerUrl, onFrame, closeWs, clearReconnect, registerSocket, unregisterSocket, instanceId]);
+  }, [active, voiceId, speed, botId, userId, backendServerUrl, onFrame, closeWs, clearReconnect, registerSocket, unregisterSocket, instanceId]);
 
   // TASK-3492: Stop skips the reply playing now; the queue sends a scoped
   // server stop only while that turn is still arriving, then plays the next.

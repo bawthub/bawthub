@@ -2,7 +2,7 @@
 import { parseSettingsChange } from "@/lib/avatarSettings";
 import { parseBoneMappingChange } from "@/lib/boneMappingChange";
 import { saveAvatarSettings, saveBoneMapping } from "../lib/avatarSettingsStore";
-import { avatarModelsDir, avatarPhotosDir, readAvatarNames, writeAvatarNames } from "../lib/avatarAssets";
+import { avatarModelsDir, avatarPhotosDir, listAvatarModels, modelPathToPhotoName, readAvatarNames, writeAvatarNames } from "../lib/avatarAssets";
 import { Hono } from "hono";
 import fs from "node:fs";
 import { writeFile, mkdir, unlink, rmdir } from "node:fs/promises";
@@ -191,51 +191,9 @@ avatarRoutes.get("/api/avatar/animations", (c) => {
 });
 
 // -- Models (filesystem scan + Prisma name overrides) --
-function modelPathToPhotoName(modelPath: string): string {
-  const rel = modelPath.replace(/^\/models\//, "");
-  const noExt = rel.replace(/\.[^/.]+$/, "");
-  return noExt.replace(/\//g, "__");
-}
-
 avatarRoutes.get("/api/avatar/models", (c) => {
   try {
-    const MODELS_DIR = avatarModelsDir();
-    const PHOTOS_DIR = avatarPhotosDir();
-    const SKIP_DIRS = new Set(["animations"]);
-
-    let names: Record<string, string> = {};
-    try { names = readAvatarNames(); } catch (err) { console.error("Couldn't read the avatar names; listing file names:", err); }
-
-    const hasPhoto = (mp: string) => fs.existsSync(path.join(PHOTOS_DIR, `${modelPathToPhotoName(mp)}.jpg`));
-
-    const models: { name: string; path: string; hasPhoto: boolean }[] = [];
-    // A fresh install has no models yet: that is an empty list, not an error.
-    if (!fs.existsSync(MODELS_DIR)) return c.json(models);
-    const topEntries = fs.readdirSync(MODELS_DIR, { withFileTypes: true });
-
-    for (const entry of topEntries) {
-      if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if ([".vrm", ".glb", ".gltf"].includes(ext)) {
-          const mp = `/models/${entry.name}`;
-          models.push({ name: names[mp] ?? path.basename(entry.name, ext), path: mp, hasPhoto: hasPhoto(mp) });
-        }
-      }
-    }
-    for (const entry of topEntries) {
-      if (!entry.isDirectory() || SKIP_DIRS.has(entry.name)) continue;
-      const subEntries = fs.readdirSync(path.join(MODELS_DIR, entry.name), { withFileTypes: true });
-      for (const sub of subEntries) {
-        if (!sub.isFile()) continue;
-        const ext = path.extname(sub.name).toLowerCase();
-        if ([".vrm", ".fbx", ".glb", ".gltf"].includes(ext)) {
-          const mp = `/models/${entry.name}/${sub.name}`;
-          models.push({ name: names[mp] ?? `${path.basename(sub.name, ext)} (${ext.slice(1).toUpperCase()})`, path: mp, hasPhoto: hasPhoto(mp) });
-        }
-      }
-    }
-    models.sort((a, b) => a.name.localeCompare(b.name));
-    return c.json(models);
+    return c.json(listAvatarModels());
   } catch (err) {
     console.error("GET /api/avatar/models error:", err);
     return c.json([], 500);

@@ -32,6 +32,7 @@
 //             streamRegion selector for the region that reply may touch: the
 //                          streaming bot's pane (the first entry's is also used
 //                          for the token isolation pass)
+//             alsoShows    optional second place that shows the reply's words
 // If the page asks for an endpoint fixtures.mjs doesn't know, --verbose lists
 // it under "fixture misses"; add its shape there when the page needs it. Then
 //   make ci-keystroke-budget
@@ -115,7 +116,8 @@ const CASES = [
     name: "avatar page + pinned chat",
     path: "/avatar",
     pin: "beta",
-    type: { beta: { composer: "[data-composer-root]", stream: "beta", streamRegion: '[data-workspace-pane="chat"]' } },
+    // The reply's words also show over the avatar; the rest of its page stays still.
+    type: { beta: { composer: "[data-composer-root]", stream: "beta", streamRegion: '[data-workspace-pane="chat"]', alsoShows: "[data-avatar-words]" } },
   },
 ];
 
@@ -199,7 +201,7 @@ async function runCase(testCase) {
     await settle(page);
     for (const streaming of [false, true]) {
       const label = `${testCase.name} › typing in ${bot}${streaming ? ` while ${typing.stream} streams` : ""}`;
-      const allowed = [typing.composer, ...(streaming ? [typing.streamRegion] : [])];
+      const allowed = [typing.composer, ...(streaming ? [typing.streamRegion, typing.alsoShows].filter(Boolean) : [])];
       if (!streaming) await page.quiet();
       const result = streaming
         ? await measureStreaming(page, label, startStream(typing.stream), typing.streamRegion, (token) => measureTyping(page, allowed, token))
@@ -216,7 +218,7 @@ async function runCase(testCase) {
   // composer, whose turn status follows the reply).
   const isolate = Object.values(testCase.type)[0];
   const label = `${testCase.name} › tokens into ${isolate.stream} (isolation)`;
-  const allowed = [isolate.streamRegion, testCase.type[isolate.stream]?.composer].filter(Boolean);
+  const allowed = [isolate.streamRegion, isolate.alsoShows, testCase.type[isolate.stream]?.composer].filter(Boolean);
   const result = await measureStreaming(page, label, startStream(isolate.stream), isolate.streamRegion, (token) => measureTokens(page, allowed, token));
   check(label, result, true, true);
   if (pageErrors.length) failures.push(`${testCase.name}: page errors: ${pageErrors.slice(0, 3).join(" | ")}`);

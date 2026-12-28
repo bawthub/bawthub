@@ -191,10 +191,11 @@ const PEOPLE_AND_ACTING_BOTS = ["member", "admin", "acting bot"];
 const WRITES: readonly (readonly [pattern: RegExp, allowed: readonly string[]])[] = [
   // Only llm-bawt reports these.
   [/ \/api\/tasks\/tasks\/:id\/activity$/, ["bot", "acting bot"]],
-  [/ \/api\/system\/bots\/:slug\/deleted$/, ["bot", "acting bot"]],
+  [/ \/api\/system\/bots\/:slug\/(deleted|renamed)$/, ["bot", "acting bot"]],
   // Decisions a person makes, or an admin.
   [/ \/api\/chat\/approvals\/:id\/resolve$/, ["member", "admin"]],
   [/ \/api\/playground\/:id\/approve$/, ["member", "admin"]],
+  [/ \/api\/computer-access\/dismiss$/, ["member", "admin"]],
   [/ \/api\/(chat\/ops\/run|system\/bot-grants\/.*|computer-access)$/, ["admin"]],
   // Shared work: tasks, projects, releases, and browser error reports.
   [/ \/api\/tasks\/tasks\/:taskRef\/conversation-context\//, PEOPLE_AND_ACTING_BOTS],

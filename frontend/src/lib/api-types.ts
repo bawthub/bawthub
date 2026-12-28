@@ -275,6 +275,10 @@ export interface ModelEndpoint {
   upstream_model_id: string | null;
   serving_config: Record<string, unknown>;
   context_window_override: number | null;
+  /** The model's own window, when the endpoint doesn't override it. */
+  default_context_window?: number;
+  /** The model's compact size; null follows the global one. */
+  compact_threshold?: number | null;
   tool_support_override: string | null;
   pricing: Record<string, unknown> | null;
   legacy_type: string | null;
@@ -547,6 +551,8 @@ export interface ProfileDetail {
   color?: string | null;
   avatar?: string | null;
   avatar_render?: string | null;
+  /** A bot's next ID, while its new name waits for it to finish (TASK-4564). */
+  renaming_to?: string | null;
   summary?: string | null;
   summary_updated_at?: string | null;
   attributes?: Array<{
@@ -622,6 +628,8 @@ export interface RuntimeChoice {
 export interface BotProfileDetail {
   slug: string;
   name: string;
+  /** The ID the bot gets for its new name once it is idle (TASK-4564). */
+  renaming_to?: string | null;
   description?: string;
   system_prompt: string;
   /** Active persona override (persona id). Null/undefined = using base system_prompt. */

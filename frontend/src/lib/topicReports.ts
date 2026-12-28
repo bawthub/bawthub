@@ -198,6 +198,12 @@ export const nothingNew = (watch: ReportWatch): string =>
 /** Stories were found and the model picked none, so the report is their headlines. */
 export const pickedNone = (report: TopicReport): boolean => report.status === "nothing_new" && report.items.length > 0 && !earlierLine(report);
 
+/** Over headlines nobody wrote up: "Today’s space headlines are in", or "One headline about space", since a typed topic can be long. */
+export const headlinesIn = (report: TopicReport, noun = ""): string => {
+  if (report.items.length === 1) return noun ? `One headline about ${noun}` : "One headline is in";
+  return `Today’s ${noun}${noun && " "}headlines are in`;
+};
+
 /** Over earlier stories on a day with nothing new. Their headlines may have shown while a report was being written. */
 export function earlierLine(report: TopicReport): string | null {
   const count = report.items.filter((item) => item.earlier).length;
@@ -248,14 +254,14 @@ export function reportHeading(watch: ReportWatch, { bot, localModel }: { bot: st
   // A typed topic has no set list of sources, so it counts the ones its stories came from.
   const total = report?.source_count || new Set(report?.items.filter((item) => !item.earlier).map((item) => item.source)).size;
   const sources = report?.missing.length ? `${total - report.missing.length} of ${total} sources` : `${total} ${total === 1 ? "source" : "sources"}`;
-  const headlines = { title: `Today’s ${noun} headlines are in`, subtitle: `${day}From ${sources}, not written up.` };
+  const headlines = (shown: TopicReport) => ({ title: headlinesIn(shown, noun), subtitle: `${day}From ${sources}, not written up.` });
   switch (report?.status) {
     case "written":
       return { title: first ? `Your first ${noun} report is in` : `Your ${noun} report`, subtitle: `${day}Written by ${bot} from ${sources}.` };
     case "headlines":
-      return headlines;
+      return headlines(report);
     case "nothing_new":
-      if (pickedNone(report)) return headlines;
+      if (pickedNone(report)) return headlines(report);
       return { title: nothingNew(watch), subtitle: `${day}Checked ${total ? `${sources} ` : ""}at ${clockAt(report.updated_at, watch.timezone)}.` };
     case "no_sources": {
       if (first) return { title: "Your install is ready", subtitle: `${day}Your first ${noun} report is still to come.` };

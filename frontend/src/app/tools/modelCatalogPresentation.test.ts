@@ -90,18 +90,18 @@ test("bot routes read as the program plus what pays for the call", () => {
 });
 
 test("TASK-3103: a Claude route names its subscription account", async () => {
-  const { claudeAccountLabel } = await import("../providers/useProviders");
+  const { accountLabel } = await import("../providers/useProviders");
   const providers = [
     { id: "claude", label: "Claude", connection: { account: "first@example.com" } },
     { id: "claude-2", label: "Claude account 2", connection: { account: "3f2a9c1e-1b2c-4d5e-8f90-123456789abc" } },
   ] as never;
-  assert.equal(claudeAccountLabel("anthropic-oauth", providers), "first@example.com");
-  assert.equal(claudeAccountLabel("anthropic-oauth-2", providers), "Claude account 2");
+  assert.equal(accountLabel("anthropic-oauth", providers), "first@example.com");
+  assert.equal(accountLabel("anthropic-oauth-2", providers), "Claude account 2");
   // A plan tier ("max") is shared by every account, so the label wins.
-  assert.equal(claudeAccountLabel("anthropic-oauth",
+  assert.equal(accountLabel("anthropic-oauth",
     [{ id: "claude", label: "Claude", connection: { account: "max" } }] as never), "Claude");
-  assert.equal(claudeAccountLabel("anthropic-oauth-3", providers), undefined);
-  assert.equal(claudeAccountLabel("openrouter", providers), undefined);
+  assert.equal(accountLabel("anthropic-oauth-3", providers), undefined);
+  assert.equal(accountLabel("openrouter", providers), undefined);
   const route = { access_vendor: "anthropic", auth_mechanism: "oauth", access_path_key: "anthropic-oauth-2" } as never;
   assert.equal(botRouteSummary({ harness: "claude-code" }, route, "subscription", "Claude account 2").label,
     "Claude Code · Anthropic subscription · Claude account 2");

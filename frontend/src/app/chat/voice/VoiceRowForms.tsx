@@ -48,8 +48,8 @@ export function RenameVoiceForm({ name, savedId, onSave, onClose }: {
 }
 
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.15, 1.2, 1.25, 1.3, 1.4, 1.5];
-/** The speeds a saved voice offers, plus the one it has. */
-export const savedSpeedChoices = (current: number) => [...new Set([...SPEEDS, current])].sort((a, b) => a - b);
+/** The speeds to offer, plus the ones in use. */
+export const savedSpeedChoices = (...current: number[]) => [...new Set([...SPEEDS, ...current])].sort((a, b) => a - b);
 
 /** Saves as soon as a speed is picked; the row's own Play then speaks at it. */
 export function VoiceSpeedPanel({ name, savedId, speed, pending, onPick, onClose }: {

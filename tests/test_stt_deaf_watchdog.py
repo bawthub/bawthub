@@ -26,6 +26,7 @@ def fake_stt() -> Any:
         current_time=0.0,
         delay_sec=0.5,
         received_words=0,
+        last_word=None,
         last_step_at=None,
         pause_prediction=SimpleNamespace(value=1.0),
         shutdown=AsyncMock(),

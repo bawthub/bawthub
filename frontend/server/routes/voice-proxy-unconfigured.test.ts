@@ -13,7 +13,7 @@ test("tenant without voice answers that it has no voice", async () => {
     assert.equal((await capability.json() as { voice: boolean }).voice, false);
     const providers = await voiceProxyRoutes.request("/api/v1/tts/providers");
     assert.equal(providers.status, 503);
-    assert.deepEqual(await providers.json(), { error: "Voice backend not configured" });
+    assert.deepEqual(await providers.json(), { error: "Voice backend not configured", code: "voice_not_configured" });
   } finally {
     if (original !== undefined) process.env.BAWTHUB_VOICE_BACKEND_URL = original;
   }

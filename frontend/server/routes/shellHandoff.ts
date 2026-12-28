@@ -24,8 +24,10 @@
  * sheet instead. Returning an https address to the app needs Associated Domains,
  * which a free Apple account can't have, so there the done page opens
  * `bawthub-app://handoff?code=…`, which the sheet gives only to the app that
- * opened it. Only Apple devices get that: on Android any app could claim the
- * scheme, so Android keeps the Digital Asset Links check.
+ * opened it. On Android any app could open that sheet, so Android keeps the
+ * Digital Asset Links check, except where Chrome can't do it: it looks for the
+ * links file on port 443 only (TASK-4491). An install configured with another
+ * port gives the Android app (`?challenge=<S256>.android`) the same link.
  *
  * Only proxy session cookies are copied, and only from a request the proxy
  * signed in (trusted identity headers with an email). With BawtHub's own
@@ -52,6 +54,7 @@ import { serialize as serializeCookie } from "hono/utils/cookie";
 import { desktopHandoffPerson, type HandoffPerson } from "../lib/auth/desktopSession";
 import type { AuthRuntime } from "../lib/auth/runtime";
 import { provenProxyIdentity } from "../lib/identity/headerTrust";
+import { publicOrigin } from "../lib/originGuard";
 
 export const SHELL_HANDOFF_DONE_PATH = "/api/shell/handoff/done";
 const DESKTOP_PATH = "/api/shell/handoff/desktop";
@@ -116,10 +119,19 @@ function s256(verifier: string): string {
 const VERIFIER = /^[A-Za-z0-9_-]{43,128}$/;
 const CODE = /^[A-Za-z0-9_-]{43}$/;
 
-/** `<challenge>` from the Android app, `<challenge>.ios` from the iPhone app. */
-function phoneApp(raw: unknown): { challenge: string; ios: boolean } | null {
-  const m = typeof raw === "string" ? /^([A-Za-z0-9_-]{43})(\.ios)?$/.exec(raw) : null;
-  return m && { challenge: m[1], ios: Boolean(m[2]) };
+/** Whether this install's configured address is https on a port other than 443. */
+function onOtherPort(env: NodeJS.ProcessEnv): boolean {
+  const origin = publicOrigin(env);
+  if (!origin) return false;
+  const { protocol, port } = new URL(origin);
+  return protocol === "https:" && port !== "";
+}
+
+/** `<challenge>` from the Android app (`.android` on an install with a port), `<challenge>.ios` from the iPhone app. */
+function phoneApp(raw: unknown, otherPort: boolean): { challenge: string; link?: string } | null {
+  const m = typeof raw === "string" ? /^([A-Za-z0-9_-]{43})(?:\.(ios|android))?$/.exec(raw) : null;
+  if (!m || (m[2] === "android" && !otherPort)) return null;
+  return { challenge: m[1], link: m[2] };
 }
 
 /** An Apple device (an iPad's Safari says Macintosh). */
@@ -146,6 +158,7 @@ function page(title: string, body: string): string {
 
 export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
   const env = opts.env ?? process.env;
+  const otherPort = onOtherPort(env);
   const now = opts.now ?? Date.now;
   const pending = new Map<string, Pending>();
   const routes = new Hono();
@@ -187,7 +200,7 @@ export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
     c.header("Cache-Control", "no-store");
     c.header("X-Frame-Options", "DENY");
     const raw = c.req.query("challenge") ?? "";
-    if (!phoneApp(raw)) {
+    if (!phoneApp(raw, otherPort)) {
       return c.html(page("Can't sign in", "<p>This link only works from the BawtHub app.</p>"), 400);
     }
     const who = await handoffPerson(c);
@@ -209,7 +222,7 @@ export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
   routes.post("/api/shell/handoff/start", async (c) => {
     c.header("Cache-Control", "no-store");
     const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
-    const app = phoneApp(form.challenge);
+    const app = phoneApp(form.challenge, otherPort);
     if (!app) return c.html(page("Can't sign in", "<p>Start again from the app.</p>"), 400);
     if (c.req.header("sec-fetch-site") && c.req.header("sec-fetch-site") !== "same-origin") {
       return c.html(page("Can't sign in", "<p>Start again from the app.</p>"), 403);
@@ -219,7 +232,7 @@ export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
     if ("error" in who) return c.html(page("Can't sign in", `<p>${who.error}</p>`), 404);
     const { mint } = who;
     const code = issue({ cookies: who.cookies, mint: mint && (() => mint("phone")), challenge: app.challenge });
-    return c.redirect(`${SHELL_HANDOFF_DONE_PATH}?code=${code}${app.ios ? "&app=ios" : ""}`, 303);
+    return c.redirect(`${SHELL_HANDOFF_DONE_PATH}?code=${code}${app.link ? `&app=${app.link}` : ""}`, 303);
   });
 
   routes.get(DESKTOP_PATH, async (c) => {
@@ -261,7 +274,9 @@ export function createShellHandoffRoutes(opts: ShellHandoffOptions = {}) {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     const code = c.req.query("code") ?? "";
-    if (CODE.test(code) && c.req.query("app") === "ios" && onApple(c.req.header("user-agent"))) {
+    const app = c.req.query("app");
+    const link = app === "ios" ? onApple(c.req.header("user-agent")) : app === "android" && otherPort;
+    if (CODE.test(code) && link) {
       // A page that opens the app, not a redirect: `form-action 'self'` also
       // covers where a submitted form is redirected to.
       const back = `bawthub-app://handoff?code=${code}`;

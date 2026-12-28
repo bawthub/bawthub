@@ -15,8 +15,8 @@ import { onAppEvent } from "@/lib/appEvents";
 export interface CreatureConversation {
   /** Id of the reply being spoken, or null between replies. */
   replyKey: string | null;
-  /** The reply's text so far (markdown). */
-  replyText: string;
+  /** Reads the reply's text so far (markdown), so its tokens need no render. */
+  replyText: () => string;
   /** The reply has finished arriving. */
   replyFinal: boolean;
   /** The bot is working on a reply that isn't being spoken yet. */

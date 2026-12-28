@@ -21,6 +21,7 @@ import { useStopReply } from "./chat/turns/useAbortTurns";
 import { useVoiceListWanted } from "./VoiceCapability";
 import { usePreferences } from "@/lib/preferences";
 import { useChatStream } from "./chat/stream/ChatStreamContext";
+import { replyTextNow, useNewestReply } from "./chat/useMessageStreamState";
 import { useFocusSurface } from "./chat/stream/focusRegistry";
 import { useVoicePlaybackStore } from "./chat/voice/voicePlaybackStore";
 import { useChatVoicePrefs } from "./chat/voice/useChatVoicePrefs";
@@ -32,7 +33,7 @@ import DesktopAvatarChrome, { DESKTOP_BAR_HEIGHT } from "./avatar/DesktopAvatarC
 import DesktopUpdateNotice from "./avatar/DesktopUpdateNotice";
 import { useDesktopUpdate } from "./avatar/desktopUpdate";
 import { useComputerUse } from "./avatar/computerUse";
-import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "@/lib/desktopMode";
+import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot, useAvatarHidden } from "@/lib/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
 import { avatarChatRemembered, rememberAvatarChat, STUDIO_SIDE_SHIFT, useAvatarPane, useAvatarSplitWide, useStudioSide } from "./avatar/avatarPane";
 import AvatarSubtitles from "./avatar/AvatarSubtitles";
@@ -78,14 +79,15 @@ import { beginLoad, diedLoading, LOAD_SETTLE_MS } from "./avatar/loadGuard";
 import { wantModel } from "./avatar/openModels";
 import { dropUploadedShapeKeys, freeDrawing } from "./avatar/modelMemory";
 import { AVATAR_MODEL_PREF_KEY, avatarToFollow } from "@/lib/avatarModelLive";
+import { useHaloTurn } from "./avatar/halo/useHaloTurn";
 import BoneTestEffect from "./avatar/BoneTestEffect";
 import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
 import { randomUuid } from "@/lib/randomUuid";
 import DockedQuestion from "./chat/DockedQuestion";
 import { usePendingQuestionsHydration } from "./chat/usePendingQuestionsHydration";
 
-// TASK-4110: the desktop window's name halo, with its 3D lettering. Without it
-// the window works as before, so a failed download is only a warning.
+// TASK-4110: the halo naming the bot after a switch, with its 3D lettering. Without it
+// the page works as before, so a failed download is only a warning.
 const LazyAvatarHalo = React.lazy(() => import("./avatar/halo/AvatarHalo").catch((e) => {
   console.warn("[avatar] name halo unavailable:", e);
   return { default: () => null };
@@ -95,6 +97,9 @@ const LazyAvatarHalo = React.lazy(() => import("./avatar/halo/AvatarHalo").catch
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
 
 const EMPTY_CAMERA_PRESETS: Preset[] = [];
+const UNCOVERED = { top: 0, bottom: 0, boxPx: 0, typingHint: null as number | null };
+/** Height of the one-line hint over the message box, with its gap. Fixed, so a spoken reply there never resizes her. */
+const HINT_PX = 28;
 
 // Import warning suppression side-effect
 import "./avatar/constants";
@@ -286,10 +291,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // so the control panel can inset itself and not collide with it (TASK-426).
   const composerBarRef = useRef<HTMLDivElement>(null);
   const [composerBarHeight, setComposerBarHeight] = useState(0);
-  // How much of the canvas the toolbar and the message box cover, for Full (TASK-4194).
+  // How much of the canvas the toolbar and the message box cover, for Full (TASK-4194),
+  // and whether a phone held upright shows its keyboard, for Upper (TASK-4606).
   const toolbarRef = useRef<HTMLDivElement>(null);
   const messageBoxRef = useRef<HTMLDivElement>(null);
-  const [covered, setCovered] = useState({ top: 0, bottom: 0 });
+  const [covered, setCovered] = useState(UNCOVERED);
   /** The clip bar's row while it stays on screen in its usual place (TASK-4212). */
   const [clipRow, setClipRow] = useState<HTMLElement | null>(null);
   const modelShift = panelOpen && studioSide ? STUDIO_SIDE_SHIFT : 0;
@@ -381,6 +387,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // TASK-3889: mark the load while it runs; see loadGuard.
   const drawing = settingsLoaded && !loadHeld && !waitingForSavedModel;
   const frameRate = useFrameRate();
+  const avatarHidden = useAvatarHidden();
   // The canvas closes with it, and the renderer drops that context a moment
   // later; let go now so the drop isn't taken for a crash.
   useEffect(() => { if (!drawing) releaseGl(); }, [drawing, releaseGl]);
@@ -401,16 +408,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // An install without voice never plays a reply, whatever voice the bot has.
   const voiceOffered = useVoiceListWanted();
-  // Newest active stream for the selected bot (agent bots can have several
-  // keyed by user message) — feeds the shared streaming voice + the toolbar.
-  const activeStream = useMemo(() => {
-    const streams = chatStream.getStreamsForBot(activeBot);
-    if (streams.length === 0) return null;
-    return streams.reduce((a, b) => (b.startedAt > a.startedAt ? b : a));
-    // chatStream.streams drives recomputation as tokens arrive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatStream, activeBot, chatStream.streams]);
-  const isStreaming = activeStream?.status === "streaming";
+  // The active bot's newest reply, for the subtitles, gestures and Stop.
+  const { reply: activeReply, ownStream } = useNewestReply({
+    botId: activeBot, userId: selectedUser ?? "", isAgentBot: isAgentBot(activeBotRecord),
+    inCall: isInCall && callBot === activeBot, chatShown: paneOwnsVoice,
+  });
+  const isStreaming = activeReply?.status === "streaming";
 
   // One voice engine (TASK-3273): the composer mounts chat's ChatVoiceEngine,
   // which follows the Speak responses setting, volume, Stop, blocked-sound
@@ -489,21 +492,24 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, []);
 
   // Track the Composer bar's height so the control panel can leave room for it.
+  // Only while that's open: a reply's words, hidden then, change it as they wrap,
+  // and must not re-render the page.
   useEffect(() => {
     const el = composerBarRef.current;
     if (!el) return;
     // The bot bar stops above the chat box, so it measures again too (TASK-4148).
-    const measure = () => { setComposerBarHeight(el.offsetHeight); notifyBotRailBounds(); };
+    const measure = () => { if (panelOpen) setComposerBarHeight(el.offsetHeight); notifyBotRailBounds(); };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => { ro.disconnect(); notifyBotRailBounds(); };
-  }, []);
+  }, [panelOpen]);
 
   useEffect(() => {
+    const page = document.documentElement;
     const [root, toolbar, box] = [rootRef.current, toolbarRef.current, messageBoxRef.current];
     // The desktop window's bars only show on hover, except pose mode's.
-    if (!root || !box) { setCovered({ top: 0, bottom: 0 }); return; }
+    if (!root || !box) { setCovered(UNCOVERED); return; }
     const measure = () => {
       const h = root.clientHeight;
       if (!h) return;
@@ -512,14 +518,22 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       const middle = area.left + area.width / 2 - modelShift;
       // A bar that stops short of the model leaves her where she is.
       const under = row && row.left <= middle && row.right >= middle ? row.bottom - area.top : 0;
-      const next = { top: Math.max(toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, under) / h, bottom: box.offsetHeight / h };
-      setCovered((was) => (was.top === next.top && was.bottom === next.bottom ? was : next));
+      const next = {
+        top: Math.max(toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, under) / h,
+        bottom: box.offsetHeight / h,
+        boxPx: box.offsetHeight,
+        typingHint: "softKeyboard" in page.dataset && !("typingShort" in page.dataset) ? HINT_PX / h : null,
+      };
+      setCovered((was) => (Object.entries(next).every(([k, v]) => was[k as keyof typeof next] === v) ? was : next));
     };
     measure();
     const ro = new ResizeObserver(measure);
     // The toolbar moves down by its padding, which only the border box shows.
     for (const el of [root, toolbar, box, clipRow]) if (el) ro.observe(el, { box: "border-box" });
-    return () => ro.disconnect();
+    // AppLayoutClient marks the page while a phone's keyboard is open.
+    const mo = new MutationObserver(measure);
+    mo.observe(page, { attributeFilter: ["data-soft-keyboard", "data-typing-short"] });
+    return () => { ro.disconnect(); mo.disconnect(); };
   }, [pose.posing, clipRow, modelShift]);
 
   // Stop button: cancel the in-flight turn if one is streaming, and silence
@@ -585,7 +599,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     () => (pose.framing ? { ...activePreset, id: "pose-mode", ...pose.framing } : null),
     [activePreset, pose.framing],
   );
-  const clearView = useMemo(() => clearOfBars(activePreset, covered), [activePreset, covered]);
+  const clearView = useMemo(() => clearOfBars(activePreset, covered, covered.typingHint), [activePreset, covered]);
   const cameraPreset = posedView ?? clearView;
 
   // ─── Settings persistence ─────────────────────────────────────────────────
@@ -798,8 +812,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // name the reply until the call clears it.
   const callReplyText = isInCall && callBot === activeBot ? callBotReply : "";
   // TASK-3574: a manga mark over the head while the bot thinks or runs tools.
-  const emoteStreamRef = useRef(activeStream);
-  useEffect(() => { emoteStreamRef.current = activeStream; });
+  const emoteStreamRef = useRef(ownStream);
+  useEffect(() => { emoteStreamRef.current = ownStream; });
   const botWorking = useStreamingBotIds().has(activeBot ?? "");
   const emoteBusyRef = useRef(botWorking);
   useEffect(() => { emoteBusyRef.current = botWorking; });
@@ -814,12 +828,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   });
   const emoteElRef = useRef<HTMLDivElement>(null);
   const haloLightRef = useRef<THREE.DirectionalLight>(null);
+  const halo = useHaloTurn(activeBotRecord?.slug ?? null, modelLoaded);
   const [emoteKind, setEmoteKind] = useState<EmoteKind | null>(null);
   const creatureConversation = useMemo<CreatureConversation>(() => {
     if (callReplyText) {
       return {
         replyKey: `call:${callReplyText.split(/\s+/).slice(0, 4).join(" ")}`,
-        replyText: callReplyText,
+        replyText: () => callReplyText,
         replyFinal: false,
         botBusy: false,
         userTypedAtRef,
@@ -827,14 +842,14 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       };
     }
     return {
-      replyKey: activeStream?.userMessageId ?? null,
-      replyText: activeStream?.content ?? "",
-      replyFinal: !!activeStream && activeStream.status !== "streaming",
+      replyKey: activeReply?.userMessageId ?? null,
+      replyText: () => replyTextNow(activeReply),
+      replyFinal: !!activeReply && activeReply.status !== "streaming",
       botBusy: isStreaming && !voiceSpeaking,
       userTypedAtRef,
       paused: bonesTabActive,
     };
-  }, [callReplyText, activeStream, isStreaming, voiceSpeaking, bonesTabActive]);
+  }, [callReplyText, activeReply, isStreaming, voiceSpeaking, bonesTabActive]);
 
   // Load settings and presets from DB when model changes. The settings-loaded
   // flag now lives in state (settingsLoaded) instead of a ref so the
@@ -1139,7 +1154,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const viewSaved = useMemo(() => startsAtSavedView(viewKey, cameraPresets), [viewKey, cameraPresets]);
 
   const handleSaveCameraPreset = useCallback((name: string) => {
-    const cur = camVecRef.current;
+    // Typing the name opens a phone's keyboard, which moves Upper: save its usual framing.
+    const cur = activePreset.head && !pose.framing ? activePreset : camVecRef.current;
     if (!cur) return;
     const preset: Preset = {
       id: `cam-${randomUuid()}`,
@@ -1159,7 +1175,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       ],
     }));
     pickCamera(preset);
-  }, [pickCamera]);
+  }, [activePreset, pose.framing, pickCamera]);
 
   const handleDeleteCameraPreset = useCallback((id: string) => {
     userEditedRef.current = true;
@@ -1210,7 +1226,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
           // TASK-3645: with Studio beside the model, centre her in what's left.
           style={{ background: "transparent", transform: modelShift ? `translateX(-${modelShift}px)` : undefined, transition: "transform 200ms ease-out" }}
-          frameloop={isAutomatedBrowser() || frameRate !== "full" ? "demand" : "always"}
+          frameloop={isAutomatedBrowser() || avatarHidden || frameRate !== "full" ? "demand" : "always"}
           onCreated={({ gl, scene }) => {
             glRef.current = gl;
             sceneRef.current = scene;
@@ -1256,7 +1272,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             }, { capture: true, signal: listeners.signal });
           }}
         >
-          {isAutomatedBrowser() ? <AutomationFrameTicker /> : frameRate !== "full" && <FrameRateTicker fps={Number(frameRate)} />}
+          {isAutomatedBrowser() ? <AutomationFrameTicker /> : !avatarHidden && frameRate !== "full" && <FrameRateTicker fps={Number(frameRate)} />}
           <RendererCleanup />
           <SceneLighting settings={sceneSettings} />
 
@@ -1314,10 +1330,19 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           <BoneTestEffect boneTestRef={boneTestRef} />
           {modelLoaded && <EmoteAnchor bot={activeBot} busyRef={emoteBusyRef} speakingRef={emoteSpeakingRef} streamRef={emoteStreamRef} elRef={emoteElRef} onKind={setEmoteKind} />}
           {/* Always there, unlit: adding a light later rebuilds every material. */}
-          {DESKTOP_AVATAR && <directionalLight ref={haloLightRef} intensity={0} />}
-          {DESKTOP_AVATAR && modelLoaded && (
+          <directionalLight ref={haloLightRef} intensity={0} />
+          {/* The desktop window keeps it ready. A browser page, short of memory
+              on phones, loads it for a switch and lets it go afterwards. */}
+          {(DESKTOP_AVATAR || halo.turn > 0) && modelLoaded && (
             <Suspense fallback={null}>
-              <LazyAvatarHalo bot={activeBotRecord} lightRef={haloLightRef} emoteRef={emoteElRef} />
+              <LazyAvatarHalo
+                bot={activeBotRecord}
+                turn={halo.turn}
+                onDone={halo.done}
+                coveredTop={DESKTOP_AVATAR ? 0 : covered.top}
+                lightRef={haloLightRef}
+                emoteRef={emoteElRef}
+              />
             </Suspense>
           )}
           {experimentalEnabled && modelLoaded && (
@@ -1406,7 +1431,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         </div>
       </>) : (<>
       {/* Pose mode stops her idle clips, so their review bar has nothing to act on. */}
-      {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} onEdit={pose.editClip} onFixedRow={setClipRow} />}
+      {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} boxHeight={covered.boxPx} onEdit={pose.editClip} onFixedRow={setClipRow} />}
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1463,12 +1488,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             over the body; on a phone it is a bottom sheet in their place. */}
         {!panelOpen && !pose.posing && (
           <div
+            data-avatar-words=""
             className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${sheetOpen ? " hidden" : ""}`}
             // Clear of the open bot bar by however much the centred column reaches under it.
             style={{ paddingRight: "calc(0.875rem + max(0px, var(--app-bot-rail-width, 0px) - max(0px, (100% - 40rem) / 2)))" }}
           >
             <AvatarSubtitles
-              stream={activeStream}
+              stream={activeReply}
               speaking={voiceSpeaking}
               voiceOn={voiceOffered && Boolean(selectedVoiceId) && (isInCall ? voiceTurnActive : speakResponses)}
               botName={activeBotRecord?.name ?? activeBot}

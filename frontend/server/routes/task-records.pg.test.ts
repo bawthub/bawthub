@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { errorReply } from "../lib/errorReply";
 import { setRequestUser } from "../lib/identity/requestUser";
+import { setServiceCaller } from "../lib/identity/serviceCaller";
 import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from "../lib/pgTestDatabase";
 
 let db: PgTestDatabase | undefined;
@@ -24,7 +25,9 @@ before(async () => {
   app = new Hono<AppEnv>();
   app.onError(errorReply);
   app.use("*", async (c, next) => {
-    setRequestUser(c, { id: "operator", email: null, via: "picker" });
+    const botId = c.req.header("x-agent-bot-id");
+    if (botId) setServiceCaller(c, { kind: "bot", botId, verified: true });
+    else setRequestUser(c, { id: "operator", email: null, via: "picker" });
     await next();
   });
   app.route("/", taskRoutes);
@@ -37,9 +40,9 @@ after(async () => {
   await db?.close();
 });
 
-async function ask(method: string, path: string, body?: unknown) {
+async function ask(method: string, path: string, body?: unknown, bot?: string) {
   const response = await app.request(`/api/tasks/${path}`, {
-    method, headers: { "content-type": "application/json" },
+    method, headers: { "content-type": "application/json", ...(bot && { "x-agent-bot-id": bot }) },
     ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
   return { status: response.status, body: await response.json() as Record<string, unknown> };
@@ -67,6 +70,77 @@ test("a card is created, edited, moved and deleted as the board does it", { skip
   assert.equal((await ask("DELETE", `tasks/${first.body.id}`)).status, 200);
   const gone = await ask("GET", `tasks/${first.body.id}`);
   assert.deepEqual([gone.body.status, gone.body.projectId], ["DELETED", null]);
+});
+
+test("attaching a design spec approves that version in the Playground, once its card stops asking", { skip }, async () => {
+  const pg = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
+  const approvals: string[] = [];
+  let status = 200;
+  const plain = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (!String(url).includes("/approve")) return plain(url, init);
+    approvals.push(`${init?.method} ${String(url).replace("http://llm", "")} ${init?.body}`);
+    return Response.json({}, { status });
+  }) as typeof fetch;
+  const approval = (revision: number) => `POST /v1/playground/${pg}/approve?user=operator {"revision":${revision}}`;
+  const taken = () => approvals.splice(0);
+  try {
+    const card = await ask("POST", "tasks", { title: "Build it" });
+    const at = `tasks/${card.body.id}`;
+    await ask("PATCH", at, { specArtifactsAdd: [{ id: pg, revision: 2 }] });
+    assert.deepEqual(taken(), [approval(2)]);
+    await ask("PATCH", at, { title: "Build it now" });
+    assert.deepEqual(taken(), [], "an unrelated edit");
+
+    const checkLinks = [{ label: "Mockup", path: `/bots/playground?open=${pg}`, steps: ["Pick one"] }];
+    const asked = await ask("PATCH", at, { status: "REVIEW", agentBotId: "helper", checkLinks, specArtifactsAdd: [{ id: pg, revision: 3 }] });
+    assert.equal(asked.status, 200);
+    assert.deepEqual(taken(), [], "still a question");
+    await ask("PATCH", at, { status: "IN_PROGRESS" });
+    assert.deepEqual(taken(), [approval(3)]);
+
+    // A backend restart: tried again by itself, and by attaching the same version again.
+    const { approvalRetryMs } = await import("../lib/playgroundTasks");
+    approvalRetryMs.splice(0, approvalRetryMs.length, 20);
+    status = 503;
+    const again = { specArtifactsAdd: [{ id: pg, revision: 3 }] };
+    assert.equal((await ask("PATCH", at, again)).status, 200);
+    status = 200;
+    for (let i = 0; i < 100 && approvals.length < 2; i++) await new Promise((done) => setTimeout(done, 20));
+    assert.deepEqual(taken(), [approval(3), approval(3)]);
+    await ask("PATCH", at, again);
+    assert.deepEqual(taken(), [approval(3)]);
+
+    status = 404;
+    const other = await ask("POST", "tasks", { title: "Another", specArtifacts: [{ id: pg, revision: 3 }] });
+    assert.equal(other.status, 201, "the card is saved whatever the Playground says");
+    assert.deepEqual(taken(), [approval(3)]);
+  } finally {
+    globalThis.fetch = plain;
+  }
+});
+
+test("TASK-4591: a bot that starts a card nobody owns becomes its owner, with nothing sent to it", { skip }, async () => {
+  const markers = async (id: unknown) => (await db!.raw.query<{ type: string }>(
+    `SELECT "type" FROM "AgentActivity" WHERE "taskId"=$1 AND ("type" LIKE 'task.hand%' OR "type"='task.dispatch_delivery')`, [id])).rows;
+  const created = await ask("POST", "tasks", { title: "First job", status: "IN_PROGRESS" }, "helper");
+  assert.deepEqual([created.status, created.body.agentBotId, created.body.handoff], [201, "helper", undefined]);
+  assert.deepEqual(await markers(created.body.id), []);
+
+  const filed = await ask("POST", "tasks", { title: "Filed" }, "helper");
+  assert.equal(filed.body.agentBotId, null);
+  const started = await ask("PATCH", `tasks/${filed.body.id}`, { status: "IN_PROGRESS" }, "helper");
+  assert.deepEqual([started.status, started.body.agentBotId, started.body.handoff], [200, "helper", undefined]);
+  assert.deepEqual(await markers(filed.body.id), []);
+  const later = await ask("PATCH", `tasks/${filed.body.id}`, { status: "IN_PROGRESS" }, "other");
+  assert.equal(later.body.agentBotId, "helper", "an owned card keeps its owner");
+
+  // Two bots start one card at the same moment: the first to take the row keeps it.
+  const shared = await ask("POST", "tasks", { title: "Contested" });
+  const claims = await Promise.all(["one", "two"].map((bot) => ask("PATCH", `tasks/${shared.body.id}`, { status: "IN_PROGRESS" }, bot)));
+  assert.deepEqual(claims.map((r) => r.status), [200, 200]);
+  const assigned = await db!.raw.query(`SELECT 1 FROM "AgentActivity" WHERE "taskId"=$1 AND "type"='task.assigned'`, [shared.body.id]);
+  assert.equal(assigned.rows.length, 1);
 });
 
 test("a wrong request says what is wrong and changes nothing", { skip }, async () => {

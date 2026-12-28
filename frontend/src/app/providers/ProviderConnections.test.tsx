@@ -34,42 +34,29 @@ test("X card clearly identifies optional search rather than a model connection",
   assert.deepEqual(adaptersForVendor("Moonshot"), ["moonshot"]);
 });
 
-test("connected pay-per-token accounts show balance and the shared reset form on Models and chat", () => {
+test("an API key's usage account is found from the key; the chat offers its first balance", () => {
   const account: ProviderDescriptor = {
     ...descriptor, id: "sample-api", label: "Sample API", category: undefined,
+    key: { id: "sample-api", provider: "sample-api", number: 1, name: "Account 1", last4: null },
     connection: { ...descriptor.connection, provider: "sample-api", status: "connected",
       connected: true, auth_method: "api_key" },
   };
   assert.equal(balanceProviderForAccount(account), "sample_api");
   assert.equal(balanceProviderForAccount(descriptor), null, "search credentials never get balance controls");
-  assert.equal(balanceProviderForAccount({ ...account, category: "usage" }), null);
+  assert.equal(balanceProviderForAccount({ ...account, category: "usage", key: undefined }), null);
   const report: ProviderUsage = {
     provider: "sample_api", display_name: "Sample API", backend: null, kind: "balance",
     access_path_key: "sample-api", available: true, status: "ok", error: null,
     fetched_at: 100, cached: false, limits: [], balance_supported: true, manual_balance_supported: true, balance: null,
   };
   const client = new QueryClient();
-  client.setQueryData(usageQueryOptions(null, "sample_api").queryKey, report);
   client.setQueryData(usageQueryOptions("bot", null, "sample-api").queryKey, report);
   try {
-    const models = renderToStaticMarkup(<QueryClientProvider client={client}>
-      <ProviderAccountCard descriptor={account} />
-    </QueryClientProvider>);
     const chat = renderToStaticMarkup(<QueryClientProvider client={client}>
       <ProviderUsageDetails selectedBot="bot" model="model@sample-api" withIcon />
     </QueryClientProvider>);
-    assert.match(models, /No balance set/);
-    assert.match(models, /Set balance as of now/);
     assert.match(chat, /Current balance.*?Set as of now/s);
-    assert.match(chat, /Manage balance in Quotas/);
-    const credited = { ...report, balance: { amount_usd: 80, remaining_usd: 73.5,
-      used_usd: 6.5, as_of: 50, source: "bawt_recorded_estimate" as const } };
-    client.setQueryData(usageQueryOptions(null, "sample_api").queryKey, credited);
-    const updated = renderToStaticMarkup(<QueryClientProvider client={client}>
-      <ProviderAccountCard descriptor={account} />
-    </QueryClientProvider>);
-    assert.match(updated, /\$73\.50 left/);
-    assert.match(updated, /Set balance as of now/, "the same control also re-syncs existing credit");
+    assert.match(chat, /Manage balance in Limits/);
   } finally {
     client.clear();
   }

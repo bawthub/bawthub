@@ -58,6 +58,18 @@ export async function unassignDeletedBotCard(
   return count;
 }
 
+/**
+ * TASK-4564: a renamed bot's cards follow its new ID. Raw, so "updated" stays:
+ * nothing about the card changed. Returns the open ones, for the boards showing them.
+ */
+export async function renameCardBot(
+  tx: Prisma.TransactionClient, from: string, to: string,
+): Promise<{ count: number; open: string[] }> {
+  const rows = await tx.$queryRaw<{ id: string; status: TaskStatus }[]>`
+    UPDATE "AgentTask" SET "agentBotId" = ${to} WHERE "agentBotId" = ${from} RETURNING id, status`;
+  return { count: rows.length, open: rows.filter((r) => r.status !== "COMPLETED" && r.status !== "CANCELLED").map((r) => r.id) };
+}
+
 /** Insert one task row (with nested steps, if any). Touches the new task. */
 export async function createTaskRow<A extends Omit<Prisma.AgentTaskCreateArgs, "select">>(
   s: WriteScope,

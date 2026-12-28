@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, EditorDialog, useCloseEditor } from "@/lib/ui";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { OIDC_SETTINGS_KEY, readOidcSettings, saveGoogleSettings, type OidcSettings } from "@/lib/auth/oidcSettings";
+import { busyClick } from "@/lib/pressFeedback";
 
 /** One column fits a phone or a narrow split pane; the editor portals out. */
 export function GoogleSignInSettings() {
@@ -23,7 +24,7 @@ export function GoogleSignInSettings() {
       {query.isError ? (
         <div className="space-y-2">
           <p role="alert" className="text-reading text-rose-200">{query.error.message}</p>
-          <Button className="min-h-11" variant="secondary" onClick={() => void query.refetch()}>Retry settings</Button>
+          <Button className="min-h-11" variant="secondary" onClick={(event) => busyClick(event, () => query.refetch())}>Retry settings</Button>
         </div>
       ) : null}
       {query.data && !settings ? (

@@ -3,6 +3,7 @@ import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { create } from "zustand";
+import { ACCOUNT_PREF_KEYS } from "./prefKeys";
 
 // Mount the real PreferencesProvider across user switches; only the network
 // and the app store (a real zustand store with just selectedUser) are stand-ins.
@@ -10,6 +11,7 @@ const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
   window: { configurable: true, value: win }, document: { configurable: true, value: win.document },
   navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  CustomEvent: { configurable: true, value: win.CustomEvent },
 });
 const useAppStore = create<{ selectedUser: string }>(() => ({ selectedUser: "a" }));
 mock.module("@/lib/useAppStore", { namedExports: { useAppStore } });
@@ -193,5 +195,62 @@ test("a refused entry goes back to the last saved value, and only its newest wri
   assert.equal(entry(), 3, "the newer write is still on its way");
   take("PATCH", "a").resolve({}, 400); await settle();
   assert.equal(entry(), 1);
+  act(() => root.unmount());
+});
+
+test("an edit not saved yet when its bot is renamed is saved under the new ID, even one already on its way (TASK-4564)", { timeout: 5000 }, async () => {
+  const { emitAppEvent } = await import("@/lib/appEvents");
+  const { seen, root } = await loaded();
+  const rename = () => act(() => { emitAppEvent("app:bot-profile-changed", { bot_id: "new-bot", renamed_from: "old-bot" }); });
+  const speeds = () => seen.api!.get(ACCOUNT_PREF_KEYS.voiceSpeeds, null);
+  const saved = (request: Pending) => (JSON.parse(request.body!) as Record<string, unknown>)[ACCOUNT_PREF_KEYS.voiceSpeeds];
+
+  act(() => seen.api!.set(ACCOUNT_PREF_KEYS.voiceSpeeds, { "old-bot": 1.5 }));
+  rename();
+  assert.deepEqual(speeds(), { "new-bot": 1.5 });
+  await pastFlush();
+  const queued = take("PUT", "a");
+  assert.deepEqual(saved(queued), { "new-bot": 1.5 });
+  queued.resolve({ ok: true }); await settle();
+
+  act(() => seen.api!.set(ACCOUNT_PREF_KEYS.voiceSpeeds, { "old-bot": 2 }));
+  await pastFlush();
+  const onItsWay = take("PUT", "a");
+  rename();
+  onItsWay.resolve({ ok: true }); await pastFlush();
+  const again = take("PUT", "a");
+  assert.deepEqual(saved(again), { "new-bot": 2 });
+  again.resolve({ ok: true }); await settle();
+  assert.deepEqual(speeds(), { "new-bot": 2 });
+  act(() => root.unmount());
+});
+
+test("one entry changed while its bot is renamed is saved under the new ID, queued or on its way (TASK-4564)", { timeout: 5000 }, async () => {
+  const { emitAppEvent } = await import("@/lib/appEvents");
+  const { seen, root } = await loaded();
+  const key = ACCOUNT_PREF_KEYS.voiceSpeeds;
+  const sent = () => { const r = take("PATCH", "a"); const { entry, value } = JSON.parse(r.body!); return { r, entry, value }; };
+  act(() => { seen.api!.setEntry(key, "old-bot", 1.5); seen.api!.setEntry(key, "old-bot", 2); });
+  await settle();
+  const onItsWay = sent();
+  assert.deepEqual([onItsWay.entry, onItsWay.value], ["old-bot", 1.5]);
+  act(() => { emitAppEvent("app:bot-profile-changed", { bot_id: "new-bot", renamed_from: "old-bot" }); });
+  assert.deepEqual(seen.api!.get(key, null), { "new-bot": 2 });
+
+  // It landed under the old ID after the server's move: taken back, then saved again.
+  onItsWay.r.resolve({ value: { "old-bot": 1.5 } }); await settle();
+  const takenBack = sent();
+  assert.deepEqual([takenBack.entry, takenBack.value], ["old-bot", null]);
+  takenBack.r.resolve({ value: {} }); await settle();
+  const again = sent();
+  assert.deepEqual([again.entry, again.value], ["new-bot", 1.5]);
+  again.r.resolve({ value: { "new-bot": 1.5 } }); await settle();
+
+  // The one queued behind it never uses the old ID; refused, it goes back under the new one.
+  const queued = sent();
+  assert.deepEqual([queued.entry, queued.value], ["new-bot", 2]);
+  queued.r.resolve({}, 400); await settle();
+  assert.deepEqual(seen.api!.get(key, null), { "new-bot": 1.5 });
+  assert.equal(requests.length, 0);
   act(() => root.unmount());
 });

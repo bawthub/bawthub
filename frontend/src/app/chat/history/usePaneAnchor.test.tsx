@@ -81,7 +81,7 @@ test("only a matching chat route owns URL anchors, never a pinned app-page chat"
 });
 
 test("anchor URLs retain the thread and unrelated query values", () => {
-  assert.equal(messageAnchorUrl("/chat/main/thread-a", new URLSearchParams("keep=1&message=old"), "next"),
+  assert.equal(messageAnchorUrl("/chat/main/thread-a", new URLSearchParams("keep=1&message=old&part=question"), "next"),
     "/chat/main/thread-a?keep=1&message=next");
   assert.equal(messageAnchorUrl("/chat/main/thread-a", new URLSearchParams("message=old"), null),
     "/chat/main/thread-a");

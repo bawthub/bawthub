@@ -17,9 +17,10 @@
   flex-direction: column;
   gap: 20px;
 }
-/* TASK-3335/4086: Coming up and Look at sit under Needs you on narrow screens and top the side
-   column on wide ones. The side wrapper is layout-free until then, so each
-   element renders once and only reflows. */
+/* TASK-3335/4086: Coming up and Look at sit under Needs you on narrow screens. On wide ones
+   Coming up tops the side column and Look at spans both columns (TASK-4469). The
+   wrappers are layout-free until then, so each element renders once and only reflows. */
+.home-content-grid__top,
 .home-content-grid__side { display: contents; }
 .home-content-grid__agents { order: 1; }
 .home-content-grid__comingup { order: 2; }
@@ -35,6 +36,96 @@
 /* A report row has no X; its chevron lines up as if it had one to its right. */
 .home-coming-up__chevron--last { margin-right: 10px; }
 .home-coming-up__example:hover { border-color: rgba(196, 181, 253, 0.3); }
+
+/* TASK-4469: Look at. Two lines per item on a phone; from 550px one line per item
+   in columns. Below 846px a line shows its question or, without one, its subject;
+   from there both have a column. The cells keep one DOM order and are placed by column. */
+.home-look-at { background: linear-gradient(115deg, #0c2343, #081329 70%); }
+.home-look-at__cols { display: none; }
+.home-look-at__row { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 3px 0; }
+.home-look-at__row:hover { background: rgba(255, 255, 255, 0.035); }
+.home-look-at__num {
+  display: flex; flex: none; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin-right: 6px; border-radius: 9999px;
+  background: rgba(34, 211, 238, 0.14); color: #cffafe; font-weight: 600;
+}
+.home-look-at__copy { position: relative; flex: 1; min-width: 0; padding: 5px 0; }
+.home-look-at__main { display: block; min-width: 0; line-height: 22px; border-radius: 8px; }
+.home-look-at__main,
+.home-look-at__main > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The whole two-line area opens the item; the task badge sits on top. */
+a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.home-look-at__subject { font-weight: 500; }
+.home-look-at__ask { display: none; }
+.home-look-at__main--asks .home-look-at__subject { display: none; }
+.home-look-at__main--asks .home-look-at__ask { display: inline; font-weight: 500; }
+.home-look-at__meta { display: flex; align-items: center; gap: 7px; min-width: 0; height: 30px; white-space: nowrap; }
+.home-look-at__meta > * { flex: none; }
+.home-look-at__meta > .home-look-at__maker { display: flex; flex: 0 1 auto; min-width: 0; }
+.home-look-at__task { position: relative; z-index: 1; display: inline-flex; align-items: center; height: 44px; margin-block: -7px; }
+.home-look-at__none { display: none; }
+.home-look-at__time { color: #a6b7cf; }
+.home-look-at__act { flex: none; width: 44px; height: 44px; }
+
+@container home-shell (max-width: 333px) {
+  .home-look-at__num,
+  .home-look-at__time { display: none; }
+}
+
+@container home-shell (min-width: 550px) {
+  .home-look-at {
+    --num: 24px; --id: 88px; --bot: 80px; --time: 0px; --gap: 5px;
+    padding-inline: 6px;
+  }
+  .home-look-at__cols,
+  .home-look-at__row {
+    display: grid;
+    grid-template-columns: var(--num) var(--id) minmax(0, 1fr) var(--bot) var(--time) 48px 48px;
+    align-items: center;
+    gap: 0;
+    min-height: 44px;
+    padding: 0;
+  }
+  .home-look-at__cols { min-height: 32px; border-block: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.016); color: #a8bad4; }
+  .home-look-at__num { grid-column: 1; width: auto; height: auto; margin: 0; background: none; color: #94a9c3; font-weight: 400; }
+  .home-look-at__copy,
+  .home-look-at__meta { display: contents; }
+  .home-look-at__row > *,
+  .home-look-at__copy > *,
+  .home-look-at__meta > * { grid-row: 1; }
+  .home-look-at__main { grid-column: 3; height: 44px; margin-right: var(--gap); line-height: 44px; }
+  .home-look-at__cols .home-look-at__main { height: auto; line-height: inherit; }
+  a.home-look-at__main::after { content: none; }
+  .home-look-at__task,
+  .home-look-at__none { grid-column: 2; margin: 0; justify-self: start; }
+  .home-look-at__none { display: block; padding-left: 6px; color: #6c809a; }
+  .home-look-at__maker { grid-column: 4; justify-self: start; max-width: 100%; }
+  .home-look-at__time { grid-column: 5; justify-self: center; visibility: hidden; }
+  .home-look-at__reply { grid-column: 6; justify-self: center; }
+  .home-look-at__check { grid-column: 7; justify-self: center; }
+  .home-look-at__cols .home-look-at__subject { display: none; }
+  .home-look-at__cols .home-look-at__ask { display: inline; }
+}
+@container home-shell (min-width: 686px) {
+  .home-look-at { --num: 32px; --id: 95px; --bot: 90px; --time: 65px; --gap: 12px; padding-inline: 12px; }
+  .home-look-at__time { visibility: visible; }
+}
+@container home-shell (min-width: 846px) {
+  .home-look-at__main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: var(--gap); }
+  .home-look-at__main .home-look-at__subject,
+  .home-look-at__main .home-look-at__ask { display: block; }
+  .home-look-at__subject { font-weight: 600; }
+  .home-look-at__main .home-look-at__ask { color: #c6d6ea; }
+  .home-look-at__row .home-look-at__ask { font-weight: 400; }
+  /* A line with nothing to ask uses both columns. */
+  .home-look-at__subject:only-child { grid-column: 1 / -1; }
+}
+@container home-shell (min-width: 1110px) {
+  .home-look-at { --num: 42px; --id: 110px; --bot: 102px; --time: 80px; --gap: 16px; }
+}
+@container home-shell (min-width: 1400px) {
+  .home-look-at { --id: 126px; --bot: 120px; --time: 106px; }
+}
 
 @keyframes home-task-arrive {
   from { opacity: 0; transform: translateY(-4px); }
@@ -97,14 +188,20 @@
   .home-content-grid {
     display: grid;
     align-items: start;
-    /* TASK-3335: the side column (Coming up, Look at, Quotas) grows with the screen. */
+    /* TASK-3335: the side column (Coming up, Quotas) grows with the screen. */
     grid-template-columns: minmax(0, 1.95fr) minmax(340px, 1fr);
     /* The tall quotas column spans a trailing 1fr row, so its height doesn't
        stretch the tiles row and leave a gap above Task activity. */
     grid-template-rows: auto auto auto 1fr;
     grid-template-areas: "agents agents" "tiles side" "activity side" ". side";
   }
-  .home-content-grid__agents { grid-area: agents; }
+  .home-content-grid__top {
+    grid-area: agents;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+  }
   .home-content-grid__tiles { grid-area: tiles; }
   .home-task-activity { grid-area: activity; }
   .home-content-grid__side {

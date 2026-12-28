@@ -18,16 +18,18 @@ const catalog: { names: string[] } = JSON.parse(readFileSync(new URL("./mcpCatal
 // shows keys as labels, lists as rows; the exact JSON stays under Raw). Each
 // entry needs a reason; a bespoke renderer later replaces the entry.
 const genericFields: Readonly<Record<string, string>> = {
-  avatar_preset: "Preset name and applied fields read fine as labels.",
+  avatar_preset: "The avatar, preset name and choices read fine as labels.",
   bots_grant_set: "Audit acknowledgement; the requested patch matters more than a before/after.",
   bots_profile_patch: "Audit acknowledgement; the requested patch matters more than a before/after.",
   browser_check_session: "Session state stays as returned without inferring connectivity.",
+  call_settings: "The setting, its value and what it was read as labels.",
   call_switch: "Whether the call moved, and to whom, reads as labels.",
   companion_memory_search: "Memory rows read as labelled fields.",
   companion_remember: "Short write acknowledgement.",
   computer_access_request: "Request acknowledgement; the card below it asks the user.",
   computer_use: "Status, computer and size read as labels.",
   context_get_recent: "Labelled message fields; rarely used.",
+  dreams: "Dream rows, and one dream's text, read as labelled fields.",
   email_draft: "Draft id/subject acknowledgement.",
   email_read: "Message headers and body read as labelled fields.",
   email_search: "Result rows read as labelled fields.",

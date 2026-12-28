@@ -18,6 +18,7 @@ from bawthub.constants import REVIEW_BEFORE_SEND_SEC, SPEECH_RESUMED_PREDICTION
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER
 from bawthub.send_keyword import take_send_keyword, usable
 from bawthub.stt.speech_to_text import SpeechToText
+from bawthub.stt_link import LONG_QUIET_SEC
 from bawthub.transcript_cleanup import Cleanup, clean_transcript
 
 if TYPE_CHECKING:
@@ -76,6 +77,8 @@ class UtteranceReview:
         self._learn_tasks: set[asyncio.Task[None]] = set()
         # TASK-4115: this turn got back words confirmed as the caller's.
         self._voice_confirmed = False
+        # The words the last re-read found, before any were turned away.
+        self._reread_words: list[dict] = []
         # TASK-4151: the re-read of the current turn, under way as they speak.
         self._ahead: stt_final_pass.ReadAhead | None = None
         self._ahead_turn: float | None = None
@@ -189,7 +192,10 @@ class UtteranceReview:
                 await self._hold(text)
                 return
             self._voice_confirmed = False
+            live = " ".join(self._call.turn_live_words)
             text = await self._final_speech_pass(last, text)
+            if not forced and unsaid is None and await self._hear_again(live):
+                return
             if unsaid is not None and last["content"].strip() == text:
                 # A re-read that heard the phrase as something else loses to
                 # the live words, or the phrase would be sent.
@@ -272,6 +278,7 @@ class UtteranceReview:
         """
         if not stt_final_pass.configured():
             return text
+        self._reread_words = []
         source = f"call bot={self._call.bot_id}"
         secs = list(self._call.turn_word_secs)
         end_sec = self._call.audio_received_sec()
@@ -296,9 +303,11 @@ class UtteranceReview:
             and self._quiet_since(early.end_sec)
         ):
             reading = asyncio.shield(early.reread)
+            ahead = early.ahead
         else:
             reading = self._reread(ahead, text, end_sec)
         reread, self._voice_confirmed = await reading
+        self._reread_words = list(ahead.words)
         history = self._call.chatbot.chat_history
         if not history or history[-1] is not last or last["content"].strip() != text:
             return text
@@ -306,6 +315,25 @@ class UtteranceReview:
             return text
         last["content"] = self._with_carried(reread)
         return last["content"]
+
+    async def _hear_again(self, live: str) -> bool:
+        """TASK-4583: after a long quiet the recognizer can answer speech with a
+        word or two of junk. True when that speech is being read again instead."""
+        call = self._call
+        secs = call.turn_word_secs
+        if (
+            call.stt_link.quiet_before_turn_sec < LONG_QUIET_SEC
+            or call.turn_carried_text
+            or not secs
+            or " ".join(call.turn_live_words) != live  # they went on talking
+            or any(s >= secs[0] for s in call.rejected_secs)  # it hears fine
+            or not stt_final_pass.misheard(self._reread_words, live)
+        ):
+            return False
+        if not await call.stt_link.hear_again(call.stt_link.speech_start(secs[0])):
+            return False
+        self._drop_ahead()
+        return True
 
     async def _reread(
         self, ahead: stt_final_pass.ReadAhead, text: str, end_sec: float

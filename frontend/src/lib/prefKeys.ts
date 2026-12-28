@@ -28,7 +28,6 @@ export const ACCOUNT_PREF_KEYS = {
   minimumTextSize: "minimum-text-size",
   notificationPlacement: "notifications.placement",
   showOpsStrip: "show-ops-strip",
-  quotaDismissals: "quota-warning-dismissals",
   // Chat
   chatBubbleSize: "chat-bubble-size-offset",
   chatShowModel: "chat-show-author-model",
@@ -52,9 +51,12 @@ export const ACCOUNT_PREF_KEYS = {
   // Voice
   selectedVoice: "bawthub-selected-voice-id",
   voiceOverrides: "chat-voice-override",
+  /** Each bot's own speech speed; a bot without one follows its voice's. */
+  voiceSpeeds: "chat-voice-speed",
   voiceFavorites: "bawthub.voiceFavorites",
   streamingVoice: "chat-streaming-voice-by-bot",
   outputVolume: "chat-output-volume",
+  callWorkingTone: "call-working-tone",
   // Avatar
   avatarModel: "avatar-model-path",
   avatarClipBar: "avatar-clip-bar",
@@ -125,7 +127,6 @@ export const DEVICE_PREF_KEYS = {
   callUnsentWords: "bawthub.voice.unsentWords",
   callQuietCheck: "bawthub.voice.quietCheckSeconds",
   callOnlyMyVoice: "bawthub.voice.onlyMyVoice",
-  callSpeechRate: "bawthub.voice.speechRate",
   callChimes: "bawthub.shell.chimes",
   // Phone app
   phoneMic: "bawthub.shell.phoneMic",

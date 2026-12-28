@@ -6,6 +6,7 @@ import { useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Smartphone } from "lucide-react";
 import LoadError from "../../_components/LoadError";
+import AwayFromHomeLink from "../_components/AwayFromHomeLink";
 import PhoneAccessSetup from "../_components/PhoneAccessSetup";
 import SectionHeader from "../_components/SectionHeader";
 import { phoneAddress } from "../updates/updatesView";
@@ -301,8 +302,7 @@ export default function PhoneAppSettingsPage() {
   const build = useQuery({ queryKey: ["shell-app-build"], queryFn: fetchBuild, enabled: shell !== undefined && !iphone });
   const applePush = useQuery({ queryKey: ["apple-push"], queryFn: () => requestApi<ApplePushView>(APPLE_PUSH_API), retry: false });
   const updates = useUpdatesView();
-  // Inside the app the phone has its address already.
-  const address = shell ? null : phoneAddress(updates.data, window.location.origin);
+  const address = phoneAddress(updates.data, window.location.origin);
   const [servers, setServers] = useState<ShellServers | null>(null);
   useEffect(() => {
     let live = true;
@@ -338,17 +338,15 @@ export default function PhoneAppSettingsPage() {
       <Card title={shell ? "This app" : "Get the app"}>
         <div className="flex items-start gap-3">
           <Smartphone className="mt-0.5 h-5 w-5 shrink-0 text-white/50" />
-          {iphone
-            ? <p className="text-caption text-white/70">Version {shell.appVersion}</p>
-            : (
-              <div className="flex min-w-0 flex-1 flex-col gap-4">
-                {/* The app can't use this install until it has an address, so its download waits for one. */}
-                {shell || address ? <DownloadCard build={build.data} shell={shell} address={address} />
-                  : address === null ? <PhoneAddressNeeded />
-                  : updates.error ? <LoadError what="This install's address" load={updates} />
-                  : <p className="text-caption text-white/50">Checking address…</p>}
-              </div>
-            )}
+          <div className="min-w-0 flex-1">
+            {/* The app can't use this install until it has an address, so its download waits for one. */}
+            {iphone ? <p className="text-caption text-white/70">Version {shell.appVersion}</p>
+              : shell || address ? <DownloadCard build={build.data} shell={shell} address={address} />
+              : address === null ? <PhoneAddressNeeded />
+              : updates.error ? <LoadError what="This install's address" load={updates} />
+              : <p className="text-caption text-white/50">Checking address…</p>}
+            {address ? <AwayFromHomeLink /> : null}
+          </div>
         </div>
       </Card>
       <Card title={iphone ? "Action button and Siri" : "Assistant button"}>

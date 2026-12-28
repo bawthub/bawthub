@@ -6,6 +6,7 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
+import { installPressFeedback } from "@/lib/pressFeedback";
 import { installQuietFocus } from "@/lib/quietFocus";
 
 type PipApi = { requestWindow: (opts: { width: number; height: number }) => Promise<Window> };
@@ -62,6 +63,7 @@ export async function popOutCall(from: HTMLElement | null, size?: { width: numbe
   if (gen !== generation) { win.close(); return; }
   copyStyles(win.document);
   installQuietFocus(win.document);
+  installPressFeedback(win.document);
   win.document.title = "Call";
   win.addEventListener("pagehide", () => {
     if (useCallPopout.getState().win === win) useCallPopout.setState({ win: null, auto: false });

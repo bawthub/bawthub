@@ -32,7 +32,7 @@ export function CallHeardBubble({ text, sent = false }: { text: string; sent?: b
     </div>
   );
 }
-import type { ActiveStream } from "../chat/stream/streamTypes";
+import { useReplyText, type NewestReply } from "../chat/useMessageStreamState";
 import { alignSpokenWord } from "../chat/voice/callSpokenWord";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 
@@ -81,8 +81,8 @@ export default function AvatarSubtitles({
 }: {
   /** This bot's chat already owns the composer and send feedback. */
   conversationVisible?: boolean;
-  /** Newest stream for this bot, or null. */
-  stream: ActiveStream | null;
+  /** This bot's newest reply, or null. */
+  stream: NewestReply | null;
   /** The bot's voice is audibly playing. */
   speaking: boolean;
   /** A voice is set up, so replies are spoken (and lit as they are). */
@@ -106,7 +106,7 @@ export default function AvatarSubtitles({
   const [turn, setTurn] = useState<Turn | null>(null);
   const streamId = stream?.userMessageId ?? null;
   const streamUser = stream?.userMessage.content ?? "";
-  const streamReply = stream?.content ?? "";
+  const streamReply = useReplyText(stream);
   const streamLive = stream?.status === "streaming";
   const [prevKey, setPrevKey] = useState("");
   const key = `${streamId}|${streamReply.length}|${streamLive}`;
@@ -174,8 +174,9 @@ export default function AvatarSubtitles({
   const heardText = inCall ? callHeard.trim() : "";
   const callBubble = heardText ? <CallHeardBubble text={heardText} sent={callHeardSent} /> : null;
 
-  // New words replace a finished reply, as the next sent message does.
-  if (!shown || (callBubble && done)) {
+  // New words replace a finished reply, as the next sent message does. A turn
+  // that ended without any (refused, failed, stopped) leaves nothing to show.
+  if (!shown || (!shown.live && !words.length) || (callBubble && done)) {
     if (inCall) return callBubble ? <div className="flex flex-col">{callBubble}</div> : null;
     if (conversationVisible) return null;
     return (

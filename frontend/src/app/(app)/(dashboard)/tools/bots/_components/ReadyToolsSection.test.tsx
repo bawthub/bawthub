@@ -169,9 +169,10 @@ test("a bot that can't have a list says why and offers nothing to press", async 
   assert.equal(host.querySelectorAll("button").length, 0);
 });
 
-test("a bot on a local model gets only its own tools, and no lists it doesn't use", async () => {
-  bot = { ...bot, local_model: true, tools: bot.tools.filter((t) => t.sources.includes("bot")) };
+test("a bot on a local model shows its own tools and the few local ones, and no lists it doesn't use", async () => {
+  bot = { ...bot, local_model: true, tools: [...bot.tools.filter((t) => t.sources.includes("bot")), listed("web_search", "Search the web", ["default"])] };
   await open();
+  assert.ok(control("Search the web for Sample"));
   assert.match(host.textContent ?? "", /runs a local model/);
   assert.ok(!control("Edit the default list for Claude bots"));
   assert.ok(control("Add tools"));
