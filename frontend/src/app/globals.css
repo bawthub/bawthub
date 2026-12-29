@@ -1536,6 +1536,7 @@ html[data-bot-strip] {
   --bot-strip-clear: initial;
   --bot-strip-edge: initial;
   --chat-strip-offset: initial;
+  --shell-top: initial;
 }
 
 html[data-device-fullscreen] .app-primary-nav {
@@ -2220,6 +2221,21 @@ nextjs-portal {
   z-index: 20;
   background-color: #1e2836;
   box-shadow: 0 1px 0 #344854;
+}
+
+/* As tall as what covers the top of the transcript right now. An iPhone keyboard
+   can slide the page up, bars and all, while the chat follows the visible part
+   (--shell-top), and typing sideways folds the bars away (TASK-4618). Where the
+   transcript is clipped below the bot strip, that edge is the top. */
+[data-transcript-top-bars] {
+  height: max(
+    0px,
+    var(--app-nav-height, 56px) + var(--chat-strip-offset, 0px) + var(--event-row-offset, 0px) - var(--shell-top, 0px),
+    var(--bot-strip-edge, 0px)
+  );
+}
+html[data-typing-short] [data-transcript-top-bars] {
+  height: var(--bot-strip-edge, 0px);
 }
 
 /* TASK-3062: a collapsed step on the turn's work rail is a plain text row.

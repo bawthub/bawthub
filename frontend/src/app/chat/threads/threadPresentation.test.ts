@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeThread, type ThreadMeta } from "./useThreadStore";
 import {
-  formatModelName,
   formatThreadDuration,
   groupThreads,
   listedThreads,
@@ -103,10 +102,6 @@ test("search covers summary, preview, model, and title metadata", () => {
 
 test("duration uses actual first and last message activity", () => {
   assert.equal(formatThreadDuration(thread()), "1h");
-});
-
-test("model display drops provider namespace", () => {
-  assert.equal(formatModelName("openai_chatgpt/gpt-5.6-sol"), "gpt-5.6-sol");
 });
 
 test("groups keep the active thread separate and bucket past activity", () => {

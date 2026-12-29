@@ -42,7 +42,7 @@ const CARDS: Record<string, ToolActivityCall> = {
 };
 const KIDS = new Map([['Agent', Array.from({ length: 24 }, (_, i) => child(i))]]);
 
-/** The bars over the top of the chat: a 30px inset, a 24px event row and an 8px strip. */
+/** The bars over the top of the chat: a 30px menu, a 24px event row and an 8px strip. */
 const BARS = 62;
 
 function Fixture({ target, density, lock, dock, height }: { target: ToolActivityCall; density: ToolCardDensity; lock: boolean; dock: boolean; height: number }) {
@@ -73,7 +73,7 @@ function Fixture({ target, density, lock, dock, height }: { target: ToolActivity
     <div key={from + i} data-msg-id={`h${from + i}`} data-scroll-anchor={`h${from + i}`} style={{ height: 100 }}>Message {from + i}</div>)), []);
   return <div className="chat-history-pane" style={{ height, display: 'flex', flexDirection: 'column' }}><div ref={ref} className="chat-transcript" data-fixture-scroller data-mode={controller.mode} onScroll={controller.handleScroll} onWheelCapture={controller.noteUserScrollIntent}
     style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', overflowAnchor: 'none', position: 'relative', paddingTop: 8,
-      '--app-content-top-inset': '30px', '--event-row-offset': '24px', '--chat-strip-offset': '8px' } as React.CSSProperties}>
+      '--app-nav-height': '30px', '--event-row-offset': '24px', '--chat-strip-offset': '8px' } as React.CSSProperties}>
     <div style={{ position: 'relative' }}><TranscriptTopBars /><div data-chat-natural-content style={NATURAL_CONTENT_STYLE}>
       <div className="chat-transcript-rows" style={{ position: 'relative', height: total }}>
         {rows.getVirtualItems().map((row) => <div key={row.key} data-index={row.index} data-virtual-size={row.size} ref={rows.measureElement}
@@ -132,6 +132,29 @@ async function scenario(name: string, density: ToolCardDensity, lock: boolean, d
   const sampler = createLayoutFrameSampler();
   const frames = async (count = 6) => { for (let i = 0; i < count; i++) await sampler.next(); };
   const headTop = () => ui.head().getBoundingClientRect().top - ui.scroller.getBoundingClientRect().top;
+  /** TASK-4618: an iPhone keyboard slides the bars off the visible chat, or covers
+   *  its foot and leaves them there. The header follows them; the text stays. */
+  const underKeyboard = async () => {
+    const last = () => ui.card().getBoundingClientRect().bottom;
+    const bottom = last();
+    const cases: [string, Record<string, string>, number][] = [
+      ['slid away', { '--shell-top': '330px', '--app-content-top-inset': '30px' }, 0],
+      ['partly slid', { '--shell-top': '20px', '--app-content-top-inset': '0px' }, BARS - 20],
+      ['covered foot', { '--app-content-top-inset': '0px' }, BARS],
+      ['clipped edge', { '--shell-top': '330px', '--bot-strip-edge': '40px' }, 40],
+      ['closed', {}, BARS],
+    ];
+    const seen = [];
+    for (const [state, vars, want] of cases) {
+      for (const [key, value] of Object.entries(vars)) ui.scroller.style.setProperty(key, value);
+      await frames();
+      const top = headTop(), moved = last() - bottom;
+      for (const key of Object.keys(vars)) ui.scroller.style.removeProperty(key);
+      seen.push({ state, top, want, moved, ok: Math.abs(top - want) <= 1 && Math.abs(moved) < 1 });
+    }
+    await frames();
+    return seen;
+  };
   /** Click the header and return the furthest it moves in any painted frame. */
   const click = async () => {
     const from = headTop(); let moved = 0;
@@ -158,6 +181,7 @@ async function scenario(name: string, density: ToolCardDensity, lock: boolean, d
     await frames();
     const tall = open > ui.scroller.clientHeight + 100;
     const stuck = headTop();
+    const keyboard = name === 'Bash' ? await underKeyboard() : [];
     const closeMoved = await click();
     const after = ui.card().offsetHeight;
     const checks = {
@@ -165,11 +189,12 @@ async function scenario(name: string, density: ToolCardDensity, lock: boolean, d
       nothingClipped: hidden.length === 0,
       openHeld: openMoved < 1,
       headerInReach: !tall || Math.abs(stuck - BARS) <= 1,
+      headerFollowsBars: keyboard.every((state) => state.ok),
       closeHeld: closeMoved < 1,
       restored: after === before,
       followsAgain,
     };
-    return { name, density, lock, dock, ok: Object.values(checks).every(Boolean), checks, before, open, after, openMoved, closeMoved, stuck, hidden };
+    return { name, density, lock, dock, ok: Object.values(checks).every(Boolean), checks, before, open, after, openMoved, closeMoved, stuck, keyboard, hidden };
   } finally { sampler.dispose(); ui.unmount(); }
 }
 

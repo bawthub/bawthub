@@ -21,7 +21,10 @@ test("saved favorites and shortcuts with retired keys resolve to the new pages",
 
 test("old URLs redirect with their query and hash", () => {
   assert.equal(legacyRedirectTarget("/tools"), "/ops");
-  assert.equal(legacyRedirectTarget("/tools/settings/quotas", "?provider=x", "#top"), "/ops/usage?provider=x#top");
+  assert.equal(legacyRedirectTarget("/tools/settings/quotas", "?provider=x", "#top"), "/ops/limits?provider=x#top");
+  assert.equal(legacyRedirectTarget("/tasks/retro", "?from=2026-11-02&to=2026-11-08&roles=coder&taskModal=TASK-1", "#x"),
+    "/tasks/usage?from=2026-11-02&to=2026-11-08&roles=coder&taskModal=TASK-1#x");
+  assert.equal(legacyRedirectTarget("/ops/usage", "", "#balance-sample"), "/ops/limits#balance-sample");
   assert.equal(legacyRedirectTarget("/tools/ops", "?job=7"), "/ops/approvals?tab=operations&job=7");
   assert.equal(legacyRedirectTarget("/tools/settings/profile/"), "/settings/you");
   assert.equal(legacyRedirectTarget("/tools/avatar/bones"), "/avatar");

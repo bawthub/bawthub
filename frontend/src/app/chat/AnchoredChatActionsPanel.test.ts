@@ -30,7 +30,7 @@ test("inline submenus need room: columns follow viewport width and usable height
   assert.equal(chatActionsMenuColumns({ top: 740 }, desktop, 3), 3);
   assert.equal(chatActionsMenuColumns({ top: 740 }, desktop, 2), 1);
   const wide = chatActionsMenuPosition({ left: 1200, right: 1236, top: 740 }, desktop, 4);
-  assert.equal(wide.width, 560);
+  assert.equal(wide.width, 600);
   assert.ok(wide.left >= 12 && wide.left + wide.width <= 1268);
   // TASK-2659: the wide menu centers on the composer column, not the trigger.
   const centered = chatActionsMenuPosition({ left: 1000, right: 1036, top: 740 }, desktop, 3, { left: 250, right: 1018 });

@@ -57,6 +57,7 @@ import { useQuickThinking } from "./reasoning/reasoningWindowMode";
 import ResponseDividerControl from "./ResponseDividerControl";
 import PromptCacheTtlControl from "./PromptCacheTtlControl";
 import ReasoningEffortControl from "./ReasoningEffortControl";
+import CompactSizeControl from "./CompactSizeControl";
 import {
   ComposerActionsSheet, MenuActionRow, MenuGroupHeading, MenuSwitchRow,
   mergeSubsetOrder,
@@ -411,10 +412,11 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
             <MenuSwitchRow icon={SummariesIcon} label="Carry summaries" checked={summariesOn}
               disabled={continuityLoading} onChange={setSummaries}
               hint="Rolling summaries go into the bot's context" />
+            <CompactSizeControl key={selectedBot} botSlug={selectedBot} />
           </>}
         </>;
 
-        const displayGroups = <>
+        const messagesGroup = <>
           <MenuGroupHeading>Messages</MenuGroupHeading>
           <BubbleSizeControl />
           <ReasoningWindowModeControl />
@@ -422,6 +424,9 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           <MenuActionRow icon={Palette} iconClassName="text-fuchsia-400" label="Bot color" popup
             disabled={!selectedBot} title="Change bot color"
             onClick={() => { close(); setColorPickerOpen(true); }} />
+        </>;
+
+        const toolOutputGroup = <>
           <MenuGroupHeading>Tool output</MenuGroupHeading>
           <ToolCardDisplayControls />
           <MenuSwitchRow icon={WrapText} label="Wrap tool output" checked={toolWrap} onChange={setToolWrap}
@@ -443,6 +448,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
         </>;
 
         // Wide desktop: two columns, so the open section isn't one long scroll.
+        // The right one is as wide as its choice rows need in the reader's font, so
+        // Reasoning's five stay on one line; the groups below them (w-0) don't widen it.
         const mainSection = (wide: boolean) => (
           // TASK-3019: settings show directly; Speak responses leads when voice exists.
           <>
@@ -451,11 +458,14 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
               <ChatVoiceRow flush selectedBot={selectedBot} onOpen={() => setSection("voice")} />
             </>}
             {wide
-              ? <div className="grid grid-cols-2 items-start">
+              ? <div className="grid grid-cols-[minmax(0,1fr)_max-content] items-start">
                   <div className="min-w-0">{botGroups}</div>
-                  <div className="min-w-0 border-l border-white/5">{displayGroups}{debugGroup}</div>
+                  <div className="border-l border-white/5">
+                    {messagesGroup}
+                    <div className="w-0 min-w-full border-t border-white/10">{toolOutputGroup}{debugGroup}</div>
+                  </div>
                 </div>
-              : <>{botGroups}{displayGroups}{debugGroup}</>}
+              : <>{botGroups}{messagesGroup}{toolOutputGroup}{debugGroup}</>}
           </>
         );
 

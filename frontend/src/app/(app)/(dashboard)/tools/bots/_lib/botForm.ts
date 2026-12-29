@@ -1,6 +1,6 @@
 import type { BotProfileDetail } from "@/app/tools/api";
 import type { BotEditorForm } from "./types";
-import { COMPACT_SIZE_KEY } from "./compactSize";
+import { compactSizeField } from "./compactSize";
 import { PROMPT_CACHE_TTL_KEY, storedRow } from "./promptCacheTtl";
 
 export function settingValue(settings: Array<{ key: string; value: unknown }> | undefined, key: string): unknown {
@@ -81,7 +81,7 @@ export function toForm(
     agent_backend: profile.agent_backend || "default",
     ...agentConfigFields(profile.agent_backend_config),
     agent_timeout: amount(settingValue(botRuntimeSettings, TIMEOUT_KEY)),
-    agent_compact_size: amount(settingValue(botRuntimeSettings, COMPACT_SIZE_KEY)),
+    agent_compact_size: compactSizeField(botRuntimeSettings),
     agent_prompt_cache_ttl: storedRow(botRuntimeSettings, PROMPT_CACHE_TTL_KEY),
   };
 }

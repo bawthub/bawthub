@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle, CloudOff, ExternalLink, Loader2 } from "lucide-react";
-import { clockAt, earlierLine, fewLine, missingLine, newsAbout, noSourcesLine, pickedNone, reportName, type ReportItem, type ReportWatch, type TopicReport } from "@/lib/topicReports";
+import { clockAt, earlierLine, fewLine, missingLine, moreLine, newsAbout, noSourcesLine, pickedNone, reportName, type ReportItem, type ReportWatch, type TopicReport } from "@/lib/topicReports";
 import ReportControls from "./ReportControls";
 import { tryReportNow } from "./reportStore";
 import { CARD, SECONDARY, TEXT_LINK } from "./styles";
@@ -30,11 +30,26 @@ function Headlines({ items }: { items: ReportItem[] }) {
     <ol className={LIST}>
       {items.map((item) => (
         <li key={item.url} className="px-4 py-3 sm:px-5">
-          <a href={item.url} target="_blank" rel="noopener noreferrer" className="block text-reading leading-6 text-white/75 underline-offset-4 hover:underline">{item.text}</a>
-          <span className="mt-1 block text-label text-white/50">{item.source}</span>
+          <a href={item.url} target="_blank" rel="noopener noreferrer" className="group block min-h-11 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
+            <span className="block text-reading leading-6 text-white/75 underline-offset-4 group-hover:underline">{item.text}</span>
+            <span className={`mt-1 flex items-center gap-1 text-label ${TEXT_LINK}`}>
+              {item.source}<ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </span>
+          </a>
         </li>
       ))}
     </ol>
+  );
+}
+
+/** A report's written lines, then the headlines that fill a short one. */
+function Written({ items }: { items: ReportItem[] }) {
+  const more = moreLine(items);
+  return (
+    <>
+      <Told items={items.filter((item) => !item.headline)} />
+      {more && <><p className="border-y border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{more}</p><Headlines items={items.filter((item) => item.headline)} /></>}
+    </>
   );
 }
 
@@ -86,7 +101,7 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
     case "written": {
       const missing = missingLine(report);
       const few = fewLine(watch);
-      return <><Told items={report.items} />{few && <p className="border-t border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{few}</p>}{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
+      return <><Written items={report.items} />{few && <p className="border-t border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{few}</p>}{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
     }
     case "writing":
       return <><Running over>{`${bot} is writing your report. ${one ? "This is the headline" : "These are the headlines"} it’s working from.`}</Running><Headlines items={report.items} /></>;
@@ -116,7 +131,7 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
           {!!previous?.items.length && (
             <details className="border-t border-white/10">
               <summary className="min-h-11 cursor-pointer px-4 py-3 text-body text-white/70 sm:px-5 first-letter:uppercase">{reportName(previous.slot, watch.timezone)}</summary>
-              <div className="border-t border-white/[0.06]"><Told items={previous.items} /></div>
+              <div className="border-t border-white/[0.06]"><Written items={previous.items} /></div>
             </details>
           )}
         </>

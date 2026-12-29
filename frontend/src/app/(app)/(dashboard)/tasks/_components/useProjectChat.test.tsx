@@ -111,10 +111,15 @@ test("a sent message shows at once; a refused one goes away and says why", async
 
 test("a failed turn shows its reason", async () => {
   const ui = await mount();
-  await act(async () => {
-    dom.dispatchEvent(new dom.CustomEvent("app:turn-complete", { detail: { bot_id: "helper", user_id: "operator", status: "error", error_text: "Upstream failed" } }));
-  });
-  assert.equal(ui.chat.error, "Upstream failed");
+  for (const [error_text, shown] of [
+    ["Upstream failed", "Upstream failed"],
+    ["Incomplete turn recovery: run_stream_missing.", "This reply was cut off before it finished."],
+  ]) {
+    await act(async () => {
+      dom.dispatchEvent(new dom.CustomEvent("app:turn-complete", { detail: { bot_id: "helper", user_id: "operator", status: "error", error_text } }));
+    });
+    assert.equal(ui.chat.error, shown);
+  }
   await ui.unmount();
 });
 

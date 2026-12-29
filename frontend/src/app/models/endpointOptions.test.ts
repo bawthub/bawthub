@@ -146,7 +146,7 @@ test("runtimes come from the server's harness list without proxy variants", () =
 });
 
 test("the two OpenAI subscription routes get distinct labels", () => {
-  const sub = { access_vendor: "openai", protocol: "responses" as const, auth_mechanism: "oauth", engine_kind: null };
+  const sub = { access_vendor: "openai", protocol: "responses" as const, auth_mechanism: "oauth", engine_kind: null, model_key: "sample", upstream_model_id: null };
   assert.equal(routeDescriptor({ ...sub, access_path_key: "openai-chatgpt-app" }).label, "OpenAI · ChatGPT app");
   assert.equal(routeDescriptor({ ...sub, access_path_key: "openai-oauth" }).label, "OpenAI · Codex subscription");
 });

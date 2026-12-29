@@ -127,7 +127,7 @@ export default function SystemOverview({ payload, loading, error, onRetry, retry
           <div className="flex min-w-0 flex-col gap-3 @[68rem]:flex-1">
             <SectionCard id="system-accounts" icon={<KeyRound className="h-4 w-4" />} title="Accounts & keys"
               explanation="AI models, search and services the bots sign in to"
-              links={<><Link to="/settings/integrations" className={LINK}>Integrations →</Link><Link to="/ops/usage" className={LINK}>Limits →</Link></>}>
+              links={<><Link to="/settings/integrations" className={LINK}>Integrations →</Link><Link to="/ops/limits" className={LINK}>Limits →</Link></>}>
               {sections.accounts.length ? sections.accounts.map((group) => (
                 <GroupFold key={group.key} group={group} open={folds.isOpen(`a:${group.key}`, group.status)}
                   onToggle={() => folds.toggle(`a:${group.key}`, group.status)} />

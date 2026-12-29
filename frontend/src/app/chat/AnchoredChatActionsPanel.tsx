@@ -16,8 +16,11 @@ export const CHAT_MENU_COLUMN_WIDTH = 296;
 /** Below this usable height the menu keeps its drill-in submenus (TASK-2597). */
 export const CHAT_MENU_INLINE_MIN_HEIGHT = 420;
 
-/** TASK-2659: the wide menu is one fixed width, centered on the composer. */
-export const CHAT_MENU_WIDE_WIDTH = 560;
+/**
+ * TASK-2659: the wide menu is one fixed width, centered on the composer.
+ * TASK-4621: roomy enough that a wide system font doesn't squeeze the left column.
+ */
+export const CHAT_MENU_WIDE_WIDTH = 600;
 
 /**
  * Clamp the popover to the visible viewport, even when the composer is in a

@@ -16,6 +16,7 @@ import {
   isLocalMedia, KIND_WORDS, mediaCompany, mediaModelsApi, mediaVendor, modelWarning, priceText, secondsText,
   type ListedMediaModel, type MediaKind, type MediaModel, type MediaModelTest,
 } from "./mediaModels";
+import { exactNameFirst } from "./modelNames";
 import ProviderIcon from "./ProviderIcon";
 import { useMediaProviders } from "./useMediaProviders";
 
@@ -163,7 +164,8 @@ function ModelList({ kind, provider, picked, onPick, disabled }: {
   const models = answer?.models;
   const loading = answer?.attempt !== attempt;
   const needle = query.trim().toLowerCase();
-  const shown = models?.filter((model) => `${model.model_id} ${model.display_name}`.toLowerCase().includes(needle)) ?? [];
+  const shown = exactNameFirst(models?.filter((model) => `${model.model_id} ${model.display_name}`.toLowerCase().includes(needle)) ?? [],
+    needle, (model) => [model.model_id, model.display_name]);
   const priced = models?.some((model) => model.price_usd !== null);
 
   return <>

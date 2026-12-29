@@ -52,6 +52,8 @@ OVER_DOUBTS = 3
 # Someone else can take over while the caller is being heard.
 RECHECK_EVERY_SEC = 0.5
 SOUND_ENDS_SEC = 0.35
+# The caller's first words are written down 1.4 to 1.8 s after they start talking.
+NEW_SOUND_SEC = 2.0
 # Sound is this far over the room's own level.
 ROOM_FACTOR = 3.0
 MIN_LEVEL = 0.003
@@ -85,6 +87,8 @@ class MicGate:
         self._started = 0.0
         self._sound_end = 0.0
         self._sounds = False
+        self._sound_start = float("-inf")
+        self._now = 0.0
         self._judged = 0.0
         self._doubts = 0
         self._known = False  # at the last look
@@ -101,6 +105,11 @@ class MicGate:
     def sound(self) -> bool:
         """Something passes that isn't silence: a voice, noise or the bot's echo."""
         return self._sounds and self.state != "shut"
+
+    @property
+    def new_sound(self) -> bool:
+        """It began so recently that it can be the caller, with no words yet."""
+        return self.sound and self._now - self._sound_start < NEW_SOUND_SEC
 
     @property
     def caller_talking(self) -> bool:
@@ -120,7 +129,9 @@ class MicGate:
         if sound:
             self._sound_end = end_sec
         ended = end_sec - self._sound_end >= SOUND_ENDS_SEC
-        self._sounds = not ended
+        if not ended and not self._sounds:
+            self._sound_start = end_sec
+        self._sounds, self._now = not ended, end_sec
         if not self._filter.active:
             await self._release()
             await self._send(samples)

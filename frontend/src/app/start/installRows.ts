@@ -1,12 +1,12 @@
 /** TASK-4073: what the start page says about this install, from facts already on hand. */
 import type { ModelEndpoint } from "@/lib/api-types";
 import type { SignInPosture, VoiceStatus } from "@/app/setup/api";
-import { isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, providerDisplayName } from "@/app/models/modelProviders";
+import { endpointVendor, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, OLLAMA_CLOUD, providerDisplayName } from "@/app/models/modelProviders";
 import type { InstallFacts } from "@/lib/firstRun";
 
 export interface InstallRow { name: string; value: string; detail?: string }
 
-type Route = Pick<ModelEndpoint, "display_name" | "access_path_key" | "access_vendor" | "auth_mechanism" | "engine_kind">;
+type Route = Pick<ModelEndpoint, "display_name" | "access_path_key" | "access_vendor" | "auth_mechanism" | "engine_kind" | "upstream_model_id" | "model_key">;
 
 export interface ModelUse {
   /** "Claude Opus" */
@@ -27,6 +27,11 @@ const PLANS_BY_KEY = new Set(["kimi"]);
 /** How the bot's model is reached and what using it costs. */
 export function modelUse(route: Route): ModelUse {
   const name = route.display_name;
+  if (endpointVendor(route) === OLLAMA_CLOUD) {
+    const paid = "your Ollama account";
+    return { name, local: false, paid, report: `Each report is one short request on ${paid}.`,
+      row: { name: "Model", value: `${name}, on ${paid}`, detail: `Runs on ${providerDisplayName(OLLAMA_CLOUD)}` } };
+  }
   if (isLocalAccess({ key: route.access_path_key, engine_kind: route.engine_kind })) {
     const through = isOllamaAccess({ key: route.access_path_key, engine_kind: route.engine_kind }) ? ", through Ollama"
       : route.access_path_key === LLAMA_SERVER_ACCESS ? ", through llama.cpp" : "";

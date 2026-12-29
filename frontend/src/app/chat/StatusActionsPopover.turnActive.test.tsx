@@ -21,7 +21,7 @@ const Null = () => null;
 // The menu stays closed in these tests, so its contents render nothing.
 for (const path of [
   "./voice/ChatVoiceSection", "./AnchoredChatActionsPanel", "./BubbleSizeControl", "./ReasoningWindowModeControl",
-  "./ResponseDividerControl", "./PromptCacheTtlControl", "./ReasoningEffortControl",
+  "./ResponseDividerControl", "./PromptCacheTtlControl", "./ReasoningEffortControl", "./CompactSizeControl",
 ]) mock.module(path, { defaultExport: Null });
 for (const path of [
   "./ChatModelSelect", "./BotColorPicker", "./ComposerMenuPanels", "./action-tiles/ActionTile",

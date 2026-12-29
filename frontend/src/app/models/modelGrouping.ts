@@ -11,7 +11,13 @@ import {
 } from "@/lib/agentHarness";
 import type { ModelRecord } from "@/lib/useModels";
 
-import { providerOrder } from "./modelProviders";
+import { displayVendor, providerOrder } from "./modelProviders";
+
+/** The provider bucket a catalog model is shown under. */
+export function shownProvider(model: ModelRecord): ModelProvider {
+  const provider = providerForModel(model);
+  return displayVendor({ key: model.access_path, vendor: provider }, model.model_id || model.id) as ModelProvider;
+}
 
 export interface ModelGroup {
   provider: ModelProvider;
@@ -43,7 +49,7 @@ export function groupModels(
   const isClaudeCode = (agentBackend ?? "").toLowerCase() === "claude-code";
   const byProvider = new Map<ModelProvider, ModelRecord[]>();
   for (const m of models) {
-    const p = providerForModel(m);
+    const p = shownProvider(m);
     const bucket = byProvider.get(p);
     if (bucket) bucket.push(m);
     else byProvider.set(p, [m]);

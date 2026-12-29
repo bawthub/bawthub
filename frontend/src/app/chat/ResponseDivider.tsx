@@ -1,4 +1,4 @@
-import { formatModelName } from "./threads/threadPresentation";
+import { formatModelName } from "./modelLabel";
 import type { ReactNode } from "react";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {

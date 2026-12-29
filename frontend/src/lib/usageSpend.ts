@@ -1,0 +1,97 @@
+// TASK-4556: who paid for a period's work, as one flat list. API charges and subscription estimates
+// are different kinds of number and are never added together; null is an unknown price, never $0.
+import type { RetroTurn } from "./taskRetro";
+
+/** `api` was charged; `subscription` is what the same work would have cost at API prices. */
+export type PricedKind = "api" | "subscription";
+export type SpendKind = PricedKind | "local" | "unknown";
+export type Spend = Record<PricedKind, number | null>;
+
+export type SpendRow = {
+  kind: SpendKind;
+  path: string | null;
+  vendor: string | null;
+  /** The API key's name, when its provider has several or the user named it. */
+  keyName: string | null;
+  /** Paid by a key that this path's current key replaced. */
+  earlierKey: boolean;
+  /** Null when no model was recorded. */
+  model: string | null;
+  /** Null for work that names no bot. */
+  bot: string | null;
+  source: "chat" | "background" | "deleted";
+  /** Chat turns, or calls for background work. */
+  turns: number;
+  unpriced: number;
+  cost: number | null;
+};
+
+export type AccessPathFacts = { kind: SpendKind; vendor: string | null; key_name: string | null; connected_at: string | null };
+type Charge = { path: string | null; earlier_key: boolean; model: string | null; bot_id?: string | null;
+  calls: number; unpriced: number; cost_usd: string | null };
+/** GET /v1/usage/charges. */
+export type UsageCharges = { paths: Record<string, AccessPathFacts>; background: Charge[]; deleted: Charge[] };
+
+const BILLING: Record<string, PricedKind> = { metered: "api", subscription: "subscription" };
+export const billedKind = (billingMode: string): PricedKind | null => BILLING[billingMode] ?? null;
+
+/** Claude's long-context entries ("-1m") were the same model under a second name. */
+const modelName = (ref: string | null | undefined) =>
+  ref?.split("@", 1)[0].replace(/^(claude-.+)-1m$/, "$1") || null;
+const pathOf = (ref: string | null | undefined) => ref?.split("@")[1] || null;
+const amount = (raw: number | string | null) => {
+  const n = raw === null || raw === "" ? NaN : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+};
+export const addAmounts = (a: number | null, b: number | null) => a === null ? b : b === null ? a : a + b;
+
+/** A turn that kept no billing facts gets them from the access path that served it. */
+export function withBilling(turn: RetroTurn, paths: UsageCharges["paths"]): RetroTurn {
+  if (billedKind(turn.billing_mode)) return turn;
+  const facts = paths[pathOf(turn.model) ?? ""];
+  if (facts?.kind !== "api" && facts?.kind !== "subscription") return turn;
+  return { ...turn, billing_mode: facts.kind === "api" ? "metered" : "subscription", vendor: turn.vendor ?? facts.vendor };
+}
+
+/** `everyone` is false under a bot or role filter: work that names no bot can't match one. */
+export function spendRows(
+  turns: readonly RetroTurn[], charges: UsageCharges, matches: (bot: string) => boolean, everyone: boolean,
+): SpendRow[] {
+  const rows = new Map<string, SpendRow>();
+  const add = (row: SpendRow) => {
+    const key = JSON.stringify([row.kind, row.path, row.earlierKey, row.model, row.bot, row.source]);
+    const seen = rows.get(key);
+    if (!seen) { rows.set(key, { ...row }); return; }
+    seen.turns += row.turns;
+    seen.unpriced += row.unpriced;
+    seen.cost = addAmounts(seen.cost, row.cost);
+  };
+  const account = (path: string | null) => {
+    const facts = path === null ? undefined : charges.paths[path];
+    return { path, kind: facts?.kind ?? "unknown", vendor: facts?.vendor ?? null, keyName: facts?.key_name ?? null };
+  };
+  for (const turn of turns) {
+    const path = pathOf(turn.model);
+    const paid = account(path);
+    const since = path === null ? null : charges.paths[path]?.connected_at;
+    const cost = amount(turn.cost_usd);
+    add({ ...paid, kind: billedKind(turn.billing_mode) ?? paid.kind, vendor: paid.vendor ?? turn.vendor,
+      earlierKey: !!since && Date.parse(turn.created_at) < Date.parse(since),
+      model: modelName(turn.model), bot: turn.bot_id, source: "chat", turns: 1, unpriced: cost === null ? 1 : 0, cost });
+  }
+  const charge = (row: Charge, source: "background" | "deleted") => add({
+    ...account(row.path), earlierKey: row.earlier_key, model: modelName(row.model), bot: row.bot_id ?? null,
+    source, turns: row.calls, unpriced: row.unpriced, cost: amount(row.cost_usd) });
+  for (const row of charges.background) if (row.bot_id ? matches(row.bot_id) : everyone) charge(row, "background");
+  if (everyone) for (const row of charges.deleted) charge(row, "deleted");
+  return [...rows.values()];
+}
+
+/** API and subscription amounts of some rows, apart. Null when no row of that kind has a price. */
+export function spendOf(rows: readonly SpendRow[]): Spend {
+  const sum = (kind: PricedKind) => rows.filter((r) => r.kind === kind).reduce<number | null>((n, r) => addAmounts(n, r.cost), null);
+  return { api: sum("api"), subscription: sum("subscription") };
+}
+/** The larger of the two amounts, for ranking: they have no meaningful sum. */
+export const largerOf = (spend: Spend): number | null =>
+  spend.api === null ? spend.subscription : spend.subscription === null ? spend.api : Math.max(spend.api, spend.subscription);

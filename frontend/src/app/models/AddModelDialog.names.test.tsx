@@ -82,6 +82,8 @@ test("rows show a name, what's known about the model, and Added under any name (
       await w.type('input[aria-label="Search models"]', query);
       assert.equal(w.rows().length, count, query);
     }
+    await w.type('input[aria-label="Search models"]', "Claude Sample 5");
+    assert.deepEqual(w.rows().map(row => row.querySelector("span span")!.textContent), ["Claude Sample 5", "Claude Sample 5.1"], "the exact name first (TASK-4639)");
   } finally { await w.close(); }
 });
 

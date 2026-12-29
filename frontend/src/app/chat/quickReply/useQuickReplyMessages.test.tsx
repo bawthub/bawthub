@@ -117,7 +117,7 @@ test("a failed turn says so, with the text it had", async (t) => {
     await f.text("Half an");
     await f.end({ status: "error", end_reason: "upstream_error", response_text: "", error_text: "timed out" });
     assert.deepEqual(f.rows().at(-1), ["assistant",
-      "Half an\n\n⚠️ Turn failed — timed out. Resend or say \"continue\" to retry."]);
+      "Half an\n\n⚠️ Turn failed — timed out. If the bot doesn't start again by itself, say \"continue\"."]);
     assert.equal(f.rows().length, 3);
     assert.equal(f.server.reads, 1);
   } finally { await f.dispose(); }

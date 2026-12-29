@@ -9,7 +9,7 @@ import { useChatStore } from "./useChatStore";
 import { balanceWithheld, canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import type { QuotaSnapshot } from "./messageTypes";
 import { bannerQuotas, quotaWindowWord, formatUsd, formatUsdShort, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
-import type { TurnProvider } from "./usage/turnProvider";
+import { turnProviderLabel, type TurnProvider } from "./usage/turnProvider";
 import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_CONTEXT_PCT_INLINE, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_QUOTA_TEXT, STATS_WIDE_INLINE, STATS_NARROW_CHROME, STATS_NARROW_ONLY, STATS_BALANCE_ROOM, STATS_PROVIDER_GAP, compactStatsRoute, statsShowFrom, statsTextWidth } from "./turnStatsLayout";
 
 type ProviderQuotaProps = {
@@ -92,7 +92,7 @@ function snapshotTime(fetchedAt: number): string {
 
 /** An older turn: its stored quota reading labeled with its time, or no quota. */
 function StoredProviderQuota({ modelLabel, provider, snapshot, ...room }: ProviderQuotaProps & { snapshot: QuotaSnapshot | null }) {
-  const name = provider ? `${provider.name} · ${provider.route}` : snapshot?.display_name?.split(" · ")[0];
+  const name = provider ? turnProviderLabel(provider) : snapshot?.display_name?.split(" · ")[0];
   if (!name && !modelLabel) return null;
   const asUsage = snapshot ? { ...snapshot, available: true } as unknown as ProviderUsage : null;
   const quotas = bannerQuotas(asUsage);
@@ -114,7 +114,7 @@ function StoredProviderQuota({ modelLabel, provider, snapshot, ...room }: Provid
       {name && (
         <span className="inline-flex min-w-3.5 shrink items-center gap-1.5" title={name}>
           <ProviderIcon provider={provider?.vendor ?? snapshot?.provider} className="h-3.5 w-3.5 shrink-0" />
-          {provider ? <span className={STATS_PROVIDER_ROUTE}><span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>{compactStatsRoute(provider.route)}</span>
+          {provider ? <span className={STATS_PROVIDER_ROUTE}>{provider.name && <span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>}{compactStatsRoute(provider.route)}</span>
             : <span className={STATS_WIDE_INLINE}>{name}</span>}
         </span>
       )}
@@ -168,7 +168,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
   const needsAnchor = isApiBalance && !apiNeedsUpdate && !balance && data != null && canSetManualBalance(data) && !data.error;
   const isAdmin = useIsAdmin();
   const withheld = isApiBalance && !error && data != null && balanceWithheld(data, isAdmin);
-  const name = provider ? `${provider.name} · ${provider.route}` : data?.display_name?.split(" · ")[0];
+  const name = provider ? turnProviderLabel(provider) : data?.display_name?.split(" · ")[0];
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   if (!name && !modelLabel) return null;
@@ -214,7 +214,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
       {name && (
         <span className="inline-flex min-w-3.5 shrink items-center gap-1.5" title={name}>
           <ProviderIcon provider={provider?.vendor ?? data?.provider} className="h-3.5 w-3.5 shrink-0" />
-          {provider ? <span className={STATS_PROVIDER_ROUTE}><span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>{compactStatsRoute(provider.route)}</span>
+          {provider ? <span className={STATS_PROVIDER_ROUTE}>{provider.name && <span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>}{compactStatsRoute(provider.route)}</span>
             : <span className={STATS_WIDE_INLINE}>{name}</span>}
         </span>
       )}
@@ -254,7 +254,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
         <div className={USAGE_PANEL_CLASS}>
           {modelLabel && <div className="break-all font-mono text-caption text-white/80">{modelLabel}</div>}
           <ProviderUsageDetails selectedBot={selectedBot} model={model} accessPath={accessPath} withIcon />
-          {provider && <div className="text-caption text-white/40">This turn: {provider.name} · {provider.route}</div>}
+          {provider && <div className="text-caption text-white/40">This turn: {turnProviderLabel(provider)}</div>}
         </div>
       </AnchoredPopover>
     )}

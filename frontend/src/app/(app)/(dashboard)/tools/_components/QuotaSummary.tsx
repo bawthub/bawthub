@@ -67,7 +67,7 @@ export default function QuotaSummary({ className }: { className?: string }) {
     <section className={clsx("@container", className)}>
       <header className="mb-1.5 flex min-h-9 items-center justify-between">
         <h2 className="text-caption font-semibold uppercase tracking-[0.14em] text-white/55">
-          <Link href="/ops/usage" className="rounded-sm transition-colors hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300" title="All limits and account settings">Limits</Link>
+          <Link href="/ops/limits" className="rounded-sm transition-colors hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300" title="All limits and account settings">Limits</Link>
         </h2>
         <button
           type="button"

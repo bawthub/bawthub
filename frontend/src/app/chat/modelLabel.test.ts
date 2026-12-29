@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { modelSlug, visibleModelSlug } from "./modelLabel";
+import { formatModelName, modelSlug, visibleModelSlug } from "./modelLabel";
 
 test("model label is opt-in and shows only the model slug", () => {
   assert.equal(visibleModelSlug("gpt-6-sol@openai-oauth", false), null);
@@ -20,4 +20,8 @@ test("unknown or blank model never adds a label", () => {
   assert.equal(visibleModelSlug("  ", true), null);
   assert.equal(visibleModelSlug("@openai-oauth", true), null);
   assert.equal(visibleModelSlug("openai_chatgpt/", true), null);
+});
+
+test("model display drops provider namespace", () => {
+  assert.equal(formatModelName("openai_chatgpt/gpt-5.6-sol"), "gpt-5.6-sol");
 });

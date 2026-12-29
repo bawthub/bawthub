@@ -32,6 +32,7 @@ import DockedQuestion from "./DockedQuestion";
 import { usePendingQuestionsHydration } from "./usePendingQuestionsHydration";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
 import { useChatScrollLock } from "./viewport/useChatScrollLock";
+import { BackgroundJobsPaneContext, useBackgroundJobsPane } from "./viewport/backgroundJobsPane";
 import { useChatNavigation } from "./viewport/useChatNavigation";
 import { useBottomStack } from "./viewport/useBottomStack";
 import ChatNavigatorBar from "./viewport/ChatNavigatorBar";
@@ -225,6 +226,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     // still exactly one scrollTop-writing path.
     restoreLockedAnchor,
   } = scrollLock;
+  const backgroundJobsPane = useBackgroundJobsPane(scrollContainerRef, scrollLock.landOnCard);
 
   // When true, suppress the resume check in loadRecentHistory so abort cleanup doesn't re-enter streaming.
   const suppressResumeRef = useRef(false);
@@ -463,7 +465,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
 
 
   return (
-    <ChatPaneBotContext.Provider value={selectedBot || null}><ForkProvider value={forkAction}>
+    <ChatPaneBotContext.Provider value={selectedBot || null}><ForkProvider value={forkAction}><BackgroundJobsPaneContext.Provider value={backgroundJobsPane}>
     <div
       className="chat-history-pane relative flex h-full min-h-0 flex-col overflow-hidden"
       style={{ height: "100%", "--chat-bottom-stack-height": `${bottomStackHeight}px` } as React.CSSProperties}
@@ -621,6 +623,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
           hasActivePersona={!!selectedBotData?.prompt_override_id}
         />
       </div>
-    </div></ForkProvider></ChatPaneBotContext.Provider>
+    </div></BackgroundJobsPaneContext.Provider></ForkProvider></ChatPaneBotContext.Provider>
   );
 };

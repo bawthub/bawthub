@@ -15,6 +15,7 @@ function utcDay(value: string | undefined): Date | null {
 
 export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro }) {
   const routes = new Hono<AppEnv>();
+  // Both need a sign-in, but the numbers are the whole installation's.
   routes.use("/api/tasks/retros/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
   routes.get("/api/tasks/retros/weekly", async (c) => {
     const user = boundUser(c, ...c.req.queries("userId") ?? []);
@@ -42,7 +43,7 @@ export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro })
       end = new Date(start.getTime() + 7 * DAY);
     }
     try {
-      return c.json(await deps.loadWeeklyRetro(user, start.toISOString(), end.toISOString(), filter));
+      return c.json(await deps.loadWeeklyRetro(start.toISOString(), end.toISOString(), filter));
     } catch (e) { return failure(c, e); }
   });
   routes.get("/api/tasks/retros/task/:taskRef", async (c) => {
@@ -50,7 +51,7 @@ export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro })
     if (user instanceof Response) return user;
     const ref = c.req.param("taskRef");
     if (!isTaskRef(ref)) return c.json({ error: "Invalid task reference." }, 400);
-    try { return c.json(await deps.loadTaskRetro(ref, user)); }
+    try { return c.json(await deps.loadTaskRetro(ref)); }
     catch (e) { return failure(c, e); }
   });
   return routes;

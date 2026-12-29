@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { RETRO_NOTES, retroTotals, summarizeRetro, type RetroTurn, type WeeklyRetro } from "@/lib/taskRetro";
+import { spendRows, type UsageCharges } from "@/lib/usageSpend";
 import { WeeklyRetroReport } from "./WeeklyRetroReport";
 import { compact, costSlices, dateRange, nextSort, percentText, roleRows, shareOf, sortRows, tokenTotal } from "./weeklyRetroRows";
 
@@ -11,9 +12,10 @@ const turn = (id: string, bot: string, task: string, cost: number | null, reques
   id, bot_id: bot, task_ref: task, created_at: "2026-11-03T00:00:00.000Z", ended_at: null, attribution_source: "exact",
   trigger_message_id: null, candidate_task_refs: [task], linked_tasks: [task], message_kind: null, billing_mode: "subscription",
   vendor: "anthropic", cost_usd: cost, fresh_input_tokens: 10, cache_read_tokens: 90, cache_write_tokens: 5,
-  output_tokens: 3, model_requests: requests,
+  output_tokens: 3, model_requests: requests, model: "claude-opus-5-6@anthropic-oauth",
 });
-function weekly(turns: RetroTurn[], left: RetroTurn[] = [], warnings: string[] = []): WeeklyRetro {
+const NO_CHARGES: UsageCharges = { paths: {}, background: [], deleted: [] };
+function weekly(turns: RetroTurn[], left: RetroTurn[] = [], warnings: string[] = [], charges = NO_CHARGES): WeeklyRetro {
   const refs = [...new Set(turns.map((t) => t.task_ref!))];
   return {
     start: "2026-11-02T00:00:00.000Z", end: "2026-11-09T00:00:00.000Z",
@@ -21,6 +23,7 @@ function weekly(turns: RetroTurn[], left: RetroTurn[] = [], warnings: string[] =
     tasks: refs.map((shortId) => ({ shortId, title: `Title ${shortId}`, status: "IN_PROGRESS",
       totals: retroTotals(turns.filter((t) => t.task_ref === shortId)) })),
     unattributed: retroTotals(left), warnings: [...warnings, ...RETRO_NOTES],
+    spend: spendRows([...turns, ...left], charges, () => true, true),
   };
 }
 const client = new QueryClient();
@@ -52,10 +55,19 @@ test("tokens add fresh input, cache reads and output, never cache writes", () =>
 });
 
 test("cost by role keeps five slices at most and leaves out unpriced roles", () => {
-  assert.deepEqual(costSlices([row("a", 3), row("none", null), row("b", 1)]).map((s) => [s.label, s.share]), [["a", 75], ["b", 25]]);
-  assert.deepEqual(costSlices([6, 5, 4, 3, 2, 1].map((n) => row(`r${n}`, n))).map((s) => [s.label, s.cost]),
+  const estimates = (rows: Parameters<typeof costSlices>[0]) => costSlices(rows).subscription;
+  assert.deepEqual(estimates([row("a", 3), row("none", null), row("b", 1)]).map((s) => [s.label, s.share]), [["a", 75], ["b", 25]]);
+  assert.deepEqual(estimates([6, 5, 4, 3, 2, 1].map((n) => row(`r${n}`, n))).map((s) => [s.label, s.cost]),
     [["r6", 6], ["r5", 5], ["r4", 4], ["r3", 3], ["Other", 3]]);
-  assert.deepEqual(costSlices([row("none", null)]), []);
+  assert.deepEqual(costSlices([row("none", null)]), { api: [], subscription: [] });
+});
+
+test("each kind of cost has its own ring, with a role in the same place and color in both", () => {
+  const paid = { ...turn("p", "robin", "x", 1), billing_mode: "metered" };
+  const { api, subscription } = costSlices([row("a", 30), { ...row("b", 10), totals: retroTotals([turn("s", "robin", "x", 10), paid]) }]);
+  assert.deepEqual(api.map((s) => [s.label, s.share]), [["a", 0], ["b", 100]]);
+  assert.deepEqual(subscription.map((s) => [s.label, s.share]), [["a", 75], ["b", 25]]);
+  assert.deepEqual(api.map((s) => s.color), subscription.map((s) => s.color));
 });
 
 test("percentages never round a part up to the whole or a real amount to zero", () => {
@@ -100,14 +112,14 @@ test("rows show all four figures, with missing prices, unlinked work, task links
   const page = html(weekly(
     [turn("1", "robin", "TASK-1", 2), turn("2", "robin", "TASK-1", null), turn("3", "wren", "TASK-2", null)],
     [turn("4", "robin", "TASK-9", 7)], ["Usage read was cut short."]));
-  assert.match(page, /aria-label="Title TASK-1, Cost \$2\.00, Tokens 206, Turns 2, Requests 4"/);
+  assert.match(page, /aria-label="Title TASK-1, Subscription estimate \$2\.00, Tokens 206, Turns 2, Requests 4"/);
   assert.match(page, /aria-label="Title TASK-2, Cost not reported, Tokens 103, Turns 1, Requests 2"/);
   assert.match(page, /aria-label="Sort by Cost, descending"/);
   assert.match(page, /Unpriced turns<\/dt><dd>1</);
   assert.doesNotMatch(page, /partial|Unmeasured|Turns measured/i);
   assert.match(page, /Linked turns<\/span><b>75%/);
   assert.match(page, /\$7\.00/);
-  assert.match(page, /href="\/tasks\/retro\?from=2026-11-02&amp;to=2026-11-08&amp;bots=robin&amp;taskModal=TASK-1"/);
+  assert.match(page, /href="\/tasks\/usage\?from=2026-11-02&amp;to=2026-11-08&amp;bots=robin&amp;taskModal=TASK-1"/);
   assert.match(page, /Usage read was cut short/);
   assert.doesNotMatch(page, /subscription invoice/);
   assert.doesNotMatch(page, /Show all/);
@@ -125,4 +137,45 @@ test("long task lists start at the top five", () => {
   assert.match(page, /Show all 7 tasks/);
   assert.match(page, /Title TASK-5/);
   assert.doesNotMatch(page, /Title TASK-6/);
+});
+
+test("charges and estimates are never added, one legend names them, and missing prices are said", () => {
+  const paid = { ...turn("4", "wren", "TASK-1", 4), billing_mode: "metered", model: "claude-opus-5-6@anthropic-api" };
+  const page = html(weekly([turn("1", "robin", "TASK-1", 2), turn("2", "robin", "TASK-1", null), paid], [], [], {
+    paths: { "anthropic-api": { kind: "api", vendor: "anthropic", key_name: "Work", connected_at: "2026-11-04T00:00:00Z" },
+      "openrouter-chat": { kind: "api", vendor: "openrouter", key_name: null, connected_at: null } },
+    background: [{ path: "openrouter-chat", earlier_key: false, model: "small@x", bot_id: null, calls: 9, unpriced: 1, cost_usd: "0.5" }],
+    deleted: [{ path: "openrouter-chat", earlier_key: false, model: null, calls: 2, unpriced: 0, cost_usd: "0.25" }],
+  }));
+  assert.equal(page.match(/not actual cost through subscription/g)?.length, 1);
+  assert.doesNotMatch(page, /API estimate|USD estimate|\$6\.\d\d/);
+  assert.match(page, /opus-5-6<small[^>]*>1 turn unpriced</);
+  assert.match(page, /Deleted chats<small[^>]*>Model not recorded</);
+  assert.match(page, /\$4\.75/); // every API amount
+  assert.match(page, /Anthropic · Key unknown/);
+  assert.match(page, /1 background call unpriced/);
+  assert.match(page, /No bot/);
+});
+
+test("opening a model lists each bot that used it, and work with no bot, with its own amount", () => {
+  const used = (id: string, bot: string, cost: number) =>
+    ({ ...turn(id, bot, "TASK-1", cost), billing_mode: "metered", model: "deep-1@openrouter-chat" });
+  const page = html(weekly([used("1", "robin", 1.25), used("2", "robin", 1), used("3", "wren", 0.5)], [], [], {
+    paths: { "openrouter-chat": { kind: "api", vendor: "openrouter", key_name: null, connected_at: null } },
+    background: [{ path: "openrouter-chat", earlier_key: false, model: "deep-1@openrouter-chat", bot_id: null, calls: 9, unpriced: 0, cost_usd: "0.75" }],
+    deleted: [],
+  }));
+  const models = page.slice(page.indexOf('aria-label="By model"'), page.indexOf('aria-label="By account"'));
+  const opened = models.slice(models.indexOf("</summary>"), models.indexOf("</details>"));
+  assert.match(models, /\$3\.50/); // the row's total
+  for (const own of [/robin[\s\S]*\$2\.25/i, /wren[\s\S]*\$0\.50/i, /No bot[\s\S]*Background[\s\S]*\$0\.75/]) assert.match(opened, own);
+});
+
+test("Ollama Cloud turns are counted apart from local ones, at no price", () => {
+  const paths: UsageCharges["paths"] = { ollama: { kind: "local", vendor: "local", key_name: null, connected_at: null } };
+  const own = (id: string, model: string) => ({ ...turn(id, "robin", "TASK-1", 0), billing_mode: "unknown", vendor: "local", model: `${model}@ollama` });
+  const page = html(weekly([own("1", "small-8b"), own("2", "small-8b"), own("3", "big-cloud")], [], [], { ...NO_CHARGES, paths }));
+  assert.match(page, /<b>Local<\/b><small>2 turns</);
+  assert.match(page, /<b>Ollama Cloud<\/b><small>1 turn</);
+  assert.match(page, /2 turns local · 1 turn on Ollama Cloud/);
 });

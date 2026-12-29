@@ -4,6 +4,7 @@
  * end, Stop, a failed turn, the resume race and the metadata graft. Pure: no
  * store, no React.
  */
+import { failedTurnNote } from "@/lib/turnErrorText";
 import type { Message } from "../messageTypes";
 
 /** One rule for "the user stopped this turn", shared by the live turn_complete
@@ -133,7 +134,7 @@ export function buildFailedTurnMessage(
 ): Message {
   const { partialText, partialReasoning } = input;
   const copy = ownCopy(input);
-  const note = `⚠️ Turn failed${failure.errorText ? ` — ${failure.errorText}` : ""}. Resend or say "continue" to retry.`;
+  const note = failedTurnNote(failure.errorText);
   const reasoning = longer(copy?.reasoning, partialReasoning);
   const replyToMessageId = copy?.replyToMessageId ?? input.replyToMessageId;
   return {

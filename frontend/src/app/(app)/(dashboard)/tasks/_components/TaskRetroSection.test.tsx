@@ -15,7 +15,7 @@ test("compact summary keeps honesty cues and renders only the active tab", () =>
   const html = renderToStaticMarkup(<TaskRetroBody retro={retro()} />);
   assert.match(html, /Unmeasured/);
   assert.match(html, /Missing ≠ \$0/);
-  assert.match(html, /API-equivalent, not billed/);
+  assert.equal(html.match(/not actual cost through subscription/g)?.length, 1);
   assert.match(html, /1 measurement note/);
   assert.equal((html.match(/role="tabpanel"/g) ?? []).length, 1);
   assert.match(html, /aria-selected="true"[^>]*>Overview/);
@@ -26,6 +26,7 @@ test("compact summary keeps honesty cues and renders only the active tab", () =>
 });
 test("priced breakdown visibly discloses the GPT base-rate limitation", () => {
   const priced = retro();
+  priced.totals.spend.subscription = 0.02;
   priced.totals.metrics.cost_usd = { value: 0.02, measured: 1, coverage: 100 };
   const html = renderToStaticMarkup(<TaskRetroBody retro={priced} initialTab="Breakdown" />);
   assert.match(html, /\$0\.02/);

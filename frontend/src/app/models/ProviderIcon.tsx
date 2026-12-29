@@ -2,7 +2,7 @@
 
 import { splitNumbered } from "@/app/providers/useProviders";
 import React from "react";
-import { Box, Cpu, Waypoints } from "lucide-react";
+import { Box, Cloud, Cpu, Waypoints } from "lucide-react";
 
 /**
  * Per-provider brand glyph for the usage popover header.
@@ -109,6 +109,7 @@ const PROVIDER_GLYPHS: Record<string, (p: GlyphProps) => React.ReactElement> = {
   // OpenRouter — multi-provider router; waypoints reads as "routes".
   openrouter: ({ className }) => <Waypoints className={className} aria-hidden />,
   local: ({ className }) => <Cpu className={className} aria-hidden />,
+  "ollama-cloud": ({ className }) => <Cloud className={className} aria-hidden />,
   other: ({ className }) => <Box className={className} aria-hidden />,
 };
 

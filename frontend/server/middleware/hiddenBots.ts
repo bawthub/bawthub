@@ -12,6 +12,8 @@ import { llmUnavailable } from "../lib/llmFetch";
 
 /** The person's own saved words and files, and the voice backend's own routes. */
 const NOT_OURS = /^\/api\/(?:v1|preferences|uploads\/serve)(?:\/|$)/;
+/** Usage: what every bot cost, private ones by name, so the totals add up for whoever looks (TASK-4629). Never what was said. */
+const USAGE = /^\/api\/tasks\/retros\//;
 /** Filter values that name no bot. */
 const NO_BOT = new Set(["", "all", "none", "unassigned"]);
 
@@ -32,7 +34,7 @@ async function namedBots(c: Context): Promise<string[]> {
 export function hiddenBots() {
   return async (c: Context<AppEnv>, next: Next): Promise<Response | void> => {
     const { path } = c.req;
-    if (seesEveryBot(c) || NOT_OURS.test(path) || llmTarget(path) !== null) return next();
+    if (seesEveryBot(c) || NOT_OURS.test(path) || USAGE.test(path) || llmTarget(path) !== null) return next();
     const named = await namedBots(c);
     if (named.length) {
       try {

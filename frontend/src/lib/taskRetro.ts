@@ -1,4 +1,6 @@
 /** TASK-2019: shared deterministic accounting. Null is unmeasured, not zero. */
+import { addAmounts, billedKind, largerOf, type Spend, type SpendRow } from "./usageSpend";
+
 export const RETRO_METRICS = [
   "cost_usd", "fresh_input_tokens", "cache_read_tokens", "cache_write_tokens",
   "output_tokens", "model_requests",
@@ -10,11 +12,15 @@ export type RetroTurn = UsageValues & {
   ended_at: string | null; attribution_source: string; trigger_message_id: string | null;
   candidate_task_refs: string[]; linked_tasks: string[]; message_kind: string | null;
   billing_mode: string; vendor: string | null;
+  /** `model@access_path`; null when none was recorded. */
+  model: string | null;
 };
 export type RetroTotals = {
   turns: number;
   metrics: Record<RetroMetric, { value: number | null; measured: number; coverage: number | null }>;
   cacheReadPct: number | null;
+  /** The cost, API charges and subscription estimates apart (TASK-4556). `metrics.cost_usd` mixes them: only its coverage is for show. */
+  spend: Spend;
 };
 export type RetroProcess = {
   dispatchAt: string | null; firstWorkAt: string | null; firstReviewAt: string | null;
@@ -40,6 +46,8 @@ export type WeeklyRetro = RetroSummary & {
   start: string; end: string; warnings: string[];
   tasks: Array<{ shortId: string; title: string; status: string; totals: RetroTotals }>;
   unattributed: RetroTotals;
+  /** All matching work, linked to a task or not, with background work and deleted chats (TASK-4556). */
+  spend: SpendRow[];
 };
 /** Always true of a retro, whatever was read. Any other warning is about this particular read. */
 export const RETRO_NOTES: readonly string[] = [
@@ -49,7 +57,11 @@ export const RETRO_NOTES: readonly string[] = [
 ];
 export type QuotaRead = {
   start: number; end: number; fetched_at: number; utilization_pct: number;
-  turns: RetroTurn[]; truncated: boolean;
+  /** The one Claude subscription this limit belongs to; each has its own. */
+  access_path: string;
+  /** Every bot's turns on that subscription in the week so far. */
+  fleet: { turns: number; priced_turns: number; cost_usd: string | null };
+  truncated: boolean;
 };
 
 function measured(value: unknown): number | null {
@@ -57,9 +69,12 @@ function measured(value: unknown): number | null {
   const n = typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
+/** Largest first, by the larger kind of cost. */
+export const byCost = (a: { totals: RetroTotals }, b: { totals: RetroTotals }) =>
+  (largerOf(b.totals.spend) ?? -1) - (largerOf(a.totals.spend) ?? -1);
 const percent = (n: number, d: number) => d ? Math.round(1000 * n / d) / 10 : null;
 
-export function retroTotals(turns: readonly UsageValues[]): RetroTotals {
+export function retroTotals(turns: ReadonlyArray<UsageValues & Pick<RetroTurn, "billing_mode">>): RetroTotals {
   const metrics = Object.fromEntries(RETRO_METRICS.map((key) => {
     const values = turns.map((turn) => measured(turn[key])).filter((v): v is number => v !== null);
     return [key, { value: values.length ? values.reduce((a, b) => a + b, 0) : null,
@@ -69,7 +84,12 @@ export function retroTotals(turns: readonly UsageValues[]): RetroTotals {
   const paired = turns.filter((t) => measured(t.fresh_input_tokens) !== null && measured(t.cache_read_tokens) !== null);
   const fresh = paired.reduce((s, t) => s + measured(t.fresh_input_tokens)!, 0);
   const cached = paired.reduce((s, t) => s + measured(t.cache_read_tokens)!, 0);
-  return { turns: turns.length, metrics, cacheReadPct: percent(cached, cached + fresh) };
+  const spend: Spend = { api: null, subscription: null };
+  for (const turn of turns) {
+    const kind = billedKind(turn.billing_mode);
+    if (kind) spend[kind] = addAmounts(spend[kind], measured(turn.cost_usd));
+  }
+  return { turns: turns.length, metrics, cacheReadPct: percent(cached, cached + fresh), spend };
 }
 
 export function canonicalRef(ref: string, aliases: ReadonlyMap<string, string>): string {
@@ -80,8 +100,6 @@ export function canonicalRef(ref: string, aliases: ReadonlyMap<string, string>):
 export function summarizeRetro(
   assigned: RetroTurn[], candidates: number, missingLinkedTurns: number,
   tags: ReadonlyMap<string, string[]>, quota: QuotaRead | null,
-  taskRef?: string, window?: { start: string; end: string },
-  match: (turn: RetroTurn) => boolean = () => true,
 ): RetroSummary {
   const group = (key: (turn: RetroTurn) => string) => {
     const groups = new Map<string, RetroTurn[]>();
@@ -91,7 +109,7 @@ export function summarizeRetro(
       if (list) list.push(turn); else groups.set(name, [turn]);
     }
     return [...groups].map(([key, turns]) => ({ key, totals: retroTotals(turns) }))
-      .sort((a, b) => (b.totals.metrics.cost_usd.value ?? -1) - (a.totals.metrics.cost_usd.value ?? -1));
+      .sort(byCost);
   };
   const quotaResult: RetroSummary["quota"] = {
     estimatedPct: null, start: null, end: null, asOf: null, pricedCoverage: null,
@@ -101,21 +119,25 @@ export function summarizeRetro(
     quotaResult.start = new Date(quota.start * 1000).toISOString();
     quotaResult.end = new Date(quota.end * 1000).toISOString();
     quotaResult.asOf = new Date(quota.fetched_at * 1000).toISOString();
-    const subscription = quota.turns.filter((t) => t.vendor === "anthropic" && t.billing_mode === "subscription");
-    const fleet = retroTotals(subscription);
-    quotaResult.pricedCoverage = fleet.metrics.cost_usd.coverage;
-    // Task lifetime uses its same-quota-week slice, not its lifetime spend.
-    const cohort = subscription.filter((t) => taskRef ? t.task_ref === taskRef
-      : (!window || t.created_at >= window.start && t.created_at < window.end) && t.task_ref !== null && match(t));
+    quotaResult.pricedCoverage = percent(quota.fleet.priced_turns, quota.fleet.turns);
+    // Only the assigned work done inside the quota week, not its lifetime spend.
+    const cohort = assigned.filter((t) => {
+      const at = Date.parse(t.created_at);
+      return t.billing_mode === "subscription" && !!t.model?.endsWith(`@${quota.access_path}`)
+        && at >= quota.start * 1000 && at < quota.fetched_at * 1000;
+    });
     const cost = retroTotals(cohort).metrics.cost_usd.value;
-    const denominator = fleet.metrics.cost_usd.value;
-    if (!quota.truncated && cohort.length && cost !== null && denominator !== null && denominator > 0
-        && quota.utilization_pct >= 0 && quota.utilization_pct <= 100 && cost <= denominator) {
-      quotaResult.estimatedPct = cost / denominator * quota.utilization_pct;
-      quotaResult.reason = "Estimate: recorded task API-equivalent $ / recorded visible-user fleet subscription $ × quota utilization. Not measured task quota; other users/private bots are outside this basis.";
+    const denominator = measured(quota.fleet.cost_usd);
+    // The fleet total is a decimal sum and this one is floating point, so equal
+    // spend can differ in the last digits (0.1 + 0.2 > 0.3).
+    const share = cost !== null && denominator ? cost / denominator : null;
+    if (!quota.truncated && cohort.length && share !== null
+        && quota.utilization_pct >= 0 && quota.utilization_pct <= 100 && share <= 1 + 1e-9) {
+      quotaResult.estimatedPct = Math.min(share, 1) * quota.utilization_pct;
+      quotaResult.reason = "Estimate: recorded task API-equivalent $ / recorded fleet $ on the first Claude subscription × its quota utilization. Not measured task quota; other subscriptions are outside this basis.";
     } else {
       quotaResult.reason = quota.truncated ? "Unavailable: quota-week basis exceeds the read limit."
-        : "Unavailable: no priced matching Anthropic-subscription work in this recorded quota week.";
+        : "Unavailable: no priced matching work on the first Claude subscription in this recorded quota week.";
     }
   }
   return {
@@ -129,6 +151,19 @@ export function summarizeRetro(
       return roles.length ? `${roles.join(" + ")} (current tags; inferred)` : "unknown role";
     }),
     quota: quotaResult,
+  };
+}
+
+/** Exact task links decide a turn's task unless it was explicitly associated:
+ * one linked task wins, several leave it ambiguous and charged to none. */
+export function withLinks(turn: RetroTurn, linked: readonly string[]): RetroTurn {
+  if (!linked.length) return turn;
+  const explicit = turn.task_ref !== null && turn.attribution_source === "association";
+  return {
+    ...turn, linked_tasks: [...linked],
+    candidate_task_refs: [...new Set([...turn.candidate_task_refs, ...linked])],
+    ...(explicit ? {} : linked.length > 1 ? { task_ref: null, attribution_source: "ambiguous" }
+      : { task_ref: linked[0], attribution_source: "task_turn_link" }),
   };
 }
 

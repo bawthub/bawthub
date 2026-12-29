@@ -6,13 +6,13 @@
  * each must stay self-contained: no imports, nothing from this module's scope.
  */
 
-/** Something the reader did that isn't a scroll: asked for the bars, tapped the page, or pressed Escape. */
-export type Reach = "ask" | "edge" | "page" | "escape";
+/** Something the reader did that isn't a scroll: asked for the bars, pulled at the top, tapped the page, or pressed Escape. */
+export type Reach = "ask" | "pull" | "edge" | "page" | "escape";
 
 /**
  * Tells the viewer when the reader reaches for the bars, which has to work on a
- * page too short to scroll. `ask`: a tap near the top, or pulling down or
- * wheeling up. `edge`: the mouse at the very top. `page`: any other
+ * page too short to scroll. `ask`: a tap near the top. `pull`: pulling
+ * down or wheeling up. `edge`: the mouse at the very top. `page`: any other
  * tap, or the mouse back from the top.
  * What the page uses for itself (its own buttons, a drag it handles) is left alone.
  */
@@ -51,14 +51,14 @@ export function watchReach(area: Window | HTMLElement, say: (what: Reach) => voi
       if (pull === null || event.defaultPrevented || event.touches.length !== 1) { pull = null; return; }
       if (event.touches[0]!.clientY - pull < PULL) return;
       pull = null;
-      say("ask");
+      say("pull");
     },
     wheel: (event: WheelEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.deltaY > 0) { wheeled = 0; return; }
       wheeled -= event.deltaY;
       if (wheeled < PULL) return;
       wheeled = 0;
-      say("ask");
+      say("pull");
     },
   };
   for (const [name, run] of Object.entries(handlers)) area.addEventListener(name, run as EventListener, { passive: true });
@@ -130,8 +130,10 @@ export type FrameBridgeConfig = {
  *
  * The viewer's bars lie over the page. `pad` is room left for them above the
  * content, so nothing is covered at the top; changing it scrolls by the same
- * amount, so what the reader sees stays put. While bars cover the top, menus
- * the page itself pins there move down below them (`cover`).
+ * amount, so what the reader sees stays put. The bars scroll off with that room,
+ * or stay over the top (`cover`); menus the page itself pins there keep below
+ * them. A sticky one does so by itself in the room; a fixed one is moved here
+ * with every scroll, because an answer from the viewer would come too late.
  */
 export function frameBridge(
   config: FrameBridgeConfig,
@@ -144,7 +146,9 @@ export function frameBridge(
   let inner = 0;
   let queued = false;
   let sent = "";
-  let pinned: [HTMLElement, string, string][] = [];
+  let covered = 0;
+  type Own = [name: string, value: string, priority: string];
+  let pinned: { el: HTMLElement; top: number; fixed: boolean; ownTop: Own; ownEasing: Own }[] = [];
 
   const jump = (left: number, top: number) => window.scrollTo({ left, top, behavior: "instant" });
   const restore = () => { if (config.x || config.y) jump(config.x, config.y + pad); };
@@ -170,25 +174,51 @@ export function frameBridge(
     requestAnimationFrame(() => { queued = false; report(); });
   };
 
-  const release = () => {
-    for (const [el, value, priority] of pinned) {
-      if (value) el.style.setProperty("top", value, priority);
-      else el.style.removeProperty("top");
-    }
-    pinned = [];
+  const own = (el: HTMLElement, name: string): Own => [name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)];
+  const giveBack = (el: HTMLElement, [name, value, priority]: Own) => {
+    if (value) el.style.setProperty(name, value, priority);
+    else el.style.removeProperty(name);
   };
-  /** Moves what the page keeps at the top of the window to below the bars. */
+  /** The page's own easing would trail behind the scroll, and give a wrong answer while it runs. */
+  const stopEasing = (el: HTMLElement) => el.style.setProperty("transition-property", "none", "important");
+  let held = -1;
+  /** Puts what the page keeps at the top of the window right below the bars. */
+  const hold = () => {
+    const room = Math.max(0, pad - Math.max(0, window.scrollY));
+    if (room === held) return;
+    const following = held > covered;
+    held = room;
+    for (const { el, top, fixed, ownEasing } of pinned) {
+      if (fixed && room > covered) stopEasing(el);
+      else if (!following) giveBack(el, ownEasing);
+      el.style.setProperty("top", `${top + (fixed ? Math.max(covered, room) : covered)}px`, "important");
+      if (!fixed || room > covered || !following) continue;
+      // It takes its last step at once, too, before its easing is back.
+      void getComputedStyle(el).top;
+      giveBack(el, ownEasing);
+    }
+  };
   const clear = (cover: number) => {
-    release();
+    const before = pinned;
+    pinned = [];
+    for (const { el, ownTop } of before) { stopEasing(el); giveBack(el, ownTop); }
+    scan(cover, before);
+    for (const { el, ownEasing } of before) giveBack(el, ownEasing);
+    covered = cover;
+    held = -1;
     page.style.scrollPaddingTop = cover ? `${cover}px` : "";
-    if (!cover || !document.body) return;
-    const found: [HTMLElement, number][] = [];
+    hold();
+  };
+  const scan = (cover: number, before: typeof pinned) => {
+    const reach = Math.max(cover, pad);
+    if (!reach || !document.body) return;
     for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
       const style = getComputedStyle(el);
-      if (style.position !== "fixed" && style.position !== "sticky") continue;
+      const fixed = style.position === "fixed";
+      if (!fixed && style.position !== "sticky") continue;
       const top = parseFloat(style.top);
-      if (!(top < cover) || !el.style) continue;
-      if (style.position === "fixed") {
+      if (!(top < (fixed ? reach : cover)) || !el.style) continue;
+      if (fixed) {
         // Held by something other than the window, or moved away by the page itself.
         if (Math.abs(el.getBoundingClientRect().top - (parseFloat(style.marginTop) || 0) - top) > 2) continue;
       } else {
@@ -196,11 +226,8 @@ export function frameBridge(
         while (up && up !== document.body && up !== page && getComputedStyle(up).overflowY === "visible") up = up.parentElement;
         if (up && up !== document.body && up !== page) continue; // sticks inside a panel, not the window
       }
-      found.push([el, top]);
-    }
-    for (const [el, top] of found) {
-      pinned.push([el, el.style.getPropertyValue("top"), el.style.getPropertyPriority("top")]);
-      el.style.setProperty("top", `${top + cover}px`, "important");
+      const known = before.find((one) => one.el === el);
+      pinned.push({ el, top, fixed, ownTop: known?.ownTop ?? own(el, "top"), ownEasing: known?.ownEasing ?? own(el, "transition-property") });
     }
   };
   const makeRoom = (next: number, cover: number) => {
@@ -246,7 +273,7 @@ export function frameBridge(
     event.preventDefault();
     parent.postMessage({ type: config.link, href: url.href }, "*");
   });
-  addEventListener("scroll", soon, { passive: true });
+  addEventListener("scroll", () => { report(); hold(); }, { passive: true });
   addEventListener("resize", soon);
   addEventListener("load", () => { restore(); report(); });
   if (typeof ResizeObserver !== "undefined") {

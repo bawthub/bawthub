@@ -65,7 +65,7 @@ test("all OK: every group folded to one line, no Problems box, no latency anywhe
   assert.doesNotMatch(html, /\d+ ms/);
   assert.match(html, /href="\/ops\/services"/);
   assert.match(html, /href="\/settings\/integrations"/);
-  assert.match(html, /href="\/ops\/usage"/);
+  assert.match(html, /href="\/ops\/limits"/);
   assert.match(html, /last update/);
   assert.match(html, /data-maintenance/);
   // Unset providers read "not set up", never OK plus Not configured.

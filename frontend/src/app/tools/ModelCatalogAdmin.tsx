@@ -92,6 +92,11 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
       (group?.querySelector("details[open]") ?? group)?.scrollIntoView({ block: "center" });
     }, 50);
   };
+  const showWhoRunsWhat = () => {
+    const heading = document.getElementById("bot-map-heading");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "center" });
+  };
   const chatModels = configuredProviders.reduce((total, provider) => total + provider.models.length, 0);
 
   const laneOf = (route: ModelEndpoint | undefined) => {
@@ -201,7 +206,7 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
       ) : (<BotModelDragProvider bots={bots} onDrop={requestDrop} readOnly={!canManage}>
         <div className="grid gap-7">
         <section aria-labelledby="bot-map-heading" className="@container min-w-0">
-          <div className="mb-2 px-1"><h2 id="bot-map-heading" className={HEADING}>Who runs what</h2><p className="mt-1 text-caption text-white/45">The model behind each bot, and the default for pictures and video.{canManage ? <> <span className="pointer-coarse:hidden">Drag a bot onto another row or a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto another row or a model below.</span></> : null}</p></div>
+          <div className="mb-2 px-1"><h2 id="bot-map-heading" tabIndex={-1} className={clsx(HEADING, "outline-none")}>Who runs what</h2><p className="mt-1 text-caption text-white/45">The model behind each bot, and the default for pictures and video.{canManage ? <> <span className="pointer-coarse:hidden">Drag a bot onto another row or a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto another row or a model below.</span></> : null}</p></div>
           <div className={KINDS_GRID}>
             <KindPanel kind="chat" title="Chat" subtitle={`${bots.length} bot${bots.length === 1 ? "" : "s"} and background jobs`} className="@[44rem]:col-span-2">
               <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} jobs={jobs} onMoveJobs={canManage ? (endpoint) => void moveJobs(endpoint) : undefined} />
@@ -249,7 +254,7 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
         onRouteSettings={() => { const { row } = managing; setManaging(null); editEndpoint(row.route); }}
         onRemove={() => removeFromLane(managing)}
         onClose={() => setManaging(null)} /> : null}
-      {adding ? <AddLibraryModelDialog start={adding} onClose={closeAdd} onSetUp={showAccounts} /> : null}
+      {adding ? <AddLibraryModelDialog start={adding} onClose={closeAdd} onChooseBots={showWhoRunsWhat} onSetUp={showAccounts} /> : null}
       <ModelCatalogSheets editors={editors} models={models} accessPaths={accessPaths} />
     </div>
   );

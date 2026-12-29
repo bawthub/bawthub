@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { friendlyModelName, listedModelName } from "./modelNames";
+import { exactNameFirst, friendlyModelName, listedModelName } from "./modelNames";
+
+test("a search lists the model called exactly that first, and leaves the rest in order (TASK-4639)", () => {
+  const ids = ["acme/acme-v4-1214", "acme/acme-v4:batch", "acme/acme-v4", "other/acme-v4-pro"];
+  const sorted = (query: string) => exactNameFirst(ids, query, (id) => [id, friendlyModelName(id)]);
+  const first = ["acme/acme-v4", "acme/acme-v4-1214", "acme/acme-v4:batch", "other/acme-v4-pro"];
+  for (const query of ["Acme V4", " acme-v4 ", "acme/acme-v4"]) assert.deepEqual(sorted(query), first, query);
+  for (const query of ["", "acme"]) assert.deepEqual(sorted(query), ids, query);
+});
 
 test("a listed model uses the server's name, or one made from its ID (TASK-3851, TASK-4234)", () => {
   assert.equal(listedModelName({ id: "acme/acme-v4.1-flash", name: "ACME V4.1 Flash" }), "ACME V4.1 Flash");

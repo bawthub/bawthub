@@ -2,7 +2,8 @@
  * TASK-4077: what setup's Connect step offers and says. Links, prices and
  * company names live here and nowhere else.
  */
-import type { ConnectionBilling, FailedConnection } from "./connection";
+import { isOllamaCloudModel, OLLAMA_CLOUD, providerDisplayName } from "@/app/models/modelProviders";
+import type { ConnectionBilling, FailedConnection, ModelChoice, ReadyConnection } from "./connection";
 
 export type PanelKind = "claude" | "chatgpt" | "chatgpt-app" | "key" | "local" | "none";
 
@@ -101,6 +102,29 @@ export function haveFor(provider: string): string {
     ?? MORE.flatMap((group) => group.rows).find((row) => row.provider === provider)?.label ?? connectionName(provider);
 }
 
+const OLLAMA_CLOUD_NAME = providerDisplayName(OLLAMA_CLOUD);
+/** Ollama also lists models that run on its own servers, under any name (TASK-4640). Undefined when nothing says where. */
+const onOllamaCloud = (provider: string, { model_id, remote }: Pick<ModelChoice, "model_id" | "remote">) =>
+  provider === "ollama" && (isOllamaCloudModel(model_id) || remote);
+
+type ModelInUse = Pick<ReadyConnection, "provider_id" | "model_id" | "options">;
+const inUseOnCloud = ({ provider_id, model_id, options }: ModelInUse) =>
+  onOllamaCloud(provider_id, options.find((option) => option.model_id === model_id) ?? { model_id });
+
+/** "You have: …" once a model answered. */
+export function haveNow(connection: ModelInUse, answer: Answer | null): string {
+  const cloud = inUseOnCloud(connection);
+  if (cloud) return `a model on ${OLLAMA_CLOUD_NAME}`;
+  if (!answer) return haveFor(connection.provider_id);
+  if (cloud === undefined) return "a model in Ollama";
+  return answer.panel === "none" ? "an API key" : answer.have;
+}
+
+/** Why a model is on the short list, and where it runs when that isn't this computer. */
+export function choiceReason(provider: string, option: ModelChoice): string {
+  return onOllamaCloud(provider, option) ? `${option.reason} Runs on ${OLLAMA_CLOUD_NAME}, not on this computer.` : option.reason;
+}
+
 const KEY_PREFIXES: [RegExp, string][] = [
   [/^sk-ant-oat/, "claude-setup-token"],
   [/^sk-ant-/, "anthropic-api"],
@@ -127,14 +151,22 @@ export function seeAllLabel(connection: { provider_id: string; billing: Connecti
   switch (connection.billing) {
     case "claude-plan":
     case "chatgpt-plan": return "See every model on this plan";
-    case "local": return connection.provider_id === "ollama" ? "See every model on this computer" : "See every model on this server";
+    case "local": return connection.provider_id === "ollama" ? "See every model in Ollama" : "See every model on this server";
     case "openrouter": return `See all ${connection.model_count} models`;
     default: return `See every ${NAMES[connection.provider_id]?.models ?? connectionName(connection.provider_id)} model`;
   }
 }
 
 /** Why these jobs could use another connection. Plans are kept for the bots; a local model takes them on once a bot uses it. */
-export function smallJobsText(billing: ConnectionBilling): string {
+export function smallJobsText(connection: ModelInUse & Pick<ReadyConnection, "billing">): string {
+  const { billing } = connection;
+  const cloud = inUseOnCloud(connection);
+  if (cloud) {
+    return `The model you picked does these too, on ${OLLAMA_CLOUD_NAME}. You can add an OpenRouter key for them instead, now or later in Settings.`;
+  }
+  if (cloud === undefined) {
+    return "The model you picked does these too, but it may be slow. An OpenRouter key can do them faster. You can skip this and add one later in Settings.";
+  }
   if (billing === "local") {
     return "The model you picked does these too, but it may be slow. An OpenRouter key can do them faster, though your chat text is then sent online. You can skip this and add one later in Settings.";
   }

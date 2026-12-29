@@ -1,12 +1,39 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressProblem, ANSWERS, checkProblem, haveFor, localServers, MORE, providerForKey, saveKeyProblem, seeAllLabel, smallJobsText, UNMARKED_KEYS } from "./connectOptions";
+import { addressProblem, ANSWERS, checkProblem, choiceReason, haveFor, haveNow, localServers, MORE, providerForKey, saveKeyProblem, seeAllLabel, smallJobsText, UNMARKED_KEYS } from "./connectOptions";
 
 test("only a plan needs a second connection for small jobs (TASK-4574)", () => {
-  assert.match(smallJobsText("claude-plan"), /Claude plan only for your bots.*need a second connection, like an OpenRouter key/);
-  assert.match(smallJobsText("key"), /couldn’t find a model.*You can add an OpenRouter key/);
-  assert.match(smallJobsText("local"), /The model you picked does these too.*sent online/);
-  for (const billing of ["key", "local"] as const) assert.doesNotMatch(smallJobsText(billing), /need/);
+  const plan = smallJobsText({ provider_id: "claude", billing: "claude-plan", model_id: "sample", options: [] });
+  const key = smallJobsText({ provider_id: "xai", billing: "key", model_id: "sample", options: [] });
+  const local = smallJobsText({ provider_id: "ollama", billing: "local", model_id: "sample:8b", options: [{ model_id: "sample:8b", name: "", reason: "", remote: false }] });
+  assert.match(plan, /Claude plan only for your bots.*need a second connection, like an OpenRouter key/);
+  assert.match(key, /couldn’t find a model.*You can add an OpenRouter key/);
+  assert.match(local, /The model you picked does these too.*sent online/);
+  for (const text of [key, local]) assert.doesNotMatch(text, /need/);
+});
+
+test("a model on Ollama Cloud is never described as on this computer (TASK-4640)", () => {
+  const using = (model_id: string, remote?: boolean, provider_id = "ollama") =>
+    ({ provider_id, billing: "local" as const, model_id, options: [{ model_id, name: "", reason: "You picked this one.", remote }] });
+  const answer = ANSWERS.find((row) => row.answer.panel === "local")!.answer;
+  // A copy of a cloud model can have any name; an older server sends no flag.
+  for (const cloud of [using("my-copy", true), using("sample:120b-cloud", true), using("sample:120b-cloud")]) {
+    assert.equal(haveNow(cloud, answer), "a model on Ollama Cloud");
+    assert.equal(haveNow(cloud, null), "a model on Ollama Cloud");
+    assert.equal(choiceReason("ollama", cloud.options[0]!), "You picked this one. Runs on Ollama Cloud, not on this computer.");
+    assert.match(smallJobsText(cloud), /on Ollama Cloud/);
+    assert.doesNotMatch(smallJobsText(cloud), /then sent online/);
+  }
+  for (const local of [using("sample:8b", false), using("sample", undefined, "llama-server")]) {
+    assert.equal(haveNow(local, answer), "a model on this computer");
+    assert.equal(choiceReason(local.provider_id, local.options[0]!), "You picked this one.");
+    assert.match(smallJobsText(local), /then sent online/);
+  }
+  const unknown = using("my-copy");
+  assert.equal(haveNow(unknown, answer), "a model in Ollama");
+  assert.equal(haveNow(unknown, null), "Ollama");
+  assert.doesNotMatch(smallJobsText(unknown), /online|computer|Cloud/);
+  assert.equal(seeAllLabel({ ...unknown, model_count: 3 }), "See every model in Ollama");
 });
 
 test("a key's first letters name its company, and look-alikes are asked about", () => {

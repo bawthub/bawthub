@@ -60,6 +60,8 @@ export interface TokenUsage {
   context_action_outcome?: "success" | "failed";
   /** "auto_new" turns: how full the previous turn left the context, in % of the compact size. */
   context_action_percent?: number;
+  /** Why an "auto_new" turn started over. "model_window": same chat, but too long for the model now in use. */
+  context_action_reason?: string;
   /** Claude Code auto-compact trigger in tokens (native /context), when reported. */
   auto_compact_threshold?: number | null;
   /** Model's max context window (from upstream SDK modelUsage). */

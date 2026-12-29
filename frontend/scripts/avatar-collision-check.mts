@@ -46,6 +46,9 @@ import path from "node:path";
 const g = globalThis as Record<string, unknown>;
 g.self = globalThis;
 g.window = globalThis;
+// App modules reached through the motion controller subscribe to window events on import; Node's global has none.
+const events = new EventTarget();
+for (const m of ["addEventListener", "removeEventListener", "dispatchEvent"] as const) g[m] = events[m].bind(events);
 g.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
 // GLTFLoader and three-vrm resolve their own `three` entry; the duplicate warning is harmless here.
 const warn = console.warn;

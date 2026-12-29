@@ -1,4 +1,4 @@
-import { accessPathQualifier, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerDisplayName } from "@/app/models/modelProviders";
+import { accessPathQualifier, endpointVendor, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, OLLAMA_CLOUD, providerDisplayName } from "@/app/models/modelProviders";
 
 /** Tells one Ollama server's two routes apart where both are listed. */
 const OLLAMA_ROUTE_LABELS: Record<string, string> = {
@@ -8,7 +8,7 @@ const OLLAMA_ROUTE_LABELS: Record<string, string> = {
 
 type ProviderGroup = { key: string; models: readonly unknown[] };
 
-type RouteLike = { accountLabel?: string; access_path_key?: string; access_vendor: string; protocol: string; auth_mechanism?: string | null; engine_kind?: string | null };
+type RouteLike = { accountLabel?: string; access_path_key?: string; access_vendor: string; protocol: string; auth_mechanism?: string | null; engine_kind?: string | null; upstream_model_id?: string | null; model_key?: string };
 
 /** Keep model-bearing providers first without losing alphabetical order within each tier. */
 export function prioritizePopulatedProviders<T extends ProviderGroup>(
@@ -58,8 +58,12 @@ const LANE_KIND_TEXT: Record<AccessLaneKind, string> = {
   "api-key": "API key",
 };
 
-export function accessLaneKindText(access: LaneAccess): string {
-  return LANE_KIND_TEXT[accessLaneKind(access)];
+/** `routes` are the models on this access: an Ollama connection can hold local and cloud ones. */
+export function accessLaneKindText(access: LaneAccess, routes: readonly RouteLike[] = []): string {
+  const own = LANE_KIND_TEXT[accessLaneKind(access)];
+  const cloud = routes.filter((route) => endpointVendor(route) === OLLAMA_CLOUD).length;
+  if (!cloud) return own;
+  return cloud === routes.length ? providerDisplayName(OLLAMA_CLOUD) : `${own} and ${providerDisplayName(OLLAMA_CLOUD)}`;
 }
 
 function baseLaneLabel(access: LaneAccess, accountLabel?: string): string {
@@ -127,7 +131,7 @@ const LOCAL_ENGINES: Record<string, string> = { "llama-cpp": "llama.cpp", vllm: 
  * How a bot reaches its model, in plain words (TASK-2594): the program that
  * runs it plus what pays for the call. "Codex subscription",
  * "Claude Code · Anthropic subscription", "Chat · ChatGPT app sign-in",
- * "Claude Code · OpenRouter API key", "Chat · Ollama (local)". `metered`
+ * "Claude Code · OpenRouter API key", "Chat · Ollama (local)", "Chat · Ollama Cloud". `metered`
  * comes only from the route's billing_mode, never from auth: a subscription
  * plan key reads "<provider> plan key", and an unknown one stays a neutral
  * "API key". `harness` alone is shown when the route is unknown.
@@ -146,7 +150,8 @@ export function botRouteSummary(
   const account = accountLabel ? ` · ${accountLabel}` : "";
   let credential: string;
   let metered = false;
-  if (route.engine_kind) credential = `${LOCAL_ENGINES[route.engine_kind] ?? route.engine_kind} (local)`;
+  if (endpointVendor(route) === OLLAMA_CLOUD) credential = providerDisplayName(OLLAMA_CLOUD);
+  else if (route.engine_kind) credential = `${LOCAL_ENGINES[route.engine_kind] ?? route.engine_kind} (local)`;
   else if (isOllamaAccess({ key: route.access_path_key })) credential = "Ollama (local)";
   else if (route.access_path_key === LLAMA_SERVER_ACCESS) credential = "llama.cpp (local)";
   else if (route.access_path_key === "openai-oauth") credential = "Codex subscription";

@@ -18,6 +18,7 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useSideChats } from "./sideChat/sideChatStore";
 import type { ChatLane } from "./sideChat/lanes";
+import { useJobsList } from "./viewport/backgroundJobsPane";
 import "./ComposerTurnStatus.css";
 
 const NO_RESUMED_STARTS: Record<string, number> = {};
@@ -91,8 +92,10 @@ function ActiveTurnStatus({ botId, draft, voiceLine, lineColor, lane }: { botId:
     pendingActivity,
   } : null, [userMessageId, phase?.turnId, pendingActivity]);
   const activity = useTurnActivity(botId, view);
+  // TASK-4625: the list under the reply already names what the turn waits on.
+  const jobsList = useJobsList(phase?.turnId);
   const [tick, setTick] = useState(() => ({ key: "", now: Date.now(), shownFor: 0 }));
-  const turnStatus = composerTurnStatus({ activity, phase, writing: !!live.content.trim(), now: tick.now });
+  const turnStatus = composerTurnStatus({ activity, phase, jobs: jobsList?.names, writing: !!live.content.trim(), now: tick.now });
   // With two chats open the chip says whose reply this is; a wait on the user keeps its own words.
   const status = lane && turnStatus.tone === "busy"
     ? { ...turnStatus, label: lane === "side" ? "Side replying" : "Main working", shortLabel: undefined, key: `lane:${lane}`, since: undefined }
@@ -113,7 +116,7 @@ function ActiveTurnStatus({ botId, draft, voiceLine, lineColor, lane }: { botId:
   return <>
     {/* Positioned against the composer panel (the text row is static). */}
     {voiceLine ?? <ComposerTurnLine tone={status.tone} color={lineColor} />}
-    {draft.trim()
+    {draft.trim() || (jobsList?.onScreen && phase?.phase === "waiting_background" && status.since === phase.since * 1000)
       ? <span role="status" aria-live="polite" className="sr-only">{status.label}</span>
       : <StatusChip status={status} elapsed={elapsed} beat={Math.floor(shownFor / 1000) % 2 === 1} />}
   </>;

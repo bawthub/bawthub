@@ -75,7 +75,7 @@ test("does not fire when a bot writes the literal marker in prose", () => {
 test("detects the marker in the TASK-790 partial + turn-failed shape", () => {
   const text = [
     "Here's the first half of a normal streamed reply that died mid-turn.",
-    `⚠️ Turn failed — claude-code error: ${CODEX_CREDENTIAL_ERROR_MARKER} HTTP 401: token expired. Resend or say "continue" to retry.`,
+    `⚠️ Turn failed — claude-code error: ${CODEX_CREDENTIAL_ERROR_MARKER} HTTP 401: token expired. If the bot doesn't start again by itself, say "continue".`,
   ].join("\n\n");
   assert.equal(detectCredentialError(text), true);
   assert.equal(credentialErrorProvider(text), "codex");

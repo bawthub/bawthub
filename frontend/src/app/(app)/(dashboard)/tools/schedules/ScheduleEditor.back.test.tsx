@@ -1,7 +1,6 @@
 /** TASK-4332: Back closes the schedule editor, asks before losing a draft, and leaves no extra step. */
 import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import test, { before, type TestContext } from "node:test";
 import React, { act, useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,7 +13,6 @@ for (const [name, value] of Object.entries({
   requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0),
   cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
 })) Object.defineProperty(globalThis, name, { configurable: true, value });
-createRequire(import.meta.url).extensions[".css"] = () => {};
 
 let createRoot: typeof import("react-dom/client").createRoot;
 let Guards: typeof import("@/lib/navigationGuard").NavigationGuards;

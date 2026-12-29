@@ -23,3 +23,9 @@ export function visibleModelSlug(model: string | null | undefined, enabled: bool
   const slug = modelSlug(model);
   return enabled && slug ? slug : null;
 }
+
+/** The short name people read: no provider, no "claude-". */
+export function formatModelName(model: string | null): string | null {
+  if (!model) return null;
+  return modelSlug(model).replace(/^claude-/, "") || model;
+}

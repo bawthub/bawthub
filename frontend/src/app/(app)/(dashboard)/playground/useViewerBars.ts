@@ -1,12 +1,14 @@
 /**
  * The Playground viewer's bars (toolbar, title, description) float over the
- * content and slide away as one, so hiding them never resizes or moves what the
- * reader is looking at (TASK-4145; the description's own rule was TASK-3916).
+ * content, so moving them never resizes or moves what the reader is looking at
+ * (TASK-4145; the description's own rule was TASK-3916).
  *
- *  - At the top the content starts below the bars, in room (`rest`) left for
- *    them above it. Scrolling past that room slides the bars away; scrolling
- *    back a little brings the toolbar and title back over the content. They
- *    are never away while that room is in view, or it would be an empty gap.
+ *  - At the top the content starts below the bars, in room left for them above
+ *    it. They scroll off with that room, like any page's header, so the top of
+ *    the content is never behind them, and come back with it the same way.
+ *  - Further down, scrolling back a little slides the toolbar and title in over
+ *    the content; scrolling on slides them away. The description opens out
+ *    below them when the reader gets back to the top.
  *  - Full screen leaves no room and starts without the bars.
  *
  * The room is padding on the viewer's own scroller, or inside the frame for a
@@ -21,23 +23,40 @@ import { watchReach, type Reach } from "./frameBridge";
 /** Finger travel that counts as scrolling away, and back, so a small wobble does neither. */
 const AWAY = 16;
 const BACK = 24;
+/** This close to the top of the content the bars wait for their room, rather than cover it. */
+const NEAR_TOP = 120;
 const SLIDE_MS = 200;
 
-/** `y` is measured from the top of the content, so it is negative in the room above it. */
-export type Bars = { shown: boolean; note: boolean; turned: number };
+/**
+ * `rest`: in their room, moving with it. `over`: held at the top of the window,
+ * over the content. `slim`: the description stays folded while they leave the
+ * room, because they came back without it.
+ */
+export type Bars = { at: "rest" | "over" | "away"; slim: boolean; turned: number };
 
-/** `room`: some of the empty room left for the bars is in view, so without them it would show as a gap. */
-export type Place = { y: number; top: boolean; room: boolean };
+/**
+ * `y` is measured from the top of the content, so it is negative in the room
+ * above it. `padded`: that room scrolls with the content.
+ */
+export type Place = { y: number; top: boolean; room: boolean; padded: boolean };
 
-export function nextBars(bars: Bars, { y, top, room }: Place, full: boolean): Bars {
-  if (top && !full) return { shown: true, note: true, turned: y };
-  const gap = room && !full;
-  if (bars.shown) {
-    const turned = Math.min(bars.turned, y);
-    return !gap && y - turned >= AWAY ? { ...bars, shown: false, turned: y } : { ...bars, turned };
+const AT_REST: Bars = { at: "rest", slim: false, turned: 0 };
+
+export function nextBars(bars: Bars, { y, top, room, padded }: Place, full: boolean): Bars {
+  if (!full) {
+    if (top) return { ...AT_REST, turned: y };
+    if (bars.at !== "over" && room) return { ...bars, at: "rest", turned: y };
+    if (bars.at === "rest" && padded) return { at: "away", slim: false, turned: y };
   }
-  const turned = Math.max(bars.turned, y);
-  return gap || turned - y >= BACK ? { shown: true, note: false, turned: y } : { ...bars, turned };
+  if (bars.at === "away") {
+    // Near the top nothing adds up, or scrolling on down out of it would bring them back.
+    if (!full && padded && y < NEAR_TOP) return { ...bars, turned: y };
+    const turned = Math.max(bars.turned, y);
+    return turned - y >= BACK ? { at: "over", slim: false, turned: y } : { ...bars, turned };
+  }
+  const turned = Math.min(bars.turned, y);
+  if (y - turned < AWAY) return { ...bars, turned };
+  return room && !full ? { at: "rest", slim: true, turned: y } : { at: "away", slim: false, turned: y };
 }
 
 /**
@@ -46,23 +65,63 @@ export function nextBars(bars: Bars, { y, top, room }: Place, full: boolean): Ba
  * view (TASK-4271).
  */
 export function framePlace({ y, pad, inner }: { y: number; pad: number; inner: number }): Place {
-  return { y: y + inner, top: y + pad + (pad ? 0 : inner) <= 1, room: y < 0 };
+  return { y: y + inner, top: y + pad + (pad ? 0 : inner) <= 1, room: y < 0, padded: pad > 0 };
+}
+
+/**
+ * Where the bars go: how tall they are and how much of that is above the
+ * window. `room` is how much of their room is in view; whatever they do, their
+ * bottom edge is never above it, or it would show as a gap. `slim` is their
+ * height without the description.
+ */
+export function placeBars({ at, slim: folded }: Bars, room: number, rest: number, slim: number) {
+  if (at === "over") return { height: Math.max(slim, room), up: 0 };
+  const height = room > 0 && !folded ? rest : Math.max(slim, room);
+  return { height, up: height - room };
 }
 
 /**
  * Where the bars' room goes: on the scroller or inside the frame, or nowhere;
- * and how much of the frame they cover. `tall` is a framed page that scrolls as
- * a whole; one that doesn't starts below the bars and gets their place once the
- * reader has left the top.
+ * and how much of the frame they cover once its room has gone. `tall` is a
+ * framed page that scrolls as a whole; one that doesn't starts below the bars
+ * and gets their place once the reader has left the top.
  */
-export function barsRoom({ full, framed, tall, shown, atTop, rest, height }: {
-  full: boolean; framed: boolean; tall: boolean; shown: boolean; atTop: boolean; rest: number; height: number;
+export function barsRoom({ full, framed, tall, at, rest, slim }: {
+  full: boolean; framed: boolean; tall: boolean; at: Bars["at"]; rest: number; slim: number;
 }) {
-  const scroller = full || (framed && (tall || !shown || !atTop)) ? 0 : rest;
-  return { scroller, frame: tall && !full ? rest : 0, cover: framed && shown && !scroller ? height : 0 };
+  const scroller = full || (framed && (tall || at !== "rest")) ? 0 : rest;
+  return { scroller, frame: tall && !full ? rest : 0, cover: framed && at === "over" ? slim : 0 };
+}
+
+/** The next place, holding the bars still while one of their menus is open: it would go with them. */
+function following(bars: Bars, place: Place, full: boolean, menu: boolean): Bars {
+  const next = nextBars(bars, place, full);
+  if (!menu || place.top) return next;
+  return next.at === "over" || place.padded ? { ...next, at: "over", slim: false } : bars;
 }
 
 const hasOpenMenu = (bars: RefObject<HTMLElement | null>) => !!bars.current?.querySelector("[aria-expanded=true]");
+
+/** `open`: how much of the description shows; null for all of it. */
+function fit({ current: bars }: RefObject<HTMLElement | null>, { current: fold }: RefObject<HTMLElement | null>, up: number, open: number | null) {
+  if (!bars || !fold) return;
+  fold.style.height = open === null ? "" : `${open}px`;
+  // Folded, nothing in it can be reached.
+  fold.style.visibility = open === 0 ? "hidden" : "";
+  // None at all when they are fully in: a moved box would hold what opens from it.
+  bars.style.translate = up ? `0 ${-up}px` : "";
+}
+
+/** The bars' height with the description and without it, however it stands now. */
+function sizes(bars: HTMLElement, fold: HTMLElement) {
+  const { height } = fold.style;
+  fold.style.height = "";
+  const rest = bars.offsetHeight;
+  fold.style.height = "0px";
+  const slim = bars.offsetHeight;
+  fold.style.height = height;
+  return { rest, slim };
+}
 
 type Room = { pad: number; cover: number };
 
@@ -78,16 +137,28 @@ function setRoom(outer: HTMLElement, pad: number, was: number): number {
   return pad - was - (outer.scrollTop - top);
 }
 
-/** What scrolling couldn't take up slides with the bars instead of jumping. */
+/** What scrolling doesn't account for slides into place instead of jumping. */
 function slide(content: HTMLElement, moved: number) {
   if (Math.abs(moved) < 1 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const running of content.getAnimations()) running.cancel();
   content.animate([{ transform: `translateY(${-moved}px)` }, { transform: "none" }], { duration: SLIDE_MS, easing: "ease-out" });
 }
 
-export function useViewerBars({ scroller, content, bars, full, frame, frozen, onEscape }: {
+/** From wherever a slide still under way has them. */
+function slideBars({ current: bars }: RefObject<HTMLElement | null>, moved: number) {
+  if (bars) slide(bars, moved - new DOMMatrixReadOnly(getComputedStyle(bars).transform).m42);
+}
+
+/** How far the viewer's own scroller is from its top; a bounce past either end doesn't count. */
+const scrolledBy = ({ current: outer }: RefObject<HTMLElement | null>) =>
+  (outer ? Math.min(Math.max(0, outer.scrollTop), outer.scrollHeight - outer.clientHeight) : 0);
+
+export function useViewerBars({ scroller, content, bars, description, full, frame, frozen, onEscape }: {
   scroller: RefObject<HTMLElement | null>;
   content: RefObject<HTMLElement | null>;
   bars: RefObject<HTMLElement | null>;
+  /** The part of the bars that folds away; its one child keeps its own height. */
+  description: RefObject<HTMLElement | null>;
   full: boolean;
   /** What is open is a web page in a frame that reports to `useViewerBars`. */
   frame: boolean;
@@ -95,54 +166,86 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
   frozen: boolean;
   onEscape: () => void;
 }) {
-  const [{ shown, note }, setBars] = useState<Bars>({ shown: true, note: true, turned: 0 });
-  const now = useRef<Bars>({ shown: true, note: true, turned: 0 });
-  const [height, setHeight] = useState(0);
-  const [rest, setRest] = useState(0);
+  const [at, setAt] = useState<Bars["at"]>("rest");
+  const now = useRef<Bars>(AT_REST);
+  const [{ rest, slim }, setSize] = useState({ rest: 0, slim: 0 });
   // Null until the page has reported; `ready` once it stands where it will stay.
   const [tall, setTall] = useState<boolean | null>(null);
   const [ready, setReady] = useState(!frame);
   // A page that says nothing: its own rules stop our script, or a link took the frame to another site.
   const [silent, setSilent] = useState(false);
-  const live = useRef({ full, frozen, onEscape, pad: 0, room: { pad: 0, cover: 0 } });
+  // `gone`: how far the reader has scrolled into the bars' room and past it.
+  const live = useRef({ full, frozen, onEscape, tall: false, gone: 0, rest: 0, slim: 0, pad: 0, room: { pad: 0, cover: 0 } });
   useLayoutEffect(() => { Object.assign(live.current, { full, frozen, onEscape }); });
+
+  /** Straight to the element: a render for every step of a scroll would trail behind it. */
+  const place = useCallback((state: Bars) => {
+    const { rest, slim, gone, tall, full } = live.current;
+    if (!rest) return 0;
+    const scrolls = !frame || tall;
+    const room = full || !(scrolls || state.at === "rest") ? 0 : Math.max(0, rest - (scrolls ? gone : 0));
+    const { height, up } = placeBars(state, room, rest, slim);
+    fit(bars, description, up, height < rest ? height - slim : null);
+    return height - up;
+  }, [bars, description, frame]);
 
   const change = useCallback((next: Bars) => {
     const was = now.current;
     now.current = next;
-    if (was.shown !== next.shown || was.note !== next.note) setBars(next);
-  }, []);
+    // Both for where the reader is now, so only what the scroll doesn't explain is animated.
+    const before = was.at === next.at ? 0 : place(was);
+    const after = place(next);
+    if (was.at === next.at) return;
+    setAt(next.at);
+    if (before !== after) slideBars(bars, after - before);
+  }, [bars, place]);
   /** Not while one of their menus is open, which would go with them. */
   const hide = useCallback(() => {
-    if (!hasOpenMenu(bars)) change({ ...now.current, shown: false });
+    if (now.current.at !== "away" && !hasOpenMenu(bars)) change({ ...now.current, at: "away", slim: false });
   }, [bars, change]);
   const show = useCallback((atTop = false) => {
-    if (!now.current.shown || atTop) change({ ...now.current, shown: true, note: atTop });
-  }, [change]);
+    if (atTop) live.current.gone = 0;
+    if (!live.current.full && live.current.gone <= 1 && (atTop || live.current.tall || !frame)) change({ ...now.current, at: "rest", slim: false });
+    else if (now.current.at === "away" || live.current.gone > 1) change({ ...now.current, at: "over", slim: false });
+  }, [change, frame]);
 
   // Full screen opens on the page alone; leaving it brings the bars back.
   const wasFull = useRef(full);
   useLayoutEffect(() => {
     if (wasFull.current === full) return;
     wasFull.current = full;
-    change(full ? { ...now.current, shown: false } : { ...now.current, shown: true, note: false });
+    change({ ...now.current, at: full ? "away" : "over", slim: false });
   }, [full, change]);
 
   useLayoutEffect(() => {
     const el = bars.current;
-    if (!el) return;
+    const fold = description.current;
+    if (!el || !fold) return;
     const measure = () => {
-      setHeight(el.offsetHeight);
-      if (now.current.note) setRest(el.offsetHeight);
+      const { rest, slim } = sizes(el, fold);
+      if (rest === live.current.rest && slim === live.current.slim) return;
+      Object.assign(live.current, { rest, slim });
+      setSize({ rest, slim });
+      place(now.current);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    // Folded, a change in the description doesn't show in the bars.
+    if (fold.firstElementChild) observer.observe(fold.firstElementChild);
     return () => observer.disconnect();
-  }, [bars]);
+  }, [bars, description, place]);
 
-  const room = barsRoom({ full, framed: frame, tall: !!tall, shown, atTop: note || silent, rest, height });
+  const room = barsRoom({ full, framed: frame, tall: !!tall, at: silent && !full ? "rest" : at, rest, slim });
   const settled = useRef<{ pad: number; tall: boolean | null } | null>(null);
+  /** Takes in where the viewer's own scroller stands. */
+  const readScroller = useCallback(() => {
+    if (frame || live.current.frozen) return;
+    const { pad } = live.current;
+    const gone = scrolledBy(scroller);
+    live.current.gone = gone;
+    change(following(now.current, { y: gone - pad, top: gone <= 1, room: gone < pad, padded: pad > 0 }, live.current.full, hasOpenMenu(bars)));
+  }, [scroller, bars, frame, change]);
   useLayoutEffect(() => {
     const outer = scroller.current;
     if (!outer || !rest) return;
@@ -152,7 +255,8 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
     if (was?.pad === room.scroller) return;
     const moved = setRoom(outer, room.scroller, was?.pad ?? 0);
     if (was && was.tall === tall && content.current) slide(content.current, moved);
-  }, [scroller, content, room.scroller, rest, tall]);
+    readScroller();
+  }, [scroller, content, room.scroller, rest, tall, readScroller]);
 
   useLayoutEffect(() => {
     live.current.room = { pad: room.frame, cover: room.cover };
@@ -162,22 +266,14 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
   useEffect(() => {
     const outer = scroller.current;
     if (!outer) return;
-    const moved = (place: Place) => {
-      if (live.current.frozen) return;
-      const next = nextBars(now.current, place, live.current.full);
-      if (now.current.shown && !next.shown) hide();
-      else change(next);
-    };
     const reach = (what: Reach) => {
       if (what === "escape") live.current.onEscape();
       else if (what === "ask") show();
+      // Where the page can scroll, how far it scrolled says it better.
+      else if (what === "pull") { if (live.current.full || (frame && !live.current.tall)) show(); }
       else if (!live.current.full) return;
       else if (what === "edge") show();
       else hide();
-    };
-    const onScroll = () => {
-      const y = Math.min(Math.max(0, outer.scrollTop), outer.scrollHeight - outer.clientHeight);
-      moved({ y: y - live.current.pad, top: y <= 1, room: y < live.current.pad });
     };
     const onMessage = (event: MessageEvent) => {
       const page = outer.querySelector("iframe")?.contentWindow;
@@ -190,7 +286,8 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
       if (live.current.frozen) return;
       const inner = typeof data.inner === "number" ? data.inner : 0;
       setTall(data.tall === true);
-      moved(framePlace({ y: data.y, pad: data.pad, inner }));
+      Object.assign(live.current, { tall: data.tall === true, gone: data.y + data.pad });
+      change(following(now.current, framePlace({ y: data.y, pad: data.pad, inner }), live.current.full, hasOpenMenu(bars)));
       // A page that has just loaded doesn't have its room yet.
       if (data.pad !== live.current.room.pad) tellFrame(outer, live.current.room);
       else if ((data.tall === true) === (data.pad > 0) || live.current.full) setReady(true);
@@ -204,24 +301,25 @@ export function useViewerBars({ scroller, content, bars, full, frame, frozen, on
       clearTimeout(waiting);
       waiting = setTimeout(() => {
         if (heard) return;
+        live.current.tall = false;
         setTall(false);
         setSilent(true);
         setReady(true);
-        if (!live.current.full) show();
+        if (!live.current.full) show(true);
       }, 400);
     };
     const stopReach = watchReach(outer, reach);
-    outer.addEventListener("scroll", onScroll, { passive: true });
+    outer.addEventListener("scroll", readScroller, { passive: true });
     if (frame) outer.addEventListener("load", onLoad, true);
     window.addEventListener("message", onMessage);
     return () => {
       clearTimeout(waiting);
       stopReach();
-      outer.removeEventListener("scroll", onScroll);
+      outer.removeEventListener("scroll", readScroller);
       outer.removeEventListener("load", onLoad, true);
       window.removeEventListener("message", onMessage);
     };
-  }, [scroller, frame, change, hide, show]);
+  }, [scroller, bars, frame, change, hide, show, readScroller]);
 
-  return { shown, note, ready, silent, hide, show };
+  return { shown: at !== "away", ready, silent, hide, show };
 }

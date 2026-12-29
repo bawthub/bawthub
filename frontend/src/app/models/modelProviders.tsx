@@ -28,7 +28,8 @@ export const PROVIDER_META: Record<ModelProvider, ProviderMeta> = {
   google: { label: "Google", order: 6, accent: "#4285F4", glyph: "G" },
   openrouter: { label: "OpenRouter", order: 7, accent: "#818CF8", glyph: "◈" },
   local: { label: "Local", order: 8, accent: "#64748B", glyph: "▦" },
-  other: { label: "Other", order: 9, accent: "#64748B", glyph: "•" },
+  "ollama-cloud": { label: "Ollama Cloud", order: 9, accent: "#64748B", glyph: "▦" },
+  other: { label: "Other", order: 10, accent: "#64748B", glyph: "•" },
 };
 
 /**
@@ -49,6 +50,7 @@ const VENDOR_LABELS: Record<string, string> = {
   openrouter: "OpenRouter",
   google: "Google",
   local: "Local",
+  "ollama-cloud": "Ollama Cloud",
   custom: "Custom",
 };
 
@@ -90,6 +92,38 @@ export function isLocalAccess(access: { key?: string | null; engine_kind?: strin
   return Boolean(access.engine_kind) || isOllamaAccess(access) || access.key === LLAMA_SERVER_ACCESS;
 }
 
+/** An Ollama "-cloud" version is reached through the user's Ollama but runs, and is billed, on Ollama's servers. */
+export function isOllamaCloudModel(model: string | null | undefined): boolean {
+  return /[:-]cloud(@|$)/i.test(model ?? "");
+}
+
+/** Display vendor of an Ollama Cloud model. Never stored: its access path stays "local". */
+export const OLLAMA_CLOUD = "ollama-cloud";
+
+/** The vendor to show for a model on an access path: the stored one, except that Ollama's cloud models aren't local. */
+export function displayVendor(
+  access: { key?: string | null; vendor: string; engine_kind?: string | null },
+  model: string | null | undefined,
+): string {
+  return isOllamaAccess(access) && isOllamaCloudModel(model) ? OLLAMA_CLOUD : access.vendor;
+}
+
+/** `displayVendor` for a catalog endpoint. */
+export function endpointVendor(endpoint: {
+  access_path_key?: string | null; access_vendor: string; engine_kind?: string | null;
+  upstream_model_id?: string | null; model_key?: string | null;
+}): string {
+  return displayVendor(
+    { key: endpoint.access_path_key, vendor: endpoint.access_vendor, engine_kind: endpoint.engine_kind },
+    endpoint.upstream_model_id || endpoint.model_key,
+  );
+}
+
+/** Eligibility as shown for a vendor: a cloud model on a working Ollama is connected, not local. */
+export function shownEligibility<T extends { state: string }>(eligibility: T | null | undefined, vendor: string): T | null {
+  return eligibility && vendor === OLLAMA_CLOUD && eligibility.state === "local" ? { ...eligibility, state: "ok" } : eligibility ?? null;
+}
+
 /** The same connection, counting one Ollama server's two routes as one. */
 export function isSameConnection(a: string | null | undefined, b: string | null | undefined): boolean {
   return a === b || (isOllamaAccess({ key: a }) && isOllamaAccess({ key: b }));
@@ -123,8 +157,9 @@ export function accessPathQualifier(access: AccessPathLike): string {
   return "Chat API";
 }
 
-/** Full route label: "OpenRouter · Messages API", "Anthropic · Subscription". */
+/** Full route label: "OpenRouter · Messages API", "Anthropic · Subscription", or just "Ollama Cloud". */
 export function accessPathDisplay(access: AccessPathLike): string {
+  if (access.vendor === OLLAMA_CLOUD) return providerDisplayName(OLLAMA_CLOUD);
   return `${providerDisplayName(access.vendor)} · ${accessPathQualifier(access)}`;
 }
 

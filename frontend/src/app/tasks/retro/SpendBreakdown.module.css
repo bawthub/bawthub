@@ -1,0 +1,262 @@
+/* TASK-4556: inherits the page's text, --dim, --rule and button/summary rules from WeeklyRetroReport.module.css. */
+.spend .panel {
+  container: spendpanel/inline-size;
+  background: #0d1931ce;
+  min-width: 0;
+  border: var(--rule);
+  border-radius: 16px;
+  padding: 0 16px;
+  overflow: hidden;
+}
+
+.spend .line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.spend .columns,.spend .foot,.spend .inner p {
+  font-size: var(--text-label);
+  color: var(--dim);
+}
+
+.spend small {
+  display: block;
+}
+
+.spend .money {
+  font-weight: 560;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.spend .money small {
+  font-weight: 400;
+}
+
+/* By model */
+.spend .models :is(summary,.columns,.total) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 23% 23% 15px;
+  align-items: center;
+  gap: 10px;
+}
+
+.spend .models summary {
+  min-height: 34px;
+}
+
+.spend .models .total {
+  border-top: var(--rule);
+  background: #a1cdff07;
+  padding: 10px 0;
+  font-weight: 650;
+}
+
+.spend h2 {
+  color: #f3f7ff;
+}
+
+.spend details,.spend .group {
+  border-top: var(--rule);
+}
+
+.spend .group {
+  background: #a1cdff07;
+}
+
+.spend .note {
+  display: inline;
+  margin-left: 10px;
+}
+
+/* By account, by bot */
+.spend .switches {
+  display: none;
+  gap: 2px;
+  padding: 2px;
+  border: var(--rule);
+  background: #02091e80;
+  border-radius: 12px;
+  margin-top: 10px;
+}
+
+.spend .switches button {
+  flex: 1;
+}
+
+.spend .duo {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.12fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 14px;
+}
+
+.spend header {
+  padding: 11px 0 9px;
+}
+
+.spend .group {
+  padding: 8px 0;
+  font-weight: 600;
+}
+
+.spend summary {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto 15px;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+
+.spend summary>span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spend .other summary {
+  grid-template-columns: minmax(0,1fr) auto 15px;
+}
+
+.spend .bots :is(summary,.columns) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 95px 110px 15px;
+  gap: 10px;
+}
+
+.spend .columns {
+  align-items: baseline;
+  padding: 10px 0;
+}
+
+.spend .columns :not(:first-child) {
+  text-align: right;
+}
+
+.spend .meter {
+  display: block;
+  max-width: 180px;
+  height: 3px;
+  background: #c4daff16;
+  border-radius: 2px;
+  margin-top: 3px;
+}
+
+.spend .meter i {
+  display: block;
+  border-radius: inherit;
+  background: currentColor;
+  height: 100%;
+  opacity: .82;
+}
+
+.spend details[open] .meter {
+  display: none;
+}
+
+.spend .inner {
+  padding: 0 0 7px 10px;
+  border-left: 2px solid #c4daff24;
+  margin: 0 0 8px 2px;
+}
+
+.spend .inner p {
+  padding: 2px 0 5px;
+}
+
+.spend .item {
+  display: grid;
+  grid-template-columns: 105px minmax(0,1fr) auto;
+  gap: 7px;
+  min-height: 33px;
+  align-items: center;
+  font-size: var(--text-label);
+  padding: 3px 0;
+}
+
+.spend .item+.item {
+  border-top: 1px solid #c4daff10;
+}
+
+.spend .item>span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spend .bots .item {
+  grid-template-columns: minmax(0,1fr) auto;
+}
+
+.spend .foot {
+  padding: 11px 0;
+}
+
+@container retro (max-width:930px) {
+  .spend .models summary {
+    min-height: 44px;
+  }
+  .spend .switches {
+    display: flex;
+  }
+  .spend .duo {
+    display: block;
+    margin-top: 9px;
+  }
+  .spend[data-view=bots] .accounts,.spend[data-view=accounts] .bots {
+    display: none;
+  }
+  .spend .accounts header {
+    display: none;
+  }
+  .spend .accounts header+.group {
+    border: 0;
+  }
+  .spend .panel {
+    padding: 0 12px;
+  }
+}
+
+@container retro (max-width:640px) {
+  .spend .note {
+    display: block;
+    margin: 0;
+  }
+}
+
+@container spendpanel (max-width:425px) {
+  .spend :is(.bots,.models) :is(summary,.columns,.total) {
+    grid-template-columns: minmax(0,1fr) 72px 92px 15px;
+    gap: 5px;
+  }
+  .spend .item {
+    grid-template-columns: 81px minmax(0,1fr) auto;
+    gap: 4px;
+  }
+  .spend .inner {
+    padding-left: 7px;
+  }
+  .spend .counts {
+    display: none;
+  }
+  .spend .accounts summary {
+    grid-template-columns: minmax(0,1fr) auto 15px;
+  }
+}
+
+@container spendpanel (max-width:310px) {
+  .spend :is(.bots,.models) :is(summary,.columns,.total) {
+    grid-template-columns: minmax(0,1fr) 61px 84px 13px;
+    gap: 4px;
+  }
+  .spend .item {
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .spend :is(.accounts,.models) .item>span:first-child {
+    grid-column: 1/-1;
+  }
+  .spend .money,.spend .columns {
+    font-size: var(--text-caption);
+  }
+}

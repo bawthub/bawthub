@@ -12,16 +12,14 @@ export const virtualRowStyle = (start: number): React.CSSProperties =>
   ({ position: "absolute", top: start, left: 0, width: "100%", isolation: "isolate" });
 
 /**
- * As tall as the bars floating over the top of the transcript, less the
- * scroller's own 0.5rem padding, which sticky already stays clear of. It sits
- * outside the rows, where these live values are reset (see .chat-transcript-rows).
+ * As tall as the bars floating over the top of the transcript (globals.css). It
+ * sits outside the rows, where those live values are reset (.chat-transcript-rows).
  */
 export const TranscriptTopBars = () => (
   <div
     aria-hidden="true"
     data-transcript-top-bars=""
     className="pointer-events-none invisible absolute left-0 top-0 w-0"
-    style={{ height: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--chat-strip-offset, 0px) + var(--event-row-offset, 0px) - 0.5rem)" }}
   />
 );
 
@@ -33,7 +31,8 @@ export function useHeadBelowTopBars(cardRef: React.RefObject<HTMLElement | null>
     const bars = card?.closest("[data-chat-natural-content]")?.parentElement
       ?.querySelector<HTMLElement>(":scope > [data-transcript-top-bars]");
     if (!enabled || !head || !bars) return;
-    const place = () => { head.style.top = `${bars.offsetHeight}px`; };
+    // Sticky already stays clear of the scroller's own 0.5rem padding.
+    const place = () => { head.style.top = `calc(${bars.offsetHeight}px - 0.5rem)`; };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(bars);

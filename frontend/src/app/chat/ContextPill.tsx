@@ -9,6 +9,7 @@ import type { Message } from "./useChatStore";
 import { balanceWithheld, canSetManualBalance, providerReportedTotal, reportName, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import ProviderIcon from "../models/ProviderIcon";
+import { isLocalAccess, isOllamaCloudModel } from "../models/modelProviders";
 import ClaudeUsageReconnect from "./ClaudeUsageReconnect";
 import { useBotModel } from "./useBotModel";
 import { useTurnCost, fmtCost } from "./useTurnCost";
@@ -85,8 +86,6 @@ function statusNote(s: ProviderUsage): string {
       return "Usage credential not configured.";
     case "rate_limited":
       return "Rate-limited upstream — showing last cached values.";
-    case "not_implemented":
-      return "Usage isn't wired up for this provider yet.";
     case "error":
       return "Couldn't reach the usage service.";
     default:
@@ -165,6 +164,9 @@ function useTurnProviderUsage(
     hidden: inactive.has(data?.provider ?? ""),
     iconProvider: turnProvider?.vendor ?? data?.provider ?? null,
     apiOnly: isApiOnlyUsage(data),
+    /** Runs on the user's own hardware, so there is no account to report on. */
+    local: !isOllamaCloudModel(turnModel) &&
+      (turnProvider?.vendor === "local" || isLocalAccess({ key: accessPath ?? data?.access_path_key })),
   };
 }
 
@@ -287,7 +289,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
   frozen?: TurnAccessPath | null;
   withIcon?: boolean;
 }): React.ReactElement | null {
-  const { data, loading, error, refresh, hidden, apiOnly, iconProvider } = useTurnProviderUsage(selectedBot, model, frozen, accessPath);
+  const { data, loading, error, refresh, hidden, apiOnly, iconProvider, local } = useTurnProviderUsage(selectedBot, model, frozen, accessPath);
   const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   async function onBalanceSaved() {
@@ -295,6 +297,15 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
     if (!current?.balance) throw new Error("Balance saved, but current credit could not be refreshed.");
     void queryClient.invalidateQueries({ queryKey: ["provider-usage"] });
     emitAppEvent("app:provider-balance-saved");
+  }
+  // Nothing to report is not a fault: one plain line, no warning and nothing to refresh.
+  if (local || data?.status === "not_implemented") {
+    return (
+      <div className="flex items-center gap-2 text-caption leading-snug text-white/80">
+        {withIcon && <ProviderIcon provider={local ? "local" : iconProvider} className="h-4 w-4 shrink-0 text-white/90" />}
+        <p>{local ? "Runs free on your own hardware." : "No account usage to show for this model."}</p>
+      </div>
+    );
   }
   if (hidden) return null;
   if (apiOnly && data?.kind !== "spend" && data?.kind !== "balance") {
@@ -324,7 +335,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
       )}
       {(data?.status === "stale" || data?.status === "unauthorized") && !isClaudeAccountId(data?.provider) && (
         <a
-          href={splitNumbered(data?.provider ?? "").base === "anthropic_api" ? "/settings/models" : "/ops/usage"}
+          href={splitNumbered(data?.provider ?? "").base === "anthropic_api" ? "/settings/models" : "/ops/limits"}
           className="inline-block text-caption font-medium leading-snug text-cyan-300/80 underline-offset-2 hover:underline"
         >
           {splitNumbered(data?.provider ?? "").base === "anthropic_api" ? "Connect usage reporting key" : `Reconnect ${data?.provider === "codex" ? "ChatGPT" : "provider"}`} →
@@ -350,7 +361,7 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
                 <p className="text-caption text-amber-300">API balance needs the llm-bawt update.</p>}
               {(canSetManualBalance(data) || data.manual_balance_supported === false) &&
                 <ProviderBalanceControl provider={data} compact focusOnMount={withIcon} onSaved={onBalanceSaved} />}
-              <a href={`/ops/usage#balance-${encodeURIComponent(data.provider)}`}
+              <a href={`/ops/limits#balance-${encodeURIComponent(data.provider)}`}
                 className="mt-3 inline-flex min-h-11 items-center text-caption text-cyan-300 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-cyan-300">
                 Manage balance in Limits →
               </a>

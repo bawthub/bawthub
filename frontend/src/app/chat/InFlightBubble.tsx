@@ -6,6 +6,7 @@ import { useInFlightTurn } from "./useMessageStreamState";
 import { AssistantTurn, type AssistantTurnProps } from "./AssistantTurn";
 import { StreamingHeightLock } from "./StreamingHeightLock";
 import { AssistantFooter } from "./AssistantFooter";
+import { BackgroundJobList } from "./BackgroundJobList";
 import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
 import { liveReplyKey } from "./responseAudio/responseAudioInfo";
 import type { Message } from "./useChatStore";
@@ -106,6 +107,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     collapsed: replyCollapsed,
     toggle: () => setReplyCollapsed((value) => !value),
   }), [replyCollapsed]);
+  const unfoldReply = React.useCallback(() => setReplyCollapsed(false), []);
   const liveState = useInFlightTurn(botId, committed ? undefined : userMessageId);
   // A reply can be committed a moment before its usage lands; the live list
   // keeps the markers in place until then.
@@ -260,6 +262,8 @@ export const InFlightBubble = React.memo(function InFlightBubble({
           ) : null,
         })} compactions={compactions} replyFold={replyFold} />
       </StreamingHeightLock>
+      {/* Outside the height lock, so a job that ends gives its row back at once. */}
+      {!committed && calls && <BackgroundJobList botId={botId} calls={calls} onReveal={unfoldReply} />}
     </div>
   );
 });

@@ -7,8 +7,9 @@ import { combinedRoutePayload, type CombinedRouteFields } from "@/app/tools/mode
 import { accessLaneKindText, accessLaneLabel, botRouteSummary } from "@/app/tools/modelCatalogPresentation";
 
 import { oneRoutePerServer } from "@/app/models/addModelRoutes";
-import { endpointForRuntime, routeDescriptor, visiblePickerEndpoints } from "@/app/models/endpointOptions";
+import { endpointForRuntime, groupEndpoints, routeDescriptor, visiblePickerEndpoints } from "@/app/models/endpointOptions";
 import { accessUseLabel, connectionLabel } from "@/app/models/modelAccessLabels";
+import { groupModels } from "@/app/models/modelGrouping";
 import { isSameConnection } from "@/app/models/modelProviders";
 
 const chat = { key: "ollama", vendor: "local", protocol: "chat-completions" as const, auth_mechanism: "none", engine_kind: "ollama" };
@@ -31,6 +32,26 @@ test("both routes are called Ollama, never by protocol or key", () => {
     assert.equal(accessLaneLabel(access, [access, gguf]), "Ollama");
   }
   assert.equal(botRouteSummary({ harness: "claude-code" }, endpoint(1, agent)).label, "Claude Code · Ollama (local)");
+});
+
+test("an Ollama Cloud model never reads as local; the same name elsewhere keeps its own route", () => {
+  const cloud = { ...endpoint(4, agent, "big"), upstream_model_id: "big:120b-cloud" };
+  const local = endpoint(5, agent, "small");
+  assert.deepEqual(routeDescriptor(cloud), { provider: "ollama-cloud", label: "Ollama Cloud" });
+  assert.equal(botRouteSummary({ harness: "claude-code" }, cloud).label, "Claude Code · Ollama Cloud");
+  assert.deepEqual([[cloud], [local], [cloud, local]].map((routes) => accessLaneKindText(agent, routes)),
+    ["Ollama Cloud", "Local", "Local and Ollama Cloud"]);
+  assert.equal(routeDescriptor({ ...endpoint(6, gguf), upstream_model_id: "big-cloud" }).label, "Local · llama.cpp");
+});
+
+test("the pickers list Ollama's cloud models apart from its local ones", () => {
+  const eligibility = { eligible: true, state: "local", reason: null };
+  const rows = [{ ...endpoint(1, chat, "small"), eligibility }, { ...endpoint(2, chat, "big"), upstream_model_id: "big:cloud", eligibility }];
+  assert.deepEqual(groupEndpoints(rows).map((s) => [s.key, s.label, s.eligibility?.state, s.endpoints.map((e) => e.id)]),
+    [["ollama", "Local · Ollama", "local", [1]], ["ollama:ollama-cloud", "Ollama Cloud", "ok", [2]]]);
+  const aliases = [{ id: "small", type: "ollama", model_id: "small:8b", access_path: "ollama" },
+    { id: "big", type: "ollama", model_id: "big:cloud", access_path: "ollama" }];
+  assert.deepEqual(groupModels(aliases, null).map((g) => [g.provider, g.models.map((m) => m.id)]), [["local", ["small"]], ["ollama-cloud", ["big"]]]);
 });
 
 test("listed side by side, the two routes say who uses them", () => {

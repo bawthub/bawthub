@@ -87,6 +87,7 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
       ? { context_action_outcome: raw.context_action_outcome } : {}),
     ...(finiteNumber(raw.context_action_percent) != null
       ? { context_action_percent: finiteNumber(raw.context_action_percent)! } : {}),
+    ...(typeof raw.context_action_reason === "string" ? { context_action_reason: raw.context_action_reason } : {}),
     context_window: finiteNumber(raw.context_window),
     ...(finiteNumber(raw.auto_compact_threshold) != null
       ? { auto_compact_threshold: finiteNumber(raw.auto_compact_threshold) } : {}),

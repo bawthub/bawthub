@@ -55,6 +55,7 @@ import { DelegatedApprovalFooter, PendingApprovalToolBody, ResolvedApprovalBody 
 import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE, toolOutcome, type Outcome } from "./outcomeTone";
 import { ToolCardToggleContext, ToolFullViewContext } from "./toolFullView";
 import { useHeadBelowTopBars } from "./viewport/transcriptRows";
+import { useLandedName } from "./viewport/backgroundJobsPane";
 export { AgentSubagentBody } from "./toolBodies/AgentSubagentBody";
 
 
@@ -238,13 +239,14 @@ function ClaudeToolCallCardEntry(given: ClaudeToolCallCardProps) {
 
 function DeferredToolCallCard({ secret, ...props }: ClaudeToolCallCardProps & { secret: boolean }) {
   // TASK-3895: a finished card far from the view is a box holding only its text for now.
-  const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending",
+  const landedName = useLandedName(toolReaderKey(props.call));
+  const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending" || !!landedName,
     () => findableText(props.call.name, props.call.arguments, props.call.result));
   if (box) return box;
   return isWorkingMemoryWriteName(props.call.name)
-    ? <CompleteWorkingMemoryWriteCard {...props} />
+    ? <CompleteWorkingMemoryWriteCard {...props} landedName={landedName} />
     // A command that turns out to be a password card opens as one.
-    : <ClaudeToolCallCardImpl key={secret ? "secret" : "own"} {...props} />;
+    : <ClaudeToolCallCardImpl key={secret ? "secret" : "own"} {...props} landedName={landedName} />;
 }
 
 /** A tool with no entry in the result registry. */
@@ -261,6 +263,7 @@ function ClaudeToolCallCardImpl({
   defaultExpanded,
   groupViewLevel = null,
   followed = false,
+  landedName,
   onUserOverride,
 }: {
   call: ToolActivityCall;
@@ -269,6 +272,8 @@ function ClaudeToolCallCardImpl({
   groupViewLevel?: "minimal" | "preview" | "expanded" | null;
   /** Something is drawn after this card in the reply. */
   followed?: boolean;
+  /** The reader jumped here from the running-jobs list (BackgroundJobList). */
+  landedName?: string;
   /** Records user interaction without changing sibling density. */
   onUserOverride?: () => void;
 }) {
@@ -380,7 +385,7 @@ function ClaudeToolCallCardImpl({
         data-tool-full-view={fullView || undefined}
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
         data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
-        data-scroll-anchor={`tool:${toolReaderKey(call)}`}
+        data-scroll-anchor={`tool:${toolReaderKey(call)}`} data-landed-on={landedName ? true : undefined}
         onPointerDown={pinPreview} onFocusCapture={pinPreview}
         style={{ "--tool-fs": bubbleSize.toolText, "--tool-header-fs": bubbleSize.toolHeaderText } as React.CSSProperties}
         // `transition-colors` (not `transition-all`): only border / background
@@ -486,6 +491,8 @@ function ClaudeToolCallCardImpl({
             )}
           </ToolCardHeaderMeta>
         </div>
+        {/* The header cuts a long name; the reader came here for this job. */}
+        {landedName && <div data-landed-name className="px-3 py-2 text-left text-body text-white/85 [overflow-wrap:anywhere]">{landedName}</div>}
         {showExpanded && !hideBody && !draftPane && <ToolCardPathLine call={call} className="px-2 pb-1" />}
 
         {/* ── Body — omitted entirely when `groupViewLevel === "minimal"`

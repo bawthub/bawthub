@@ -68,6 +68,32 @@ test("the largest context size that fits is picked, made on the server and saved
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("a model that runs on Ollama Cloud says so before and after it's picked; a local one reads as before (TASK-4640)", async t => {
+  t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: [path("ollama", "chat-completions", "ollama")] as never }));
+  t.mock.method(toolsApi, "getCatalogModels", async () => ({ models: [] }));
+  t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: [] }));
+  t.mock.method(providersApi, "list", async () => []);
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ models: [
+    { id: "sample:8b", name: "sample:8b", context_length: 32768 },
+    { id: "sample:120b-cloud", name: "sample:120b-cloud", context_length: 131072, remote: true },
+    { id: "my-copy", name: "my-copy", context_length: 131072, remote: true },
+  ] }), { status: 200, headers: { "content-type": "application/json" } }));
+  const { AddModelDialog } = await import("./AddModelDialog");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const dialog = () => document.querySelector('[role="dialog"]')!;
+  const rows = () => Array.from(dialog().querySelectorAll<HTMLButtonElement>("button[aria-pressed]"));
+  try {
+    await act(async () => root.render(<AddModelDialog open onClose={() => {}} suggestedProvider="local" suggestedAccessKey="ollama" lockAccess lockedAccessLabel="Ollama" />));
+    await settle(); await settle(); await settle();
+    assert.deepEqual(rows().map(row => row.textContent), ["sample:8b32K context", "sample:120b-cloudOllama Cloud · 128K context", "my-copyOllama Cloud · 128K context"]);
+    await act(async () => rows()[1]!.click());
+    assert.match(dialog().textContent!, /Ollama Cloud · OllamaRuns on Ollama’s servers/);
+    await act(async () => rows()[0]!.click());
+    assert.doesNotMatch(dialog().textContent!, /Ollama’s servers/);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test("no size is picked when the check fails or nothing loads, and it can be checked again (TASK-3744)", async t => {
   const { OllamaContextPicker } = await import("./OllamaContextPicker");
   const { createRoot } = await import("react-dom/client");

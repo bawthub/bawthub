@@ -289,6 +289,29 @@ test("unknown legacy model does not borrow the current bot subscription", () => 
   assert.match(html, /Usage unavailable/);
 });
 
+test("a model with no account to report on gets one plain line; only one on the user's own hardware is called free", () => {
+  const details = (model: string, path: string, vendor: string) => {
+    const client = new QueryClient();
+    // Older servers still send the internal route name as an error.
+    client.setQueryData(usageQueryOptions("caid", null, path).queryKey, {
+      provider: "unavailable", display_name: "Usage unavailable", kind: "subscription_windows", status: "not_implemented", available: false, limits: [],
+      error: `No usage report for access path '${path}'.`,
+    });
+    return renderToStaticMarkup(<QueryClientProvider client={client}>
+      <ProviderUsageDetails selectedBot="caid" model={`${model}@${path}`} frozen={{ key: path, vendor, protocol: "chat-completions" }} withIcon />
+    </QueryClientProvider>);
+  };
+  for (const path of ["ollama", "ollama-anthropic", "llama-server", "local-vllm", "local-llamacpp"]) {
+    const html = details("sample", path, "local");
+    assert.match(html, /Runs free on your own hardware\./);
+    assert.doesNotMatch(html, /access path|amber|<button/, path);
+  }
+  for (const html of [details("sample", "openai-compatible", "custom"), details("sample:120b-cloud", "ollama-anthropic", "local")]) {
+    assert.match(html, /No account usage to show for this model\./);
+    assert.doesNotMatch(html, /access path|amber|<button|free/);
+  }
+});
+
 test("cached old Claude OAuth report still shows 5h and 7d, while API stays fail-closed", () => {
   const client = new QueryClient();
   const oldReport = {

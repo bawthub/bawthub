@@ -82,7 +82,7 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
   const tone: OpsStripTone = single ? single.tone : counts.running ? "running" : counts.waiting ? "waiting" : counts.failed ? "failed" : "passed";
   // A lone job says its exact phase ("building", "waiting for a slot").
   const parts: [OpsStripTone, string][] = single
-    ? [[single.tone, single.phase === "running" ? "1 running" : single.phase]]
+    ? [[single.tone, single.phase]]
     : ([
         ["running", counts.running, "running"], ["waiting", counts.waiting, "waiting"],
         ["failed", counts.failed, "failed"], ["passed", counts.passed, "done"],
@@ -105,12 +105,18 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
         className={`flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-left text-label font-normal transition-colors @min-[600px]:text-body motion-reduce:transition-none ${expanded ? `pl-[18px] pr-2.5 @min-[600px]:pl-6 @min-[600px]:pr-4 ${FOCUS} ${openTone[tone]}` : `${RAISED} ${raisedTone[tone]}`}`}
       >
         <HeaderMark tone={tone} />
-        <strong className="hidden shrink-0 font-medium @min-[600px]:inline">{total}</strong>
-        <span className="shrink-0">
-          {parts.map(([part, text], index) => (
-            <Fragment key={part}>{index > 0 && " · "}<span className={part === "running" ? "text-[#b8dacf]" : toneText[part]}>{text}</span></Fragment>
-          ))}
-        </span>
+        {single?.phase === "running" ? (
+          <span className="shrink-0 text-[#9de7d2]">1 job<span className="hidden @min-[336px]:inline"> running</span></span>
+        ) : (
+          <>
+            <strong className="hidden shrink-0 font-medium @min-[600px]:inline">{total}</strong>
+            <span className="shrink-0">
+              {parts.map(([part, text], index) => (
+                <Fragment key={part}>{index > 0 && " · "}<span className={part === "running" ? "text-[#b8dacf]" : toneText[part]}>{text}</span></Fragment>
+              ))}
+            </span>
+          </>
+        )}
         {!expanded && <OpsJobsOverview rows={rows} now={now} />}
         <ChevronDown aria-hidden="true" className={`ml-auto h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
       </button>

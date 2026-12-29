@@ -1,5 +1,4 @@
 import type { ThreadMeta } from "./useThreadStore";
-import { modelSlug } from "../modelLabel";
 import { toEpochMs } from "@/lib/dates";
 
 export interface ThreadGroup {
@@ -35,11 +34,6 @@ export function formatThreadDuration(thread: ThreadMeta): string | null {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
   return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
-}
-
-export function formatModelName(model: string | null): string | null {
-  if (!model) return null;
-  return modelSlug(model).replace(/^claude-/, "") || model;
 }
 
 function cleanSummary(summary: string): string {

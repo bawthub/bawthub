@@ -119,10 +119,11 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
           <span className={NARROW_HIDDEN}>Approved</span>
         </span>
       )}
-      {/* TASK-3760: runs on after its launch, unlike an ordinary Bash call. */}
+      {/* TASK-3760: runs on after its launch, unlike an ordinary Bash call.
+          TASK-4627: strong yellow, dark text without the header's dark outline. */}
       {isBackgroundCommand(call) && (
         <span
-          className="shrink-0 rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-caption font-semibold uppercase tracking-wider text-white/70"
+          className="shrink-0 rounded border border-yellow-300 bg-yellow-400/85 px-1.5 py-0.5 text-caption font-semibold uppercase tracking-wider text-black [text-shadow:none]"
           title="Runs in the background while the bot carries on"
         >
           Background

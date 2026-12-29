@@ -6,7 +6,7 @@
 import type { ModelEndpoint, ModelHarness, RouteEligibility } from "@/lib/api-types";
 import { type ModelProvider, providerForModel } from "@/lib/agentHarness";
 
-import { accessPathDisplay, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerOrder } from "./modelProviders";
+import { accessPathDisplay, endpointVendor, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerOrder, shownEligibility } from "./modelProviders";
 
 /** Which endpoint list a bot runtime picks from. */
 export type EndpointScope = { kind: "chat" } | { kind: "agent"; backend: string };
@@ -125,13 +125,14 @@ export interface RouteDescriptor {
 }
 
 export function routeDescriptor(
-  endpoint: Pick<ModelEndpoint, "access_path_key" | "access_vendor" | "protocol" | "auth_mechanism" | "engine_kind">,
+  endpoint: Pick<ModelEndpoint, "access_path_key" | "access_vendor" | "protocol" | "auth_mechanism" | "engine_kind" | "upstream_model_id" | "model_key">,
 ): RouteDescriptor {
+  const vendor = endpointVendor(endpoint);
   return {
-    provider: providerForModel({ provider_hint: endpoint.access_vendor }),
+    provider: providerForModel({ provider_hint: vendor }),
     label: accessPathDisplay({
       key: endpoint.access_path_key,
-      vendor: endpoint.access_vendor,
+      vendor,
       protocol: endpoint.protocol,
       auth_mechanism: endpoint.auth_mechanism,
       engine_kind: endpoint.engine_kind,
@@ -139,8 +140,9 @@ export function routeDescriptor(
   };
 }
 
-/** One route's endpoints, as a picker section. */
+/** One route's endpoints, as a picker section. Ollama's cloud models get their own beside its local ones. */
 export interface EndpointSection extends RouteDescriptor {
+  key: string;
   /** Which account this route signs in as ("Claude account 2"), when known. */
   account?: string;
   accessPathKey: string;
@@ -159,7 +161,7 @@ function matches(endpoint: ModelEndpoint, label: string, needle: string): boolea
 }
 
 /**
- * Group endpoints into one section per route. Usable routes come first, then
+ * Group endpoints into one section per route and shown vendor. Usable routes come first, then
  * provider order, then route label; rows sort by name. A search query keeps
  * rows whose model or route matches it.
  */
@@ -171,17 +173,20 @@ export function groupEndpoints(
   const needle = query.trim().toLowerCase();
   const sections = new Map<string, EndpointSection>();
   for (const endpoint of endpoints) {
-    let section = sections.get(endpoint.access_path_key);
+    const vendor = endpointVendor(endpoint);
+    const key = vendor === endpoint.access_vendor ? endpoint.access_path_key : `${endpoint.access_path_key}:${vendor}`;
+    let section = sections.get(key);
     if (!section) {
       section = {
+        key,
         ...routeDescriptor(endpoint),
         account: accountLabel(endpoint.access_path_key),
         accessPathKey: endpoint.access_path_key,
-        eligibility: endpoint.eligibility ?? null,
+        eligibility: shownEligibility(endpoint.eligibility, vendor),
         selectable: isSelectable(endpoint),
         endpoints: [],
       };
-      sections.set(endpoint.access_path_key, section);
+      sections.set(key, section);
     }
     if (!needle || matches(endpoint, `${section.label} ${section.account ?? ""}`, needle)) section.endpoints.push(endpoint);
   }

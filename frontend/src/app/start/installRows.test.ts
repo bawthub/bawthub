@@ -40,3 +40,10 @@ test("a row that isn't known yet isn't shown", () => {
   assert.equal(searchRow(null)?.value, "Off");
   assert.equal(searchRow("duckduckgo")?.detail, "No key needed");
 });
+
+test("an Ollama Cloud model isn't called free or on this computer", () => {
+  const cloud = modelUse({ display_name: "Big Model", model_key: "big", upstream_model_id: "big:cloud", access_path_key: "ollama", access_vendor: "local", auth_mechanism: "none", engine_kind: "ollama" });
+  assert.equal(cloud.local, false);
+  assert.deepEqual(cloud.row, { name: "Model", value: "Big Model, on your Ollama account", detail: "Runs on Ollama Cloud" });
+  assert.equal(cloud.report, "Each report is one short request on your Ollama account.");
+});

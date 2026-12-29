@@ -25,9 +25,9 @@ test("credential fixes route to the page that manages the provider (TASK-2157)",
   assert.equal(providerSettingsPath(byId["github-release-dispatch"]), "/settings/integrations#integration-accounts-deploy");
   assert.equal(providerSettingsPath(byId.github), "/settings/integrations#integration-accounts-git");
   assert.equal(providerSettingsPath(byId.brave), "/settings/integrations#integration-accounts-search");
-  assert.equal(providerSettingsPath(byId.openrouter), "/ops/usage");
-  assert.equal(providerSettingsPath(byId["anthropic-admin"]), "/ops/usage");
-  assert.equal(providerSettingsPath(undefined), "/ops/usage");
+  assert.equal(providerSettingsPath(byId.openrouter), "/ops/limits");
+  assert.equal(providerSettingsPath(byId["anthropic-admin"]), "/ops/limits");
+  assert.equal(providerSettingsPath(undefined), "/ops/limits");
 });
 
 test("Integrations groups the rest by purpose in display order", () => {

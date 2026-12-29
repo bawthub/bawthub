@@ -3,7 +3,7 @@ import { KeyRound } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import ProviderIcon from "@/app/models/ProviderIcon";
 import { DROP_HIGHLIGHT, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
-import { providerDisplayName } from "@/app/models/modelProviders";
+import { endpointVendor, providerDisplayName } from "@/app/models/modelProviders";
 import { JobModelChip } from "@/app/tools/JobModelChip";
 import type { JobModel } from "@/app/tools/jobModel";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
@@ -80,7 +80,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
       const group = byKey.get(key) ?? {
         key,
         model: endpoint ? modelByKey.get(endpoint.model_key)?.display_name || endpoint.display_name || endpoint.model_key : null,
-        provider: endpoint?.access_vendor ?? null,
+        provider: endpoint ? endpointVendor(endpoint) : null,
         route: endpoint ? route : { label: "Not assigned", metered: false },
         target: endpoint ? { modelKey: endpoint.model_key, endpointId: endpoint.id, harness: harnessName(bot) } : null,
         bots: [],
@@ -110,7 +110,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
     return {
       group: {
         model: models.find((model) => model.key === endpoint.model_key)?.display_name || endpoint.display_name || endpoint.model_key,
-        provider: endpoint.access_vendor,
+        provider: endpointVendor(endpoint),
         route: botRouteSummary({ harness: "Background" }, endpoint, billing),
       },
       warning: eligibility?.eligible === false ? eligibility.reason ?? "This connection isn't working." : null,

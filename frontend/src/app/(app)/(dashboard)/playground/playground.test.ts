@@ -1,4 +1,4 @@
-import { barsRoom, framePlace, nextBars, type Bars } from "./useViewerBars";
+import { barsRoom, framePlace, nextBars, placeBars, type Bars } from "./useViewerBars";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -91,21 +91,52 @@ test("the scroll bridge is appended after the document and restores a sane posit
   assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /"x":0,"y":0,/);
 });
 
-const AT_TOP: Bars = { shown: true, note: true, turned: -150 };
+const AT_TOP: Bars = { at: "rest", slim: false, turned: -150 };
 /** Where the bars end up after the reader passes each position in turn. */
 const scrolled = (from: Bars, ys: number[], full = false, room = 150) =>
   ys.reduce((bars, y) => nextBars(bars, framePlace({ y, pad: room, inner: 0 }), full), from);
+/** Where the bars' bottom edge is with the top of the content at `top`. */
+const edge = (bars: Bars, top: number) => {
+  const { height, up } = placeBars(bars, Math.max(0, top), 150, 90);
+  return height - up;
+};
 
-test("the bars leave together once the content reaches their place, and return on a small scroll back (TASK-4145)", () => {
-  assert.equal(scrolled(AT_TOP, [-100, -10]).shown, true, "nothing is there to show behind them yet");
+test("from the top the bars leave and return exactly with the scroll, never over the content or short of it (TASK-4145)", () => {
+  let bars = AT_TOP;
+  const down = Array.from({ length: 33 }, (_, i) => i * 5);
+  for (const gone of [...down, ...down.toReversed()]) {
+    bars = scrolled(bars, [gone - 150]);
+    assert.equal(edge(bars, 150 - gone), Math.max(0, 150 - gone), `scrolled ${gone}`);
+    if (gone < 150) assert.equal(placeBars(bars, 150 - gone, 150, 90).height, 150, "in one piece");
+  }
+  assert.equal(bars.at, "rest");
   const away = scrolled(AT_TOP, [-10, 5]);
-  assert.equal(away.shown, false);
-  assert.equal(scrolled(away, [400, 390, 410, 395]).shown, false, "a wobble brings nothing back");
-  const back = scrolled(away, [400, 390, 376]);
-  assert.deepEqual([back.shown, back.note], [true, false], "over the content, without the description");
-  assert.equal(scrolled(back, [386]).shown, true, "and a wobble sends nothing away");
-  assert.equal(scrolled(back, [392]).shown, false);
-  assert.deepEqual(scrolled(away, [-150]), AT_TOP, "all of it at the top");
+  assert.equal(away.at, "away");
+  assert.equal(scrolled(away, [80, 20]).at, "away", "turned round near the top, they don't cover it");
+  assert.equal(scrolled(away, [80, 20, -10]).at, "rest");
+  let onward = scrolled(away, [200, 100]);
+  for (const y of [125, 150, 200]) {
+    onward = scrolled(onward, [y]);
+    assert.equal(onward.at, "away", `and scrolling on down past ${y} doesn't bring them`);
+  }
+  assert.equal(scrolled(onward, [170]).at, "over", "only scrolling back again does");
+});
+
+test("further down the bars come back over the content on a small scroll back, and open out at the top", () => {
+  const away = scrolled(AT_TOP, [400]);
+  assert.equal(scrolled(away, [390, 410, 395]).at, "away", "a wobble brings nothing back");
+  const back = scrolled(away, [390, 376]);
+  assert.equal(back.at, "over");
+  assert.deepEqual(placeBars(back, 0, 150, 90), { height: 90, up: 0 }, "without the description");
+  assert.equal(scrolled(back, [386]).at, "over", "and a wobble sends nothing away");
+  assert.equal(scrolled(back, [392]).at, "away");
+  const near = scrolled(back, [100, -100]);
+  assert.deepEqual(placeBars(near, 100, 150, 90), { height: 100, up: 0 }, "no gap below them");
+  assert.deepEqual(scrolled(near, [-150]), AT_TOP);
+  // Turned round before the top: they leave with the room, still folded.
+  const turned = scrolled(near, [-60]);
+  assert.equal(turned.at, "rest");
+  assert.deepEqual(placeBars(turned, 60, 150, 90), { height: 90, up: 30 });
 });
 
 test("scrolling inside a page never leaves the bars' room empty (TASK-4271)", () => {
@@ -113,38 +144,39 @@ test("scrolling inside a page never leaves the bars' room empty (TASK-4271)", ()
   const inside = (from: Bars, places: [y: number, inner: number][], pad = 150) =>
     places.reduce((bars, [y, inner]) => nextBars(bars, framePlace({ y, pad, inner }), false), from);
   const atTop = inside(AT_TOP, [[-150, 200], [-150, 900]]);
-  assert.deepEqual([atTop.shown, atTop.note], [true, true], "the page is still at its top");
-  assert.equal(inside(atTop, [[-60, 900]]).shown, true, "part of the room is still in view");
+  assert.equal(atTop.at, "rest", "the page is still at its top");
+  assert.equal(inside(atTop, [[-60, 900]]).at, "rest", "part of the room is still in view");
   const away = inside(atTop, [[-60, 900], [5, 900]]);
-  assert.equal(away.shown, false, "the page has filled it");
-  assert.equal(inside(away, [[5, 1200]]).shown, false);
-  assert.equal(inside(away, [[-10, 1200]]).shown, true, "the page comes back down while the frame scrolls on");
-  const top = inside(away, [[-150, 900]]);
-  assert.deepEqual([top.shown, top.note], [true, true], "all of it, wherever the frame inside is");
+  assert.equal(away.at, "away", "the page has filled it");
+  assert.equal(inside(away, [[5, 1200]]).at, "away");
+  assert.equal(inside(away, [[-10, 1200]]).at, "rest", "the page comes back down while the frame scrolls on");
+  assert.equal(inside(away, [[-150, 900]]).at, "rest", "all of it, wherever the frame inside is");
   // Built of panels: no room in the page, so scrolling a panel sends the bars away.
-  assert.equal(inside({ ...AT_TOP, turned: 0 }, [[0, 40]], 0).shown, false);
+  assert.equal(inside({ ...AT_TOP, turned: 0 }, [[0, 10]], 0).at, "rest");
+  assert.equal(inside({ ...AT_TOP, turned: 0 }, [[0, 40]], 0).at, "away");
 });
 
 test("in full screen the top is the page's own; only scrolling back brings the bars", () => {
-  const page: Bars = { shown: false, note: true, turned: 0 };
-  assert.equal(scrolled(page, [0], true, 0).shown, false);
-  assert.equal(scrolled(page, [100, 70], true, 0).shown, true);
-  assert.equal(scrolled(page, [100, 70, 0], true, 0).shown, true);
+  const page: Bars = { at: "away", slim: false, turned: 0 };
+  assert.equal(scrolled(page, [0], true, 0).at, "away");
+  assert.equal(scrolled(page, [100, 70], true, 0).at, "over");
+  assert.equal(scrolled(page, [100, 70, 0], true, 0).at, "over");
 });
 
 test("the bars' room never resizes a page that scrolls, and full screen leaves none", () => {
-  const at = { full: false, framed: true, tall: true, shown: true, atTop: true, rest: 150, height: 90 };
-  assert.deepEqual(barsRoom(at), { scroller: 0, frame: 150, cover: 90 });
-  assert.deepEqual(barsRoom({ ...at, shown: false }), { scroller: 0, frame: 150, cover: 0 });
-  assert.deepEqual(barsRoom({ ...at, full: true, shown: false }), { scroller: 0, frame: 0, cover: 0 });
-  assert.deepEqual(barsRoom({ ...at, full: true }), { scroller: 0, frame: 0, cover: 90 });
+  const at = { full: false, framed: true, tall: true, at: "rest" as Bars["at"], rest: 150, slim: 90 };
+  assert.deepEqual(barsRoom(at), { scroller: 0, frame: 150, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, at: "away" }), { scroller: 0, frame: 150, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, at: "over" }), { scroller: 0, frame: 150, cover: 90 });
+  assert.deepEqual(barsRoom({ ...at, full: true, at: "away" }), { scroller: 0, frame: 0, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, full: true, at: "over" }), { scroller: 0, frame: 0, cover: 90 });
   // Built of panels: fitted below the bars, then given their place until the reader is back at the top.
   assert.deepEqual(barsRoom({ ...at, tall: false }), { scroller: 150, frame: 0, cover: 0 });
-  assert.deepEqual(barsRoom({ ...at, tall: false, shown: false }), { scroller: 0, frame: 0, cover: 0 });
-  assert.deepEqual(barsRoom({ ...at, tall: false, atTop: false }), { scroller: 0, frame: 0, cover: 90 });
+  assert.deepEqual(barsRoom({ ...at, tall: false, at: "away" }), { scroller: 0, frame: 0, cover: 0 });
+  assert.deepEqual(barsRoom({ ...at, tall: false, at: "over" }), { scroller: 0, frame: 0, cover: 90 });
   // A document scrolls in the viewer itself.
   const document = { ...at, framed: false, tall: false };
-  assert.deepEqual(barsRoom(document), barsRoom({ ...document, shown: false }));
+  assert.deepEqual(barsRoom(document), barsRoom({ ...document, at: "away" }));
 });
 
 test("the media bridge hands embedded uploads to the viewer, on any host (TASK-3164)", () => {

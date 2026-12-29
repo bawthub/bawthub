@@ -133,6 +133,17 @@ test("a recovered failure shows the reply history saved, not the generic note", 
   assert.deepEqual(adoptSavedReply([generic], saved, null), [generic]);
 });
 
+test("a turn the server lost track of says so in plain words, never its internal reason", () => {
+  const note = (errorText?: string) =>
+    buildFailedTurnMessage(input([], { partialReasoning: "" }), { errorText }).content;
+  const advice = `If the bot doesn't start again by itself, say "continue".`;
+  for (const code of ["recovery_aggregate_unavailable.", "owner lost before history binding."]) {
+    assert.equal(note(`Incomplete turn recovery: ${code}`), `⚠️ This reply was cut off before it finished. ${advice}`);
+  }
+  assert.equal(note("The provider timed out."), `⚠️ Turn failed — The provider timed out. ${advice}`, "one full stop");
+  assert.equal(note(), `⚠️ Turn failed. ${advice}`);
+});
+
 // TASK-3973: the failed-turn commit searched the whole chat by opening words,
 // so a failed "Let me check." replaced an older reply that began the same way.
 test("a failed turn never replaces an older reply with the same opening", () => {

@@ -4,10 +4,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Clapperboard, Image as ImageIcon, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { notify } from "@/lib/notifications/notify";
 import { SegmentedControl } from "@/lib/ui/SegmentedControl";
+import { adaptersForVendor } from "@/app/providers/useProviders";
 import { AddMediaModelDialog } from "./AddMediaModelDialog";
 import { AddModelDialog, type SuggestedModel } from "./AddModelDialog";
+import { isRouteEligible } from "./addModelRoutes";
 import type { MediaKind, MediaModel } from "./mediaModels";
+import { providerDisplayName } from "./modelProviders";
 
 export type ModelKind = "chat" | MediaKind;
 
@@ -38,9 +42,11 @@ export interface AddModelStart {
 }
 
 /** "Add model" for the model library: a chat, picture or video model. Mount it to open it. */
-export function AddLibraryModelDialog({ start, onClose, onMediaAdded, onSetUp }: {
+export function AddLibraryModelDialog({ start, onClose, onChooseBots, onMediaAdded, onSetUp }: {
   start: AddModelStart;
   onClose: () => void;
+  /** Goes to where a bot is given the chat model just added, for a page that has it. */
+  onChooseBots?: () => void;
   /** The picture or video model just added. */
   onMediaAdded?: (model: MediaModel) => void;
   /** Shows where a provider's key goes, for a page that has it. */
@@ -54,10 +60,13 @@ export function AddLibraryModelDialog({ start, onClose, onMediaAdded, onSetUp }:
   return <AddModelDialog open onClose={onClose} kinds={kinds}
     suggestedProvider={start.provider} suggestedAccessKey={start.accessKey} suggestedModel={start.model}
     lockAccess={Boolean(start.accessKey)} lockedAccessLabel={start.accessLabel}
-    onAdded={async () => {
+    onAdded={async (_alias, _endpoint, { name, access }) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ["model-catalog"] }),
         client.invalidateQueries({ queryKey: ["models"] }),
       ]);
+      if (isRouteEligible(access)) notify.success(`${name} added.`, onChooseBots ? { action: { label: "Choose who uses it", onClick: onChooseBots } } : undefined);
+      else if (access.eligibility?.state === "unconfigured" && adaptersForVendor(access.vendor).length) notify.warning(`${name} added. Connect to ${providerDisplayName(access.vendor)} to use it.`);
+      else notify.warning(`${name} added. Its connection isn't ready yet.`);
     }} />;
 }

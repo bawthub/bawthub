@@ -10,7 +10,7 @@ import { useChatStore } from "../useChatStore";
 import { parseTurnUsageEvent } from "../usage/turnUsageEvent";
 import type { UpstreamPhase } from "../unifiedEventTypes";
 import { compactionMarkers, parseCompactions, useLiveCompactions } from "./inlineCompaction";
-import { messageCompactionOutcome } from "./InlineCompactionStatus";
+import { messageAutoNewLabel, messageCompactionOutcome } from "./InlineCompactionStatus";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 const bot = "inline-compaction-test";
@@ -83,4 +83,18 @@ test("a reload mid-turn restores markers from the live phase, or from the usage 
   assert.deepEqual(states("phase"), ["success", "compacting"]);
   assert.deepEqual(states("usage"), ["success"]);
   __resetCurrentDisplayedThreadForTests();
+});
+
+test("a turn that started over says what was left behind", () => {
+  const label = (usage: Record<string, unknown>) => {
+    const parsed = parseTurnUsageEvent({ turn_id: "t", trigger_message_id: "u", bot_id: bot, ts: 1, token_usage: {
+      input_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 2, ...usage } });
+    return messageAutoNewLabel({ role: "assistant", tokenUsage: parsed!.usage } as Message);
+  };
+  assert.equal(label({ context_action: "auto_new", context_action_percent: 0, context_action_reason: "model_window" }),
+    "Older messages left out: chat too long for this model");
+  assert.equal(label({ context_action: "auto_new", context_action_percent: 85, context_action_reason: "compact" }),
+    "Started a fresh session (context was at 85% of compact size)");
+  assert.equal(label({ context_action: "auto_new", context_action_percent: 0, context_action_reason: "idle_gap" }), "Started a fresh session");
+  assert.equal(label({ context_action: "compact", context_action_outcome: "success" }), null);
 });

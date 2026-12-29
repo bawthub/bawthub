@@ -16,11 +16,11 @@ function shared<T>(values: readonly T[]): T | null {
   return values.length > 0 && values.every((value) => value === values[0]) ? values[0] : null;
 }
 
-function Section({ children, waiting = false, shrink = false }: { children: ReactNode; waiting?: boolean; shrink?: boolean }) {
+function Section({ children, waiting = false }: { children: ReactNode; waiting?: boolean }) {
   return (
     <span
       data-waiting={waiting ? "" : undefined}
-      className={`flex items-center gap-2 border-l border-[#3a4d66] pl-2 @min-[520px]:pl-3.5 @min-[1800px]:gap-3 @min-[1800px]:pl-4 ${waiting ? "text-[#ffda83]" : ""} ${shrink ? "min-w-0 flex-1" : "shrink-0"}`}
+      className={`flex shrink-0 items-center gap-2 border-l border-[#3a4d66] pl-2 @min-[520px]:pl-3.5 @min-[1800px]:gap-3 @min-[1800px]:pl-4 ${waiting ? "text-[#ffda83]" : ""}`}
     >
       {children}
     </span>
@@ -47,24 +47,23 @@ function summaries(rows: readonly OpsStripRow[], now: number, requester: (id: st
 
   if (rows.length === 1) {
     const row = rows[0];
-    const { meta } = opsJobFacts(row);
+    const { repo, what, suite, meta } = opsJobFacts(row);
     const started = startedAt(row);
-    // Always keeps the clock; the text gives way first.
-    const short = (
-      <Section shrink>
-        <span className="min-w-0 truncate">{name(row)}{row.error && ` · ${row.error}`}</span>
-        <span className="ml-auto shrink-0">{clock(row)}</span>
-      </Section>
-    );
-    const full = (
+    // One line about one job (TASK-4626): its name and clock always show, and
+    // the facts after them drop off from the right.
+    const facts = (items: ReactNode[]) => items.filter(Boolean).map((fact, index) => (
+      <Fragment key={index}><span aria-hidden="true" className="text-[#93a9c7]">·</span><span className="flex shrink-0 items-center">{fact}</span></Fragment>
+    ));
+    const owner = [requester(row.requester)];
+    const subject = [repo, suite && what, row.card && <span className="font-mono text-[#a7dafa]">{row.card}</span>];
+    const extra = [...meta, started && `${row.waitingFor ? "Queued" : "Started"} ${started}`];
+    return [[...owner, ...subject, ...extra], [...owner, ...subject], owner, []].map((items) => (
       <>
-        {who}
-        <Section><span>{name(row)}{meta.map((fact, index) => <Fragment key={index}> · {fact}</Fragment>)}</span></Section>
-        {row.error && <Section>{row.error}</Section>}
-        <Section>{row.card && <Ref>{row.card}</Ref>}{started && <span>{row.waitingFor ? "Queued" : "Started"} {started}</span>}{clock(row)}</Section>
+        <span className="min-w-0 truncate"><b className="font-semibold text-[#f5f9ff]">{suite ?? what}</b>{row.error && ` · ${row.error}`}</span>
+        <span className="shrink-0 font-semibold tabular-nums text-[#f3f7ff]">{opsRowElapsed(row, now)}</span>
+        {facts(items)}
       </>
-    );
-    return row.error ? [full, short] : [full, <Section key="medium">{name(row)}{row.card && <Ref>{row.card}</Ref>}{clock(row)}</Section>, short];
+    ));
   }
 
   const running = rows.filter((row) => row.tone === "running");
@@ -157,12 +156,13 @@ export function OpsJobsOverview({ rows, now }: { rows: readonly OpsStripRow[]; n
     if (el && level < options.length - 1 && el.scrollWidth > el.clientWidth) setFit({ key, level: level + 1 });
   }, [key, level, options.length, now]);
 
-  const truncates = rows.length === 1 && level === options.length - 1;
+  const single = rows.length === 1;
+  const truncates = single && level === options.length - 1;
   return (
     <span
       ref={ref}
       data-ops-overview={level}
-      className={`flex flex-1 items-center gap-2 text-label font-normal text-[#c4d4e9] @min-[520px]:justify-evenly @min-[520px]:gap-3 @min-[1800px]:text-body ${truncates ? "min-w-0" : "min-w-max"}`}
+      className={`flex flex-1 items-center gap-2 font-normal text-[#c4d4e9] ${single ? "" : "text-label @min-[520px]:justify-evenly @min-[520px]:gap-3 @min-[1800px]:text-body"} ${truncates ? "min-w-0" : "min-w-max"}`}
     >
       {options[level]}
     </span>

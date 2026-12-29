@@ -42,7 +42,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/chat/ActiveTurnTimer.tsx": "UI clock: turn elapsed time on the composer's Stop button",
     "app/chat/ComposerTurnStatus.tsx": "UI clock: current status's elapsed time in the composer's status chip",
     "app/chat/InFlightBubble.tsx": "UI: streaming render throttle",
-    "app/chat/ToolCallHeaderStatus.tsx": "UI clock: tool call elapsed time",
+    "app/chat/activity/useRunElapsed.ts": "UI clock: running time of a tool card or a background job row",
     "app/chat/agentDock/FloatingAgentPill.tsx": "UI clock: agent elapsed time",
     "app/chat/responseAudio/bufferAudio.ts": "audio: saved-reply playback position tick while playing",
     "app/chat/status/CloudTurnStatus.tsx": "UI clock: cloud turn elapsed time",

@@ -6,6 +6,7 @@ import { useNativeScrollIntent } from "./useNativeScrollIntent";
 import { isBrowserJumpUp, isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
 import { followedEndDistance, isAtFollowedEnd, isAtQueueFoot, isRestingAtFollowedEnd, openedMessageInView, readScrollGeometry } from "./followedEnd";
 import { setLockedReader } from "./lockedReaders";
+import { landingScrollTop } from "./backgroundJobsPane";
 import { shareGestureEnd } from "./whenAboveView";
 import { FollowRoomSettlement } from "./followRoomSettlement";
 import { pageScrollTarget } from "./pageNavigation";
@@ -602,7 +603,7 @@ export function useChatScrollLock({
 
   /** Explicit page navigation belongs to this scroll owner, just like following. */
   /** A deliberate reader move (page buttons, scroll keys): lock where it lands. */
-  const scrollUserTo = useCallback((targetTop: (el: HTMLElement) => number) => {
+  const scrollUserTo = useCallback((targetTop: (el: HTMLElement) => number, holds?: HTMLElement) => {
     const el = scrollContainerRef.current;
     if (!el) return;
     clearScheduledFollow();
@@ -613,8 +614,10 @@ export function useChatScrollLock({
     // respects reduced motion without a second animation owner.
     writeScrollTop(el, targetTop(el));
     updateFromGeometry("locked");
-    captureAnchor();
+    captureAnchor(holds);
   }, [scrollContainerRef, clearScheduledFollow, updateFromGeometry, captureAnchor, writeScrollTop]);
+  /** Put a tool card at the top of the view, clear of the bars over it, and hold it there. */
+  const landOnCard = useCallback((card: HTMLElement) => scrollUserTo((el) => landingScrollTop(card, el), card), [scrollUserTo]);
   const scrollPage = useCallback((direction: "previous" | "next") => scrollUserTo((el) => pageScrollTarget(el.scrollTop, el.scrollHeight, el.clientHeight, direction)), [scrollUserTo]);
 
   /** Suspend/resume the controller while an external owner drives scroll
@@ -730,6 +733,7 @@ export function useChatScrollLock({
     pinIfFollowing,
     unlockAndFollow,
     scrollPage,
+    landOnCard,
     lock,
     updateFromGeometry,
     captureAnchor,

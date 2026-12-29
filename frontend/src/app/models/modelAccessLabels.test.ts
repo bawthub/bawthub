@@ -4,11 +4,11 @@ import { test } from "node:test";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
 
 const cases = [
-  ["anthropic-messages", "api-key", "Claude agents · API key"],
-  ["anthropic-messages", "oauth", "Claude agents · Subscription"],
-  ["responses", "api-key", "Agents · API key"],
-  ["responses", "oauth", "Agents · ChatGPT subscription"],
-  ["chat-completions", "api-key", "Chat bots"],
+  ["anthropic-messages", "api-key", "Best for Claude agents"],
+  ["anthropic-messages", "oauth", "Claude agents"],
+  ["responses", "api-key", "Agents"],
+  ["responses", "oauth", "Agents"],
+  ["chat-completions", "api-key", "Best for chat bots"],
 ] as const;
 
 test("subscription connections have distinct credential labels, not duplicate use labels", () => {

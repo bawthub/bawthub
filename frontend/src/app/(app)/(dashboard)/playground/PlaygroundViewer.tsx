@@ -118,6 +118,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
   const scroller = useRef<HTMLDivElement>(null);
   const zoomBox = useRef<HTMLDivElement>(null);
   const bars = useRef<HTMLDivElement>(null);
+  const description = useRef<HTMLDivElement>(null);
   const { zoom, reset: resetZoom } = usePinchZoom(scroller, zoomBox, { enabled: zoomable, fill: artifact.kind === "image" });
 
   const screenshot = useCopyScreenshot(zoomBox, older?.kind ?? artifact.kind, artifact.title);
@@ -167,8 +168,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
   useQuietBotMessages(full);
 
   const kind = older?.kind ?? artifact.kind;
-  const { shown, note: noteShown, ready, silent, hide, show } = useViewerBars({
-    scroller, content: zoomBox, bars, full, frame: kind === "html", frozen: screenshot?.state === "working", onEscape: onFrameEscape,
+  const { shown, ready, silent, hide, show } = useViewerBars({
+    scroller, content: zoomBox, bars, description, full, frame: kind === "html", frozen: screenshot?.state === "working", onEscape: onFrameEscape,
   });
   // A PDF's own viewer, or another site a link led to, keeps every tap and scroll to itself,
   // so full screen shows a small tab for the way back instead of the hint.
@@ -200,8 +201,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
           // Off screen they stay reachable by keyboard and screen reader, and come back when focus lands on one.
           onFocusCapture={(event) => { if (event.target.matches(":focus-visible")) show(); }}
           onPointerLeave={(event) => { if (full && event.pointerType === "mouse") hide(); }}
-          className={`absolute inset-x-0 top-0 z-10 flex max-h-[55%] flex-col bg-slate-950 transition-transform duration-200 ease-out motion-reduce:transition-none ${
-            shown ? "shadow-lg shadow-black/30" : "-translate-y-full"}`}>
+          className={`absolute inset-x-0 top-0 z-10 flex max-h-[55%] flex-col bg-slate-950 ${shown ? "shadow-lg shadow-black/30" : ""}`}>
           <ViewerToolbar
             // Replies and approvals name the version on screen, which may be an earlier one.
             artifact={older ? { ...artifact, revision: older.revision } : artifact}
@@ -226,17 +226,19 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
                 </span>
               )}
             </div>
-            {/* Only at the top: over the content, the title is enough (TASK-3916). */}
-            <div data-testid="playground-description" className={noteShown ? "flow-root" : "hidden"}>
-              {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
-              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
-                {botIcon(artifact.sender_bot_id)}
-                <span className="font-medium text-white/80">{senderName}</span>
-                <span>
-                  · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
-                  {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
-                  {older ? "" : ` · ${formatBytes(artifact.size_bytes)}`}
-                </span>
+            {/* Only at the top: over the content, the title is enough, so useViewerBars folds it (TASK-3916). */}
+            <div ref={description} data-testid="playground-description" className="overflow-clip">
+              <div className="flow-root">
+                {artifact.note && <ViewerNote note={artifact.note} readAll={readAll} onReadAll={() => setOverlay("note")} />}
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-caption text-white/60">
+                  {botIcon(artifact.sender_bot_id)}
+                  <span className="font-medium text-white/80">{senderName}</span>
+                  <span>
+                    · {older ? formatWhen(older.at) : modifiedAgo(artifact)}
+                    {revision > 1 ? ` · v${older?.revision ?? revision}` : ""} · {kindLabel(older?.kind ?? artifact.kind)}
+                    {older ? "" : ` · ${formatBytes(artifact.size_bytes)}`}
+                  </span>
+                </div>
               </div>
             </div>
             {older && (

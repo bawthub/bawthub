@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toolsApi, type BotProfileDetail } from "@/app/tools/api";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import {
-  GLOBAL_SETTINGS, clearRuntimeSetting, fetchRuntimeSettings, saveRuntimeSetting, type SettingsScope,
+  GLOBAL_SETTINGS, clearRuntimeSetting, fetchRuntimeSettings, saveRuntimeSetting, useRuntimeSettings, type SettingsScope,
 } from "@/app/tools/runtimeSettings";
 import { BOTS_QUERY_KEY, useBots, type BotRecord } from "@/lib/useBots";
 import type { PurgeReceipt } from "./purgePreview";
@@ -16,7 +16,7 @@ import { BEHAVIOR_TAG, withTag } from "@/lib/botTags";
 import { tagSetChanged } from "@/app/tools/botTagAssignment";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm, PromptRevision } from "./types";
-import { COMPACT_SIZE_KEY, compactSizeSetting, useCompactSize } from "./compactSize";
+import { COMPACT_SIZE_KEY, compactSizeField, compactSizeSetting, useCompactSize, withSavedCompactSize } from "./compactSize";
 import { TIMEOUT_KEY, timeoutSetting, toForm } from "./botForm";
 import { runtimeFields, withRemoteRuntime } from "./runtimeSwitch";
 import { profilePayload } from "./botPayload";
@@ -76,6 +76,14 @@ export function useBotEditor() {
   // so any bot with a non-default runtime setting mis-flagged as "Unsaved" on
   // load. Snapshot the exact loaded/saved form instead.
   const [baselineForm, setBaselineForm] = useState<BotEditorForm | null>(null);
+  // The chat menu can save this size while the editor is open beside it.
+  const liveSettings = useRuntimeSettings(form ? { type: "bot", slug: loadedSlug } : null).data;
+  const savedCompactSize = liveSettings && compactSizeField(liveSettings.settings);
+  if (form && baselineForm && savedCompactSize !== undefined && baselineForm.agent_compact_size !== savedCompactSize) {
+    const next = withSavedCompactSize(form, baselineForm, savedCompactSize);
+    setForm(next.form);
+    setBaselineForm(next.baseline);
+  }
   const latestProfileRequestRef = useRef(0);
   /** The ID the open bot was followed to without loading it again. */
   const followedRef = useRef("");

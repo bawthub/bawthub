@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { isWritingArgs, type ToolActivityCall } from "./activity/agentActivity";
 import { isToolQueued, toolRunStartIso } from "./activity/toolTiming";
+import { useRunElapsed } from "./activity/useRunElapsed";
 import { formatMessageTimestamp } from "./chatTimestamps";
 
 /** Start time stays on the right so the tool badge remains near the left edge. */
@@ -17,16 +18,8 @@ export function ToolCallTimestamp({ call }: { call: ToolActivityCall }) {
 
 /** Only pending cards tick; completed history doesn't rerender every second. */
 function RunningToolTimer({ createdAt }: { createdAt: string }) {
-  const [now, setNow] = useState<number | null>(null);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const start = Date.parse(createdAt);
-  const seconds = now !== null && Number.isFinite(start)
-    ? Math.max(0, Math.floor((now - start) / 1000)) : null;
-  if (seconds === null) return null;
-  const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const elapsed = useRunElapsed(createdAt);
+  if (elapsed === null) return null;
   return (
     <span role="timer" aria-label={`Tool running for ${elapsed}`} title="Elapsed time is not a progress estimate" className="shrink-0 whitespace-nowrap text-caption tabular-nums text-amber-200">
       {elapsed}

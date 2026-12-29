@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import test, { before } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
@@ -14,7 +13,6 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 
-createRequire(import.meta.url).extensions[".css"] = () => {};
 let StatusChip: typeof import("./ComposerTurnStatus").StatusChip;
 let createRoot: typeof import("react-dom/client").createRoot;
 before(async () => {

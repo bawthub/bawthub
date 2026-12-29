@@ -16,6 +16,8 @@ export interface ReportItem {
   update?: boolean;
   /** Left out of an earlier report, and shown because nothing was new. */
   earlier?: boolean;
+  /** In a short written report: a story the model didn't write up. */
+  headline?: boolean;
 }
 
 export interface TopicReport {
@@ -96,7 +98,8 @@ export function topicFindings(check: TopicCheck): string {
   if (!answered) return "Couldn’t find stories just now. You can still use this topic.";
   // A longer name would take a third line on a phone and move the buttons under it.
   const about = label.length <= 20 ? ` about “${label}”` : "";
-  if (count === 0) return `No stories${about} in the last 24 hours. You can still use it.`;
+  // The report also asks the bot which names to search for, so an empty check says little about it.
+  if (count === 0) return `Nothing${about} in a quick look. Your report will search further.`;
   return `${count === 1 ? "One story" : `${count} stories`}${about} in the last 24 hours.`;
 }
 
@@ -214,10 +217,16 @@ export function earlierLine(report: TopicReport): string | null {
 export const noSourcesLine = (report: TopicReport): string =>
   report.source_count ? "I couldn’t get today’s news" : `I couldn’t find any ${newsAbout(report.noun)} just now`;
 
-/** A written report this short says that was all there was. */
+/** Over the headlines that fill a short written report. */
+export function moreLine(items: ReportItem[]): string | null {
+  const count = items.filter((item) => item.headline).length;
+  return count ? `${count === 1 ? "One more headline" : "More headlines"}, not written up:` : null;
+}
+
+/** A written report this short, with nothing left to fill it, says that was all there was. */
 export function fewLine(watch: ReportWatch): string | null {
   const told = watch.report?.status === "written" ? watch.report.items.length : 0;
-  if (told < 1 || told > 2) return null;
+  if (told < 1 || told > 2 || moreLine(watch.report!.items)) return null;
   // A ready-made topic's feeds reach further back than that.
   const span = pickedTopic(watch.report!.topic) ? "" : ` from the last ${watch.cadence === "weekly" ? "week" : "24 hours"}`;
   return `That’s all I found worth telling${span}.`;
@@ -252,7 +261,7 @@ export function reportHeading(watch: ReportWatch, { bot, localModel }: { bot: st
   const day = report ? `${dateLabel(report.slot, watch.timezone)}. ` : "";
   const first = watch.first;
   // A typed topic has no set list of sources, so it counts the ones its stories came from.
-  const total = report?.source_count || new Set(report?.items.filter((item) => !item.earlier).map((item) => item.source)).size;
+  const total = report?.source_count || new Set(report?.items.filter((item) => !item.earlier && !item.headline).map((item) => item.source)).size;
   const sources = report?.missing.length ? `${total - report.missing.length} of ${total} sources` : `${total} ${total === 1 ? "source" : "sources"}`;
   const headlines = (shown: TopicReport) => ({ title: headlinesIn(shown, noun), subtitle: `${day}From ${sources}, not written up.` });
   switch (report?.status) {

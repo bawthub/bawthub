@@ -34,7 +34,7 @@ const TOOLBARS: Record<string, TasksPageToolbar> = {
   "/tasks/board": { label: "Board options", Controls: BoardViewControls },
   "/tasks/all": { label: "Task list options", Controls: AllTasksControls },
   "/tasks/projects": { label: "Projects options", Controls: ProjectsControls },
-  "/tasks/retro": { label: "Usage options", Controls: RetroControls },
+  "/tasks/usage": { label: "Usage options", Controls: RetroControls },
 };
 
 /** The toolbar for the Tasks page at `pathname`, if it has one. */

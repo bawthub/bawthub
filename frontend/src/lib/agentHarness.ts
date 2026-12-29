@@ -55,6 +55,7 @@ export type ModelProvider =
   | "google"
   | "codex"
   | "local"
+  | "ollama-cloud"
   | "other";
 
 /**
@@ -120,7 +121,7 @@ export function providerForModel(
   if (hint === "zai") return "zai";
   if (hint === "kimi" || hint === "moonshot") return "kimi";
   if (hint === "openrouter") return "openrouter";
-  if (["anthropic", "openai", "google", "local", "codex", "grok"].includes(hint)) {
+  if (["anthropic", "openai", "google", "local", "ollama-cloud", "codex", "grok"].includes(hint)) {
     return hint as ModelProvider;
   }
   const type = (model.type ?? "").toLowerCase();

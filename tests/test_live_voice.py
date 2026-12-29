@@ -1,6 +1,8 @@
 """TASK-4246: a call answered by a live speech model, with the bot behind it."""
 
 import asyncio
+import selectors
+import time
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -126,6 +128,7 @@ class Rig:
             "REPLY_IDLE_SEC": 0.15,
             "SAVE_AGAIN_SEC": 0.05,
             "ANSWER_STARTS_SEC": 0.1,
+            "NEWS_WAITS_SEC": 0.1,
         }.items():
             monkeypatch.setattr(front_mod, name, value)
         self._monkeypatch = monkeypatch
@@ -186,8 +189,43 @@ class Rig:
         return [i for i in items if isinstance(i, kind)]
 
 
+class ClockSelector(selectors.DefaultSelector):
+    """Moves its own clock to the next timer instead of waiting for it."""
+
+    now = 1000.0
+
+    def select(self, timeout: float | None = None) -> Any:
+        ready = super().select(timeout if timeout is None else 0)
+        if not ready and timeout:
+            self.now += timeout
+        return ready
+
+
+class ClockLoop(asyncio.SelectorEventLoop):
+    def __init__(self) -> None:
+        self.clock = ClockSelector()
+        super().__init__(self.clock)
+
+    def time(self) -> float:
+        self.clock.now += 1e-6  # no two things happen at the very same time
+        return self.clock.now
+
+    def run_in_executor(self, executor: Any, func: Any, *args: Any) -> Any:
+        """At once: a real thread would take none of this clock's time."""
+        done = self.create_future()
+        try:
+            done.set_result(func(*args))
+        except Exception as exc:
+            done.set_exception(exc)
+        return done
+
+
 def run(coro: Any) -> None:
-    asyncio.run(asyncio.wait_for(coro, 20))
+    """Run on a clock of its own, so a busy machine can't stretch a pause (TASK-4653)."""
+    with asyncio.Runner(loop_factory=ClockLoop) as runner:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(time, "time", runner.get_loop().time)
+            runner.run(asyncio.wait_for(coro, 20))
 
 
 def test_small_talk_is_saved_from_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -347,7 +385,7 @@ def test_a_result_waits_for_a_side_question_to_be_answered(
 ) -> None:
     async def go() -> None:
         async with Rig(monkeypatch) as rig:
-            monkeypatch.setattr(front_mod, "ANSWER_STARTS_SEC", 1.0)
+            monkeypatch.setattr(front_mod, "NEWS_WAITS_SEC", 1.0)
             loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
             rig.reply = [0.2, "Two trains."]
             await rig.happens(HeardText("Any trains?"), WorkRequested("w1"), wait=0.15)
@@ -356,7 +394,7 @@ def test_a_result_waits_for_a_side_question_to_be_answered(
             await rig.happens(SpokenText("That is"), loud, wait=0.08)
             await rig.happens(SpokenText(" Paris."), loud, wait=0.05)
             assert not rig.voice.told
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.3)
             assert rig.voice.told == ["Result: Two trains."]
             await rig.says("There are two trains.")
             assert rig.lines() == [
@@ -643,6 +681,46 @@ def test_an_answer_begun_before_the_caller_is_done_is_played_whole(
             await rig.happens(loud, SpokenText(" today."))
             assert len(rig.sent(tuple)) >= before + 3
             await rig.saves("Two trains today.")
+
+    run(go())
+
+
+@pytest.mark.parametrize(
+    ("early", "more", "saved"),
+    [
+        ("In a high", " cave.", "In a high cave."),
+        ("What", " are you after?", "What are you after?"),
+        # Never said: what follows is a line of its own.
+        ("Oh, what", " Sure.", "Sure."),
+        ("Go ahead.", " okay.", "okay."),
+        ("All right—", " really long.", "really long."),
+    ],
+)
+@pytest.mark.parametrize("caller_done", [False, True])
+def test_words_written_long_before_their_sound_stay_in_the_line(
+    monkeypatch: pytest.MonkeyPatch,
+    early: str,
+    more: str,
+    saved: str,
+    caller_done: bool,
+) -> None:
+    # TASK-4653. They were spoken, but missing from the chat.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("Once upon."), loud, wait=0.15)
+            await rig.happens(loud)
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.15)
+            await rig.happens(SpokenText(early), wait=0.25)
+            if caller_done:
+                front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(loud, SpokenText(more), loud, wait=0.05)
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await rig.saves(saved)
 
     run(go())
 
@@ -1000,6 +1078,80 @@ def test_news_waits_while_the_caller_is_talking(
     run(go())
 
 
+@pytest.mark.parametrize("told", [True, False])
+def test_news_is_kept_when_the_caller_goes_on_before_it_is_said(
+    monkeypatch: pytest.MonkeyPatch, told: bool
+) -> None:
+    # TASK-4615. Their words come over a second after their voice. A sound alone
+    # doesn't hold up an answer.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            gate = front._gate  # pyright: ignore[reportPrivateUsage]
+            if told:
+                front.news("The backup finished.", 0.0, "")
+                await asyncio.sleep(0.1)
+                assert rig.voice.told
+            gate._sounds = True  # pyright: ignore[reportPrivateUsage]
+            gate._sound_start = gate._now  # pyright: ignore[reportPrivateUsage]
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("The backup finished."), loud, wait=0.3)
+            assert bool(rig.sent(tuple)) is not told
+            gate._sounds = False  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.5)
+            assert len(rig.sent(tuple)) == 1
+            assert not rig.sent(ora.BawtHubInterruptedByVAD)
+
+    run(go())
+
+
+@pytest.mark.parametrize("frames", [4, 15])
+def test_a_kept_hum_is_not_played_late(
+    monkeypatch: pytest.MonkeyPatch, frames: int
+) -> None:
+    # TASK-4615. More sound than a hum has is a line whose words are still to come.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            gate = front._gate  # pyright: ignore[reportPrivateUsage]
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            gate._sounds = True  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(HeardText(" So I was thinking"))
+            await rig.happens(SpokenText(" Mm-h"), SpokenText("mm."), *[loud] * frames)
+            gate._sounds = False  # pyright: ignore[reportPrivateUsage]
+            async with asyncio.timeout(5):
+                while front._silenced_at:  # pyright: ignore[reportPrivateUsage]
+                    await asyncio.sleep(0.02)
+            await asyncio.sleep(0.05)
+            kept = 0 if frames == 4 else frames
+            assert len(rig.sent(tuple)) == kept
+            await rig.says(" The backup finished.")
+            assert len(rig.sent(tuple)) == kept + 1
+
+    run(go())
+
+
+def test_a_line_waits_for_the_callers_open_sentence_before_news(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4615. Longer than it takes the voice to start answering.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            monkeypatch.setattr(front_mod, "NEWS_WAITS_SEC", 0.6)
+            await rig.happens(HeardText(" What I want to do is"))
+            front.news("The backup finished.", 0.0, "")
+            await asyncio.sleep(0.4)
+            assert not rig.voice.told
+            await asyncio.sleep(0.4)
+            assert rig.voice.told
+
+    run(go())
+
+
 def test_time_is_charged_and_the_session_closed_at_hang_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1009,6 +1161,7 @@ def test_time_is_charged_and_the_session_closed_at_hang_up(
             await rig.happens(Usage(20))
             await rig.happens(HeardText("Bye"))
         assert [b["seconds"] for r, b in rig.posts if r == "usage"] == [14, 20]
+        assert all(b["bot_id"] == "helper" for r, b in rig.posts if r == "usage")
         assert rig.lines() == [("user", "Bye")]
         assert rig.voice.closed
 
@@ -1211,6 +1364,24 @@ def test_without_a_voiceprint_nothing_is_held() -> None:
     filt.active = False
     sent = through_gate(filt, (1.0, 0.0), (1.0, 0.1))
     assert len(sent) == 20
+
+
+def test_a_sound_is_new_only_at_first() -> None:
+    async def go() -> None:
+        async def send(_: np.ndarray) -> None:
+            pass
+
+        filt = FakeFilter()
+        filt.active = False
+        gate = MicGate(filt, send)  # type: ignore[arg-type]
+        new = []
+        for tick, level in enumerate([0.0] * 5 + [0.1] * 30 + [0.0] * 5 + [0.1] * 2):
+            await gate.step(1 + tick / 10, np.full(FRAME, level, np.float32))
+            new.append(gate.new_sound)
+        assert not any(new[:5]) and all(new[5:24])
+        assert not any(new[26:40]) and all(new[40:])
+
+    asyncio.run(go())
 
 
 def test_sound_is_noticed_without_a_voiceprint() -> None:

@@ -91,7 +91,7 @@ export const NAVIGATION_CATALOG = [
   destination("tasks.board", "/tasks/board", "Board", "Tasks by status", "LayoutGrid", "🗃️", "indigo", "tasks", ["kanban", "status"]),
   destination("tasks.releases", "/tasks/releases", "Releases", "What shipped in each release and what's planned next", "Rocket", "🚀", "emerald", "tasks", ["release", "version", "shipped", "changelog"]),
   destination("tasks.queue", "/tasks/queue", "Queue", "What each agent bot has waiting and in flight", "ListOrdered", "📥", "amber", "tasks", ["deliveries", "inbox", "waiting", "in flight"]),
-  destination("tasks.retro","/tasks/retro", "Usage", "Fleet cost, coverage and efficiency", "ChartNoAxesCombined", "📊", "cyan", "tasks", ["cost", "tokens", "weekly retro", "efficiency"]),
+  destination("tasks.retro","/tasks/usage", "Usage", "Fleet cost, coverage and efficiency", "ChartNoAxesCombined", "📊", "cyan", "tasks", ["cost", "tokens", "weekly retro", "efficiency"], undefined, [alias("/tasks/retro")]),
   destination("tasks.projects", "/tasks/projects", "Projects", "Project workspaces", "FolderKanban", "🗂️", "violet", "tasks", ["agents"], undefined, [alias("/agents/projects")]),
   destination("repos", "/repos", "Repos", "Git diffs & files", "FolderGit2", "📂", "teal", "repos", ["git", "changes"]),
   // TASK-2168: Files is its own Repos page (was /repos?mode=files).
@@ -119,7 +119,7 @@ export const NAVIGATION_CATALOG = [
   destination("ops.schedules", "/ops/schedules", "Schedules", "Scheduled work", "CalendarClock", "🗓️", "cyan", "tools", ["cron"], undefined, [alias("/tools/schedules")]),
   destination("ops.automation", "/ops/automation", "System jobs", "Built-in scheduled jobs", "Calendar", "📆", "blue", "tasks", ["jobs", "automation"], undefined, [alias("/tools/settings/automation")]),
   destination("ops.turn-logs", "/ops/turn-logs", "Turn logs", "Inspect model turns", "ScrollText", "🧾", "amber", "tools", ["logs"], undefined, [alias("/tools/turn-logs")]),
-  destination("ops.usage", "/ops/usage", "Limits", "Provider usage and limits", "Coins", "🪙", "amber", "tools", ["quotas", "usage"], undefined, [alias("/tools/settings/quotas"), alias("/tools/quotas")]),
+  destination("ops.usage", "/ops/limits", "Limits", "Provider usage and limits", "Coins", "🪙", "amber", "tools", ["quotas", "usage"], undefined, [alias("/ops/usage"), alias("/tools/settings/quotas"), alias("/tools/quotas")]),
   destination("ops.system", "/ops/system", "System", "Service health and admin actions", "ShieldCheck", "🛡️", "slate", "slate", ["health", "status", "monitoring", "services", "down"], undefined, [alias("/tools/settings/system"), alias("/tools/system")]),
   destination("ops.raw", "/ops/raw", "Raw API", "Direct API inspection", "Braces", "🔌", "amber", "tools", ["api", "debug"], undefined, [alias("/tools/raw")]),
   // Settings

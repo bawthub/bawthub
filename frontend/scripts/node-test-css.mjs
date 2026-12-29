@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 
 registerHooks({
   load(url, context, nextLoad) {
-    if (!url.endsWith(".module.css")) return nextLoad(url, context);
+    if (!url.endsWith(".css")) return nextLoad(url, context);
     return {
       format: "module",
       source: `export default new Proxy(Object.create(null), {

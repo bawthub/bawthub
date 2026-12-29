@@ -12,7 +12,10 @@ import { withTaskModalParam } from "@/app/tasks/taskModalUrl";
 import { getPalette } from "@/lib/botColorUtils";
 import { RETRO_NOTES, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
 import { useBots } from "@/lib/useBots";
+import type { Spend } from "@/lib/usageSpend";
+import { PRICED_KINDS, PRICE_COLOR, Price, PriceLegend, Prices, SPOKEN } from "./prices";
 import { retroMoney } from "./RetroView";
+import { SpendBreakdown } from "./SpendBreakdown";
 import {
   MISSING, SORT_METRICS, compact, costSlices, count, dateRange, metricOf, nextSort, percentText, plural, roleRows, shareOf,
   sortRows, taskRow, tokenTotal, utcMoment, type RetroRow, type Sort, type SortMetric,
@@ -29,9 +32,10 @@ const TOKEN_KINDS = [
   { key: "output_tokens", label: "Output", color: "#ffb978" },
 ] as const;
 
-const money = (n: number | null) => n === null ? MISSING : retroMoney(n);
 const percent = (n: number | null) => n === null ? MISSING : percentText(n);
-const CELL: Record<SortMetric, (n: number | null) => string> = { cost: money, tokens: compact, turns: count, requests: count };
+const CELL: Record<Exclude<SortMetric, "cost">, (n: number | null) => string> = { tokens: compact, turns: count, requests: count };
+const spoken = (spend: Spend) => PRICED_KINDS.filter((kind) => spend[kind] !== null)
+  .map((kind) => `${SPOKEN[kind]} ${retroMoney(spend[kind])}`).join(", ") || "Cost not reported";
 
 function Switch<K extends string>({ label, items, value, onChange, className = "" }: {
   label: string; items: { key: K; label: string }[]; value: K; onChange: (next: K) => void; className?: string;
@@ -53,14 +57,16 @@ function TokenStripe({ totals }: { totals: RetroTotals }) {
 }
 
 /** Exact figures. Inside a row, where cost and requests already show, it gives cost share and cache reuse instead. */
-function Breakdown({ totals, costShare }: { totals: RetroTotals; costShare?: number | null }) {
+function Breakdown({ totals, whole }: { totals: RetroTotals; whole?: Spend }) {
   const m = totals.metrics;
-  const facts: { label: string; value: string; color?: string }[] = [
+  const shares = PRICED_KINDS.filter((kind) => totals.spend[kind] !== null);
+  const facts: { label: string; value: ReactNode; color?: string }[] = [
     { label: "Total tokens", value: count(tokenTotal(totals)) },
     ...TOKEN_KINDS.map(({ key, label, color }) => ({ label, value: count(m[key].value), color })),
-    ...(costShare === undefined
-      ? [{ label: "API estimate", value: money(m.cost_usd.value) }, { label: "Requests", value: count(m.model_requests.value) }]
-      : [{ label: "Cost share", value: percent(costShare) }, { label: "Cache reuse", value: percent(totals.cacheReadPct) }]),
+    ...(whole === undefined
+      ? [{ label: "Cost", value: <Prices spend={totals.spend} /> }, { label: "Requests", value: count(m.model_requests.value) }]
+      : [{ label: "Cost share", value: shares.length ? shares.map((kind) => <span key={kind} className="block" style={{ color: PRICE_COLOR[kind] }}>
+        <span className="sr-only">{SPOKEN[kind]}: </span>{percent(shareOf(totals.spend[kind], whole[kind]))}</span>) : MISSING }, { label: "Cache reuse", value: percent(totals.cacheReadPct) }]),
     { label: "Cache writes", value: count(m.cache_write_tokens.value) },
     { label: "Unpriced turns", value: count(totals.turns - m.cost_usd.measured) },
   ];
@@ -72,8 +78,8 @@ function Breakdown({ totals, costShare }: { totals: RetroTotals; costShare?: num
   </div>;
 }
 
-function Rows({ heading, rows, sort, onSort, totalCost, limit = rows.length, name, taskHref }: {
-  heading: string; rows: RetroRow[]; sort: Sort; onSort: (next: Sort) => void; totalCost: number | null; limit?: number;
+function Rows({ heading, rows, sort, onSort, whole, limit = rows.length, name, taskHref }: {
+  heading: string; rows: RetroRow[]; sort: Sort; onSort: (next: Sort) => void; whole: Spend; limit?: number;
   name?: (row: RetroRow) => ReactNode; taskHref?: (task: string) => string;
 }) {
   if (!rows.length) return <p className={styles.empty}>No task work recorded for these dates and filters.</p>;
@@ -90,18 +96,20 @@ function Rows({ heading, rows, sort, onSort, totalCost, limit = rows.length, nam
     </div>
     {sortRows(rows, sort).slice(0, limit).map((row) => {
       const cost = metricOf(row.totals, "cost");
-      const cells = SORT_METRICS.map(({ key, label }) => ({ key, label, text: CELL[key](metricOf(row.totals, key)) }));
+      const { spend } = row.totals;
+      const cells = SORT_METRICS.flatMap(({ key, label }) => key === "cost" ? [] : [{ key, label, text: CELL[key](metricOf(row.totals, key)) }]);
       return <details key={row.key} className={styles.row}>
-        <summary aria-label={[row.label,
+        <summary aria-label={[row.label, spoken(spend),
           ...cells.map((c) => `${c.label} ${c.text === MISSING ? "not reported" : c.text}`)].join(", ")}>
           <span className={styles.rname}>{name ? name(row) : row.label}</span>
-          {cells.map((c) => <span key={c.key} className={[styles.val, c.key === "cost" && styles.cost,
-            c.text === MISSING && styles.missing].filter(Boolean).join(" ")}>{c.text}</span>)}
+          <span className={`${styles.val} ${styles.cost}`}><Prices spend={spend} /></span>
+          {cells.map((c) => <span key={c.key} className={`${styles.val} ${c.text === MISSING ? styles.missing : ""}`}>{c.text}</span>)}
           <span className={styles.track} style={cost === null ? { visibility: "hidden" } : undefined}>
-            <i className={styles.bar} style={{ width: `${shareOf(cost, longest) ?? 0}%` }} />
+            <i className={styles.bar} style={{ width: `${shareOf(cost, longest) ?? 0}%`,
+              background: PRICE_COLOR[spend.api !== null && spend.api === cost ? "api" : "subscription"] }} />
           </span>
         </summary>
-        <Breakdown totals={row.totals} costShare={shareOf(cost, totalCost)} />
+        <Breakdown totals={row.totals} whole={whole} />
         {row.task && taskHref && <Link className={styles.taskLink} to={taskHref(row.task)}>Open {row.task}</Link>}
       </details>;
     })}
@@ -119,17 +127,19 @@ function Overview({ data, roles }: { data: WeeklyRetro; roles: RetroRow[] }) {
   const { totals } = data;
   const { assigned, candidates } = data.attribution;
   const slices = costSlices(roles);
-  const stops = slices.map(({ color, from, to }) => `${color} ${from}% ${to}%`);
+  const rings = PRICED_KINDS.filter((kind) => slices[kind].length);
   return <div className={styles.overview}>
     <section className={`${styles.slab} ${styles.viz}`}>
-      <div className={styles.line}><h2>API cost by role</h2><small>USD estimate</small></div>
+      <div className={styles.line}><h2>Cost by role</h2></div>
       <div className={styles.costviz}>
-        <div className={styles.donut}
-          style={{ "--pie": stops.length ? `conic-gradient(${stops.join(",")})` : "#324568" } as CSSProperties}>
-          <b>{money(metricOf(totals, "cost"))}</b>
-        </div>
-        {slices.length > 0 && <dl className={styles.key}>{slices.map(({ label, share, color }) => <div key={label}>
-          <dt><Dot color={color} />{label}</dt><dd>{percentText(share, slices.length === 1)}</dd>
+        {rings.length === 0 && <div className={styles.donut} style={{ "--pie": "#324568" } as CSSProperties}><b>{MISSING}</b></div>}
+        {rings.map((kind) => <div key={kind} className={styles.donut} style={{ "--pie": `conic-gradient(${
+          slices[kind].map(({ color, from, to }) => `${color} ${from}% ${to}%`).join(",")})` } as CSSProperties}>
+          <b><Price kind={kind} value={totals.spend[kind]} /></b>
+        </div>)}
+        {rings.length > 0 && <dl className={styles.key}>{slices[rings[0]].map(({ label, color }, i) => <div key={label}>
+          <dt><Dot color={color} />{label}</dt>{rings.map((kind) => <dd key={kind} style={{ color: PRICE_COLOR[kind] }}>
+            <span className="sr-only">{SPOKEN[kind]}: </span>{percentText(slices[kind][i].share, slices[kind][i].share === 100)}</dd>)}
         </div>)}</dl>}
       </div>
     </section>
@@ -178,8 +188,8 @@ function Quota({ quota }: { quota: WeeklyRetro["quota"] }) {
     <summary>Claude weekly quota <small>{short}</small></summary>
     <div>
       {points === null ? quota.reason
-        : <>Estimated share of the weekly limit used by this work, not the remaining balance. Based on the share of
-          visible Claude subscription costs{quota.asOf && ` through ${utcMoment(quota.asOf)}`}.</>}
+        : <>Estimated share of the first Claude subscription’s weekly limit used by this work, not the remaining
+          balance. Based on the share of recorded costs on that subscription{quota.asOf && ` through ${utcMoment(quota.asOf)}`}.</>}
       {quota.start && quota.end && ` Week of ${dateRange(quota.start, quota.end)}`}
       {quota.pricedCoverage !== null && ` · ${percentText(quota.pricedCoverage)} priced`}
       {quota.start && quota.end && "."}
@@ -208,11 +218,11 @@ export function WeeklyRetroReport({ data, query }: { data: WeeklyRetro; query: s
   const { bots } = useBots({ includeInactive: true });
   const colors = useBotColors();
 
-  const totalCost = metricOf(data.totals, "cost");
   const notices = data.warnings.filter((w) => !RETRO_NOTES.includes(w));
-  const botName = (row: RetroRow) => {
-    const bot = bots.find((b) => b.slug === row.bot);
-    return <BotChip name={row.label} palette={getPalette(colors, bot?.display_color ?? bot?.color)}
+  const botChip = (slug: string | null) => {
+    if (slug === null) return "No bot recorded";
+    const bot = bots.find((b) => b.slug === slug);
+    return <BotChip name={bot?.name ?? slug} palette={getPalette(colors, bot?.display_color ?? bot?.color)}
       avatar={bot?.avatar} avatarRender={bot?.avatar_render} variant="plain" size="sm" />;
   };
   const roles = roleRows(data.byRole);
@@ -221,7 +231,9 @@ export function WeeklyRetroReport({ data, query }: { data: WeeklyRetro; query: s
   const tasks = data.tasks.map(taskRow);
 
   return <>
+    <PriceLegend className="mt-2 mb-3" />
     {notices.map((notice) => <p key={notice} role="status" className={styles.notice}>{notice}</p>)}
+    <SpendBreakdown rows={data.spend} bot={botChip} />
     <Overview data={data} roles={roles} />
 
     <Switch label="Compare" className={styles.phone} value={showTasks ? "task" : people}
@@ -235,13 +247,13 @@ export function WeeklyRetroReport({ data, query }: { data: WeeklyRetro; query: s
           <Switch label="Compare" className={styles.wide} items={PEOPLE} value={people} onChange={setPeople} />
         </header>
         <Rows key={people} heading={people === "role" ? "Role" : "Bot"} rows={people === "role" ? roles : botRows}
-          sort={peopleSort} onSort={setPeopleSort} totalCost={totalCost} name={people === "role" ? undefined : botName} />
+          sort={peopleSort} onSort={setPeopleSort} whole={data.totals.spend} name={people === "role" ? undefined : (row) => botChip(row.key)} />
       </section>
       <section className={`${styles.slab} ${styles.plot} ${showTasks ? "" : styles.inactive}`}>
         <header className={styles.line}><h2>By task</h2><small>{plural(tasks.length, "task")}</small></header>
-        <Rows heading="Task" rows={tasks} sort={taskSort} onSort={setTaskSort} totalCost={totalCost}
+        <Rows heading="Task" rows={tasks} sort={taskSort} onSort={setTaskSort} whole={data.totals.spend}
           limit={allTasks ? undefined : TOP_TASKS}
-          taskHref={(task) => `/tasks/retro${withTaskModalParam(`?${query}`, task)}`} />
+          taskHref={(task) => `/tasks/usage${withTaskModalParam(`?${query}`, task)}`} />
         {tasks.length > TOP_TASKS && <button type="button" className={styles.more} aria-expanded={allTasks}
           onClick={() => setAllTasks(!allTasks)}>
           {allTasks ? `Show top ${TOP_TASKS}` : `Show all ${count(tasks.length)} tasks`}
@@ -259,7 +271,7 @@ export function WeeklyRetroReport({ data, query }: { data: WeeklyRetro; query: s
       <details className={styles.info}>
         <summary>How the numbers work <small /></summary>
         <div>
-          Costs use API prices, not subscription charges. Totals include only reported amounts; a dash means nothing was
+          Totals include only reported amounts; a dash means nothing was
           reported. Tokens add fresh input, cache reads and output. Cache writes are already part of fresh input. Roles
           here are inferred from review messages and current tags.
         </div>

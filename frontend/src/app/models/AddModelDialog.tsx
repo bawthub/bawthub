@@ -7,9 +7,9 @@ import { Check, ChevronRight, Loader2, RefreshCw, Search } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 
 import ProviderIcon from "@/app/models/ProviderIcon";
-import { accessPathQualifier, isLocalAccess, isOllamaAccess, isSameConnection, LLAMA_SERVER_ACCESS, providerDisplayName } from "./modelProviders";
+import { accessPathQualifier, isLocalAccess, isOllamaAccess, isOllamaCloudModel, isSameConnection, LLAMA_SERVER_ACCESS, OLLAMA_CLOUD, providerDisplayName } from "./modelProviders";
 import ProviderAccountsPanel from "@/app/providers/ProviderAccounts";
-import { accountLabel, adaptersForVendor, isInferenceAccount, useProviders } from "@/app/providers/useProviders";
+import { accountLabel, accountsForVendor, adaptersForVendor, isInferenceAccount, useProviders } from "@/app/providers/useProviders";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
 import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady, oneRoutePerServer } from "./addModelRoutes";
 import { EligibilityDot } from "./pickerParts";
@@ -20,7 +20,7 @@ import { OllamaPullRow } from "./OllamaPullRow";
 import { setSize } from "./ollamaContext";
 import { contextLabel } from "./ollamaLibrary";
 import { ContextSizeStep, DEFAULT_CONTEXT_SIZE } from "./ContextSizeStep";
-import { friendlyModelName, listedModelName } from "./modelNames";
+import { exactNameFirst, friendlyModelName, listedModelName } from "./modelNames";
 import { ollamaPullOffer, sameOllamaModel, upstreamUrl } from "./ollamaPull";
 import { removeOllamaPull, startOllamaPull, useOllamaPulls, type OllamaPull } from "./ollamaPullsLive";
 import {
@@ -76,6 +76,8 @@ interface UpstreamModelEntry {
   context_estimated?: boolean;
   /** Ollama: the most this model can be set to. */
   context_max?: number;
+  /** Ollama lists it, but it runs on Ollama's servers. */
+  remote?: boolean;
 }
 
 /** A model to open with already picked. */
@@ -109,8 +111,8 @@ export interface AddModelDialogProps {
   targetLabel?: string;
   /** Chat, Pictures or Video, when the caller adds any of them. Hidden for a locked account. */
   kinds?: ReactNode;
-  /** Called after the save with the model alias and the raw endpoint (route) row just created. */
-  onAdded?: (alias: string, endpoint: ModelEndpointRow) => void | Promise<void>;
+  /** Called after the save with the model alias, the raw endpoint (route) row just created, its name and the connection it was added on. */
+  onAdded?: (alias: string, endpoint: ModelEndpointRow, added: { name: string; access: ModelAccessPath }) => void | Promise<void>;
 }
 
 export function AddModelDialog({
@@ -151,6 +153,8 @@ export function AddModelDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
+  // As the connect view opened, so its heading stays put once an account connects there.
+  const [firstConnection, setFirstConnection] = useState(false);
   const [checkingConnection, setCheckingConnection] = useState(false);
   // Ollama downloads run on the server (TASK-3733); this window only starts, shows and cancels them.
   const [starting, setStarting] = useState(false);
@@ -191,6 +195,9 @@ export function AddModelDialog({
   // A local engine that lists its own models (Ollama) uses the model picker, not the GGUF form.
   const isLocal = !discoveryProvider && (Boolean(selectedAccess?.engine_kind) || selectedProvider === "local");
   const pickedModel = picked?.id === form.model_id ? picked : null;
+  const runsOnOllamaCloud = (model: UpstreamModelEntry) => selectedAccess !== null && isOllamaAccess(selectedAccess) && (model.remote === true || isOllamaCloudModel(model.id));
+  // The account the locked header names: Ollama's cloud models don't run on it.
+  const headerVendor = pickedModel && runsOnOllamaCloud(pickedModel) ? OLLAMA_CLOUD : selectedAccess?.vendor;
   const windowEstimated = Boolean(pickedModel?.context_estimated) && form.context_window.trim() === String(pickedModel?.context_length);
   const contextSizing = discoveryProvider === "ollama" && sizing?.access === form.access_key && sizing.model === form.model_id ? sizing : null;
   // Saved when the model was added on another account, or known from the provider.
@@ -270,7 +277,8 @@ export function AddModelDialog({
   const filteredModels = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return upstream;
-    return upstream.filter((model) => [model.id, listedModelName(model), model.description ?? ""].some((text) => text.toLowerCase().includes(needle)));
+    const found = upstream.filter((model) => [model.id, listedModelName(model), model.description ?? ""].some((text) => text.toLowerCase().includes(needle)));
+    return exactNameFirst(found, needle, (model) => [model.id, listedModelName(model)]);
   }, [query, upstream]);
 
   useEffect(() => {
@@ -418,9 +426,10 @@ export function AddModelDialog({
         if (pickedModel && displayName === listedModelName(pickedModel)) displayName = sized;
         modelId = sized;
       }
+      const name = displayName || friendlyModelName(alias);
       await toolsApi.putCatalogModel(alias, {
         vendor: selectedAccess.vendor,
-        display_name: displayName || friendlyModelName(alias),
+        display_name: name,
         description: form.description.trim() || null,
         default_context_window: contextWindow,
         default_tool_support: catalogModels.find((item) => item.key === alias)?.default_tool_support ?? null,
@@ -437,7 +446,7 @@ export function AddModelDialog({
         pricing: Object.keys(pricing).length ? pricing : null,
         legacy_type: legacyTypeFor(selectedAccess),
       }, failureShownByCaller());
-      await onAdded?.(alias, endpoint);
+      await onAdded?.(alias, endpoint, { name, access: selectedAccess });
       const added = accessPulls.find((item) => item.state === "done" && sameOllamaModel(item.model, form.model_id));
       if (added) void removeOllamaPull(added.id).catch(() => {});
       onClose();
@@ -475,12 +484,21 @@ export function AddModelDialog({
   ) : pullNotice ? (
     <p role="status" className="mt-2 rounded-xl border border-white/10 bg-white/[0.025] p-3 text-body text-white/75 [overflow-wrap:anywhere]">{pullNotice}</p>
   ) : null;
+  // The connect view lists every account when nothing is chosen, or the provider (e.g. Custom) has none of its own.
+  const accountsVendor = adaptersForVendor(selectedProvider).length ? selectedProvider : null;
+  // A credential that stopped working says "error", which is one to fix.
+  const nothingConnected = accounts != null && (accountsVendor ? accountsForVendor(accountsVendor, accounts) : accounts)
+    .filter(isInferenceAccount).every((account) => account.connection.status === "disconnected");
   const routeReady = (path: ModelAccessPath) => requireUsableRoute ? isRouteReady(path) : isRouteEligible(path);
   const readyPaths = providerPaths.filter(routeReady);
   const otherPaths = providerPaths.filter((path) => !routeReady(path));
   const routeChoice = (access: ModelAccessPath) => {
     const chosen = access.key === form.access_key;
     const usable = routeReady(access);
+    const account = accountName(access);
+    const kind = access.auth_mechanism === "oauth" ? "Subscription sign-in" : isLocalAccess(access) ? "Local model" : "API key";
+    // An account the cards share can't tell them apart, so it moves out of the title.
+    const shared = !requireUsableRoute && providerPaths.some((path) => path.key !== access.key && accountName(path) === account);
     return (
       <button key={access.key} type="button" role="radio" aria-checked={chosen}
         onClick={() => {
@@ -491,11 +509,11 @@ export function AddModelDialog({
           chosen ? "border-cyan-300/35 bg-cyan-400/10" : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]")}>
         <span className="flex w-full items-center gap-2">
           <EligibilityDot eligibility={access.eligibility} />
-          <span className="min-w-0 flex-1 break-words text-body font-medium text-white/85">{accountName(access)}</span>
+          <span className="min-w-0 flex-1 break-words text-body font-medium text-white/85">{requireUsableRoute ? account : shared ? accessUseLabel(access) : `${accessUseLabel(access)} · ${account}`}</span>
           {chosen && <Check className="h-4 w-4 shrink-0 text-cyan-300" />}
         </span>
         <span className="text-caption text-white/65">{usable ? (chosen ? "Selected · Ready" : "Ready") : "Not ready · Optional unless selected"}</span>
-        <span className="text-caption text-white/50">{requireUsableRoute ? (access.auth_mechanism === "oauth" ? "Subscription sign-in" : isLocalAccess(access) ? "Local model" : "API key") : accessUseLabel(access)}</span>
+        <span className="text-caption text-white/50">{shared ? `${account} · ${kind}` : kind}</span>
         {!requireUsableRoute && <span className="w-full break-words text-caption text-white/50">{isOllamaAccess(access) ? "Ollama" : access.key === LLAMA_SERVER_ACCESS ? "llama.cpp" : access.engine_kind || access.key}{access.base_url ? ` · ${access.base_url.replace(/^https?:\/\//, "")}` : ""}</span>}
         {chosen && !usable && access.eligibility?.reason && <span className="text-caption leading-snug text-amber-100">{access.eligibility.reason}</span>}
       </button>
@@ -511,14 +529,13 @@ export function AddModelDialog({
         <button type="button" onClick={() => void save()} disabled={saving || loadingProviders || !selectedAccess || (requireUsableRoute && !routeReady(selectedAccess)) || (!isLocal && !form.model_id) || (contextSizing ? contextSizing.tokens === null : !form.context_window.trim())} className={ADD_CONFIRM}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{saving ? "Adding…" : "Add model"}</button>}
       </>}>
           {repairing && <div className="space-y-4">
-            <h3 className="text-title font-semibold">Fix your connection</h3>
-            <p className="text-body text-white/70">Connect or reconnect here, then check again. Your model choice and entered details are kept.</p>
-            {/* Every account when nothing is chosen, or the provider (e.g. Custom) has none of its own. */}
-            <ProviderAccountsPanel vendor={adaptersForVendor(selectedProvider).length ? selectedProvider : null} include={isInferenceAccount} />
+            <h3 className="text-title font-semibold">{firstConnection ? `Connect ${accountsVendor ? providerDisplayName(accountsVendor) : "a provider"}` : "Fix your connection"}</h3>
+            <p className="text-body text-white/70">{firstConnection ? "Finish setup below, then press “Check connection again”." : "Connect or reconnect here, then check again. Your model choice and entered details are kept."}</p>
+            <ProviderAccountsPanel vendor={accountsVendor} include={isInferenceAccount} />
           </div>}
           <div hidden={repairing}>
           {locked ? (loadingProviders ? <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-caption text-white/40"><Loader2 className="h-4 w-4 animate-spin" /> Loading account…</div>
-            : selectedAccess ? <div className="flex min-h-[58px] items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-black/20"><ProviderIcon provider={selectedAccess.vendor} className="h-4.5 w-4.5 text-white/80" /></span><span className="min-w-0 flex-1"><span className="block truncate text-body font-medium text-white/85">{providerDisplayName(selectedAccess.vendor)} · {lockedAccessLabel || accountName(selectedAccess)}</span><span className="block truncate text-caption text-white/45">{accessLaneKindText(selectedAccess)}{isRouteEligible(selectedAccess) ? "" : " · not ready"}</span></span><EligibilityDot eligibility={selectedAccess.eligibility} /></div>
+            : selectedAccess ? <div className="flex min-h-[58px] items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-black/20"><ProviderIcon provider={headerVendor} className="h-4.5 w-4.5 text-white/80" /></span><span className="min-w-0 flex-1"><span className="block truncate text-body font-medium text-white/85">{providerDisplayName(headerVendor)} · {lockedAccessLabel || accountName(selectedAccess)}</span><span className="block truncate text-caption text-white/45">{headerVendor === OLLAMA_CLOUD ? "Runs on Ollama’s servers" : accessLaneKindText(selectedAccess)}{isRouteEligible(selectedAccess) ? "" : " · not ready"}</span></span><EligibilityDot eligibility={selectedAccess.eligibility} /></div>
             : <Notice tone="warning" live>That account is no longer set up. Close this and use Add model at the top of the library.</Notice>) : null}
           {selectedAccess && locked && !isRouteEligible(selectedAccess) ? <p role="status" className="mt-2 text-body leading-6 text-amber-100">You can prepare this model now, but bots can&apos;t use this account until it&apos;s fixed.</p> : null}
           {locked ? null : <div>
@@ -543,12 +560,12 @@ export function AddModelDialog({
           </div> : null}
           {requireUsableRoute && !locked && !showRoutes && selectedAccess && routeReady(selectedAccess) && <p role="status" className="mt-3 flex items-center gap-2 text-body text-white/75"><EligibilityDot eligibility={selectedAccess.eligibility} />Connected with {accountName(selectedAccess)}</p>}
           {/* A locked account only needs it when that account isn't ready. The form stays mounted meanwhile, so nothing entered is lost. */}
-          {(!locked || (selectedAccess && !routeReady(selectedAccess))) && <button type="button" onClick={() => setRepairing(true)} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
+          {(!locked || (selectedAccess && !routeReady(selectedAccess))) && <button type="button" onClick={() => { setFirstConnection(nothingConnected); setRepairing(true); }} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
 
           {selectedAccess ? <div ref={modelStep} className="mt-5 border-t border-white/[0.08] pt-5">
             <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{locked ? "Model" : `${showRoutes ? "3" : "2"} · Model`}</p>
 
-            {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPullError(null); setPullNotice(null); }} aria-label="Search models" placeholder={`Search ${providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
+            {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPullError(null); setPullNotice(null); }} aria-label="Search models" placeholder={`Search ${discoveryProvider === "ollama" ? "Ollama" : providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
               <div className="flex items-center justify-between gap-2">
                 <p className="text-caption text-white/60" role="status">{discovering ? "Checking provider…" : discoverError ? "Provider lookup failed" : `${modelCount} ${modelCount === 1 ? "model" : "models"}${hiddenAdded ? ` · ${hiddenAdded} already added` : ""}`}</p>
                 <button type="button" onClick={() => { setPullNotice(null); setDiscoveryRevision((value) => value + 1); }} disabled={discovering} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-caption text-white/70 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"><RefreshCw className={clsx("h-3.5 w-3.5", discovering && "animate-spin")} />Refresh</button>
@@ -559,7 +576,8 @@ export function AddModelDialog({
               const name = listedModelName(model);
               // Ollama's sizes come from the next step, so a row there has none.
               const size = model.context_length && !model.context_max && !model.context_estimated ? contextLabel(model.context_length) : null;
-              const detail = [model.id === name ? null : model.id, size].filter(Boolean).join(" · ");
+              const cloud = runsOnOllamaCloud(model);
+              const detail = [cloud ? providerDisplayName(OLLAMA_CLOUD) : null, model.id === name ? null : model.id, size].filter(Boolean).join(" · ");
               return (
                 <button
                   key={model.id}
@@ -575,7 +593,7 @@ export function AddModelDialog({
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-reading font-semibold leading-snug text-white/90 [overflow-wrap:anywhere]">{name}</span>
                     {model.description ? <span className="mt-0.5 block text-caption text-white/60 [overflow-wrap:anywhere]">{model.description}</span> : null}
-                    {detail ? <span className="mt-0.5 block text-caption text-white/60 [overflow-wrap:anywhere]">{detail}</span> : null}
+                    {detail ? <span className="mt-0.5 block text-caption text-white/60 [overflow-wrap:anywhere]">{cloud ? <ProviderIcon provider={OLLAMA_CLOUD} className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> : null}{detail}</span> : null}
                   </span>
                   {added ? <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 text-caption text-white/60"><Check className="h-3.5 w-3.5" />Added</span> : selected ? <Check className="h-4 w-4 shrink-0 text-cyan-300" /> : <ChevronRight className="h-4 w-4 shrink-0 text-white/45" />}
                 </button>

@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Cpu, Ellipsis, KeyRound, Pencil, Plus, Settings2, Trash2, UserRound, X } from "lucide-react";
 
 import { PopupShell } from "@/lib/ui";
-import { providerDisplayName } from "@/app/models/modelProviders";
+import { endpointVendor, providerDisplayName } from "@/app/models/modelProviders";
 import { OllamaPullRow } from "@/app/models/OllamaPullRow";
 import { sameOllamaModel } from "@/app/models/ollamaPull";
 import type { OllamaPull } from "@/app/models/ollamaPullsLive";
@@ -58,7 +58,7 @@ export function buildAccessLanes(
       return {
         access,
         label: labels.get(access.key) ?? access.key,
-        kindText: accessLaneKindText(access),
+        kindText: accessLaneKindText(access, rows.map((row) => row.route)),
         rows,
         // A finished download whose model is already added has nothing left to say.
         pulls: pulls.filter((pull) => pull.access === access.key
@@ -111,11 +111,15 @@ export function ProviderAccessLanes({ canManage, lanes, movingSlug, onMoveBot, o
       </div> : null}
       {lane.rows.length ? <div className="divide-y divide-white/[0.06]">{lane.rows.map((row) => {
         const name = row.model.display_name || row.model.key;
+        // Where the lane's text names both of Ollama's kinds, each row says its own.
+        const rowKind = accessLaneKindText(lane.access, [row.route]);
+        const mixed = rowKind !== lane.kindText;
         return <DroppableRouteRow key={row.route.id} modelKey={row.model.key} endpointId={row.route.id}
-          title={canManage ? `${name}: drop a bot here to run it on ${lane.label}` : undefined}
+          title={canManage ? `${name}: drop a bot here to run it on ${lane.label}${mixed ? ` (${rowKind})` : ""}` : undefined}
           className={(isOver) => clsx("min-w-0 pl-3 pr-1 transition-colors", isOver ? DROP_HIGHLIGHT : "hover:bg-white/[0.02]")}>
           <div className="flex min-h-11 items-center gap-1">
             <h4 className="min-w-0 flex-1 truncate text-body font-medium text-white/85" title={row.model.description || row.model.key}>{name}</h4>
+            {mixed ? <span className="shrink-0 whitespace-nowrap pl-1 pr-1 text-caption text-white/60">{rowKind}</span> : null}
             {canManage ? <button type="button" onClick={() => onManage(lane, row)} aria-label={`Manage ${name} on ${lane.label}`} title="Model options" className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white">
               <Ellipsis className="h-4.5 w-4.5" />
             </button> : null}
@@ -165,7 +169,9 @@ export function ModelRouteOptions({ lane, row, removing, onEditModel, onRouteSet
   const name = row.model.display_name || row.model.key;
   const inUse = row.bots.length;
   const action = "inline-flex min-h-11 w-full items-center gap-2.5 rounded-lg border border-white/10 px-3 text-left text-body text-white/80 hover:bg-white/[0.06]";
-  return <DialogFrame title={name} subtitle={lane.label === lane.kindText ? `${providerDisplayName(lane.access.vendor)} · ${lane.label}` : `${providerDisplayName(lane.access.vendor)} · ${lane.label} · ${lane.kindText}`} onClose={onClose} busy={removing}>
+  // This model's own kind: the lane's text can name both of Ollama's.
+  const subtitle = new Set([providerDisplayName(endpointVendor(row.route)), lane.label, accessLaneKindText(lane.access, [row.route])]);
+  return <DialogFrame title={name} subtitle={[...subtitle].join(" · ")} onClose={onClose} busy={removing}>
     <div className="grid gap-2">
       <button type="button" className={action} onClick={onEditModel} aria-label={`Edit ${name}`}><Pencil className="h-4 w-4 text-white/50" /> Edit model</button>
       <button type="button" className={action} onClick={onRouteSettings}><Settings2 className="h-4 w-4 text-white/50" /> Settings on {lane.label}</button>

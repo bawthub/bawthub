@@ -4,9 +4,10 @@ import { listBots } from "./botInfo";
 import { llmFetch } from "./llmFetch";
 import { taskWhere } from "./taskLookup";
 import {
-  RETRO_NOTES, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, type RetroFilter,
-  type QuotaRead, type RetroTurn, type TaskRetro, type WeeklyRetro,
+  RETRO_NOTES, byCost, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, withLinks,
+  type RetroFilter, type QuotaRead, type RetroTurn, type TaskRetro, type WeeklyRetro,
 } from "../../src/lib/taskRetro";
+import { spendRows, withBilling, type UsageCharges } from "../../src/lib/usageSpend";
 
 const LIMIT = 20_000;
 export class TaskRetroReadError extends Error {
@@ -23,6 +24,9 @@ type Window = { start: string; end: string };
  * range is read as consecutive half-open slices and merged. */
 const SLICE_MS = 7 * 86_400_000;
 const SLICE_CONCURRENCY = 3;
+/** A slice that reaches a cap is halved until it fits, so totals miss nothing.
+ * Only an hour that is itself over the cap stays partial, and says so. */
+const MIN_SLICE_MS = 3_600_000;
 export function retroSlices({ start, end }: Window): Window[] {
   const last = Date.parse(end);
   const slices: Window[] = [];
@@ -32,18 +36,15 @@ export function retroSlices({ start, end }: Window): Window[] {
   return slices;
 }
 
-/** Narrow direct reads only. Never call task GET (which reconciles dispatch). */
-async function readUsage(userId: string, refs?: string[], window?: Window) {
+/** Narrow direct reads only. Never call task GET (which reconciles dispatch).
+ * Covers every user and every bot of the installation, private and deleted
+ * bots included, whoever is viewing: numbers only, never what was said. */
+async function readUsage(refs?: string[], window?: Window) {
   const roster = await listBots({ fresh: true });
-  if (!roster.length) throw new TaskRetroReadError("Bot visibility is unavailable.");
-  const visible = roster.filter((b) => b.tags !== null && !b.tags.includes("private"));
-  const bots = visible.map((b) => b.slug);
-  const scopedLinks = async (where: Prisma.AgentTaskTurnWhereInput, taskId?: string) => {
+  if (!roster.length) throw new TaskRetroReadError("Bot roles are unavailable.");
+  const scopedLinks = async (where: Prisma.AgentTaskTurnWhereInput) => {
     const links = await prisma.agentTaskTurn.findMany({
-      where: { ...where, taskSession: { userId, botId: { in: bots },
-        identity: { is: { userId, botId: { in: bots } } },
-        ...(taskId ? { taskId } : {}),
-      } },
+      where,
       select: { triggerMessageId: true, taskSession: { select: {
         botId: true, identity: { select: { botId: true } }, task: { select: { id: true, shortId: true } },
       } } },
@@ -52,16 +53,16 @@ async function readUsage(userId: string, refs?: string[], window?: Window) {
     if (links.length > LIMIT) throw new TaskRetroReadError("More than 20,000 relevant exact task links; usage is unavailable rather than silently undercounted.", 413);
     return links.filter((l) => l.taskSession.botId === l.taskSession.identity.botId);
   };
-  // Seed only the requested task, not the user's lifetime link corpus. For a
-  // weekly read the first usage projection discovers the exact turn keys.
-  const seed = refs ? await scopedLinks({}, refs[0]) : [];
-  const project = async (links: typeof seed, slice: Window | undefined, quota: boolean): Promise<ReadResult> => {
+  // Seed only the requested task, not the lifetime link corpus. For a
+  // weekly read the usage projection discovers the exact turn keys.
+  const seed = refs ? await scopedLinks({ taskSession: { taskId: refs[0] } }) : [];
+  const project = async (slice: Window | undefined, quota: boolean): Promise<ReadResult> => {
     const response = await llmFetch(null, "/v1/task-retros/read", {
       method: "POST", headers: { "Content-Type": "application/json" },
       timeoutMs: 20_000,
       body: JSON.stringify({
-        user_id: userId, ...(refs ? { task_refs: refs } : {}), ...slice, ...(quota ? {} : { include_quota: false }),
-        links: links.map((l) => ({ bot_id: l.taskSession.botId, trigger_message_id: l.triggerMessageId,
+        ...(refs ? { task_refs: refs } : {}), ...slice, include_quota: quota ? "totals" : false,
+        links: seed.map((l) => ({ bot_id: l.taskSession.botId, trigger_message_id: l.triggerMessageId,
           task_ref: l.taskSession.task.shortId })),
       }),
     });
@@ -70,33 +71,53 @@ async function readUsage(userId: string, refs?: string[], window?: Window) {
     if (!Array.isArray(result.turns) || !Array.isArray(result.messages)) throw new TaskRetroReadError("Invalid task usage response.");
     return result;
   };
-  const readSlice = async (slice: Window | undefined, quota: boolean) => {
-    const first = await project(seed, slice, quota);
+  type Read = { slice: Window | undefined; exact: Awaited<ReturnType<typeof scopedLinks>>; data: ReadResult };
+  const readSlice = async (slice: Window | undefined, quota: boolean): Promise<Read[]> => {
+    const data = await project(slice, quota);
+    if (slice && (data.truncated || data.messages_truncated)) {
+      const from = Date.parse(slice.start);
+      const span = Date.parse(slice.end) - from;
+      if (span > MIN_SLICE_MS) {
+        const middle = new Date(from + Math.floor(span / 2)).toISOString();
+        return [...await readSlice({ start: slice.start, end: middle }, false),
+          ...await readSlice({ start: middle, end: slice.end }, quota)];
+      }
+    }
     const triggers = [...new Set([...seed.map((l) => l.triggerMessageId),
-      ...first.turns.map((t) => t.trigger_message_id),
-      ...(first.claude_quota?.turns ?? []).map((t) => t.trigger_message_id),
+      ...data.turns.map((t) => t.trigger_message_id),
     ].filter((t): t is string => t !== null))];
     // Expand same-trigger sibling links, including other tasks, to retain
     // ambiguity. Match the actual turn window, never linkedAt (which may be later).
     const exact = triggers.length ? await scopedLinks({ triggerMessageId: { in: triggers } }) : [];
-    return { exact, data: exact.length ? await project(exact, slice, quota) : first };
+    const linked = new Map<string, Set<string>>();
+    for (const l of exact) {
+      const key = `${l.taskSession.botId}\0${l.triggerMessageId}`;
+      linked.set(key, (linked.get(key) ?? new Set()).add(l.taskSession.task.shortId));
+    }
+    data.turns = data.turns.map((t) => withLinks(t, [...linked.get(`${t.bot_id}\0${t.trigger_message_id}`) ?? []]));
+    return [{ slice, exact, data }];
   };
-  // The quota week is the same whatever the range, so only the first slice reads it.
+  // The quota week is the same whatever the range, so one slice reads it: the
+  // latest, which usually already covers most of it.
   const slices: Array<Window | undefined> = window ? retroSlices(window) : [undefined];
-  const reads: Array<Awaited<ReturnType<typeof readSlice>>> = [];
+  const reads: Read[] = [];
   for (let i = 0; i < slices.length; i += SLICE_CONCURRENCY) {
-    reads.push(...await Promise.all(slices.slice(i, i + SLICE_CONCURRENCY)
-      .map((slice, j) => readSlice(slice, i + j === 0))));
+    reads.push(...(await Promise.all(slices.slice(i, i + SLICE_CONCURRENCY)
+      .map((slice, j) => readSlice(slice, i + j === slices.length - 1)))).flat());
   }
   const exact = reads.flatMap((r) => r.exact);
+  const quota = reads[reads.length - 1].data.claude_quota;
+  // A capped read that reaches into the quota week may lack some of the work
+  // being estimated, even when the fleet total itself is complete.
+  const cappedInQuotaWeek = quota !== null && reads.some(({ slice, data }) => data.truncated && (!slice
+    || Date.parse(slice.start) < quota.fetched_at * 1000 && Date.parse(slice.end) > quota.start * 1000));
   const data: ReadResult = {
     turns: reads.flatMap((r) => r.data.turns), truncated: reads.some((r) => r.data.truncated),
-    claude_quota: reads[0].data.claude_quota,
+    claude_quota: quota && { ...quota, truncated: quota.truncated || cappedInQuotaWeek },
     messages: reads.flatMap((r) => r.data.messages), messages_truncated: reads.some((r) => r.data.messages_truncated),
   };
   const rawRefs = [...new Set([
     ...data.turns.flatMap((t) => [t.task_ref, ...t.candidate_task_refs]),
-    ...(data.claude_quota?.turns ?? []).map((t) => t.task_ref),
     ...data.messages.map((m) => m.task_ref), ...(refs ?? []),
   ].filter((r): r is string => r !== null).map((r) => canonicalRef(r, new Map())))];
   const tasks = rawRefs.length ? await prisma.agentTask.findMany({
@@ -110,29 +131,23 @@ async function readUsage(userId: string, refs?: string[], window?: Window) {
     candidate_task_refs: turn.candidate_task_refs.map((r) => canonicalRef(r, aliases)),
     linked_tasks: turn.linked_tasks.map((r) => canonicalRef(r, aliases)),
   });
-  const unique = (turns: RetroTurn[]) => [...new Map(turns.map((t) => [t.id, normalize(t)])).values()];
-  data.turns = unique(data.turns);
-  if (data.claude_quota) {
-    const known = new Set(tasks.map((t) => t.shortId));
-    data.claude_quota.turns = unique(data.claude_quota.turns)
-      .map((t) => ({ ...t, task_ref: t.task_ref && known.has(t.task_ref) ? t.task_ref : null }));
-  }
+  data.turns = [...new Map(data.turns.map((t) => [t.id, normalize(t)])).values()];
   data.messages = data.messages.map((m) => ({ ...m, task_ref: canonicalRef(m.task_ref, aliases) }));
-  return { data, exact, tasks, tags: new Map(visible.map((b) => [b.slug, b.tags!])) };
+  return { data, exact, tasks, tags: new Map(roster.map((b) => [b.slug, b.tags ?? []])) };
 }
 
 function warnings(data: ReadResult): string[] {
   return [
-    ...(data.truncated ? ["Usage read reached 20,000 turns in a week. All totals and coverage are partial."] : []),
+    ...(data.truncated ? ["Usage read reached 20,000 turns in one read. All totals and coverage are partial."] : []),
     ...(data.messages_truncated ? ["Inter-bot message read reached 20,000 deliveries; count unavailable."] : []),
     ...RETRO_NOTES,
   ];
 }
 
-export async function loadTaskRetro(ref: string, userId: string): Promise<TaskRetro> {
+export async function loadTaskRetro(ref: string): Promise<TaskRetro> {
   const task = await prisma.agentTask.findUnique({ where: taskWhere(ref), select: taskSelect });
   if (!task) throw new TaskRetroReadError("Task not found.", 404);
-  const { data, tags, exact } = await readUsage(userId, [task.id, task.shortId]);
+  const { data, tags, exact } = await readUsage([task.id, task.shortId]);
   const assigned = data.turns.filter((t) => t.task_ref === task.shortId);
   const candidates = data.turns.filter((t) => t.candidate_task_refs.includes(task.shortId));
   const keys = new Set(data.turns.map((t) => `${t.bot_id}\0${t.trigger_message_id}`));
@@ -154,7 +169,7 @@ export async function loadTaskRetro(ref: string, userId: string): Promise<TaskRe
   if (activities.length > LIMIT || reviews.length > LIMIT) throw new TaskRetroReadError("Process read limit exceeded.", 413);
   return {
     task: { shortId: task.shortId, title: task.title, status: task.status },
-    ...summarizeRetro(assigned, candidates.length + missingLinks, missingLinks, tags, data.claude_quota, task.shortId),
+    ...summarizeRetro(assigned, candidates.length + missingLinks, missingLinks, tags, data.claude_quota),
     process: retroProcess(task.createdAt.toISOString(), task.status,
       activities.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })),
       reviews.map((r) => ({ ...r, createdAt: r.createdAt.toISOString(),
@@ -166,14 +181,22 @@ export async function loadTaskRetro(ref: string, userId: string): Promise<TaskRe
   };
 }
 
+/** Who pays for each access path, and the charges that chat turns don't hold (TASK-4556). */
+async function readCharges({ start, end }: Window): Promise<UsageCharges> {
+  const response = await llmFetch(null, `/v1/usage/charges?${new URLSearchParams({ start, end })}`, { timeoutMs: 20_000 });
+  if (!response.ok) throw new TaskRetroReadError("Usage charges are unavailable.");
+  return await response.json() as UsageCharges;
+}
+
 export async function loadWeeklyRetro(
-  userId: string, start: string, end: string, filter: RetroFilter = { bots: [], roles: [] },
+  start: string, end: string, filter: RetroFilter = { bots: [], roles: [] },
 ): Promise<WeeklyRetro> {
-  const { data, tags, tasks } = await readUsage(userId, undefined, { start, end });
+  const [{ data, tags, tasks }, charges] = await Promise.all([
+    readUsage(undefined, { start, end }), readCharges({ start, end })]);
   const known = new Set(tasks.map((t) => t.shortId));
   // TASK-2752: bot/role filters narrow every total, breakdown and task row.
   const match = retroTurnMatcher(filter, tags);
-  const turns = data.turns.filter(match);
+  const turns = data.turns.filter(match).map((t) => withBilling(t, charges.paths));
   const assigned = turns.filter((t) => t.task_ref !== null && known.has(t.task_ref));
   const unassigned = turns.filter((t) => t.task_ref === null || !known.has(t.task_ref));
   const byTask = new Map<string, RetroTurn[]>();
@@ -182,11 +205,14 @@ export async function loadWeeklyRetro(
     if (list) list.push(turn); else byTask.set(turn.task_ref!, [turn]);
   }
   return {
-    start, end, ...summarizeRetro(assigned, turns.length, 0, tags, data.claude_quota, undefined, { start, end }, match),
+    start, end, ...summarizeRetro(assigned, turns.length, 0, tags, data.claude_quota),
     tasks: tasks.map((t) => ({ shortId: t.shortId, title: t.title, status: t.status,
       totals: retroTotals(byTask.get(t.shortId) ?? []) }))
       .filter((t) => t.totals.turns > 0)
-      .sort((a, b) => (b.totals.metrics.cost_usd.value ?? -1) - (a.totals.metrics.cost_usd.value ?? -1)),
+      .sort(byCost),
     unattributed: retroTotals(unassigned), warnings: warnings(data),
+    // Every matching turn, linked to a task or not.
+    spend: spendRows(turns, charges, (bot) => match({ bot_id: bot, message_kind: null }),
+      !filter.bots.length && !filter.roles.length),
   };
 }

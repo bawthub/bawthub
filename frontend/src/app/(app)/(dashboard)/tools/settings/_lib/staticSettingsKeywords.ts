@@ -93,7 +93,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Code hosting", detail: "GitHub account for repository access." },
     { label: "Search", detail: "X, Brave, Tavily and NewsAPI search keys." },
   ],
-  "/ops/usage": [
+  "/ops/limits": [
     { label: "Usage limits", detail: "Provider quotas, today spent, this month spent, API credit left." },
     { label: "Inactive providers", detail: "Hide or restore providers on quota screens." },
   ],

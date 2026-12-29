@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { toolsApi } from "@/app/tools/api";
-import { accessPathQualifier, providerDisplayName, type AccessPathLike } from "@/app/models/modelProviders";
+import { accessPathQualifier, displayVendor, OLLAMA_CLOUD, providerDisplayName, type AccessPathLike } from "@/app/models/modelProviders";
 import type { TurnAccessPath } from "../messageTypes";
 
 /** Who served a turn: vendor key (icon), vendor name, and the access route. */
 export interface TurnProvider {
   vendor: string;
+  /** Empty when the route alone names it ("Ollama Cloud"). */
   name: string;
   route: string;
   key: string | null;
@@ -20,14 +21,21 @@ export function accessPathKey(model: string | null | undefined): string | null {
 }
 
 /** Display form of access-path facts — through the same formatter the model admin uses. */
-export function turnProviderFromAccess(access: AccessPathLike & { key?: string }): TurnProvider {
+export function turnProviderFromAccess(access: AccessPathLike & { key?: string }, model?: string | null): TurnProvider {
+  const vendor = displayVendor(access, model);
   return {
-    vendor: access.vendor,
-    name: providerDisplayName(access.vendor),
-    route: accessPathQualifier(access),
+    vendor,
+    // "Ollama Cloud" is the whole name: its route would only repeat "Ollama".
+    name: vendor === OLLAMA_CLOUD ? "" : providerDisplayName(vendor),
+    route: vendor === OLLAMA_CLOUD ? providerDisplayName(vendor) : accessPathQualifier(access),
     key: access.key ?? null,
     billingMode: access.billing_mode ?? "unknown",
   };
+}
+
+/** "Anthropic · Subscription", or the route alone when it names the provider itself. */
+export function turnProviderLabel(provider: Pick<TurnProvider, "name" | "route">): string {
+  return [provider.name, provider.route].filter(Boolean).join(" · ");
 }
 
 /**
@@ -56,6 +64,6 @@ export function useTurnProvider(
   const access = key ? data?.access_paths.find((candidate) => candidate.key === key) : undefined;
   if (frozen) return turnProviderFromAccess({
     ...frozen, billing_mode: frozen.billing_mode ?? access?.billing_mode,
-  });
-  return access ? turnProviderFromAccess(access) : null;
+  }, model);
+  return access ? turnProviderFromAccess(access, model) : null;
 }

@@ -189,10 +189,10 @@ test("a typed topic says what it finds before it is used, and only for what is i
   });
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  let refused: string | null = null;
+  let refused: string | null = null, warns = false;
   function Form({ value }: { value: string }) {
     const check = useTopicCheck(value);
-    refused = check.refused;
+    ({ refused, warns } = check);
     return <TopicField value={value} onChange={() => {}} check={check} />;
   }
   const show = (value: string) => act(async () => root.render(<Form value={value} />));
@@ -204,11 +204,13 @@ test("a typed topic says what it finds before it is used, and only for what is i
     assert.match(says(), /^Looking/);
     await settle();
     assert.deepEqual(asked, ["ferret health"], "a topic is looked up once the typing stops");
-    assert.match(says(), /^No stories about “ferret health”/);
+    assert.match(says(), /^Nothing about “ferret health” in a quick look/);
+    assert.equal(warns, false, "an empty quick look is no reason to drop the topic");
     assert.equal(refused, null, "a topic with no stories can still be used");
     await show("badgers");
     await settle();
-    assert.doesNotMatch(says(), /^No stories/, "a search that failed isn't an empty one");
+    assert.match(says(), /^Couldn’t find stories/, "a search that failed isn't an empty one");
+    assert.equal(warns, true);
     assert.equal(refused, null, "nor does it stop the topic being used");
     await show("something far too long");
     assert.match(says(), /^Looking/, "the last topic's answer is gone");

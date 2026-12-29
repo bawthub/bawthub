@@ -82,6 +82,9 @@ SETTLE_MAX_SEC = 1.0
 UNANSWERED_SEC = 8.0
 # The voice starts answering a question within this.
 ANSWER_STARTS_SEC = 2.0
+# News waits this long for a sentence it hasn't answered: the caller may only be
+# thinking, and what it is told in a pause it says over them or forgets (TASK-4615).
+NEWS_WAITS_SEC = 6.0
 # A bot that stops writing this long is working; say what it has so far.
 REPLY_IDLE_SEC = 0.7
 MAX_TOLD_CHARS = 6000
@@ -99,6 +102,8 @@ REPLACED_NOTE = (
 _WORD = re.compile(r"\w")
 # "Mm-hmm", "uh-huh": listening along, not cutting in. Pieces of it come alone.
 _HUM = re.compile(r"(?:\W*(?:[hm]+|u[hm]+|huh)\b)+\W*", re.IGNORECASE)
+# The live voice's hums mostly sound for 0.3 to 0.5 s.
+HUM_MAX_SEC = 0.6
 # The live model puts a space before some marks: "check : what", "there —what".
 _STRAY_SPACE = re.compile(r" (?=[,.?!:;](?:\s|$)|—\w)")
 _SENTENCE_END = re.compile(r"[a-z0-9][.?!]$")  # not the first half of "U.S."
@@ -228,6 +233,7 @@ class LiveFront:
         self._next_loud = False
         self._between: list[SpokenAudio | SpokenText] = []  # words since it fell quiet
         self._words_at = 0.0  # when the last of them came
+        self._unsounded = ""  # words dropped for want of a sound, which may be late
         self._caller_talked = 0.0
         self._in_order = asyncio.Lock()  # what was kept plays before what follows
         self._told = False
@@ -410,6 +416,8 @@ class LiveFront:
     async def _on_event(self, event: LiveEvent) -> None:
         if self._closing and not isinstance(event, Usage):
             return  # the call may be another bot's by now
+        if isinstance(event, SpokenText):
+            event = self._with_unsounded(event)
         if isinstance(event, SpokenAudio | SpokenText) and await self._must_wait(event):
             await self._after_cut(event)
         elif isinstance(event, SpokenAudio | SpokenText):
@@ -467,6 +475,7 @@ class LiveFront:
                     "usage",
                     {
                         "call_id": self._id,
+                        "bot_id": self.key[0],
                         "model": self._model,
                         "seconds": seconds,
                         "started_at": self._opened_at,
@@ -509,9 +518,12 @@ class LiveFront:
         )
         if self._stopped or not starts or self._speaking(GAP_SEC):
             return False
-        if self._waited_out or not self._caller_talks_on():
+        # What it was told can wait for a sound that may be them; an answer can't.
+        resumes = self._told and self._gate.new_sound
+        if self._waited_out or not (self._caller_talks_on() or resumes):
             return False
-        # It broke off by itself, and starts again while they are still talking.
+        # It broke off by itself and starts again while they are still talking, or
+        # they went on between its being told something and its saying it.
         await self._silence()
         return True
 
@@ -521,6 +533,7 @@ class LiveFront:
         self._cut_short = bool(said) and not ends_sentence(said)
         self._next = None
         self._between.clear()
+        self._unsounded = ""
         self._cleared()
         self._moved_on()
         self._finish_spoken()
@@ -577,11 +590,19 @@ class LiveFront:
         """Play what was kept, once the caller has been quiet long enough."""
         now = time.time()
         since = now - self._silenced_at
-        if self._gate.caller_talking or self._caller_talks_on():
+        if (
+            self._gate.caller_talking
+            or self._caller_talks_on()
+            or (self._gate.new_sound and since < UNANSWERED_SEC)
+        ):
             self._caller_talked = now
         if self._next is None and now - self._last_loud >= GAP_SEC:
             self._next, self._next_loud = [*self._between], False
         if now - self._words_at >= GAP_SEC:  # words whose sound never came
+            if self._between:
+                self._unsounded = "".join(
+                    e.text for e in self._between if isinstance(e, SpokenText)
+                )
             self._between.clear()
             if self._next and not self._next_loud:
                 self._next = []
@@ -603,11 +624,42 @@ class LiveFront:
         if waiting and since < CALLER_TALKS_SEC:
             return
         if self._next is not None or since >= CUT_SEC:
+            if self._only_hums():
+                self._next = event = None  # late, it only breaks into their thought
             held, self._next = self._next or ([event] if event else []), None
             self._silenced_at = 0.0
             self._waited_out = since >= CALLER_TALKS_SEC
             for kept in held:
                 await self._say(kept)
+
+    def _only_hums(self) -> bool:
+        """What was kept is a hum and nothing more: sound can come before its words."""
+        kept = [e.pcm for e in self._next or [] if isinstance(e, SpokenAudio)]
+        loud = sum(pcm.size for pcm in kept if _loud(pcm)) / SAMPLE_RATE
+        return (
+            _HUM.fullmatch(self._next_words()) is not None
+            and loud <= HUM_MAX_SEC
+            and not self._speaking(GAP_SEC)
+        )
+
+    def _with_unsounded(self, event: SpokenText) -> SpokenText:
+        """Give a line back its first words when their sound was only late.
+
+        The voice can write "In a high" 0.8 s before it says it (TASK-4653). Its next
+        words then go on in lowercase; after words it never says, a new line starts.
+        """
+        first, before = _WORD.search(event.text), self._unsounded
+        if first is None or not before:
+            return event
+        self._unsounded = ""
+        if (
+            time.time() - self._words_at >= CUT_SEC
+            or not first[0].islower()
+            or ends_sentence(before)
+            or _TRAILS_OFF.search(before)
+        ):
+            return event
+        return SpokenText(before + event.text)
 
     def _next_words(self) -> str:
         return "".join(e.text for e in self._next or [] if isinstance(e, SpokenText))
@@ -904,10 +956,14 @@ class LiveFront:
         while (
             self._speaking(GAP_SEC)
             or time.time() - self._last_heard
-            < (ANSWER_STARTS_SEC if self._heard else GAP_SEC)
+            < (NEWS_WAITS_SEC if self._heard else GAP_SEC)
             # Their words arrive a second or more behind their voice.
             or (
-                (self._gate.caller_talking or self._caller_talks_on())
+                (
+                    self._gate.caller_talking
+                    or self._gate.new_sound
+                    or self._caller_talks_on()
+                )
                 and time.time() < until
             )
         ):

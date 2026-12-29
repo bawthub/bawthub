@@ -27,6 +27,7 @@ const REPLIES: Record<string, unknown> = {
   "/api/tasks/tasks/t1": { id: "t1", botId: "Secret" },
   "/api/bot-colors": { colors: ["red"] },
   "/api/preferences": { value: { bot: "secret" } },
+  "/api/tasks/retros/weekly": { byBot: [{ key: "secret" }], spend: [{ bot: "secret", cost: 1 }, { bot: "alpha", cost: 2 }] },
 };
 
 function send(caller: Caller, path: string, init?: RequestInit) {
@@ -83,6 +84,11 @@ test("admins, bots and picked profiles get everything", async () => {
     for (const path of Object.keys(REPLIES)) assert.deepEqual(await (await send(caller, path)).json(), REPLIES[path], `${caller} ${path}`);
     assert.equal((await send(caller, "/api/tasks/tasks?agentBotId=secret")).status, 200);
   }
+});
+
+test("usage counts and names every bot for everyone, and can be narrowed to a private one", async () => {
+  const path = "/api/tasks/retros/weekly";
+  for (const query of ["", "?bots=secret"]) assert.deepEqual(await (await send("member", path + query)).json(), REPLIES[path], query);
 });
 
 test("a person's own words, files and llm-bawt's replies are left as they are", async () => {

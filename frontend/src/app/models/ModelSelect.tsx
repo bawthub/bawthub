@@ -5,11 +5,12 @@ import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import type { ModelEndpoint } from "@/lib/api-types";
-import { type ModelProvider, providerForModel } from "@/lib/agentHarness";
+import type { ModelProvider } from "@/lib/agentHarness";
 import type { ModelRecord } from "@/lib/useModels";
 
 import { endpointTriggerParts } from "./EndpointPickerList";
 import { ModelPickerModal } from "./ModelPickerModal";
+import { shownProvider } from "./modelGrouping";
 import { ProviderIcon } from "./modelProviders";
 
 export interface ModelTriggerContext {
@@ -85,7 +86,7 @@ function triggerParts(props: ModelSelectProps): { text: string; provider: ModelP
     return { text: props.value === null ? "" : props.currentLabel ?? "", provider: null, route: null };
   }
   const selected = props.value ? (props.models ?? []).find((m) => m.id === props.value) : undefined;
-  return { text: props.value, provider: selected ? providerForModel(selected) : null, route: null };
+  return { text: props.value, provider: selected ? shownProvider(selected) : null, route: null };
 }
 
 /**

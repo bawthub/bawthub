@@ -50,13 +50,15 @@ function plainToolName(name: string | undefined): string | undefined {
  * state only, in priority order: a wait on the user, a compaction (nothing else
  * moves until it ends), a running tool, the server's upstream phase, reply text arriving, earlier activity (Thinking),
  * else Waiting for the model. Never a bare "Working". */
-export function composerTurnStatus({ activity, phase, writing, now }: {
+export function composerTurnStatus({ activity, phase, jobs, writing, now }: {
   activity: TurnActivity;
   phase: LiveUpstreamStatus | null;
+  /** Names in the running-jobs list under the reply, when it has one. */
+  jobs?: readonly string[];
   writing: boolean;
   now: number;
 }): ComposerTurnStatus {
-  const status = statusFor({ activity, phase, writing, now });
+  const status = statusFor({ activity, phase, jobs, writing, now });
   if (status.label.startsWith("Running ")) {
     const call = currentToolCall(activity.calls);
     // A queued call that starts running is a new status, so its clock starts over.
@@ -66,9 +68,19 @@ export function composerTurnStatus({ activity, phase, writing, now }: {
   return { ...status, key: phase?.phase === "stalled" && !activity.waiting ? "stalled" : status.label };
 }
 
-function statusFor({ activity, phase, writing, now }: {
+/** Agrees with the list under the reply. The server's own count, used without
+ * one, also includes what an agent itself launched. */
+function backgroundWaitLabel(text: string | undefined, jobs: readonly string[] = []): string {
+  if (jobs.length > 1) return `Waiting on ${jobs.length} jobs`;
+  if (jobs[0]) return `Waiting on: ${jobs[0].split("\n", 1)[0]}`;
+  return text?.replace(/^Waiting on a background command: /, "Waiting on: ").replace(/^(Waiting on \d+) background tasks$/, "$1 jobs")
+    || "Waiting on a background command";
+}
+
+function statusFor({ activity, phase, jobs, writing, now }: {
   activity: TurnActivity;
   phase: LiveUpstreamStatus | null;
+  jobs?: readonly string[];
   writing: boolean;
   now: number;
 }): Omit<ComposerTurnStatus, "key"> {
@@ -105,7 +117,7 @@ function statusFor({ activity, phase, writing, now }: {
     // The reply's text is done; only background work holds the turn open.
     // Name it early: a phone's chip has room for about 25 characters.
     case "waiting_background":
-      return { label: phase.text?.replace(/^Waiting on a background command: /, "Waiting on: ") || "Waiting on a background command", tone: "busy", since: phase.since * 1000 };
+      return { label: backgroundWaitLabel(phase.text, jobs), tone: "busy", since: phase.since * 1000 };
     // The server clears the phase once output streams. Text means Writing; any
     // thought or finished tool means the model is working out its next step;
     // nothing yet means the request is still with the model.

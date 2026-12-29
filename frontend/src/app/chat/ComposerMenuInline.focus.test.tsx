@@ -153,7 +153,7 @@ test("an open nested editor keeps the menu layout across a resize", async () => 
   await resize(600);
   assert.equal(panel().dataset.menuColumns, "3", "layout held while the editor is open");
   assert.ok(draft.isConnected && draft.value === "my draft", "editor and its draft survive");
-  assert.equal(panel().style.width, "560px", "position still clamps to the window");
+  assert.equal(panel().style.width, "576px", "position still clamps to the window");
 
   // Closing the editor releases the hold; the menu then fits the window.
   await act(async () => [...panel().querySelectorAll("button")].find((b) => b.textContent === "Done")!.click());

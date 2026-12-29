@@ -138,5 +138,10 @@ test("TASK-3760: finished text waiting on a background command is not Writing", 
   assert.equal(shown.tone, "busy");
   assert.equal(shown.since, NOW - 45_000);
   assert.equal(status(idle, phase("waiting_background"), true).label, "Waiting on a background command");
+  assert.equal(status(idle, { ...wait, text: "Waiting on 3 background tasks" }, true).label, "Waiting on 3 jobs");
+  // TASK-4625: with a list under the reply, the words agree with its rows.
+  const listed = (...jobs: string[]) => composerTurnStatus({ activity: idle, phase: { ...wait, text: "Waiting on 3 background tasks" }, jobs, writing: true, now: NOW }).label;
+  assert.equal(listed("Run the tests", "Check the layout"), "Waiting on 2 jobs");
+  assert.equal(listed("Run the tests\nand more"), "Waiting on: Run the tests");
   assert.equal(status(idle, null, true).label, "Writing");
 });

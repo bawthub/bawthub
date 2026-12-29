@@ -85,13 +85,13 @@ test("a topic is a ready-made one or whatever was typed", () => {
   assert.deepEqual(["space", " World News ", "AI", "  Formula 1 ", " ? ", ""].map(topicChoice), ["space", "world", "AI", "Formula 1", null, null]);
 });
 
-test("the topic box says what a topic finds, and plainly when that is nothing", () => {
+test("the topic box says what a topic finds, and that an empty check was only a quick look", () => {
   const check = { topic: "AI", label: "AI", ready_made: false, answered: true };
   assert.equal(topicFindings({ ...check, count: 23 }), "23 stories about “AI” in the last 24 hours.");
   assert.equal(topicFindings({ ...check, label: "Railway museums and heritage steam trains", count: 0 }),
-    "No stories in the last 24 hours. You can still use it.", "a long name is left out, so the buttons stay put");
+    "Nothing in a quick look. Your report will search further.", "a long name is left out, so the buttons stay put");
   assert.equal(topicFindings({ refused: "Keep it shorter." }), "Keep it shorter.");
-  assert.match(topicFindings({ ...check, count: 0 }), /^No stories about “AI” in the last 24 hours\./);
+  assert.match(topicFindings({ ...check, count: 0 }), /^Nothing about “AI” in a quick look\./);
   assert.match(topicFindings({ ...check, answered: false, count: 0 }), /^Couldn’t find stories/);
 });
 
@@ -104,6 +104,24 @@ test("a typed topic counts the sources its stories came from, and a short report
   assert.equal(fewLine(told([item("A")])), "That’s all I found worth telling from the last 24 hours.");
   assert.equal(fewLine(watch({ report: report("written", { items: [item("A")] }) })), "That’s all I found worth telling.");
   assert.doesNotMatch(subtitle(watch({ report: report("nothing_new", { source_count: 0 }) })), /0 sources/);
+});
+
+test("headlines that fill a short report are told apart from what was written", async () => {
+  const item = (source: string, headline = false) => ({ text: `Line ${source}`, source, url: `https://example.com/${source}`, headline });
+  const value = (...items: TopicReport["items"]) => watch({ report: report("written", { source_count: 0, items }) });
+  const { default: ReportCard } = await import("@/app/start/ReportCard");
+  const card = (shown: ReportWatch) => renderToStaticMarkup(createElement(ReportCard, { watch: shown, bot: "Jo", model: "M" }));
+  const filled = value(item("A"), item("B", true), item("C", true));
+  assert.match(card(filled), /Line A.*More headlines, not written up:.*Line B.*Line C/s);
+  // Without hover nothing tells a dead source name from the live one above it, so both parts open the story.
+  assert.match(card(filled), /<a href="https:\/\/example\.com\/B"(?:(?!<\/a>).)*Line B(?:(?!<\/a>).)*>B<svg/s);
+  assert.match(reportHeading(filled, { bot: "Jo", localModel: true }).subtitle, /Written by Jo from 1 source\.$/);
+  assert.match(card(value(item("A"), item("B", true))), /One more headline, not written up:/);
+  assert.doesNotMatch(card(value(item("A"), item("B", true))), /all I found/);
+  assert.match(card(value(item("A"))), /all I found/);
+  assert.doesNotMatch(card(value(item("A"))), /not written up/);
+  const quiet = watch({ first: false, report: report("nothing_new"), previous: filled.report });
+  assert.match(card(quiet), /Line A.*not written up:.*Line B/s);
 });
 
 test("an earlier report is named by when it really came", () => {

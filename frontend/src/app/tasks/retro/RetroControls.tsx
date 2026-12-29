@@ -63,7 +63,7 @@ function CustomDates({ view, setView }: Props) {
 }
 
 function BotPicker({ view, setView }: Props) {
-  const { bots } = useBots();
+  const { bots } = useBots({ includeInactive: true });
   const colors = useBotColors();
   const remove = (slug: string) => setView({ ...view, bots: view.bots.filter((b) => b !== slug) });
   return (

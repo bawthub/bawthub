@@ -1,5 +1,6 @@
 // TASK-3960: turns the weekly retro's groups into sortable table rows.
 // Null stays "not reported" throughout: it shows a dash, has no bar, and sorts last.
+import { addAmounts, largerOf, type PricedKind } from "@/lib/usageSpend";
 import { RETRO_METRICS, type RetroMetric, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
 
 export type SortMetric = "cost" | "tokens" | "turns" | "requests";
@@ -23,7 +24,8 @@ export function tokenTotal(totals: RetroTotals): number | null {
 export function metricOf(totals: RetroTotals, metric: SortMetric): number | null {
   if (metric === "turns") return totals.turns;
   if (metric === "tokens") return tokenTotal(totals);
-  return totals.metrics[metric === "cost" ? "cost_usd" : "model_requests"].value;
+  if (metric === "cost") return largerOf(totals.spend);
+  return totals.metrics.model_requests.value;
 }
 
 export type RetroRow = {
@@ -65,7 +67,9 @@ function addTotals(a: RetroTotals, b: RetroTotals): RetroTotals {
       measured, coverage: shareOf(measured, turns),
     }];
   })) as RetroTotals["metrics"];
-  return { turns, metrics, cacheReadPct: mergedReuse(a, b, metrics, turns) };
+  const spend = { api: addAmounts(a.spend.api, b.spend.api),
+    subscription: addAmounts(a.spend.subscription, b.spend.subscription) };
+  return { turns, metrics, cacheReadPct: mergedReuse(a, b, metrics, turns), spend };
 }
 
 /** Server role keys carry their source in brackets; one role from two sources is one row. */
@@ -86,16 +90,22 @@ export type CostSlice = { label: string; cost: number; share: number; color: str
   /** Where the slice starts and ends around the ring, 0-100. */
   from: number; to: number };
 const SLICE_COLORS = ["#40bff4", "#aa94ff", "#50dbbf", "#8496b8", "#ffb97b"];
-/** Roles with a cost, largest first. Past five, the smallest are grouped as "Other". */
-export function costSlices(roles: RetroRow[]): CostSlice[] {
-  const priced = sortRows(roles, { metric: "cost", descending: true })
-    .map((r) => ({ label: r.label, cost: metricOf(r.totals, "cost") ?? 0 })).filter((r) => r.cost > 0);
-  const whole = priced.reduce((sum, r) => sum + r.cost, 0);
+/** Each kind of cost by role, for its own ring. A role has one color and place in both; past five, the
+ *  smallest are grouped as "Other". A kind no role has a cost in is an empty list. */
+export function costSlices(roles: RetroRow[]): Record<PricedKind, CostSlice[]> {
+  const ranked = sortRows(roles, { metric: "cost", descending: true }).filter((r) => (metricOf(r.totals, "cost") ?? 0) > 0);
   const max = SLICE_COLORS.length;
-  const shown = priced.length <= max ? priced : [...priced.slice(0, max - 1),
-    { label: "Other", cost: priced.slice(max - 1).reduce((sum, r) => sum + r.cost, 0) }];
-  const upTo = (n: number) => 100 * shown.slice(0, n).reduce((sum, r) => sum + r.cost, 0) / whole;
-  return shown.map((r, i) => ({ ...r, share: 100 * r.cost / whole, color: SLICE_COLORS[i], from: upTo(i), to: upTo(i + 1) }));
+  const own = ranked.length <= max ? ranked : ranked.slice(0, max - 1);
+  const rest = ranked.slice(own.length);
+  const ring = (kind: PricedKind): CostSlice[] => {
+    const costs = own.map((r) => ({ label: r.label, cost: r.totals.spend[kind] ?? 0 }));
+    if (rest.length) costs.push({ label: "Other", cost: rest.reduce((sum, r) => sum + (r.totals.spend[kind] ?? 0), 0) });
+    const whole = costs.reduce((sum, r) => sum + r.cost, 0);
+    if (!whole) return [];
+    const upTo = (n: number) => 100 * costs.slice(0, n).reduce((sum, r) => sum + r.cost, 0) / whole;
+    return costs.map((r, i) => ({ ...r, share: 100 * r.cost / whole, color: SLICE_COLORS[i], from: upTo(i), to: upTo(i + 1) }));
+  };
+  return { api: ring("api"), subscription: ring("subscription") };
 }
 
 export const MISSING = "—";

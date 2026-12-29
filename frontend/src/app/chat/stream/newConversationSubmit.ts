@@ -1,4 +1,5 @@
 import { notify } from "@/lib/notifications/notify";
+import { turnErrorText } from "@/lib/turnErrorText";
 import { useChatStore } from "../useChatStore";
 import type { DeliveryOutcome } from "./deliveryOutcome";
 import { onAppEvent } from "@/lib/appEvents";
@@ -45,7 +46,7 @@ export function watchNewConversationSubmit({
     const mappedMessage = useChatStore.getState().getBotState(botId).turnToMessageId[turn.turn_id];
     if (turn.turn_id !== turnId && mappedMessage !== messageId) return;
     if (turn.status === "completed") stop();
-    else fail(turn.error_text || turn.status);
+    else fail(turnErrorText(turn.error_text) || turn.status);
   });
   const offTerminal = onAppEvent("app:ordinary-delivery-terminal", (delivery) => {
     if (delivery?.bot_id === botId && delivery.user_id === userId &&

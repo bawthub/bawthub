@@ -97,6 +97,15 @@ test("strip: a running release shows its phase and clock at the fixed row height
   assert.match(html, /height:var\(--ops-row-height, 36px\)/); // exactly the row pages make room for
 });
 
+test("strip: one running job reads as one line, name and clock first, with a single count (TASK-4626)", () => {
+  const job = { ...base, operation: "bawthub.test-run", state: "running", args: { suite: "focused", tests: ["a", "b", "c", "d"], commit: "2e3849681234", task_id: "TASK-12" } };
+  const html = stripHtml([job]);
+  assert.match(text(html), /^1 job runningFocused tests2:00·vex·bawthub·4 tests·TASK-12·2e384968·Started /);
+  assert.doesNotMatch(html, /border-l|justify-evenly/);
+  // Several jobs keep their sections.
+  assert.match(stripHtml([job, { ...job, id: "b" }]), /justify-evenly/);
+});
+
 test("strip: build/deploy/failure phases and the authoritative error, never a generic running", () => {
   for (const [state, terminal, label] of [
     ["building", false, "building"], ["build_complete", false, "build verified"], ["deploying", false, "deploying"],

@@ -11,8 +11,9 @@ import {
   backendLabel,
   compatibleModels,
   groupModels,
+  shownProvider,
 } from "./modelGrouping";
-import { PROVIDER_META, ProviderIcon } from "./modelProviders";
+import { PROVIDER_META, ProviderIcon, shownEligibility } from "./modelProviders";
 import { EligibilityDot, PickerRow } from "./pickerParts";
 
 interface PickerCommonProps {
@@ -155,8 +156,9 @@ function AliasPickerList({
     onClose();
   };
 
-  const row = (model: Pick<ModelRecord, "id" | "model_id" | "eligibility">) => {
+  const row = (model: ModelRecord) => {
     const selected = model.id === value;
+    const eligibility = shownEligibility(model.eligibility, shownProvider(model));
     const upstream = model.model_id && model.model_id !== model.id ? model.model_id : null;
     const refused = model.eligibility?.eligible === false;
     return (
@@ -168,7 +170,7 @@ function AliasPickerList({
           : upstream ? <span className="font-mono">{upstream}</span> : null}
         selected={selected}
         disabled={refused && !selected}
-        trailing={model.eligibility && model.eligibility.state !== "ok" ? <EligibilityDot eligibility={model.eligibility} /> : null}
+        trailing={eligibility && eligibility.state !== "ok" ? <EligibilityDot eligibility={eligibility} /> : null}
         onClick={() => pick(model.id)}
       />
     );

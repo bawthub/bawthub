@@ -12,7 +12,7 @@ import { busyClick } from "@/lib/pressFeedback";
 import { TENANT_AGENT_BACKEND } from "./api";
 import { ChatGptAppPanel, ChatGptPanel, ClaudePanel, KeyPanel, LocalPanel, ProblemBox, SmallJobsCard, StartPanel } from "./ConnectPanels";
 import {
-  ANSWERS, checkProblem, connectionName, haveFor, MORE, seeAllLabel, smallJobsText, waitingText,
+  ANSWERS, checkProblem, choiceReason, connectionName, haveNow, MORE, seeAllLabel, smallJobsText, waitingText,
   type Answer, type PanelKind, type Problem,
 } from "./connectOptions";
 import { checkConnection, dropCheck, type ConnectionResult, type FailedConnection, type ModelPick, type ReadyConnection } from "./connection";
@@ -193,7 +193,7 @@ export function ConnectStep({ answer, onAnswer, connection, onConnection, testin
   if (connection) {
     return (
       <StepFrame {...frame}>
-        <AnswerBar have={!answer ? haveFor(connection.provider_id) : answer.panel === "none" ? "an API key" : answer.have} onChange={() => choose(null)} />
+        <AnswerBar have={haveNow(connection, answer)} onChange={() => choose(null)} />
         <Connected connection={connection} onConnection={onConnection} check={check} />
       </StepFrame>
     );
@@ -361,14 +361,14 @@ function Connected({ connection, onConnection, check }: {
           <div className="min-w-0 basis-full sm:flex-1 sm:basis-72">
             <p className="text-body text-white/60">Your bots will use</p>
             <p className="break-words text-title font-semibold text-white/90">{inUse?.name ?? connection.model_id}</p>
-            {inUse && <p className="mt-0.5 text-body leading-6 text-white/60">{picked ? "Picked for you. " : ""}{inUse.reason}</p>}
+            {inUse && <p className="mt-0.5 text-body leading-6 text-white/60">{picked ? "Picked for you. " : ""}{choiceReason(connection.provider_id, inUse)}</p>}
           </div>
           <button type="button" aria-expanded={changing} onClick={() => setChanging(!changing)} className={SECONDARY}>{changing ? "Close" : "Change"}</button>
         </div>
         {changing && (
           <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
             <RadioGroup cards label="Model" value={connection.model_id} disabled={trying !== null}
-              options={connection.options.map((option) => ({ value: option.model_id, label: option.name, description: option.reason }))}
+              options={connection.options.map((option) => ({ value: option.model_id, label: option.name, description: choiceReason(connection.provider_id, option) }))}
               onChange={(modelId) => {
                 if (modelId !== connection.model_id) void change({ model_id: modelId }, connection.options.find((option) => option.model_id === modelId)!.name);
               }} />
@@ -389,7 +389,7 @@ function Connected({ connection, onConnection, check }: {
             void change({ endpoint_id: endpoint.id }, alias);
           }} />
       </section>
-      {offersSmallJobs && <SmallJobsCard text={smallJobsText(connection.billing)} />}
+      {offersSmallJobs && <SmallJobsCard text={smallJobsText(connection)} />}
     </div>
   );
 }

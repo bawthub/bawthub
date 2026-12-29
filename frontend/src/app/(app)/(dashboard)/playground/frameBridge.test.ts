@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
-import { LINK_MESSAGE, REACH_MESSAGE, SCROLL_MESSAGE, withScrollBridge, type FrameScroll } from "./api";
+import { BARS_MESSAGE, LINK_MESSAGE, REACH_MESSAGE, SCROLL_MESSAGE, withScrollBridge, type FrameScroll } from "./api";
 
 type Message = { type: string; href?: string; what?: string; picked?: string[] };
 
@@ -45,7 +45,11 @@ function page(body: string, scroll: FrameScroll | null = null) {
     document.querySelector(selector)!.dispatchEvent(event);
     return event.defaultPrevented;
   };
+  Object.defineProperty(window, "scrollY", { configurable: true, writable: true, value: 0 });
+  window.scrollTo = ((to: { top: number }) => { Object.assign(window, { scrollY: to.top }); }) as never;
   return { press, window, history,
+    scrollTo: (y: number) => { Object.assign(window, { scrollY: y }); window.dispatchEvent(new window.Event("scroll")); },
+    bars: (pad: number, cover: number) => window.dispatchEvent(Object.assign(new window.Event("message"), { source: parent, data: { type: BARS_MESSAGE, pad, cover } })),
     backs: () => said.filter((m) => m.type === REACH_MESSAGE && m.what === "escape").length,
     links: () => said.filter((m) => m.type === LINK_MESSAGE).map((m) => m.href),
     picked: () => said.filter((m) => m.type === SCROLL_MESSAGE).at(-1)?.picked,
@@ -119,4 +123,25 @@ test("the page never sees the mark on its steps, and its own back button leading
     history.jump(); nowhere(); history.browserBack();
   }
   assert.equal(backs(), before + 4);
+});
+
+test("a page's own fixed menu keeps right below the viewer's bars as they scroll off (TASK-4145)", () => {
+  const { window, scrollTo, bars } = page(`<nav style="position:fixed;top:0px;transition-property:color">Menu</nav><p style="position:fixed;top:400px">Low</p>`);
+  const [nav, low] = [...window.document.querySelectorAll<never>("nav,p")] as unknown as HTMLElement[];
+  bars(150, 0);
+  assert.equal(nav!.style.top, "150px");
+  for (const y of [1, 60, 149]) {
+    scrollTo(y);
+    assert.equal(nav!.style.top, `${150 - y}px`);
+    assert.equal(nav!.style.transitionProperty, "none", "its own easing would trail behind");
+  }
+  scrollTo(700);
+  assert.deepEqual([nav!.style.top, nav!.style.transitionProperty], ["0px", "color"]);
+  bars(150, 90);
+  assert.equal(nav!.style.top, "90px", "the bars came back over the page");
+  bars(150, 0);
+  scrollTo(40);
+  assert.equal(nav!.style.top, "110px");
+  bars(0, 0);
+  assert.deepEqual([nav!.style.top, nav!.style.transitionProperty, low!.style.top], ["0px", "color", "400px"], "a picture of the page shows it as it is");
 });

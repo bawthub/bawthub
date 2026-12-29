@@ -1,12 +1,13 @@
 import { useId, useState, type ReactNode } from "react";
 import { ViewTabPanel, ViewTabs } from "@/lib/ui/ViewTabs";
 import { useTaskRetro } from "@/app/tasks/retro/useTaskRetro";
-import { GPT_CACHE_COST_NOTE, RETRO_BUTTON, retroCoverageNote, retroMoney } from "@/app/tasks/retro/RetroView";
+import { GPT_CACHE_COST_NOTE, RETRO_BUTTON, retroCoverageNote } from "@/app/tasks/retro/RetroView";
+import { PriceLegend, Prices } from "@/app/tasks/retro/prices";
 import type { RetroMetric, RetroSummary, RetroTotals, TaskRetro } from "@/lib/taskRetro";
 import { formatWorkTime } from "@/lib/format";
 import { busyClick } from "@/lib/pressFeedback";
 
-/* TASK-2084: popup-only compact retro. The /tasks/retro dashboard keeps RetroView's shared stack. */
+/* TASK-2084: popup-only compact retro. The /tasks/usage dashboard keeps RetroView's shared stack. */
 const num = (n: number | null) => n === null ? "Unmeasured" : n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 const pct = (n: number | null) => n === null ? "Unavailable" : `${n.toFixed(1)}%`;
 function Tile({ label, value, sub }: { label: string; value: ReactNode; sub: ReactNode }) {
@@ -24,8 +25,9 @@ function Summary({ retro }: { retro: TaskRetro }) {
   const m = retro.totals.metrics;
   const a = retro.attribution;
   return <div className="@container space-y-3">
+    <PriceLegend />
     <dl className="grid grid-cols-2 gap-2 @sm:grid-cols-4">
-      <Tile label="API-equivalent $" value={retroMoney(m.cost_usd.value)}
+      <Tile label="Cost" value={<Prices spend={retro.totals.spend} missing="Unmeasured" />}
         sub={retroCoverageNote(m.cost_usd.measured, retro.totals.turns)} />
       <Tile label="Agent turns" value={num(retro.totals.turns)}
         sub={a.assigned < a.candidates ? `${a.assigned}/${a.candidates} attributed` : null} />
@@ -38,7 +40,6 @@ function Summary({ retro }: { retro: TaskRetro }) {
     <div className="flex flex-wrap gap-1.5">
       <Chip>Measured subtotals</Chip>
       <Chip>Missing ≠ $0</Chip>
-      <Chip>API-equivalent, not billed</Chip>
       {a.missingLinkedTurns > 0 && <Chip tone="warn">{a.missingLinkedTurns} linked turns lack usage</Chip>}
       {retro.warnings.length > 0 && <Chip tone="warn">{retro.warnings.length} measurement {retro.warnings.length === 1 ? "note" : "notes"}</Chip>}
     </div>
@@ -111,7 +112,7 @@ function GroupTable({ label, groups }: { label: string; groups: RetroSummary["by
           const gaps = rowGaps(t);
           return <tr key={key}>
             <td className="py-1 pr-2 text-left text-white/90">{key}{gaps.length > 0 && <span className="ml-1 text-amber-200/80" aria-hidden="true">*</span>}</td>
-            <td className="px-2 py-1 text-right font-semibold text-white">{retroMoney(mm.cost_usd.value)}</td>
+            <td className="px-2 py-1 text-right font-semibold text-white"><Prices spend={t.spend} missing="Unmeasured" /></td>
             <td className="px-2 py-1 text-right text-white/75">{t.turns}</td>
             <td className="px-2 py-1 text-right text-white/75">{num(mm.model_requests.value)}</td>
             <td className="px-2 py-1 text-right text-white/75">{num(mm.fresh_input_tokens.value)}</td>
@@ -139,7 +140,7 @@ function NotesPanel({ retro }: { retro: TaskRetro }) {
     </div>
     <ul className="list-disc space-y-2 pl-5">
       {retro.warnings.map((w) => <li key={w}>{w}</li>)}
-      <li>Measured subtotals only. Missing usage is not $0. Each metric shows its own coverage. Dollars are API-equivalent estimates, not the amount billed.</li>
+      <li>Measured subtotals only. Missing usage is not $0. Each metric shows its own coverage.</li>
       <li>Known-attribution coverage {pct(retro.attribution.coverage)}: {retro.attribution.assigned}/{retro.attribution.candidates} candidate turns{retro.attribution.missingLinkedTurns > 0 && `; ${retro.attribution.missingLinkedTurns} exact links without matching usage turns`}.</li>
       <li>Roles marked "inferred" come from current bot tags, not the tags at the time of the turn.</li>
       <li>Fresh input includes cache creation. Cache writes are a subset: {num(cw.value)} tokens, {pct(cw.coverage)} coverage. Resident context is never summed as cumulative spend.</li>

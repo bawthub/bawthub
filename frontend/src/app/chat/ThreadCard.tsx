@@ -5,10 +5,10 @@ import { TaskLink } from "@/app/tasks/TaskLink";
 import { timeAgo } from "@/lib/dates";
 import {
   formatExactDateTime,
-  formatModelName,
   formatThreadDuration,
   threadPreview,
 } from "./threads/threadPresentation";
+import { formatModelName } from "./modelLabel";
 import { initiatorLabel } from "./threads/sessionLabel";
 
 interface ThreadCardProps {

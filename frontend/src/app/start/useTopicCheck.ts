@@ -7,7 +7,7 @@ const SETTLE_MS = 800;
 export interface TopicState {
   /** The line under the box. */
   says: string;
-  /** The line is about a problem or an empty result. */
+  /** The line is about a problem: a refused topic or a failed search. */
   warns: boolean;
   /** Why this topic can't be used at all. An empty or failed search never sets it. */
   refused: string | null;
@@ -31,7 +31,7 @@ export function useTopicCheck(text: string): TopicState {
   if (outcome?.choice !== choice) return { says: "Looking for today’s stories…", warns: false, refused: null };
   const { found } = outcome;
   return {
-    says: topicFindings(found), warns: "refused" in found || (!found.ready_made && !found.count),
+    says: topicFindings(found), warns: "refused" in found || (!found.ready_made && !found.answered),
     refused: "refused" in found ? found.refused : null,
   };
 }

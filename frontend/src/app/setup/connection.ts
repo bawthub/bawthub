@@ -8,6 +8,8 @@ export interface ModelChoice {
   model_id: string;
   name: string;
   reason: string;
+  /** Ollama: it runs on Ollama's servers. Missing when that isn't known. */
+  remote?: boolean;
 }
 
 export interface ReadyConnection {

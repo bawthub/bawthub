@@ -98,7 +98,7 @@ export function EndpointPickerList({
           : null;
         const account = accountForAccessPath(section.accessPathKey, providers ?? []);
         return (
-          <section key={section.accessPathKey} className="mb-1.5">
+          <section key={section.key} className="mb-1.5">
             <div className="sticky top-0 z-[1] rounded-lg bg-slate-900 px-2 py-1.5">
               <div className="flex items-center gap-1.5">
                 <ProviderIcon provider={section.provider} size={15} />

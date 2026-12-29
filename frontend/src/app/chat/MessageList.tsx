@@ -87,7 +87,7 @@ import { ApprovalContinuationCard } from "./ApprovalContinuationCard";
 import { liveQuotaIndex } from "./liveQuotaIndex";
 import { messageRenderFieldsEqual } from "./messageItemEquality";
 import { parseCompactions } from "./status/inlineCompaction";
-import { AutoNewChip, CompactionChip, messageAutoNewPercent, messageCompactionOutcome as compactionOutcome } from "./status/InlineCompactionStatus";
+import { AutoNewChip, CompactionChip, messageAutoNewLabel, messageCompactionOutcome as compactionOutcome } from "./status/InlineCompactionStatus";
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
@@ -1012,7 +1012,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       latestSpokenId={livePrompt ? latestSpoken : undefined}
                     />
                     {compactionOutcome(message) && <CompactionChip state={compactionOutcome(message)!} />}
-                    {messageAutoNewPercent(message) != null && <AutoNewChip percent={messageAutoNewPercent(message)!} />}
+                    {messageAutoNewLabel(message) && <AutoNewChip label={messageAutoNewLabel(message)!} />}
                     {/* Standalone tool row only for turns WITHOUT interleave
                         offsets (legacy/in-flight pre-offset). When offsets exist,
                         AssistantTurn renders the tools inline instead. */}

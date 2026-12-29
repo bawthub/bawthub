@@ -81,6 +81,7 @@ for (const geometry of [
       assert.equal(frames.size, 1, "resize/scroll coalesce to one writer");
       await flush();
       assert.equal(shell.style.height, `${vv.height}px`); assert.equal(shell.style.top, `${vv.offsetTop}px`);
+      assert.equal(shell.style.getPropertyValue("--shell-top"), shell.style.top, "an opened card's header reads the slide");
       assert.equal(input.value, "unchanged draft"); assert.equal(document.activeElement === input, focused);
       vv.offsetTop += 8; vv.dispatchEvent(new win.Event("scroll")); await flush(); assert.equal(shell.style.top, `${vv.offsetTop}px`, "scroll-only offset applies next frame");
       vv.dispatchEvent(new win.Event("resize")); await act(async () => root.unmount()); assert.equal(frames.size, 0, "pending frame canceled on unmount");

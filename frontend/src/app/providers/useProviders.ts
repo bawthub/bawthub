@@ -113,7 +113,7 @@ export function providerDisconnectEffect(descriptor: Pick<ProviderDescriptor, "c
  *  on Quotas, other categories in their Integrations group. An unknown
  *  descriptor (still loading) keeps the Quotas default. */
 export function providerSettingsPath(descriptor: Pick<ProviderDescriptor, "category"> | null | undefined): string {
-  if (!descriptor || isModelProviderAccount(descriptor)) return "/ops/usage";
+  if (!descriptor || isModelProviderAccount(descriptor)) return "/ops/limits";
   return `/settings/integrations#integration-accounts-${descriptor.category}`;
 }
 

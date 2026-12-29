@@ -18,6 +18,7 @@ import {
 import { onAppEvent } from "@/lib/appEvents";
 import { onAppResync } from "@/lib/appResync";
 import { toEpochSeconds } from "@/lib/dates";
+import { turnErrorText } from "@/lib/turnErrorText";
 import { useAppStore } from "@/lib/useAppStore";
 import { isAgentBot, useBotBySlug } from "@/lib/useBots";
 
@@ -145,7 +146,7 @@ export function useProjectChat(project: ProjectChatPromptProject, botId: string 
     });
     const offTurnComplete = onAppEvent("app:turn-complete", (detail) => {
       if (detail.bot_id !== botId || detail.user_id !== selectedUser || !isFailedTurnStatus(detail.status)) return;
-      setError(detail.error_text || "The bot's turn failed");
+      setError(turnErrorText(detail.error_text) || "The bot's turn failed");
     });
     return () => { offRemoved(); offTurnComplete(); };
   }, [botId, selectedUser]);

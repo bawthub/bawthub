@@ -1,0 +1,47 @@
+/* TASK-4625: what a finished reply left running, one centered line per job. */
+.background-jobs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  width: 100%;
+  max-width: 780px;
+  margin: 4px auto 0;
+}
+.background-job {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) minmax(44px, max-content) 16px;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: rgb(45 212 191 / 0.065);
+  box-shadow: inset 0 0 0 1px rgb(94 234 212 / 0.16);
+  color: #eff6ff;
+  font: 500 var(--text-body)/1.35 var(--font-ui);
+  cursor: pointer;
+}
+.background-job:hover, .background-job:focus-visible { background: rgb(45 212 191 / 0.14); }
+.background-job:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 1px; }
+.background-job-kind { display: flex; align-items: center; gap: 7px; min-width: 0; color: #86efc4; font-size: var(--text-label); }
+.background-job-kind::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #34d399; }
+.background-job-name { text-align: center; }
+.background-job-time { text-align: right; color: #adf3d9; font: 500 var(--text-label)/1.3 var(--font-mono); font-variant-numeric: tabular-nums; }
+.background-job-arrow { width: 16px; height: 16px; color: #a1becd; }
+
+/* The card a row jumped to, while the reader is on it. */
+.tool-card[data-landed-on]:focus-within { outline: 2px solid #67e8f9; outline-offset: 3px; }
+.tool-card[data-landed-on] > .tool-card-head:focus-visible { outline: none; }
+
+@container messages (max-width: 640px) {
+  .background-jobs { gap: 4px; }
+  .background-job { grid-template-columns: 59px minmax(0, 1fr) minmax(36px, max-content) 16px; gap: 7px; min-height: 44px; padding: 0 8px; }
+  .background-job-kind { gap: 5px; font-size: var(--text-caption); }
+}
+@media (pointer: coarse) {
+  .background-jobs { gap: 4px; }
+  .background-job { min-height: 44px; }
+}

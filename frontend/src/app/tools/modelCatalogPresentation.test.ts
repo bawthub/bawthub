@@ -40,7 +40,7 @@ test("lanes name each access as it is: API key, account, named path or engine", 
   assert.deepEqual(all.map((a) => accessLaneLabel(a, all, (k) => accounts[k])), ["API key", "Claude", "Claude account 2"]);
   assert.equal(accessLaneLabel(lane("openai-oauth", { auth_mechanism: "oauth" }), []), "Codex subscription");
   assert.equal(accessLaneLabel(lane("local-ollama", { engine_kind: "ollama", auth_mechanism: "none" }), []), "Ollama");
-  assert.deepEqual(all.map(accessLaneKindText), ["Pay per use", "Subscription", "Subscription"]);
+  assert.deepEqual(all.map((access) => accessLaneKindText(access)), ["Pay per use", "Subscription", "Subscription"]);
   assert.equal(accessLaneKind(lane("local-x", { engine_kind: "vllm" })), "local");
 });
 
