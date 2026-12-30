@@ -382,15 +382,16 @@ def test_stale_and_automated_input_ignored(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 async def test_every_open_avatar_view_speaks() -> None:
-    """TASK-3573: each avatar view reads its bot's replies, not just one."""
-    (phone, phone_l), (viewer, viewer_l), (desktop, desktop_l) = pages(3)
+    """TASK-3573: each avatar view on the computer reads the reply, not just one."""
+    (page, page_l), (viewer, viewer_l), (desktop, desktop_l) = pages(3)
+    page_l.place = viewer_l.place = desktop_l.place = DESKTOP
     viewer_l.note_frame({"type": "avatar", "open": True})
     desktop_l.stage = True
-    phone_l.note_frame({"type": "sent", "message_id": "m1"})
-    await run_turn([phone, viewer, desktop], {"trigger_message_id": "m1"})
+    page_l.note_frame({"type": "sent", "message_id": "m1"})
+    await run_turn([page, viewer, desktop], {"trigger_message_id": "m1"})
     assert spoke(viewer)
     assert spoke(desktop)
-    assert not spoke(phone)
+    assert not spoke(page)
 
 
 @pytest.mark.asyncio
@@ -417,9 +418,10 @@ async def test_headless_avatar_view_never_takes_a_persons_reply() -> None:
 
 # TASK-3794: the avatar takes the voice only on the computer it runs on.
 
-DESKTOP = Place(system="Windows", cores="32")
-LAPTOP = Place(system="Mac", cores="8")
-PHONE = Place(system="Android", cores="8")
+DESKTOP = Place("desktop-browser")
+LAPTOP = Place("laptop-browser")
+# A page from before browsers sent their id.
+UNKNOWN = Place()
 
 
 async def _speakers_beside_avatar(
@@ -436,7 +438,7 @@ async def _speakers_beside_avatar(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("place", "avatar_speaks"), [(DESKTOP, True), (LAPTOP, False), (PHONE, False)]
+    ("place", "avatar_speaks"), [(DESKTOP, True), (LAPTOP, False), (UNKNOWN, False)]
 )
 @pytest.mark.parametrize(
     ("frame", "trigger"),
@@ -474,18 +476,7 @@ async def test_avatar_on_another_computer_does_not_join_midway() -> None:
 
 
 def test_place_comes_from_the_connection() -> None:
-    def ws(agent: str, address: str, cores: str = "") -> Any:
-        return SimpleNamespace(
-            headers={"user-agent": agent, "x-forwarded-for": address},
-            query_params={"cores": cores} if cores else {},
-        )
-
-    windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-    browser = place_of(ws(windows, "192.0.2.7, 10.0.0.1", "32"))
-    assert browser == Place("Windows", "192.0.2.7", "32")
-    assert browser.same_computer(place_of(ws(windows + " Edg/1", "192.0.2.7")))
-    assert not browser.same_computer(place_of(ws(windows, "192.0.2.7", "12")))
-    assert not browser.same_computer(place_of(ws(windows, "198.51.100.4", "32")))
-    phone = place_of(ws("Mozilla/5.0 (Linux; Android 16; X)", "192.0.2.7"))
-    assert phone.system == "Android"
-    assert place_of(object()).same_computer(phone)
+    desktop = place_of(SimpleNamespace(query_params={"browser": "desktop-browser"}))
+    assert desktop == DESKTOP
+    assert not place_of(object()).same_computer(desktop)
+    assert not place_of(object()).same_computer(place_of(object()))

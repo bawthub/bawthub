@@ -39,3 +39,15 @@ test("a listed voice previews by its picker id, speaking the line when there is 
   assert.equal(await audio.text(), "WAV");
   assert.equal(auditionKey(source), "listed:azure:en-US-AndrewNeural");
 });
+
+test("a call voice plays its shipped recording, with no voice backend and no charge", async () => {
+  const source = { kind: "call" as const, voice: "marin" };
+  const asked: string[] = [];
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${input}`);
+    return new Response(new Blob(["MP3"]), { status: 200 });
+  };
+  assert.equal(await (await fetchAudition("", source, "", undefined, fakeFetch as typeof fetch)).text(), "MP3");
+  assert.deepEqual(asked, ["GET /voice-samples/openai-live/marin.mp3"]);
+  assert.notEqual(auditionKey(source), auditionKey({ kind: "listed", voice: "marin" }));
+});

@@ -57,12 +57,13 @@ before(async () => {
 
 const profile = (slug: string) => ({
   slug, name: slug, description: "", system_prompt: `You are ${slug}.`, default_model: "sample-model", harness: "chat",
-  endpoint_id: 1, requires_memory: true, tags: ["helper"], default_voice: "voice-1", agent_backend: null as string | null,
+  endpoint_id: 1, requires_memory: true, tags: ["helper"], default_voice: "", agent_backend: null as string | null,
   agent_backend_config: null, uses_tools: true,
 });
 /** alpha's own stored settings. */
 let settings: { key: string; value: unknown }[] = [];
 let profiles: Record<string, ReturnType<typeof profile>> = {};
+let connected = true;
 /** URL fragments the server fails, as `<path> -> 500`. */
 let failing: string[] = [];
 let writes: { url: string; method: string; body: unknown }[] = [];
@@ -89,6 +90,14 @@ async function server(input: string, init?: RequestInit): Promise<Response> {
   if (input === "/api/chat/bots") return Response.json({ data: Object.values(profiles) });
   if (input.startsWith(`${API}/models`)) return Response.json({ data: [] });
   if (input.startsWith(`${API}/config/schema`)) return Response.json({ settings: [] });
+  if (input === `${API}/live-voice/options`) return Response.json({
+    model: "live-model", provider: "openai-api", usd_per_minute: 0.05, default_voice: "marin",
+    voices: [{ id: "marin", name: "Marin", language: "English", region: "North American", presentation: "feminine" },
+      { id: "aurora", name: "Aurora", language: "English", region: "British", presentation: "feminine" }],
+  });
+  if (input === `${API}/providers`) return Response.json({
+    providers: [{ id: "openai-api", label: "OpenAI API", auth_methods: ["api_key"], connection: { status: connected ? "connected" : "disconnected", connected } }],
+  });
   if (input === "/api/bot-colors") return Response.json({ colors: [] });
   return Response.json({ settings: [], data: [], bots: [], voices: [] });
 }
@@ -128,6 +137,7 @@ async function open(at = "/bots?bot=alpha") {
 beforeEach(() => {
   profiles = { alpha: profile("alpha"), beta: profile("beta") };
   failing = [];
+  connected = true;
   writes = [];
   settings = [];
   fetchMock = mock.method(globalThis, "fetch", server);
@@ -269,6 +279,26 @@ test("TASK-4302: Reload asks before it throws edits away", async () => {
   assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha.");
 });
 
+test("TASK-4666: a voice picked in chat shows here at once, unless another is picked here and not saved", async () => {
+  await open();
+  const { emitAppEvent } = await import("@/lib/appEvents");
+  const pickedInChat = (default_voice: string) => act(async () => {
+    emitAppEvent("app:bot-profile-changed", { bot_id: "alpha", identity: { name: "Alpha", renaming_to: null, default_voice } });
+  });
+  const shown = () => document.querySelector('[aria-label="Normal voice"]')?.textContent ?? "";
+  await pickedInChat("chat-voice");
+  assert.match(shown(), /chat-voice/);
+  await settle();
+  assert.ok(![...host.querySelectorAll("button")].some((b) => b.textContent === "Save"), "it is saved already");
+  await click("Normal voice");
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')][0].click());
+  await settle();
+  await pickedInChat("another-voice");
+  assert.doesNotMatch(shown(), /voice/, "the unsaved pick stays");
+  await click("Save");
+  assert.deepEqual(writes.at(-1)?.body, { default_voice: null });
+});
+
 test("TASK-4564: a bot renamed while open stays open with its unsaved edits, and isn't read again", async () => {
   await open();
   await click("Edit prompt");
@@ -288,4 +318,96 @@ test("TASK-4564: a bot renamed while open stays open with its unsaved edits, and
   assert.deepEqual(writes, [
     { url: `${API}/bots/gamma/profile`, method: "PATCH", body: { system_prompt: "You are alpha. Be brief." } },
   ]);
+});
+
+const alphaSetting = (key: string, value: unknown) =>
+  ({ url: `${API}/settings`, method: "PUT", body: { scope_type: "bot", scope_id: "alpha", key, value } });
+
+test("TASK-4655: a bot's calls switch to the OpenAI voice and back, apart from its normal voice", async () => {
+  await open("/bots?bot=alpha&tab=model");
+  await click("OpenAI Narrator");
+  assert.match(host.textContent ?? "", /OpenAI API connected/);
+  assert.match(host.textContent ?? "", /\$0\.05 per minute/);
+  await click("OpenAI Narrator's voice");
+  const aurora = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.startsWith("Aurora"));
+  assert.match(aurora?.textContent ?? "", /English · British/);
+  await act(async () => aurora!.click());
+  assert.match(host.textContent ?? "", /Applies to the next call/);
+  await click("Save");
+  assert.deepEqual(writes, [alphaSetting("live_voice_name", "aurora"), alphaSetting("live_voice_model", "live-model")]);
+
+  writes = [];
+  await click("Use the normal voice");
+  await click("Save");
+  assert.deepEqual(writes.map((write) => write.method), ["DELETE"]);
+  assert.match(writes[0].url, /key=live_voice_model/);
+  assert.deepEqual(settings, [{ key: "live_voice_name", value: "aurora" }], "the voice is kept for next time");
+  assert.equal(profiles.alpha.default_voice, "");
+});
+
+test("TASK-4696: Narrator waits for the bot unless told to answer itself", async () => {
+  settings = [{ key: "live_voice_model", value: "live-model" }];
+  await open("/bots?bot=alpha&tab=model");
+  assert.equal(button("Wait for the bot")?.getAttribute("aria-checked"), "true");
+  await click("Answer when it can");
+  assert.match(host.textContent ?? "", /Applies to the next call/);
+  await click("Save");
+  assert.deepEqual(writes, [alphaSetting("live_voice_answers", "answer")]);
+
+  writes = [];
+  await click("Wait for the bot");
+  await click("Save");
+  assert.deepEqual(writes.map((write) => write.method), ["DELETE"]);
+  assert.match(writes[0].url, /key=live_voice_answers/);
+
+  // A pick that is hidden again is not saved.
+  await click("Answer when it can");
+  await click("Use the normal voice");
+  writes = [];
+  await click("Save");
+  assert.deepEqual(writes.map((write) => new URL(write.url, "http://x").searchParams.get("key")), ["live_voice_model"]);
+});
+
+test("TASK-4655: without the OpenAI API a bot can't be switched, but one already switched still saves", async () => {
+  connected = false;
+  await open("/bots?bot=alpha&tab=model");
+  await click("OpenAI Narrator");
+  assert.match(host.textContent ?? "", /isn't connected.*Calls still use the normal voice.*ChatGPT subscription won't work/);
+  assert.ok(!button("OpenAI Narrator's voice"));
+  await click("Edit prompt");
+  const bar = () => host.querySelector('[data-testid="page-save-bar"]')!;
+  const barSave = () => [...bar().querySelectorAll("button")].find((el) => el.textContent === "Save")!;
+  assert.match(bar().textContent ?? "", /Connect before saving/);
+  assert.ok(barSave().disabled);
+  assert.doesNotMatch(host.textContent ?? "", /Applies to the next call/);
+  // Connecting happens in place, with the edits still there.
+  await click("Connect OpenAI API");
+  assert.ok(host.querySelector("#provider-key-openai-api"));
+  assert.equal(button("OpenAI Narrator")?.getAttribute("aria-checked"), "true");
+  await click("Use the normal voice");
+  assert.match(bar().textContent ?? "", /Unsaved changes/);
+  assert.ok(!barSave().disabled);
+  // Connected meanwhile: choosing it again asks, and it can be saved.
+  connected = true;
+  await click("OpenAI Narrator");
+  assert.match(host.textContent ?? "", /Applies to the next call/);
+  assert.ok(!barSave().disabled);
+  // Gone again since the page looked: the save is refused and nothing is sent.
+  connected = false;
+  await click("Save");
+  assert.equal(writes.length, 0);
+  await click("Use the normal voice");
+  await click("Save");
+  assert.deepEqual(writes.map((write) => write.method), ["PATCH"]);
+});
+
+test("TASK-4655: a lost connection doesn't stop a switched bot's other edits", async () => {
+  connected = false;
+  settings = [{ key: "live_voice_model", value: "live-model" }];
+  await open("/bots?bot=alpha&tab=model");
+  assert.match(host.textContent ?? "", /isn't connected/);
+  await click("Edit prompt");
+  await click("Save");
+  assert.equal(profiles.alpha.system_prompt, "You are alpha. Be brief.");
+  assert.deepEqual(settings, [{ key: "live_voice_model", value: "live-model" }]);
 });

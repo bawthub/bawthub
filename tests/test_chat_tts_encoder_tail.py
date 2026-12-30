@@ -13,6 +13,7 @@ import sphn
 
 from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
+from bawthub.tts.opus_output import OpusOutput
 
 
 class Turn(Protocol):
@@ -45,7 +46,8 @@ async def test_partial_encoder_tail_is_discarded(cancel: bool) -> None:
             return self.stream()
 
         async def stream(self) -> AsyncIterator[TTSAudioChunk]:
-            yield TTSAudioChunk(pcm=[0.8] * 500, sample_rate=24000)
+            tone = 0.8 * np.sin(np.arange(500) * 2 * np.pi * 240 / 24000)
+            yield TTSAudioChunk(pcm=tone.tolist(), sample_rate=24000)
             emitted.set()
             if cancel:
                 await asyncio.Event().wait()
@@ -55,7 +57,7 @@ async def test_partial_encoder_tail_is_discarded(cancel: bool) -> None:
         def new_session(self, **_kwargs: object) -> Session:
             return Session()
 
-    writer = sphn.OpusStreamWriter(24000)
+    writer = OpusOutput()
     socket = AsyncMock()
     drained = asyncio.Event()
     turn = turn_synth(
@@ -80,8 +82,8 @@ async def test_partial_encoder_tail_is_discarded(cancel: bool) -> None:
         event = json.loads(call.args[0])
         if event["type"] == "audio":
             reader.append_bytes(base64.b64decode(event["delta"]))
-    # Next turn is pure silence. Without flush/discard it contains the failed
-    # turn's 0.8-amplitude samples (measured peak >1.0, first-window RMS .169).
+    # Next turn is pure silence. Without the flush it opens on the failed turn's
+    # tone (peak 0.82); with it, only the tone's hard cut settling (0.005).
     next_pcm = reader.append_bytes(writer.append_pcm(np.zeros(1920, dtype=np.float32)))
     assert len(next_pcm) > 0
-    assert float(np.max(np.abs(next_pcm))) < 0.001
+    assert float(np.max(np.abs(next_pcm))) < 0.01

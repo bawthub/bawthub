@@ -88,7 +88,9 @@ const USER_BUBBLE_BG = "#2f57a3";
 const USER_BUBBLE_SHADOW =
   "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -1px 0 rgba(255,255,255,0.08), inset 12px 0 18px -14px rgba(255,255,255,0.12), inset -12px 0 18px -14px rgba(255,255,255,0.12), 0 16px 30px -16px rgba(2,6,23,0.9)";
 
-const DEFAULT_COLOR = "#64748b"; // slate-500 fallback
+/** Slate: system messages and anyone with no color. Dark enough for white
+ *  bubble text to keep 7:1 contrast at the top of the highlight. */
+export const DEFAULT_COLOR = "#334155";
 
 export function derivePalette(hex: string): BotColorPalette {
   const [, s] = rgbToHsl(hexToRgb(hex));

@@ -1,4 +1,5 @@
 import type { Message } from "../messageTypes";
+import { isLiveVoiceLine } from "../narrator/narratorLine";
 import { mergeMessageAuthor } from "../messageAuthor";
 import { toEpochSeconds } from "@/lib/dates";
 
@@ -14,14 +15,21 @@ export function sortMessages(messages: Message[]): Message[] {
     const at = message.role === "user" && message.id ? own(message) : null;
     if (at !== null) prompts.set(message.id!, at);
   }
+  const narratorLines = messages.filter((message) => isLiveVoiceLine(message.id))
+    .map(own).filter((at): at is number => at !== null);
   // A reply stamped by one clock and its prompt by another must not swap: a
-  // reply counts from its prompt at the earliest.
+  // reply counts from its prompt at the earliest. A live reply is stamped at its
+  // prompt but history stores it when it finished, so it also counts from after
+  // whatever Narrator said or heard before then (TASK-4669).
   const effective = (message: Message) => {
     const at = own(message);
     const prompt = message.role === "assistant" && message.replyToMessageId
       ? prompts.get(message.replyToMessageId)
       : undefined;
-    return at !== null && prompt !== undefined ? Math.max(at, prompt) : at;
+    if (at === null || prompt === undefined) return at;
+    const done = toEpochSeconds(message.completedAt);
+    const said = done === null ? [] : narratorLines.filter((line) => line >= prompt && line <= done);
+    return Math.max(at, prompt, ...said.map((line) => line + 0.0005));
   };
   return messages
     .map((message, index) => ({

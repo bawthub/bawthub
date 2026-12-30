@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-import sphn
 
 from bawthub.tts import chat_tts_driver as driver
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from bawthub.tts.opus_output import OpusOutput
 
 REPORT = "The build is done. Two tests failed on the way. I fixed both of them."
 ANSWER = "Yes, it is safe to ship this one now."
@@ -96,7 +96,7 @@ class Page:
             websocket=AsyncMock(),
             template=Template(),  # type: ignore[arg-type]
             engine_voice="melina",
-            opus_writer=sphn.OpusStreamWriter(24000),
+            opus_writer=OpusOutput(),
             bot_id="bot",
             user_id="user",
         )

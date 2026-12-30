@@ -30,16 +30,19 @@ export function nextActiveBot(
   return null;
 }
 
-let handler: ((direction: BotCycleDirection) => void) | null = null;
+/** Opens the bot and returns it; null when no other bot is active. */
+type BotCycleHandler = (direction: BotCycleDirection) => string | null;
+
+let handler: BotCycleHandler | null = null;
 
 /** Register the bot bar's cycle handler; returns the unregister function. */
-export function setBotCycleHandler(next: (direction: BotCycleDirection) => void): () => void {
+export function setBotCycleHandler(next: BotCycleHandler): () => void {
   handler = next;
   return () => {
     if (handler === next) handler = null;
   };
 }
 
-export function cycleActiveBot(direction: BotCycleDirection): void {
-  handler?.(direction);
+export function cycleActiveBot(direction: BotCycleDirection): string | null {
+  return handler?.(direction) ?? null;
 }

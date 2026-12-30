@@ -44,7 +44,6 @@ const PROVIDER_DESCRIPTION: Record<string, string> = {
   zai: "Z.AI's GLM models.",
   "kimi-coding": "Moonshot's Kimi coding models.",
   brave: "Web search for the bots.",
-  newsapi: "News headlines for the bots.",
   x: "Searches posts on X.",
   "github-release": "Checks signed releases before an update installs them.",
   "github-release-dispatch": "Starts a release build on GitHub.",
@@ -53,7 +52,7 @@ const PROVIDER_DESCRIPTION: Record<string, string> = {
 };
 
 const PROVIDER_GROUP: Record<string, string> = {
-  brave: "Search & news", newsapi: "Search & news", x: "Search & news",
+  brave: "Search & news", x: "Search & news",
   "github-release": "GitHub & vault", "github-release-dispatch": "GitHub & vault", "ghcr-pull": "GitHub & vault", vaultwarden: "GitHub & vault",
 };
 

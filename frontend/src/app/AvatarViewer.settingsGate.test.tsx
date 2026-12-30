@@ -69,7 +69,7 @@ type LoaderProps = { error: string | null; onRetry: () => void; onPickModel: (pa
 let loader: LoaderProps | null = null;
 mock.module("./avatar/FullScreenLoader", { defaultExport: (p: LoaderProps) => { loader = p; return null; } });
 mock.module("./avatar/AvatarSubtitles", { defaultExport: Object.assign(() => null, { CallHeardBubble: () => null }) });
-mock.module("./SceneLighting", { defaultExport: Object.assign(() => null, { DEFAULT_SCENE_SETTINGS: {} }) });
+mock.module("./SceneLighting", { defaultExport: Object.assign(() => null, { DEFAULT_SCENE_SETTINGS: {}, TONE_CURVES: {} }) });
 mock.module("./VoiceCallContext", { namedExports: { useVoiceCall: () => ({ outputAnalyserRef: { current: null }, callBot: null, isInCall: false }) } });
 mock.module("./voiceCallControls", { namedExports: { useVoiceCallControls: (sel: (s: object) => unknown) => sel({ botReply: "", pendingSubmit: null, liveUserText: "", controls: null }) } });
 mock.module("./useBackendServerUrl", { namedExports: { useBackendServerUrl: () => "/api" } });

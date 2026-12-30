@@ -1,7 +1,9 @@
 package com.bawthub.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageNotificationTest {
@@ -25,5 +27,22 @@ class MessageNotificationTest {
         assertEquals("sample", MessageNotification.botIn("/chat/sample/thread-1"))
         assertNull(MessageNotification.botIn("/tasks/tasks"))
         assertNull(MessageNotification.botIn("/chat/"))
+    }
+
+    @Test fun `a notification is seen in its own bot's chat only`() {
+        val shown = setOf("sample", "second")
+        for (url in listOf("/chat/sample", "/chat/sample?message=m1", "/chat/second?approval=a1", "/")) {
+            assertTrue(url, MessageNotification.seenIn(url, shown))
+        }
+        for (url in listOf("/chat/other", "/chat/sample-2", "/tasks/tasks/TASK-1")) {
+            assertFalse(url, MessageNotification.seenIn(url, shown))
+        }
+        assertFalse(MessageNotification.seenIn("/chat/sample", emptySet()))
+    }
+
+    @Test fun `an approval's notification is found by its approval`() {
+        assertEquals("mcp:a 1", MessageNotification.approvalIn("/chat/sample?approval=mcp%3Aa%201"))
+        assertEquals("a1", MessageNotification.approvalIn("/chat/sample?x=1&approval=a1#end"))
+        assertNull(MessageNotification.approvalIn("/chat/sample?message=m1"))
     }
 }

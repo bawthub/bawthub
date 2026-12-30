@@ -27,7 +27,7 @@ function open(html: string, body: string, content: string) {
     return Math.max(this.clientHeight, Number(this.getAttribute("data-content")), ...Array.from(this.children, (child) => child.clientHeight));
   });
   // A browser lists every property; happy-dom only the ones somebody set.
-  const listed: Record<string, string> = { "overflow-x": "visible", "overflow-y": "visible", height: "auto", "min-height": "auto", "font-family": "serif" };
+  const listed: Record<string, string> = { "overflow-x": "visible", "overflow-y": "visible", height: "auto", "min-height": "auto", "break-inside": "auto", "font-family": "serif" };
   const computed = (el: never, pseudo?: string) => new Proxy(window.getComputedStyle(el), {
     get(style, key) {
       if (key === Symbol.iterator) return Object.keys(listed)[Symbol.iterator].bind(Object.keys(listed));
@@ -112,4 +112,19 @@ test("the page's font is copied even when Safari calls it the default", async ()
   const rules = css.split("\n").filter((rule) => /^\.p-c\d+\{/.test(rule));
   assert.ok(rules.length > 0);
   for (const rule of rules) assert.match(rule, /font-family:/);
+});
+
+test("a group kept whole across columns stays whole in the copy", async () => {
+  open("", "", '<div style="break-inside:avoid">System</div>');
+  assert.match((await capturePage({ prefix: "p-" }))!.css, /break-inside:avoid/);
+});
+
+test("an upload the page is still waiting for is in the copy, and one it never gets counts as missing", async () => {
+  open("", "", '<img data-pg-src="/api/chat/uploads/ma_1"><img data-pg-src="/api/chat/uploads/ma_2">');
+  const [late] = document.querySelectorAll("img");
+  Object.defineProperty(late, "naturalWidth", { value: 5 });
+  setTimeout(() => { late.src = "data:image/png;base64,AAAA"; }, 100);
+  const { html, missing } = (await capturePage({ prefix: "p-" }))!;
+  assert.match(html, /src="data:image\/png;base64,AAAA"/);
+  assert.equal(missing, 1);
 });

@@ -6,12 +6,13 @@ import { PopupShell, type PopupPresentation } from "./PopupShell";
 
 /**
  * "editor": a wide, full-height work surface for long text or many fields.
+ * "wide": a list or table that needs a whole page's width, as tall as its rows.
  * "form": ordinary fields at a comfortable desktop width.
  * "compact": a few values or a short form that sets its own width.
  */
-export type EditorDialogSize = "editor" | "form" | "compact";
+export type EditorDialogSize = "editor" | "wide" | "form" | "compact";
 
-const PRESENTATION: Record<EditorDialogSize, PopupPresentation> = { editor: "workspace", form: "form", compact: "content" };
+const PRESENTATION: Record<EditorDialogSize, PopupPresentation> = { editor: "workspace", wide: "wide", form: "form", compact: "content" };
 
 /**
  * Record editor chrome: only the body scrolls; PopupShell owns the frame. The

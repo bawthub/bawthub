@@ -1,26 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
-import { runInNewContext } from "node:vm";
+import { shippedPlayer } from "../../shippedPlayerRig";
 import { CallWordClock } from "./callWordClock";
 
 const RATE = 48_000;
-const source = readFileSync(new URL("../../../../public/audio-output-processor.js", import.meta.url), "utf8");
-
-interface Worklet {
-  port: { onmessage: (e: { data: object }) => void };
-  process: (i: unknown[], o: Float32Array[][]) => boolean;
-}
-/** The shipped player, with its messages handed to `onMessage`. */
-function player(onMessage: (data: { playedSamples?: number }) => void): Worklet {
-  let Ctor!: new (o: object) => Worklet;
-  runInNewContext(source, {
-    sampleRate: RATE, currentFrame: 0,
-    AudioWorkletProcessor: class { port = { onmessage: null, postMessage: onMessage }; },
-    registerProcessor: (_: string, c: typeof Ctor) => { Ctor = c; },
-  });
-  return new Ctor({ processorOptions: { initialBufferMs: 400, reportPlayed: true } });
-}
 
 /** Plays a reply as the server paces it: 80 ms packets sent 320 ms ahead,
  *  a word every 400 ms sent with its audio, and a tool pause halfway. `delay(t)` is the network's.
@@ -39,7 +22,7 @@ function call(delay: (sentAt: number) => number): { now: number[]; before: numbe
   let t = 0;
   const shown: number[] = [], arrived: number[] = [], heard: number[] = [];
   const clock = new CallWordClock({ onWord: () => { shown.push(t); } });
-  const worklet = player((m) => { if (typeof m.playedSamples === "number") clock.played(m.playedSamples / RATE); });
+  const worklet = shippedPlayer((m) => { if (typeof m.playedSamples === "number") clock.played(m.playedSamples / RATE); });
   const sends: { at: number; run: () => void }[] = [];
   let sample = 0;
   for (let i = 0; i * PACKET < LENGTH - 1e-9; i++) {

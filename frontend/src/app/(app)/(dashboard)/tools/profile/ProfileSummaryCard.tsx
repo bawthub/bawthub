@@ -9,8 +9,7 @@ interface ProfileSummaryCardProps {
   rebuilding: boolean;
   rebuildMessage: string | null;
   rebuildError: boolean;
-  /** Left out for someone who can't rebuild it: no button. */
-  onRebuild?: () => void;
+  onRebuild: () => void;
   rebuildDisabled?: boolean;
   children?: ReactNode;
 }
@@ -31,7 +30,7 @@ export default function ProfileSummaryCard({ summary, updatedAt, rebuilding, reb
                 : "Generated automatically from this profile’s attributes."}
             </p>
           </div>
-          {onRebuild && <button
+          <button
             type="button"
             onClick={onRebuild}
             disabled={rebuilding || rebuildDisabled}
@@ -39,7 +38,7 @@ export default function ProfileSummaryCard({ summary, updatedAt, rebuilding, reb
           >
             {rebuilding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {rebuilding ? "Rebuilding…" : "Rebuild profile"}
-          </button>}
+          </button>
         </div>
         {rebuildMessage && (
           <p role={rebuildError ? "alert" : "status"} className={`mt-3 text-body ${rebuildError ? "text-red-300" : "text-violet-200"}`}>

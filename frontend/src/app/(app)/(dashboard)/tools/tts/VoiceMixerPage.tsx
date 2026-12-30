@@ -308,7 +308,7 @@ export default function VoiceMixerPage() {
                 const star = favoriteKey(voice);
                 return (
                   <VoiceRow as="div" compact key={mix.id} {...panels.of(mix.id)} name={mix.name} provider="moshi" selected={on}
-                    subline={[...d.parts.map((p) => `${nameOf(p.voiceId)} ${p.share}%`), ...(saved.isDefault(voice) ? ["Default"] : [])].join(" · ")}
+                    subline={[...d.parts.map((p) => `${nameOf(p.voiceId)} ${p.share}%`), ...(saved.inUse(voice) ? ["In use"] : [])].join(" · ")}
                     detail={
                       <span className="mt-2 flex h-1.5 gap-0.5 overflow-hidden rounded">
                         {d.parts.map((p, i) => <i key={i} style={{ flex: p.share, background: COLORS[i] }} className="rounded-sm" />)}
@@ -520,7 +520,7 @@ function MixPicker({ slot, draft, sources, catalog, manage, text, player, onPick
       <VoicePickerPanel listOnly ttsUp voices={list} voicesLoading={false} enabled onToggleEnabled={() => {}} volume={1}
         onVolumeChange={() => {}} speaking={false} onStop={() => {}} effectiveVoiceId={adding ? null : draft.parts[slot]?.voiceId ?? null}
         botDefaultVoice={null} defaultLabel="" hasOverride={false} onSelect={(id) => onPick(slot, id)} onUseDefault={() => {}}
-        manage={manage} markDefaults favoriteKey={favoriteKeyIn(catalog)}
+        manage={manage} markInUse favoriteKey={favoriteKeyIn(catalog)}
         inUse={(v) => (inMix.has(v.id) ? `Choose a different voice for this mix before deleting ${v.name}.` : null)}
         preview={preview} onClose={onClose} pickerTitle={adding ? "Third voice" : "Choose a voice"} />
     </PaneSheet>

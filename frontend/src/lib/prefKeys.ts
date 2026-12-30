@@ -20,6 +20,7 @@ export const ACCOUNT_PREF_KEYS = {
   // Bots
   selectedBot: "bawthub-selected-bot",
   hiddenBots: "bawthub-hidden-bots",
+  shownTestBots: "bawthub-shown-test-bots",
   botOrder: "bawthub-bot-order",
   homePinnedBots: "bawthub-home-pinned-bots",
   // App
@@ -49,7 +50,6 @@ export const ACCOUNT_PREF_KEYS = {
   reasoningDockMaxHeight: "chat-reasoning-dock-max-height-vh",
   reasoningPopoutExpanded: "chat-reasoning-popout-expanded",
   // Voice
-  selectedVoice: "bawthub-selected-voice-id",
   voiceOverrides: "chat-voice-override",
   /** Each bot's own speech speed; a bot without one follows its voice's. */
   voiceSpeeds: "chat-voice-speed",
@@ -108,6 +108,7 @@ export const DEVICE_PREF_KEYS = {
   // This browser's connection and notices
   liteMode: "bawthub-lite-mode",
   botMessages: "bawthub-bot-messages",
+  browserId: "bawthub.browserId",
   // Prompts and debugging
   promptsUpdatedBy: "bawthub-prompts-updated-by",
   debugLogLevel: "debugLogPanel:levelFilter",

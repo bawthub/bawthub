@@ -8,7 +8,8 @@ const turn = { id: "t1", bot_id: "worker", task_ref: "cmfixture", created_at: "2
   candidate_task_refs: ["cmfixture", "TASK-1"], linked_tasks: ["TASK-1"], cost_usd: "1",
   fresh_input_tokens: null, cache_read_tokens: null, cache_write_tokens: null, output_tokens: null,
   model_requests: null, message_kind: null, billing_mode: "subscription", vendor: "anthropic", model: "m@anthropic-oauth" };
-const charges = { paths: {}, background: [] as unknown[], deleted: [] };
+const charges = { paths: {}, background: [] as unknown[], deleted: [],
+  bots: { renamed: {} as Record<string, string>, deleted: [] as string[] } };
 let loader: typeof import("./taskRetro");
 const linkQueries: Array<{ where: { triggerMessageId?: { in: string[] }; linkedAt?: unknown;
   taskSession?: { taskId?: string } } }> = [];
@@ -46,6 +47,26 @@ test("a week's usage covers private, untagged and deleted bots, and charges that
     assert.deepEqual(retro.spend.map((r) => [r.bot, r.turns, r.cost]), [...bots.map((bot) => [bot, 1, 1]), [null, 2, 3]]);
     assert.deepEqual(retro.byBot.map((b) => b.key), bots);
   } finally { response = before; charges.background = []; linkQueries.length = 0; }
+});
+test("a renamed bot's old and new names are one bot, in totals, roles and filters, and deleted bots are named", async () => {
+  const before = response;
+  response = { ...response, turns: [turn, { ...turn, id: "old", bot_id: "old-worker" }, { ...turn, id: "gone", bot_id: "constructor" }] };
+  charges.background = [{ path: null, earlier_key: false, model: "m", bot_id: "old-worker", calls: 2, unpriced: 0, cost_usd: "3" }];
+  // A bot may be named like something every object has; it still wasn't renamed.
+  charges.bots = { renamed: { "old-worker": "worker" }, deleted: ["constructor"] };
+  try {
+    const week = ["2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z"] as const;
+    const retro = await loader.loadWeeklyRetro(...week);
+    assert.deepEqual(retro.byBot.map((b) => [b.key, b.totals.turns]), [["worker", 2], ["constructor", 1]]);
+    assert.deepEqual(retro.spend.map((r) => [r.bot, r.turns, r.cost]), [["worker", 2, 2], ["constructor", 1, 1], ["worker", 2, 3]]);
+    assert.deepEqual(retro.deletedBots, ["constructor"]);
+    for (const filter of [{ bots: ["worker"], roles: [] }, { bots: ["old-worker"], roles: [] }, { bots: [], roles: ["coder"] }]) {
+      const own = await loader.loadWeeklyRetro(...week, filter);
+      assert.equal(own.spend.reduce((n, r) => n + r.cost!, 0), 5, JSON.stringify(filter));
+    }
+  } finally {
+    response = before; charges.background = []; charges.bots = { renamed: {}, deleted: [] }; linkQueries.length = 0;
+  }
 });
 test("loader canonicalizes CUID aliases and deduplicates turns, whoever the user or bot is", async () => {
   const retro = await loader.loadTaskRetro("TASK-1");

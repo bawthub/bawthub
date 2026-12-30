@@ -52,15 +52,16 @@ function narrowFit(quotas: UsageLimit[], instead: NarrowQuota, model: string | n
 
 const ALERT_ICON_PX = 14;
 
-/** A balance, whole on every row: exact with its words on a wide one, short on a narrow one. Never cut, which would read as another amount. */
-function BalanceAmount({ usd, approx = "", tone = "", left = false }: { usd: number; approx?: string; tone?: string; left?: boolean }) {
+/** A balance, whole on every row: exact on a wide one, short on a narrow one. Never cut, which would read as another amount, and never without "left", which would read as the reply's price (TASK-4372). */
+function BalanceAmount({ usd, approx = "", tone = "" }: { usd: number; approx?: string; tone?: string }) {
   const exact = formatUsd(usd), short = formatUsdShort(usd);
   return <>
-    <span className={STATS_CONTEXT_PCT_INLINE}>API </span>
-    <span className={tone}>{approx}{short === exact ? exact : <><span className={STATS_NARROW_ONLY}>{short}</span><span className={STATS_CONTEXT_PCT_INLINE}>{exact}</span></>}</span>
-    {left && <span className={STATS_CONTEXT_PCT_INLINE}> left</span>}
+    <span className={tone}>{approx}{short === exact ? exact : <><span className={STATS_NARROW_ONLY}>{short}</span><span className={STATS_CONTEXT_PCT_INLINE}>{exact}</span></>}</span> left
   </>;
 }
+
+/** The balance as a narrow line shows it, for narrowFit. */
+const narrowBalance = (usd: number, approx = "") => ({ money: `${approx}${formatUsdShort(usd)} left` });
 
 /** Usage that can't be shown: an alert icon where the words would be cut short. */
 function QuotaProblem({ children }: { children: string }) {
@@ -108,7 +109,7 @@ function StoredProviderQuota({ modelLabel, provider, snapshot, ...room }: Provid
       ? `Account quota at ${at} · ${quotas.map((q) => `${q.label}: ${pctText(q)} used`).join(" · ")}${caveat}`
       : null;
   const shortModel = modelLabel?.replace(/^claude-/, "") ?? null;
-  const fit = narrowFit(quotas, balance ? { money: formatUsdShort(balance.remaining_usd) } : null, shortModel, room);
+  const fit = narrowFit(quotas, balance ? narrowBalance(balance.remaining_usd) : null, shortModel, room);
   return (
     <span data-provider-quota data-quota-stored className={`${STATS_GROUP_BUTTON} gap-x-1.5 ${STATS_PROVIDER_ROW}`}>
       {name && (
@@ -196,7 +197,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
       : quotas.length || hidden || loading ? null : "Usage unavailable";
   const showQuota = !hidden && !needsAnchor && !withheld &&
     (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok"));
-  const fit = narrowFit(quotas, !showQuota ? null : problem ? "alert" : balance ? { money: approx + formatUsdShort(balance.remaining_usd) }
+  const fit = narrowFit(quotas, !showQuota ? null : problem ? "alert" : balance ? narrowBalance(balance.remaining_usd, approx)
     : quotas.length ? null : { words: "Usage …" }, shortModel, room);
   return (
     <>
@@ -225,7 +226,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
       {showQuota && (name || modelLabel) && <span aria-hidden="true" className={`shrink-0 text-white/35 ${name ? fit.amount : fit.model}`} data-stats-separator>·</span>}
       {showQuota && (
         <span className={`${STATS_QUOTA_TEXT} text-white/65 ${fit.amount}`} title={quotaTitle} aria-label={quotaTitle}>
-          {problem ? <QuotaProblem>{problem}</QuotaProblem> : balance ? <BalanceAmount usd={balance.remaining_usd} approx={approx} left
+          {problem ? <QuotaProblem>{problem}</QuotaProblem> : balance ? <BalanceAmount usd={balance.remaining_usd} approx={approx}
             tone={balance.remaining_usd <= 0 ? "text-red-300" : lowBalance ? "text-amber-300" : "text-emerald-300"} /> : quotas.length ? <>
             {quotas.map((q, i) => (
               <React.Fragment key={q.id}>

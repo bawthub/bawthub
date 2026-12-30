@@ -5,6 +5,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import { STATUS_SINCE } from "./taskGridRows";
 import { taskWhere } from "./taskLookup";
 import { taskFullArgs, type TaskFull } from "./taskShapes";
 import { compareTaskSearchMatches } from "./taskTextSearch";
@@ -75,30 +76,37 @@ export function getTaskFull(ref: string): Promise<TaskFull | null> {
   });
 }
 
+/** When the task entered its current status, as the board tells it; null when that isn't recorded. */
+export async function getStatusSince(taskId: string): Promise<Date | null> {
+  const [row] = await prisma.$queryRaw<{ since: Date | null }[]>`
+    SELECT ${STATUS_SINCE} AS since FROM "AgentTask" t WHERE t."id" = ${taskId}`;
+  return row?.since ?? null;
+}
+
 /** Minimal task state needed by the PATCH handler's pre-flight checks. */
 export function getTaskPatchState(ref: string) {
   return prisma.agentTask.findUnique({
     where: taskWhere(ref),
-    select: { id: true, projectId: true, status: true, blockedReason: true, checkLinks: true, agentBotId: true, position: true },
+    select: { id: true, projectId: true, status: true, blockedReason: true, checkLinks: true, agentBotId: true, coordinatorBotId: true, position: true },
   });
 }
 
 /**
- * REVIEW-transition guard (TASK-465). REVIEW means "a bot finished work and a
- * human should approve it," so entering REVIEW with no assigned bot is logically
- * invalid (it produces orphaned "UNASSIGNED / AWAITING REVIEW" cards in Relay).
+ * REVIEW-transition guard (TASK-465). REVIEW and NEEDS_USER mean a bot's work
+ * waits on someone, so entering either with no assigned bot is logically
+ * invalid: nobody would act on the answer.
  *
  * Given the current stored status/bot and the incoming PATCH fields, returns
- * true when the PATCH would move the task INTO REVIEW (status changes to REVIEW)
+ * true when the PATCH would move the task INTO one of them
  * with no effective assigned bot — where the effective bot is the incoming
  * `agentBotId` (if present in the body) ?? the bot already on the task. Only
- * REVIEW is gated; FAILED and every other transition pass regardless.
+ * those two are gated; FAILED and every other transition pass regardless.
  */
 export function reviewTransitionMissingBot(
   current: { status: string; agentBotId: string | null },
   incoming: { status?: unknown; agentBotId?: unknown },
 ): boolean {
-  if (incoming.status !== "REVIEW" || incoming.status === current.status) return false;
+  if ((incoming.status !== "REVIEW" && incoming.status !== "NEEDS_USER") || incoming.status === current.status) return false;
   const effectiveBotId =
     incoming.agentBotId !== undefined ? incoming.agentBotId : current.agentBotId;
   return effectiveBotId === null || effectiveBotId === undefined || effectiveBotId === "";

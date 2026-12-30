@@ -57,12 +57,11 @@ test("REVIEW and closed tasks are not told to claim", () => {
   }
 });
 
-test("visual REVIEW is distinct from coordinator-verified closure", () => {
-  const p = buildAgentPrompt(task({ status: "REVIEW" }), { copiedAt: at });
-  assert.match(p, /visually confirmable UI\/UX/i);
-  assert.match(p, /dev URL.*steps|screenshot/i);
-  assert.match(p, /coordinator verifies shipped non-visual work and closes it COMPLETED/);
-  assert.doesNotMatch(p, /Leave it in REVIEW/);
+test("REVIEW is the coordinator's to check; NEEDS_USER is the user's", () => {
+  const review = (coordinatorBotId: string | null) => buildAgentPrompt(task({ status: "REVIEW", coordinatorBotId }), { copiedAt: at });
+  assert.match(review("lead"), /lead checks it and closes it COMPLETED/);
+  assert.match(review(null), /A coordinator checks it/);
+  assert.match(buildAgentPrompt(task({ status: "NEEDS_USER" }), { copiedAt: at }), /Waiting on the user/);
 });
 
 test("the review/closure policy comes from the registry, verbatim", () => {

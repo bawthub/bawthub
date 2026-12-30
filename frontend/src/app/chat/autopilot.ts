@@ -140,12 +140,12 @@ export type AckOutcome = "claimed" | "navigated" | "released" | "offered" | "no_
 export interface AutopilotDeps {
   /** This tab's live state, read fresh on every call. */
   view: () => AutopilotView;
-  /** Report to the server; true only when it accepted. */
-  ack: (outcome: AckOutcome) => Promise<boolean>;
-  /** Whether the app has a page at this path. */
-  hasPage: (path: string) => Promise<boolean> | boolean;
+  /** Report to the server, with the page the outcome is about; true only when it accepted. */
+  ack: (outcome: AckOutcome, path?: string) => Promise<boolean>;
+  /** The page this path ends on after redirects; null when the app has none. */
+  resolvePage: (path: string) => Promise<string | null> | string | null;
   pin: (bot: string) => void;
-  /** Navigate; resolves once the router has had a turn to commit. */
+  /** Navigate; resolves once the page has had time to settle. */
   push: (path: string) => Promise<void> | void;
   /** Open a task popup in place; resolves once the URL carries it or gives up. */
   openTask: (task: string) => Promise<void> | void;
@@ -161,22 +161,25 @@ export type AutopilotResult = "ignored" | "offered" | "refused" | "released" | "
  * Carry out one `ui_navigate` request. A move is two-phase: claim it, then
  * re-check the live tab (the user may have navigated, unpinned, switched
  * autopilot off or narrowed the window while the claim was in flight) and
- * move only if it still holds. Only a move observed in the committed route is
- * reported `navigated`; anything else releases the claim.
+ * move only if it still holds. A moved address is followed first, so the split
+ * and popup rules see the real page. Only a move observed in the committed
+ * route is reported `navigated`, with the page the tab ended on; anything else
+ * releases the claim.
  */
-export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps): Promise<AutopilotResult> {
+export async function runAutopilot(request: UiNavigateEvent, deps: AutopilotDeps): Promise<AutopilotResult> {
   const before = deps.view();
   const startUrl = deps.location();
-  const decision = decideAutopilot(event, before);
-  if (decision === "ignore") return "ignored";
-  const task = taskOf(event);
-  const artifact = artifactOf(event);
-  if (!task && !artifact && !(await deps.hasPage(event.path))) {
+  if (decideAutopilot(request, before) === "ignore") return "ignored";
+  const task = taskOf(request);
+  const page = task ? "" : await deps.resolvePage(request.path);
+  if (page === null) {
     void deps.ack("no_page");
     return "no_page";
   }
-  if (decision === "offer") {
-    void deps.ack("offered");
+  const event = { ...request, path: page };
+  const artifact = task ? null : artifactOf(event);
+  if (decideAutopilot(event, before) !== "navigate") {
+    void deps.ack("offered", page || undefined);
     return "offered";
   }
   if (!(await deps.ack("claimed"))) return "refused";
@@ -202,11 +205,12 @@ export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps):
   if (before.wide && before.pinnedBot === null && showsChat(event.bot_id, before)
       && supportsWorkspaceSplit(routeOf(event.path) ?? "")) deps.pin(event.bot_id);
   await deps.push(event.path);
-  if (deps.location() !== committedForm(event.path)) {
+  const ended = deps.location();
+  if (ended === startUrl && ended !== committedForm(event.path)) {
     void deps.ack("released");
     return "released";
   }
-  void deps.ack("navigated");
+  void deps.ack("navigated", ended);
   return "navigated";
 }
 
@@ -234,12 +238,12 @@ export function isUiNavigateEvent(value: unknown): value is UiNavigateEvent {
  * sends "claimed" *before* moving and moves only on true, so a request the
  * tool already answered (or a late replay) can't move the user.
  */
-export async function ackUiNavigate(requestId: string, botId: string, outcome: AckOutcome): Promise<boolean> {
+export async function ackUiNavigate(requestId: string, botId: string, outcome: AckOutcome, path?: string): Promise<boolean> {
   try {
     const response = await fetch(`/api/chat/proxy/v1/ui/navigate/${encodeURIComponent(requestId)}/ack`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ bot_id: botId, outcome }),
+      body: JSON.stringify({ bot_id: botId, outcome, path }),
     });
     return response.ok;
   } catch {

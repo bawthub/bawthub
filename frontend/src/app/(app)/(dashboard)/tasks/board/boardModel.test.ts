@@ -244,7 +244,7 @@ test("status view: exception lanes only when non-empty, cancelled hidden by defa
   const groups = groupBoard([row({ shortId: "TASK-1", status: "BUG" })], STATUS_LANES, "");
   const defaults = new Set(DEFAULT_HIDDEN_LANES.status);
   assert.deepEqual(visibleLanes(STATUS_LANES, groups, defaults).map((l) => l.id), [
-    "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED", "BUG",
+    "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "NEEDS_USER", "COMPLETED", "BUG",
   ]);
   assert.deepEqual(visibleLanes(STATUS_LANES, new Map(), new Set()).slice(-1).map((l) => l.id), ["CANCELLED"]);
   assert.equal(visibleLanes(STATUS_LANES, new Map(), defaults).some((l) => l.id === "FAILED"), false);
@@ -254,12 +254,12 @@ test("visibleLanes drops hidden lanes, kanban lanes but Blocked show even when e
   const groups = groupBoard([row({ shortId: "TASK-1", status: "BUG" })], STATUS_LANES, "");
   assert.deepEqual(
     visibleLanes(STATUS_LANES, groups, new Set(["PLANNING", "REFINED", "BUG", "CANCELLED"])).map((l) => l.id),
-    ["QUEUED", "IN_PROGRESS", "REVIEW", "COMPLETED"],
+    ["QUEUED", "IN_PROGRESS", "REVIEW", "NEEDS_USER", "COMPLETED"],
   );
   assert.deepEqual(visibleLanes(KANBAN_LANES, new Map(), new Set(DEFAULT_HIDDEN_LANES.kanban)).map((l) => l.id), [
-    "review", "doing", "waiting", "todo", "done",
+    "needs-you", "review", "doing", "waiting", "todo", "done",
   ]);
-  assert.deepEqual(visibleLanes(KANBAN_LANES, new Map(), new Set(["done"])).map((l) => l.id), ["review", "doing", "waiting", "todo"]);
+  assert.deepEqual(visibleLanes(KANBAN_LANES, new Map(), new Set(["done"])).map((l) => l.id), ["needs-you", "review", "doing", "waiting", "todo"]);
 });
 
 test("canHideLane keeps one lane that renders even when empty", () => {
@@ -268,13 +268,13 @@ test("canHideLane keeps one lane that renders even when empty", () => {
   assert.equal(canHideLane(STATUS_LANES, allBut("QUEUED", "FAILED"), "QUEUED"), false);
   assert.equal(canHideLane(STATUS_LANES, allBut("QUEUED", "FAILED"), "FAILED"), true);
   assert.equal(canHideLane(STATUS_LANES, allBut("QUEUED", "REVIEW"), "QUEUED"), true);
-  assert.equal(canHideLane(KANBAN_LANES, new Set(["blocked", "todo", "doing", "review", "waiting"]), "done"), false);
+  assert.equal(canHideLane(KANBAN_LANES, new Set(["blocked", "todo", "doing", "needs-you", "review", "waiting"]), "done"), false);
   assert.equal(canHideLane(KANBAN_LANES, new Set(), "done"), true);
   // A save from before the guard still renders lanes.
   const stale = allBut("FAILED");
   assert.deepEqual(
     visibleLanes(STATUS_LANES, new Map(), stale).map((l) => l.id),
-    ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED", "CANCELLED"],
+    ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "NEEDS_USER", "COMPLETED", "CANCELLED"],
   );
 });
 
@@ -309,7 +309,7 @@ test("a column counts every card it lists: To do's focused and off-focus cards, 
   const cards = (from: AllTasksRow[], view: "kanban" | "status" = "kanban") =>
     new Map(boardLayout(from, { ...boardScope(view), updated: "all" }, boardNow).columns.map((c) => [c.lane.id, columnCards(c)]));
   const board = cards(rows);
-  assert.deepEqual([...board].map(([id, c]) => [id, c.count]), [["review", 0], ["doing", 1], ["waiting", 0], ["todo", 3], ["done", 1]]);
+  assert.deepEqual([...board].map(([id, c]) => [id, c.count]), [["needs-you", 0], ["review", 0], ["doing", 1], ["waiting", 0], ["todo", 3], ["done", 1]]);
   assert.deepEqual(board.get("todo")!.offFocus.map((t) => t.shortId).sort(), ["TASK-2", "TASK-3"]);
   assert.deepEqual(board.get("todo")!.footerDrawers, [], "the backlog is listed in the column, not in a drawer too");
   assert.deepEqual(board.get("done")!.footerDrawers.map((d) => d.lane.id), ["archived"]);

@@ -10,7 +10,7 @@
  * read-aloud the user taps ends the dictation.
  */
 import { useVoicePlaybackStore } from "../chat/voice/voicePlaybackStore";
-import { setLivePaused, stopResponseAudioForDictation, useResponseAudio } from "../chat/responseAudio/responseAudioStore";
+import { pauseResponseAudio, setLivePaused, useResponseAudio } from "../chat/responseAudio/responseAudioStore";
 
 /** Read-alouds the user starts: each message bubble's, and saved replay. */
 function userReads(): Set<string> {
@@ -31,7 +31,7 @@ function userReads(): Set<string> {
  */
 export function gateDictationOnReadAloud(onPlayback: () => void): () => void {
   for (const p of Object.values(useVoicePlaybackStore.getState().bubble)) if (p.active) p.stop();
-  stopResponseAudioForDictation();
+  pauseResponseAudio();
   const userPaused = useResponseAudio.getState().livePaused;
   let gated = true;
   const pauseLive = () => {

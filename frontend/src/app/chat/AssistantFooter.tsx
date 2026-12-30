@@ -7,7 +7,7 @@
  * the finish time's place and fork/delete wait for the saved message.
  */
 import React, { useState } from "react";
-import { Check, Copy, Loader2, Square, Trash2, Volume2 } from "lucide-react";
+import { Check, Copy, Trash2 } from "lucide-react";
 import { MessageStopButton } from "./turns/MessageStopButton";
 import { formatDuration, formatMessageTimestamp } from "./chatTimestamps";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -16,9 +16,8 @@ import { TurnStats } from "./TurnStats";
 import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { ReplyFoldButton } from "./ReplyFold";
 import { useStreamElapsed } from "./turns/useStreamElapsed";
-import { readRefusedForCall, useManualSpeakContext } from "./useManualSpeak";
-import { liveReplyKey } from "./responseAudio/responseAudioInfo";
-import { pauseResponseAudio, playWholeResponseAudio, useResponseAudio } from "./responseAudio/responseAudioStore";
+import { ReadAloudButton, useReadingLeft } from "./responseAudio/ReadAloudButton";
+import { formatClock } from "@/lib/format";
 import type { Message } from "./useChatStore";
 import type { MessageStreamState } from "./useMessageStreamState";
 import { SessionResetDetails } from "./threads/SessionResetDetails";
@@ -47,23 +46,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const timestamp = formatMessageTimestamp(message.completedAt ?? message.timestamp);
 
-  // On-demand "read this message aloud" (TASK-535). Reuses the shared streaming
-  // voice pipeline + settings via the per-pane ManualSpeak context.
-  const manualSpeak = useManualSpeakContext();
-  // TASK-2671: a running reply has no saved id, so its read is keyed by its
-  // prompt. Once saved, the reply keeps that key while that read is still
-  // active, so playback and the icon carry across the commit.
-  const liveKey = liveReplyKey(message.replyToMessageId);
-  const liveRead = !!liveKey && [manualSpeak.speakingId, manualSpeak.loadingId, manualSpeak.errorId].includes(liveKey);
-  const speakKey = liveRead || !message.id ? liveKey : message.id;
-  const isSpeaking = !!speakKey && manualSpeak.speakingId === speakKey;
-  const isSpeakLoading = !!speakKey && manualSpeak.loadingId === speakKey;
-  const isSpeakError = !!speakKey && manualSpeak.errorId === speakKey;
-  // TASK-2746: the latest reply's finished recording plays from storage;
-  // partial, missing or older replies are synthesized again.
-  const storedAudio = useResponseAudio((s) => (message.id ? s.byId[message.id] : undefined)) ?? message.responseAudio;
-  const storedId = !liveRead && message.id && storedAudio?.status === "finalized" && storedAudio.available ? message.id : null;
-  const storedPlaying = useResponseAudio((s) => !!storedId && s.activeId === storedId && s.playing);
+  const readingLeft = useReadingLeft(message);
 
   const { elapsed, final: finalElapsed } = useStreamElapsed(streamState.isStreaming, streamState.startedAt);
   // TASK-3227: no ticker while streaming; the composer's turn chip is the one
@@ -99,59 +82,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
           </button>
         )}
         <ForkMessageButton messageId={message.id} />
-        {storedId ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (storedPlaying) pauseResponseAudio();
-              else if (!readRefusedForCall()) {
-                manualSpeak.stop();
-                void playWholeResponseAudio(storedId);
-              }
-            }}
-            className={`p-0.5 rounded transition-colors ${
-              storedPlaying ? "text-cyan-300 hover:text-cyan-200" : "text-white/60 hover:bg-white/[0.08] hover:text-white"
-            }`}
-            title={storedPlaying ? "Stop reading" : "Read aloud"}
-            aria-label={storedPlaying ? "Stop reading message" : "Read message aloud"}
-            data-source="saved"
-          >
-            {storedPlaying ? <Square className="h-4 w-4 fill-current" /> : <Volume2 className="h-4 w-4" />}
-          </button>
-        ) : manualSpeak.available &&
-          message.content &&
-          speakKey && (
-            <button
-              type="button"
-              // A live read uses the text present at the tap.
-              onClick={() => manualSpeak.speak(speakKey, message.content)}
-              className={`p-0.5 rounded transition-colors ${
-                isSpeakError
-                  ? "text-red-400/80 hover:text-red-300"
-                  : isSpeaking || isSpeakLoading
-                    ? "text-cyan-300 hover:text-cyan-200"
-                    : "text-white/60 hover:bg-white/[0.08] hover:text-white"
-              }`}
-              title={
-                isSpeaking
-                  ? "Stop reading"
-                  : isSpeakLoading
-                    ? "Loading voice…"
-                    : isSpeakError
-                      ? "Voice error — tap to retry"
-                      : "Read aloud"
-              }
-              aria-label={isSpeaking ? "Stop reading message" : "Read message aloud"}
-            >
-              {isSpeakLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : isSpeaking ? (
-                <Square className="h-4 w-4 fill-current" />
-              ) : (
-                <Volume2 className="h-4 w-4" />
-              )}
-            </button>
-          )}
+        <ReadAloudButton message={message} bot={selectedBot} />
         <ReplyFoldButton />
         {onAbort && (
           <MessageStopButton botId={selectedBot} onAbort={onAbort}
@@ -192,6 +123,12 @@ export const AssistantFooter = React.memo(function AssistantFooter({
         <div className={`min-w-0 flex-1 basis-0 ${streamState.isStreaming ? "min-h-7" : ""} [&_[data-provider-quota]]:ml-0`}>
           {/* TASK-3013: present while live too, so the receipt doesn't grow at
               turn end. TASK-3082: it shows what is known so far. */}
+          {/* TASK-4196: while the reply is read aloud, its time left stands in for the facts. */}
+          {readingLeft !== null ? (
+            <div className="flex min-h-7 items-center justify-end whitespace-nowrap px-1 text-label font-medium leading-4 tabular-nums text-white/65">
+              {formatClock(readingLeft)} left
+            </div>
+          ) : (
             <TurnStats
               model={message.model ?? null}
               durationLabel={durationLabel}
@@ -203,6 +140,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
               userMessageId={message.replyToMessageId}
               live={streamState.isStreaming}
             />
+          )}
         </div>
       </div>
     </div>

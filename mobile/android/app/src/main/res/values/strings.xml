@@ -5,4 +5,8 @@
     <string name="package_name">com.bawthub.app</string>
     <string name="custom_url_scheme">com.bawthub.app</string>
     <string name="shortcut_update_app">Update app</string>
+    <string name="ring_from">%1$s, BawtHub voice call</string>
+    <string name="ring_kind">BawtHub voice call</string>
+    <string name="ring_decline">Decline</string>
+    <string name="ring_answer">Answer</string>
 </resources>

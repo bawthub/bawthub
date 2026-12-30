@@ -26,7 +26,8 @@ before(async () => {
   app.onError(errorReply);
   app.use("*", async (c, next) => {
     const botId = c.req.header("x-agent-bot-id");
-    if (botId) setServiceCaller(c, { kind: "bot", botId, verified: true });
+    const forUser = c.req.header("x-agent-for-user");
+    if (botId) setServiceCaller(c, { kind: "bot", botId, verified: true, ...(forUser && { forUser }) });
     else setRequestUser(c, { id: "operator", email: null, via: "picker" });
     await next();
   });
@@ -40,9 +41,10 @@ after(async () => {
   await db?.close();
 });
 
-async function ask(method: string, path: string, body?: unknown, bot?: string) {
+async function ask(method: string, path: string, body?: unknown, bot?: string, forUser?: string) {
   const response = await app.request(`/api/tasks/${path}`, {
-    method, headers: { "content-type": "application/json", ...(bot && { "x-agent-bot-id": bot }) },
+    method,
+    headers: { "content-type": "application/json", ...(bot && { "x-agent-bot-id": bot }), ...(forUser && { "x-agent-for-user": forUser }) },
     ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
   return { status: response.status, body: await response.json() as Record<string, unknown> };
@@ -72,6 +74,20 @@ test("a card is created, edited, moved and deleted as the board does it", { skip
   assert.deepEqual([gone.body.status, gone.body.projectId], ["DELETED", null]);
 });
 
+test("a write says what it expects, and the card tells when it entered its status as the board does", { skip }, async () => {
+  const { body: { id } } = await ask("POST", "tasks", { title: "Water", agentBotId: "worker", status: "in_progress" });
+  assert.equal((await ask("PATCH", `tasks/${id}`, { status: "review", expected: { status: "in_progress", coordinatorBotId: null } })).status, 200);
+  const stale = await ask("PATCH", `tasks/${id}`, { title: "Prune", expected: { status: "IN_PROGRESS" } });
+  assert.deepEqual([stale.status, stale.body.error], [409, "The task changed: status is REVIEW, not IN_PROGRESS"]);
+  assert.equal((await ask("PATCH", `tasks/${id}`, { title: "Prune", expected: { status: "DONE" } })).status, 400);
+
+  const { body: card } = await ask("GET", `tasks/${id}`);
+  const { body: board } = await ask("GET", "board");
+  const onBoard = (board.lanes as { rows: { id: string; statusSince?: string }[] }[]).flatMap((lane) => lane.rows).find((row) => row.id === id);
+  assert.ok(card.statusSince);
+  assert.deepEqual([card.title, card.statusSince], ["Water", onBoard?.statusSince]);
+});
+
 test("attaching a design spec approves that version in the Playground, once its card stops asking", { skip }, async () => {
   const pg = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
   const approvals: string[] = [];
@@ -93,7 +109,7 @@ test("attaching a design spec approves that version in the Playground, once its 
     assert.deepEqual(taken(), [], "an unrelated edit");
 
     const checkLinks = [{ label: "Mockup", path: `/bots/playground?open=${pg}`, steps: ["Pick one"] }];
-    const asked = await ask("PATCH", at, { status: "REVIEW", agentBotId: "helper", checkLinks, specArtifactsAdd: [{ id: pg, revision: 3 }] });
+    const asked = await ask("PATCH", at, { status: "NEEDS_USER", agentBotId: "helper", checkLinks, specArtifactsAdd: [{ id: pg, revision: 3 }] });
     assert.equal(asked.status, 200);
     assert.deepEqual(taken(), [], "still a question");
     await ask("PATCH", at, { status: "IN_PROGRESS" });
@@ -118,6 +134,19 @@ test("attaching a design spec approves that version in the Playground, once its 
   } finally {
     globalThis.fetch = plain;
   }
+});
+
+test("TASK-4689: a card a bot hands over belongs to the person whose turn it is in", { skip }, async () => {
+  const markedFor = async (id: unknown) => (await db!.raw.query<{ user: string | null }>(
+    `SELECT "meta"->>'userId' AS "user" FROM "AgentActivity" WHERE "taskId"=$1 AND "type"='task.handoff_pending' ORDER BY "createdAt"`, [id]))
+    .rows.map((row) => row.user);
+  const sams = await ask("POST", "tasks", { title: "Sam's", agentBotId: "worker" }, "helper", "sam");
+  const alexs = await ask("POST", "tasks", { title: "Alex's" }, "helper", "alex");
+  await ask("PATCH", `tasks/${alexs.body.id}`, { agentBotId: "worker" }, "helper", "alex");
+  const nobodys = await ask("POST", "tasks", { title: "From a schedule", agentBotId: "worker" }, "helper");
+  assert.deepEqual(
+    [await markedFor(sams.body.id), await markedFor(alexs.body.id), await markedFor(nobodys.body.id)],
+    [["sam"], ["alex"], [null]]);
 });
 
 test("TASK-4591: a bot that starts a card nobody owns becomes its owner, with nothing sent to it", { skip }, async () => {

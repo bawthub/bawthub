@@ -108,7 +108,7 @@ export type ReleaseView = {
 };
 export type ReleasesPage = { next: ReleaseView | null; planned: ReleaseView[]; history: ReleaseView[]; components: readonly string[] };
 
-const DONE = new Set(["COMPLETED", "REVIEW"]);
+const DONE = new Set(["COMPLETED", "REVIEW", "NEEDS_USER"]);
 const COMPONENT_ORDER = new Map(RELEASE_COMPONENTS.map((c, i) => [c, i]));
 const byComponent = (a: { component: string }, b: { component: string }) =>
   (COMPONENT_ORDER.get(a.component as ReleaseComponentName) ?? 99) - (COMPONENT_ORDER.get(b.component as ReleaseComponentName) ?? 99);

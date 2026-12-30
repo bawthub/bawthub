@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProviderUsageDetails } from "../ContextPill";
 import { ProviderQuota } from "../ProviderQuota";
-import { AccountDetails, AccountLists, type Account } from "../../(app)/(dashboard)/tools/settings/quotas/accounts";
+import { AccountDetails, type Account } from "../../(app)/(dashboard)/tools/settings/quotas/accounts";
+import { AccountTiles } from "../../(app)/(dashboard)/tools/settings/quotas/AccountTiles";
 import { CreditBreakdown } from "../../providers/creditRows";
 import ProviderBalanceControl from "../../providers/ProviderBalanceControl";
 import { balanceLeftText, uncountedTurnsNote } from "./providerQuota";
@@ -67,12 +68,12 @@ test("chip, popover, row, details and breakdown render the estimate, never 'unav
       createElement("div", null,
         createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
         createElement(ProviderUsageDetails, { selectedBot: "bot", model: "model@sample-api", withIcon: true }),
-        createElement("div", { "data-row": "" }, createElement(AccountLists, { accounts: [account], onRenamed: () => {} })),
+        createElement("div", { "data-row": "" }, createElement(AccountTiles, { accounts: [account], onRenamed: () => {} })),
         createElement(AccountDetails, { account, onBalanceRefresh: () => {}, onVisibility: () => {}, updating: false }),
         createElement(CreditBreakdown, { report, name: "Sample API" }))));
     assert.doesNotMatch(html, /unavailable/i);
     // Chip: approximate amount only; chip, tooltip and popover carry no uncounted-turn note.
-    assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span[^>]*> left<\/span>/);
+    assert.match(html, />≈ \$52\.60<\/span> left<\/span>/);
     assert.doesNotMatch(html.slice(0, html.indexOf("data-row")), /uncounted/);
     // Only the usage details and the summary keep the caveat sentence.
     assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 2);
@@ -97,7 +98,7 @@ test("a fully priced estimate renders unchanged", () => {
       createElement("div", null,
         createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
         createElement(CreditBreakdown, { report: priced, name: "Sample API" }),
-        createElement(AccountLists, { accounts: [{ provider: priced }], onRenamed: () => {} }))));
+        createElement(AccountTiles, { accounts: [{ provider: priced }], onRenamed: () => {} }))));
     assert.doesNotMatch(html, /≈|uncounted/);
     assert.match(html, /\$52\.60/);
   } finally {

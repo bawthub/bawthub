@@ -59,6 +59,7 @@ test("TASK-2173 edge fades and active-tab reveal", () => {
   assert.equal(scrollToReveal(0, 300, 50, 120), 0, "already visible");
   assert.equal(scrollToReveal(0, 300, 350, 420), 140, "reveal right with fade margin");
   assert.equal(scrollToReveal(200, 300, 100, 150), 80, "reveal left with fade margin");
+  assert.equal(scrollToReveal(0, 300, 350, 700), 330, "too wide to fit: from its start");
 });
 
 test("TASK-2173 ViewTabs keeps the active view in sight on resize and late counts, but respects a manual scroll", async () => {

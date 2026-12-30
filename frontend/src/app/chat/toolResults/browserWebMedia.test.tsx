@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./registry";
+import ClaudeToolCallCard from "../ClaudeToolCallCard";
+import { toolDescriptor, toolDetail } from "../toolMeta";
 import { toolResultSummary } from "./summaries";
 import { markup } from "./testRender";
 import { parseBrowser, parseSnapshot, type SnapshotNode } from "./browserResults";
@@ -353,6 +355,30 @@ test("x_search posts render as linked rows on the web search view", () => {
   assert.match(html, /Searched with x/);
 });
 
+test("a search of one source says who, when and how popular, and a refusal says why", () => {
+  assert.match(render(pw("mcp__bawthub__web_search", F.REDDIT_POSTS)), />reddit\.com · u\/sample · 2026-10-28 · 34 upvotes</);
+  const refused = render(pw("mcp__bawthub__web_search", F.SEARCH_REFUSED));
+  assert.match(refused, /can(&#x27;|')t be searched here\. Available: web, news\./);
+  assert.doesNotMatch(refused, /No results/);
+  assert.match(toolResultSummary(pw("mcp__bawthub__web_search", F.SEARCH_REFUSED)) ?? "", /^'x' can't be searched here/);
+  assert.match(render(pw("mcp__bawthub__web_search", F.POST_COUNTS)), /data-generic-fallback/, "post counts read as plain fields");
+});
+
+test("a chat bot's search names its source, and a failed call reads as its reason (TASK-4683)", () => {
+  const args = { query: "home assistant voice", source: "x" };
+  for (const name of ["web_search", "mcp__bawthub__web_search"]) {
+    assert.match(render(pw(name, F.REDDIT_POSTS, args), true), />Source<\/dt><dd[^>]*>X</, name);
+  }
+  const wrapped = JSON.stringify({ untrusted_content: true, source: "bawthub:web_search",
+    data: JSON.stringify({ query: "widget", count: 0, results: [], error: "web results have no popularity." }) });
+  // Through the whole card: each name takes a different body.
+  for (const name of ["web_search", "mcp__bawthub__web_search", "WebFetch"]) {
+    const failed = markup(<ClaudeToolCallCard call={pw(name, wrapped, args, { error: true })} defaultExpanded />);
+    assert.match(failed, />web results have no popularity\.</, name);
+    assert.doesNotMatch(failed.split("Raw")[0], /untrusted_content/, name);
+  }
+});
+
 test("preview polish: nested results read as fields, container log paths and repeated requests are hidden", () => {
   const nav = render(pw("mcp__playwright__browser_navigate", F.NAVIGATE_EVENTS));
   assert.doesNotMatch(nav, /playwright-mcp/, "no container log path");
@@ -374,4 +400,33 @@ test("queue headline: a downloader-only job counts, and a failed service is not 
   assert.equal(queue({ sonarr: null, radarr: { total: 0, items: [] }, sabnzbd: null, errors: { sonarr: "timeout" } }), "Couldn't check series");
   assert.equal(queue({ sonarr: null, radarr: { total: 2, items: [] }, sabnzbd: null, errors: { sonarr: "timeout" } }), "2 downloads queued · couldn't check series");
   assert.equal(queue({ sonarr: { total: 0, items: [] }, radarr: { total: 0, items: [] }, sabnzbd: { items: [] }, errors: {} }), "Nothing queued");
+});
+
+test("a web_browse header says what the step did, whatever came back (TASK-4657)", () => {
+  const title = (args: Record<string, unknown>, name = "mcp__bawthub__web_browse") =>
+    toolDetail(pw(name, "cut previ", { bot_id: "botA", ...args }));
+  assert.equal(title({ action: "open", url: "https://www.a.example/lens" }), "a.example/lens");
+  assert.equal(title({ action: "click", target: "Snell's law" }), "click Snell's law");
+  assert.equal(title({ action: "click", x: 40, y: 0 }), "click at 40, 0");
+  assert.equal(title({ action: "type", text: "lens", target: "Search" }), "type “lens” in Search");
+  assert.equal(title({ action: "type", text: "lens", x: 4, y: 5 }), "type “lens” at 4, 5");
+  assert.equal(title({ action: "key", text: "Enter" }), "press Enter");
+  assert.equal(title({ action: "scroll", amount: -2 }), "scroll up");
+  assert.equal(title({ action: "look" }), "look");
+  const bare = pw("web_browse", "", { bot_id: "botA", action: "click", target: "Next" });
+  assert.equal(toolDescriptor(bare), toolDetail(bare), "a bare name is not titled twice");
+});
+
+test("web_browse reads as a page, from either kind of bot (TASK-4657)", () => {
+  const block = (data: string) => JSON.stringify({ untrusted_content: true, source: "bawthub:web_browse", data });
+  const facts = block(JSON.stringify({ asset_id: "ma_01ABCDEFGHJKMNPQRSTVWXYZ01", title: "Fresnel lens", url: "https://a.example/lens", note: "Closed." }));
+  const words = block('A lens\n{"title": "not this"}');
+  for (const result of [`${facts}\n${words}`, [{ type: "text", text: facts }, { type: "text", text: words }]]) {
+    const call = pw("mcp__bawthub__web_browse", result, { action: "open", url: "https://a.example/lens" });
+    const html = render(call, true);
+    assert.match(html, /Fresnel lens[\s\S]*https:\/\/a\.example\/lens[\s\S]*A lens/);
+    assert.match(html, /Note[\s\S]*Closed\./);
+    assert.doesNotMatch(html, /asset_id|untrusted|data-generic-fallback/);
+  }
+  assert.match(render(pw("web_browse", block('{"error": "No page is open."}'))), /data-generic-fallback|No page is open/);
 });

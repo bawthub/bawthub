@@ -15,14 +15,22 @@
  *     backend rather than just Moshi. Its Moshi ids are the resolver-native
  *     ids (e.g. "vctk-p233-mira"), matching bot `default_voice` values, so
  *     the bot default is always a real row in the list.
- *  3. Per-bot override — a `chat-voice-override` preference (slug → voiceId)
- *     lets a user pick a voice per bot in chat without editing the bot's
- *     `default_voice`. Effective voice = override ?? bot voice, where the
- *     bot voice is llm-bawt's effective_voice (bot ?? global; voice/botVoice.ts).
+ *  3. The voice in use. A bot has one saved voice, its `default_voice`: an
+ *     admin's pick in chat saves there, the same value the bot editor shows
+ *     (TASK-4666). Someone who can't edit bots keeps a pick of their own in
+ *     the `chat-voice-override` preference (slug → voiceId). Effective voice =
+ *     own pick ?? bot voice, where the bot voice is llm-bawt's
+ *     effective_voice (bot ?? global; voice/botVoice.ts).
  */
 
 import { useCallback, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { create } from "zustand";
+import { toolsApi } from "@/app/tools/api";
+import { notify } from "@/lib/notifications/notify";
+import { serverErrorAlreadyShown } from "@/lib/requestError";
+import { BOTS_QUERY_KEY } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { usePreference, usePreferences } from "@/lib/preferences";
 import { chatVoiceId } from "./voice/botVoice";
 import { useBackendServerUrl } from "../useBackendServerUrl";
@@ -34,12 +42,37 @@ import type { MultiProviderVoice } from "../BawtHubConfigurator";
 import { selectedVoiceProviderUp, selectedVoiceUnavailableReason, type CatalogVoice } from "./voiceProviderAvailability";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
-export const VOICE_OVERRIDE_PREF_KEY = ACCOUNT_PREF_KEYS.voiceOverrides;
-
 const NO_VOICES: CatalogVoice[] = [];
 const NO_CATALOG: MultiProviderVoice[] = [];
 const NO_OVERRIDES: Record<string, string> = {};
 const NO_SPEEDS: Record<string, number> = {};
+
+/** Voices on their way to being saved, by bot; in use until the bot list has them. */
+const useVoiceSaves = create<Record<string, string | undefined>>()(() => ({}));
+/** Per bot, its last save: they run in order, and one a newer pick replaced is skipped. */
+const lastSave = new Map<string, Promise<void>>();
+
+/** Save the voice a bot speaks with; null follows the app's default. */
+function saveBotVoice(client: QueryClient, slug: string, voiceId: string | null): Promise<void> {
+  const before = lastSave.get(slug);
+  const isLast = () => lastSave.get(slug) === save;
+  const save: Promise<void> = (async () => {
+    await before?.catch(() => {});
+    if (!isLast()) return;
+    try {
+      await toolsApi.patchBotProfile(slug, { default_voice: voiceId });
+      await client.invalidateQueries({ queryKey: BOTS_QUERY_KEY });
+    } finally {
+      if (isLast()) {
+        lastSave.delete(slug);
+        useVoiceSaves.setState({ [slug]: undefined });
+      }
+    }
+  })();
+  lastSave.set(slug, save);
+  useVoiceSaves.setState({ [slug]: voiceId ?? undefined });
+  return save;
+}
 
 type ProviderHealth = { name: string; healthy: boolean };
 
@@ -129,12 +162,13 @@ export interface ChatVoiceControls {
   voicesFailed: boolean;
   /** Voice identity is unresolved until the saved override and bot record load. */
   voiceLoading: boolean;
-  /** This bot's override voiceId, or null when following the bot default. */
+  /** The person's own pick for this bot, or null when they hear the bot's voice. */
   overrideVoiceId: string | null;
-  /** What will actually be spoken: override ?? bot default. */
+  /** What will actually be spoken: own pick ?? bot voice. */
   effectiveVoiceId: string | null;
-  /** Set (voiceId) or clear (null / === default) the override for this bot. */
-  setOverrideVoiceId: (voiceId: string | null) => void;
+  /** Change the bot's voice, or this person's own if they can't edit bots. Null goes back
+   * to the voice underneath. A failed save is reported, then rejects. */
+  setVoice: (voiceId: string | null) => Promise<void>;
   /** TASK-4523: this bot's own speech speed; null follows its voice's. */
   speed: number | null;
   setSpeed: (speed: number | null) => void;
@@ -181,7 +215,7 @@ export function useVoiceCatalog(backendServerUrl: string | null) {
 
 /** Drop these voices from every bot's chat pick (they were removed). */
 export function useClearVoiceOverrides() {
-  const [overrides, setOverrides] = usePreference<Record<string, string>>(VOICE_OVERRIDE_PREF_KEY, NO_OVERRIDES);
+  const [overrides, setOverrides] = usePreference<Record<string, string>>(ACCOUNT_PREF_KEYS.voiceOverrides, NO_OVERRIDES);
   return useCallback((voiceIds: ReadonlySet<string>) => {
     const kept = Object.entries(overrides).filter(([, id]) => !voiceIds.has(id));
     if (kept.length < Object.keys(overrides).length) setOverrides(Object.fromEntries(kept));
@@ -197,12 +231,9 @@ export function useChatVoiceControls(
   const backendUrl = useBackendServerUrl();
   const backendServerUrl = voiceConfigured ? backendUrl : null;
   const { loading: preferencesLoading, setEntry } = usePreferences();
-  const [overrides, setOverrides] = usePreference<Record<string, string>>(
-    VOICE_OVERRIDE_PREF_KEY,
-    // Shared, not `{}`: a new object each render would change setOverrideVoiceId
-    // each render, and the Voices page keeps that function in state.
-    NO_OVERRIDES,
-  );
+  const [overrides] = usePreference<Record<string, string>>(ACCOUNT_PREF_KEYS.voiceOverrides, NO_OVERRIDES);
+  const isAdmin = useIsAdmin();
+  const savingVoiceId = useVoiceSaves((saves) => saves[selectedBot]);
   const [speeds] = usePreference<Record<string, number>>(ACCOUNT_PREF_KEYS.voiceSpeeds, NO_SPEEDS);
   const queryClient = useQueryClient();
   const { voices, voicesLoading, voicesFailed, reloadVoices } = useVoiceCatalog(backendServerUrl);
@@ -239,7 +270,7 @@ export function useChatVoiceControls(
 
   const voiceLoading = preferencesLoading || botLoading;
   const overrideVoiceId = voiceLoading ? null : overrides[selectedBot] ?? null;
-  const effectiveVoiceId = voiceConfigured ? chatVoiceId(overrideVoiceId, botDefaultVoice, voiceLoading) : null;
+  const effectiveVoiceId = voiceConfigured ? chatVoiceId(savingVoiceId ?? overrideVoiceId, botDefaultVoice, voiceLoading) : null;
   const ttsUp = selectedVoiceProviderUp(effectiveVoiceId, voiceOwners, providers);
   const voiceUnavailableReason = selectedVoiceUnavailableReason(effectiveVoiceId, voiceOwners);
 
@@ -250,20 +281,21 @@ export function useChatVoiceControls(
     [setEntry, selectedBot],
   );
 
-  // usePreference's setter takes a value (no functional updater), so derive the
-  // next map from the current `overrides` snapshot. Selecting the bot default
-  // clears the override rather than pinning a redundant value.
-  const setOverrideVoiceId = useCallback(
-    (voiceId: string | null) => {
-      const next = { ...overrides };
-      if (voiceId === null || voiceId === botDefaultVoice) {
-        delete next[selectedBot];
-      } else {
-        next[selectedBot] = voiceId;
+  const setVoice = useCallback(
+    async (voiceId: string | null) => {
+      const clearOwn = () => { if (overrideVoiceId !== null) setEntry(ACCOUNT_PREF_KEYS.voiceOverrides, selectedBot, null); };
+      const isBotVoice = voiceId === botDefaultVoice && !lastSave.has(selectedBot);
+      if (isBotVoice || (voiceId === null && overrideVoiceId !== null)) return clearOwn();
+      if (!isAdmin) return setEntry(ACCOUNT_PREF_KEYS.voiceOverrides, selectedBot, voiceId);
+      try {
+        await saveBotVoice(queryClient, selectedBot, voiceId);
+      } catch (err) {
+        if (!serverErrorAlreadyShown(err)) notify.error(err instanceof Error ? err.message : "Couldn't save the voice.");
+        throw err;
       }
-      setOverrides(next);
+      clearOwn();
     },
-    [overrides, selectedBot, botDefaultVoice, setOverrides],
+    [overrideVoiceId, selectedBot, botDefaultVoice, isAdmin, queryClient, setEntry],
   );
 
   return {
@@ -275,7 +307,7 @@ export function useChatVoiceControls(
     voiceLoading,
     overrideVoiceId,
     effectiveVoiceId,
-    setOverrideVoiceId,
+    setVoice,
     speed,
     setSpeed,
     reloadVoices,

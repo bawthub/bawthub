@@ -136,6 +136,12 @@ export interface UprightStance {
   pelvis: THREE.Object3D;
   /** The model's forward direction in the frame's space. */
   forward: THREE.Vector3;
+  /**
+   * How far (0..1) the feet are drawn from the clip's spots toward the body's
+   * own, square under its hips. A clip that shuffles from one spot to another
+   * then moves the feet less than a step, so they stay down.
+   */
+  square?: number;
 }
 
 /**
@@ -170,6 +176,8 @@ export class FootPlanter {
   /** Pelvis slide toward the first leg (frame space), eased. */
   private slide = 0;
   private slid = false;
+  /** The feet's spots in the pose the planter was made in (see UprightStance.square). */
+  private readonly own: THREE.Vector3[] | null = null;
 
   /**
    * `frame` is the space the planted spots are kept in (the rig's root); it
@@ -181,6 +189,9 @@ export class FootPlanter {
     private readonly upright: UprightStance | null = null,
   ) {
     this.legs = legs.map((l) => ({ ...l, planted: new THREE.Vector3(), stepFrom: new THREE.Vector3(), step: -1, length: 0, thigh: 0, shin: 0, target: new THREE.Vector3() }));
+    if (!upright?.square) return;
+    frame.updateMatrixWorld(true);
+    this.own = legs.map((l) => frame.worldToLocal(l.foot.getWorldPosition(new THREE.Vector3())));
   }
 
   /**
@@ -190,17 +201,24 @@ export class FootPlanter {
   update(dt: number, load = 0): void {
     this.frame.updateMatrixWorld(true);
     const stepping = this.legs.some((l) => l.step >= 0);
-    for (const leg of this.legs) {
+    for (const [i, leg] of this.legs.entries()) {
       // Where the clip puts the foot this frame, in the frame's space.
       leg.foot.getWorldPosition(this.want);
       this.frame.worldToLocal(this.want);
       if (!this.started) {
-        leg.planted.copy(this.want);
         const hip = this.frame.worldToLocal(leg.upper.getWorldPosition(_a));
         const knee = this.frame.worldToLocal(leg.lower.getWorldPosition(_b));
         leg.thigh = hip.distanceTo(knee);
         leg.shin = knee.distanceTo(this.want);
         leg.length = leg.thigh + leg.shin;
+      }
+      const own = this.own?.[i], square = this.upright?.square ?? 0;
+      if (own) {
+        this.want.x += (own.x - this.want.x) * square;
+        this.want.z += (own.z - this.want.z) * square;
+      }
+      if (!this.started) {
+        leg.planted.copy(this.want);
         continue;
       }
       let lift = 0;

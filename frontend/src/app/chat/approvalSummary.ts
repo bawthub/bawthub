@@ -179,8 +179,11 @@ export function summarizeApproval(input: {
     return { title: args.operation, titleKind: "operation", intent: "", facts };
   }
 
-  for (const [key, value] of Object.entries(args)) {
-    if (!HIDDEN_KEYS.has(key)) push(key, value);
+  // Its question names the provider, the key and both endings; the arguments only repeat it.
+  if (tool !== "provider_key") {
+    for (const [key, value] of Object.entries(args)) {
+      if (!HIDDEN_KEYS.has(key)) push(key, value);
+    }
   }
   const intent = typeof args.description === "string" ? args.description : "";
   const command = typeof args.command === "string" ? args.command : "";

@@ -2,7 +2,7 @@ import clsx from "clsx";
 import type { ReactNode } from "react";
 import { Ban, ShieldAlert, ThumbsDown, ThumbsUp } from "lucide-react";
 
-import { ApprovalPrompt } from "@/app/chat/ApprovalFacts";
+import { ApprovalPrompt, ApproveGate } from "@/app/chat/ApprovalFacts";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 
 import { formatFullTimestamp, formatRelativeTime } from "@/lib/dates";
@@ -67,7 +67,7 @@ export default function PendingPanel({
             const matched = r.policy_id ? policies.find((p) => p.id === r.policy_id) : undefined;
             const hasLabel = r.label && r.label !== r.subject;
             return (
-              <div key={r.id} className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+              <div key={r.id} className="@container/request rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={clsx(
@@ -93,16 +93,18 @@ export default function PendingPanel({
                       {formatRelativeTime(r.created_at, now)}
                     </span>
                   )}
-                  <div className="ml-auto flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={resolvingIds.includes(r.id)}
-                      onClick={() => onResolve(r, "approve")}
-                      className="flex min-h-11 items-center gap-1 rounded-lg disabled:cursor-not-allowed disabled:opacity-40 bg-emerald-600/80 px-2.5 py-1 text-caption font-medium text-white hover:bg-emerald-600"
-                      title="Approve — run it and continue the turn."
-                    >
-                      <ThumbsUp className="h-3 w-3" /> {resolvingIds.includes(r.id) ? "Resolving…" : "Approve"}
-                    </button>
+                  <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+                    <ApproveGate toolName={r.tool_name} noteClassName="basis-full @md/request:mr-1.5 @md/request:basis-auto">
+                      <button
+                        type="button"
+                        disabled={resolvingIds.includes(r.id)}
+                        onClick={() => onResolve(r, "approve")}
+                        className="flex min-h-11 items-center gap-1 rounded-lg disabled:cursor-not-allowed disabled:opacity-40 bg-emerald-600/80 px-2.5 py-1 text-caption font-medium text-white hover:bg-emerald-600"
+                        title="Approve — run it and continue the turn."
+                      >
+                        <ThumbsUp className="h-3 w-3" /> {resolvingIds.includes(r.id) ? "Resolving…" : "Approve"}
+                      </button>
+                    </ApproveGate>
                     <button
                       type="button"
                       disabled={resolvingIds.includes(r.id)}

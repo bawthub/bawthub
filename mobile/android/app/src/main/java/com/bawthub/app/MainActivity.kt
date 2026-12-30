@@ -46,12 +46,16 @@ class MainActivity : BridgeActivity() {
         private var callFromSheet: (() -> Unit)? = null
 
         /** A tapped notification: opens [url] on [server]. Held here for the same reason. */
-        fun openFromNotification(from: Context, server: String, url: String) =
+        fun openFromNotification(from: Context, server: String, url: String) {
+            MessageNotification.opening(url)
             open(from, Tapped(server) { ShellPlugin.deliverAction("open", url = url) })
+        }
 
         /** An answered ring (RingService): starts a call with [bot] on [server]. */
-        fun answerRing(from: Context, server: String, bot: String) =
+        fun answerRing(from: Context, server: String, bot: String) {
+            MessageNotification.opening("/chat/$bot")
             open(from, Tapped(server) { ShellPlugin.deliverAction("assist", bot, ttlMs = ShellPlugin.ANSWER_TTL_MS) })
+        }
 
         private fun open(from: Context, tap: Tapped) {
             tapped = tap
@@ -126,6 +130,7 @@ class MainActivity : BridgeActivity() {
     private fun openLink(intent: Intent?): Boolean {
         val url = DeepLink.target(intent, serverUri()) ?: return false
         setIntent(Intent(this, MainActivity::class.java))
+        MessageNotification.opening(Uri.parse(url).path.orEmpty())
         bridge.webView.loadUrl(url)
         return true
     }
@@ -151,6 +156,8 @@ class MainActivity : BridgeActivity() {
         super.onResume()
         DeepLink.applyDebugging(this)
         PlaybackLock.mainVisible = true
+        // Not at once: a tapped notification is still moving the page to its own chat.
+        MessageNotification.clearSeenIn(this, 1_500L)
         PerfLog.foreground(this)
         syncAssistantBot()
     }

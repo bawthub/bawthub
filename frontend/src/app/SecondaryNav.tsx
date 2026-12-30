@@ -16,7 +16,7 @@ import {
 import type { ReactNode } from "react";
 
 export const SECONDARY_NAV_PILL_BASE =
-  "tools-subnav-pill inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-label font-medium leading-none transition-all whitespace-nowrap";
+  "tools-subnav-pill inline-flex items-center gap-2 rounded-[9px] border border-transparent px-3 py-1.5 text-label font-medium leading-none transition-all whitespace-nowrap";
 
 export type SecondaryNavTone =
   | "slate"
@@ -54,48 +54,48 @@ const SECONDARY_NAV_TONE_STYLES: Record<
   }
 > = {
   slate: {
-    active: "[--pill-rgb:148_163_184] border-transparent bg-slate-700/40 text-white",
-    inactive: "[--pill-rgb:148_163_184] border-transparent bg-slate-900/60 text-white hover:bg-slate-800/60 hover:text-white",
+    active: "[--pill-rgb:148_163_184] text-white",
+    inactive: "[--pill-rgb:148_163_184] text-white",
   },
   cyan: {
-    active: "[--pill-rgb:103_232_249] [--pill-deep:var(--color-cyan-900)] border-transparent bg-cyan-900/40 text-cyan-50",
-    inactive: "[--pill-rgb:103_232_249] border-transparent bg-slate-900/60 text-white hover:bg-cyan-950/60 hover:text-white",
+    active: "[--pill-rgb:103_232_249] text-cyan-50",
+    inactive: "[--pill-rgb:103_232_249] text-white",
   },
   blue: {
-    active: "[--pill-rgb:147_197_253] [--pill-deep:var(--color-blue-900)] border-transparent bg-blue-900/40 text-blue-50",
-    inactive: "[--pill-rgb:147_197_253] border-transparent bg-slate-900/60 text-white hover:bg-blue-950/60 hover:text-white",
+    active: "[--pill-rgb:147_197_253] text-blue-50",
+    inactive: "[--pill-rgb:147_197_253] text-white",
   },
   violet: {
-    active: "[--pill-rgb:196_181_253] [--pill-deep:var(--color-violet-900)] border-transparent bg-violet-900/40 text-violet-50",
-    inactive: "[--pill-rgb:196_181_253] border-transparent bg-slate-900/60 text-white hover:bg-violet-950/60 hover:text-white",
+    active: "[--pill-rgb:196_181_253] text-violet-50",
+    inactive: "[--pill-rgb:196_181_253] text-white",
   },
   amber: {
-    active: "[--pill-rgb:252_211_77] [--pill-deep:var(--color-amber-900)] border-transparent bg-amber-900/40 text-amber-50",
-    inactive: "[--pill-rgb:252_211_77] border-transparent bg-slate-900/60 text-white hover:bg-amber-950/60 hover:text-white",
+    active: "[--pill-rgb:252_211_77] text-amber-50",
+    inactive: "[--pill-rgb:252_211_77] text-white",
   },
   emerald: {
-    active: "[--pill-rgb:110_231_183] [--pill-deep:var(--color-emerald-900)] border-transparent bg-emerald-900/40 text-emerald-50",
-    inactive: "[--pill-rgb:110_231_183] border-transparent bg-slate-900/60 text-white hover:bg-emerald-950/60 hover:text-white",
+    active: "[--pill-rgb:110_231_183] text-emerald-50",
+    inactive: "[--pill-rgb:110_231_183] text-white",
   },
   pink: {
-    active: "[--pill-rgb:249_168_212] [--pill-deep:var(--color-pink-900)] border-transparent bg-pink-900/40 text-pink-50",
-    inactive: "[--pill-rgb:249_168_212] border-transparent bg-slate-900/60 text-white hover:bg-pink-950/60 hover:text-white",
+    active: "[--pill-rgb:249_168_212] text-pink-50",
+    inactive: "[--pill-rgb:249_168_212] text-white",
   },
   orange: {
-    active: "[--pill-rgb:253_186_116] [--pill-deep:var(--color-orange-900)] border-transparent bg-orange-900/40 text-orange-50",
-    inactive: "[--pill-rgb:253_186_116] border-transparent bg-slate-900/60 text-white hover:bg-orange-950/60 hover:text-white",
+    active: "[--pill-rgb:253_186_116] text-orange-50",
+    inactive: "[--pill-rgb:253_186_116] text-white",
   },
   rose: {
-    active: "[--pill-rgb:253_164_175] [--pill-deep:var(--color-rose-900)] border-transparent bg-rose-900/40 text-rose-50",
-    inactive: "[--pill-rgb:253_164_175] border-transparent bg-slate-900/60 text-white hover:bg-rose-950/60 hover:text-white",
+    active: "[--pill-rgb:253_164_175] text-rose-50",
+    inactive: "[--pill-rgb:253_164_175] text-white",
   },
   teal: {
-    active: "[--pill-rgb:94_234_212] [--pill-deep:var(--color-teal-900)] border-transparent bg-teal-900/40 text-teal-50",
-    inactive: "[--pill-rgb:94_234_212] border-transparent bg-slate-900/60 text-white hover:bg-teal-950/60 hover:text-white",
+    active: "[--pill-rgb:94_234_212] text-teal-50",
+    inactive: "[--pill-rgb:94_234_212] text-white",
   },
   indigo: {
-    active: "[--pill-rgb:165_180_252] [--pill-deep:var(--color-indigo-900)] border-transparent bg-indigo-900/40 text-indigo-50",
-    inactive: "[--pill-rgb:165_180_252] border-transparent bg-slate-900/60 text-white hover:bg-indigo-950/60 hover:text-white",
+    active: "[--pill-rgb:165_180_252] text-indigo-50",
+    inactive: "[--pill-rgb:165_180_252] text-white",
   },
 };
 

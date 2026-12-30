@@ -60,7 +60,7 @@ const RULES: readonly Rule[] = [
     allowed: [SERVICE_CALLER],
   },
   { name: "service-caller write", re: /\bsetServiceCaller\b/, allowed: [SERVICE_CALLER, SERVICE_AUTH] },
-  { name: "bot/cron attribution header", re: /x-agent-(?:bot-id|cron)["'`]/i, allowed: [SERVICE_AUTH] },
+  { name: "bot/cron attribution header", re: /x-agent-(?:bot-id|cron|for-user)["'`]/i, allowed: [SERVICE_AUTH] },
   // The service token never leaves the auth layer: the llm-bawt proxy and
   // route code can't read or forward it.
   {

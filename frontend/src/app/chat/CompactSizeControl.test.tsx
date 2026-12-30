@@ -18,7 +18,7 @@ const writes: unknown[] = [];
 const toasts: string[] = [];
 const write = async (value: unknown) => { if (refuse) throw new Error("settings unavailable"); writes.push(value); };
 mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => ({ bot: { agent_backend: backend, endpoint_id: 7 } }) } });
-mock.module("@/lib/useIsAdmin", { namedExports: { useIsAdmin: () => admin } });
+mock.module("@/lib/useIsAdmin", { namedExports: { useIsAdmin: () => admin, ADMIN_ONLY_SHORT: "Admin only" } });
 mock.module("@/lib/notifications/notify", { namedExports: { notify: { error: (text: string) => toasts.push(text) } } });
 mock.module("@/app/tools/api", { namedExports: { toolsApi: {
   setRuntimeSetting: (_scope: string, key: string, value: unknown, slug: string) => write([slug, key, value]),
@@ -121,11 +121,11 @@ test("a refused save says so and shows the saved size again", async () => {
   await row.close();
 });
 
-test("someone who isn't an admin sees the size as text, and a chat bot has no row", async () => {
+test("someone who isn't an admin is told the size is admin-only, and a chat bot has no row", async () => {
   admin = false;
   const row = mount(300_000);
   assert.ok(!row.host.querySelector("input"));
-  assert.equal(row.host.textContent, "Compact size300,000 tokens");
+  assert.equal(row.host.textContent, "Compact sizeAdmin only");
   await row.close();
   backend = null;
   const chat = mount();

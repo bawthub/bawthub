@@ -25,16 +25,27 @@ interface UseComposerSlashArgs {
  *
  * A command bound to an app action runs that action on pick or run (click,
  * Tab, Enter, Send): the words after the trigger become its text, and the
- * draft is cleared. `/all fix your tree` opens Message bots prefilled.
+ * draft is cleared. `/all fix your tree` opens Message bots prefilled. An action
+ * that takes no text (`/limits`) leaves those words in the bar.
  */
 export function useComposerSlash({ inputValue, setInputValue, textareaRef, handleSend, dmActive }: UseComposerSlashArgs) {
   const [activeIdx, setActiveIdx] = useState(0);
   const [closed, setClosed] = useState(false);
+  // The slash button put "/ " before a message already in the bar.
+  const [browsing, setBrowsing] = useState(false);
   // DB-backed, runtime-editable commands (falls back to defaults offline).
   const { commands, create, update, remove } = useSlashCommands();
-  const slash = useMemo(() => parseSlash(inputValue, commands), [inputValue, commands]);
+  const slash = useMemo(() => parseSlash(inputValue, commands, browsing), [inputValue, commands, browsing]);
+  if (browsing && !slash.active) setBrowsing(false);
   const visible = !dmActive && slash.active && slash.matches.length > 0 && !closed;
-  useOverlayEscape(visible, () => setClosed(true), { within: textareaRef });
+  // Dismissing takes back the "/ " the button added, leaving the message as it was.
+  const closeMenu = useCallback(() => {
+    setClosed(true);
+    if (!browsing) return;
+    setBrowsing(false);
+    if (inputValue.startsWith("/ ")) setInputValue(inputValue.slice(2));
+  }, [browsing, inputValue, setInputValue]);
+  useOverlayEscape(visible, closeMenu, { within: textareaRef });
   const activeCmd: SlashCommand | undefined = visible
     ? slash.matches[Math.min(activeIdx, slash.matches.length - 1)]
     : undefined;
@@ -45,9 +56,11 @@ export function useComposerSlash({ inputValue, setInputValue, textareaRef, handl
     (cmd: SlashCommand, mode: "insert" | "run"): boolean => {
       const outcome = resolveSlashOutcome(cmd, inputValue, mode);
       setClosed(true);
+      setBrowsing(false);
       if (outcome.kind === "action") {
-        setInputValue("");
+        // Blur first: it dismisses the menu, which can rewrite the draft.
         textareaRef.current?.blur();
+        setInputValue(outcome.draft);
         runAppAction(outcome.actionId, { text: outcome.text });
         return true;
       }
@@ -84,7 +97,7 @@ export function useComposerSlash({ inputValue, setInputValue, textareaRef, handl
   const toggleSlashMenu = useCallback(() => {
     const el = textareaRef.current;
     if (visible) {
-      setClosed(true);
+      closeMenu();
       if (inputValue.trim() === "/") setInputValue("");
       el?.blur();
       return;
@@ -92,16 +105,18 @@ export function useComposerSlash({ inputValue, setInputValue, textareaRef, handl
     setClosed(false);
     setActiveIdx(0);
     if (!inputValue.trimStart().startsWith("/")) {
-      const next = `/${inputValue}`;
-      setInputValue(next);
+      setBrowsing(inputValue !== "");
+      setInputValue(inputValue ? `/ ${inputValue}` : "/");
       requestAnimationFrame(() => {
         el?.focus();
         el?.setSelectionRange(1, 1);
       });
     } else {
+      // Words already follow the slash ("/lim half typed"): still list commands.
+      if (/\s/.test(inputValue)) setBrowsing(true);
       requestAnimationFrame(() => el?.focus());
     }
-  }, [visible, inputValue, setInputValue, textareaRef]);
+  }, [visible, closeMenu, inputValue, setInputValue, textareaRef]);
 
   // Run the highlighted command (Enter / Send): expand, merge inline args and
   // send. A command still missing a required arg (e.g. "/fwd" with no <bot>
@@ -109,7 +124,6 @@ export function useComposerSlash({ inputValue, setInputValue, textareaRef, handl
   const runSlashCommand = useCallback((cmd: SlashCommand): boolean => apply(cmd, "run"), [apply]);
 
   const reopenMenu = useCallback(() => setClosed(false), []);
-  const closeMenu = useCallback(() => setClosed(true), []);
   // Editing re-opens the menu (undo an Escape/blur dismiss) and resets the
   // highlight to the top, matching command-palette conventions.
   const onDraftEdited = useCallback(() => {

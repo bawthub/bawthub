@@ -204,6 +204,14 @@ test("text that didn't load can be tried again", async (t) => {
   assert.ok(!named(/^Retry/));
 });
 
+test("a web page that didn't load says so where it can be seen", async (t) => {
+  failing.add("/x");
+  await openItem(t, true, "html");
+  const alert = viewer()!.querySelector("[role='alert']");
+  assert.match(alert?.textContent ?? "", /Couldn't load it/);
+  assert.ok(!alert!.closest(".opacity-0"), "not hidden with the page that never came");
+});
+
 for (const [kind, tag] of [["image", "img[alt='Plan']"], ["video", "video"], ["audio", "audio"]] as const) {
   test(`${kind} that didn't load says so and can be tried again`, async (t) => {
     await openItem(t, true, kind);

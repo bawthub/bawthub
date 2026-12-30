@@ -119,8 +119,8 @@ test("kanban Done holds only unarchived finished work; archived work sits in the
   assert.equal(ARCHIVED_LANE.whenNotEmpty, true);
 });
 
-test("kanban: Blocked, To do (focused), Doing, Review, Done, and the Backlog and Archived drawers", () => {
-  assert.deepEqual(KANBAN_LANES.map((l) => l.id), ["review", "doing", "waiting", "blocked", "todo", "done"]);
+test("kanban: Needs you, Blocked, To do (focused), Doing, Review, Done, and the Backlog and Archived drawers", () => {
+  assert.deepEqual(KANBAN_LANES.map((l) => l.id), ["needs-you", "review", "doing", "waiting", "blocked", "todo", "done"]);
   const groups = groupBoard([
     row({ shortId: "TASK-1", status: "QUEUED" }),
     focused("TASK-2", "REFINED", 2),
@@ -132,7 +132,9 @@ test("kanban: Blocked, To do (focused), Doing, Review, Done, and the Backlog and
     row({ shortId: "TASK-8", status: "CANCELLED" }),
     row({ shortId: "TASK-9", status: "DELETED" }),
     row({ shortId: "TASK-10", status: "BLOCKED" }),
+    row({ shortId: "TASK-11", status: "NEEDS_USER" }),
   ], boardLanes("kanban"), "");
+  assert.deepEqual(ids(groups, "needs-you"), ["TASK-11"], "REVIEW is its coordinator's, not the user's");
   assert.deepEqual(ids(groups, "todo"), ["TASK-3", "TASK-2"]);
   assert.deepEqual(ids(groups, "backlog"), ["TASK-1"]);
   assert.deepEqual(ids(groups, "doing"), ["TASK-4"]);
@@ -245,14 +247,14 @@ test("the Blocked lane shows only while a matching task is BLOCKED (TASK-1380)",
   const status = (rows: BoardRow[]) =>
     visibleLanes(STATUS_LANES, groupBoard(rows, STATUS_LANES, ""), new Set()).some((l) => l.id === "BLOCKED");
   // Empty: the other lanes are the whole board.
-  assert.deepEqual(kanban(open), ["review", "doing", "waiting", "todo", "done"]);
+  assert.deepEqual(kanban(open), ["needs-you", "review", "doing", "waiting", "todo", "done"]);
   assert.equal(status(open), false);
   // A task turns BLOCKED: the lane leads the board again.
-  assert.deepEqual(kanban(withBlocked), ["review", "doing", "waiting", "blocked", "todo", "done"]);
+  assert.deepEqual(kanban(withBlocked), ["needs-you", "review", "doing", "waiting", "blocked", "todo", "done"]);
   assert.equal(status(withBlocked), true);
   // It counts what the filters show, like every lane: a filtered-out blocked task hides it.
-  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "alpha" }), ["review", "doing", "waiting", "todo", "done"]);
-  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "bravo" }), ["review", "doing", "waiting", "blocked", "todo", "done"]);
+  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "alpha" }), ["needs-you", "review", "doing", "waiting", "todo", "done"]);
+  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "bravo" }), ["needs-you", "review", "doing", "waiting", "blocked", "todo", "done"]);
 });
 
 test("groupBoard applies project, bot and priority filters with the search", () => {
@@ -362,6 +364,7 @@ test("boardLayout: the columns in order, each with its cards, older count and sh
   ];
   const { columns, slices } = boardLayout(rows, kanban, NOW);
   assert.deepEqual(shape(columns), [
+    ["needs-you", [], 0, []],
     ["review", [], 0, []],
     ["doing", ["TASK-4"], 0, []],
     ["waiting", [], 0, []],
@@ -399,14 +402,14 @@ test("boardLayout applies the search, the filters and the user's hidden columns"
     row({ shortId: "TASK-1", status: "BLOCKED", agentBotId: "alpha" }),
     row({ shortId: "TASK-2", status: "REVIEW", agentBotId: "bravo", title: "board read" }),
   ];
-  assert.deepEqual(boardLayout(rows, kanban, NOW).columns.map((c) => c.lane.id), ["review", "doing", "waiting", "blocked", "todo", "done"]);
+  assert.deepEqual(boardLayout(rows, kanban, NOW).columns.map((c) => c.lane.id), ["needs-you", "review", "doing", "waiting", "blocked", "todo", "done"]);
   const bravo = boardLayout(rows, { ...kanban, filters: { ...ALL_TASK_ROWS, bot: "bravo" } }, NOW);
-  assert.deepEqual(bravo.columns.map((c) => c.lane.id), ["review", "doing", "waiting", "todo", "done"]);
+  assert.deepEqual(bravo.columns.map((c) => c.lane.id), ["needs-you", "review", "doing", "waiting", "todo", "done"]);
   assert.deepEqual(boardLayout(rows, { ...kanban, query: "board read" }, NOW).columns.flatMap((c) => c.items.map((t) => t.shortId)), ["TASK-2"]);
-  assert.deepEqual(boardLayout(rows, kanban, NOW, new Set(["review"])).columns.map((c) => c.lane.id), ["doing", "waiting", "blocked", "todo", "done"]);
+  assert.deepEqual(boardLayout(rows, kanban, NOW, new Set(["review"])).columns.map((c) => c.lane.id), ["needs-you", "doing", "waiting", "blocked", "todo", "done"]);
   const status = boardLayout(rows, { ...kanban, view: "status", updated: "all" }, NOW);
   assert.deepEqual(status.columns.map((c) => c.lane.id), [
-    "BLOCKED", "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED", "CANCELLED",
+    "BLOCKED", "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "NEEDS_USER", "COMPLETED", "CANCELLED",
   ]);
 });
 

@@ -25,7 +25,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { INSPECTION_SESSION_TTL_MINUTES } from "./auth/inspectionSessions";
 import { announceTaskChange } from "./taskWrites/announce";
 import { publishProjectChanged } from "./taskWrites/publish";
-import { unassignDeletedBotCard } from "./taskWrites/rows";
+import { clearDeletedCoordinator, unassignDeletedBotCard } from "./taskWrites/rows";
 
 export type BotColumnAction = "delete" | "detach" | "keep";
 
@@ -40,6 +40,7 @@ export const BOT_COLUMNS: Readonly<Record<string, BotColumnAction>> = {
   "MonitorEpisode.wakeBotId": "detach",
   "AgentProject.agentBotId": "detach",
   "AgentTask.agentBotId": "detach",
+  "AgentTask.coordinatorBotId": "detach",
   "AgentActivity.actorId": "keep",
   "AgentTaskReview.actorId": "keep",
   "AgentTaskReview.requesterBotId": "keep",
@@ -58,6 +59,8 @@ type StepResult = { count: number; ids?: string[] };
 
 const PROJECT_COLUMN = "AgentProject.agentBotId";
 const OPEN_CARD_COLUMN = "AgentTask.agentBotId";
+const COORDINATOR_COLUMN = "AgentTask.coordinatorBotId";
+const CARD_COLUMNS = [OPEN_CARD_COLUMN, COORDINATOR_COLUMN];
 
 /** Unassign the deleted bot's open cards; the ones it was working go back to QUEUED. */
 async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<StepResult> {
@@ -137,13 +140,18 @@ const STEPS: ReadonlyArray<[string, (tx: Tx, slug: string, before: Date) => Prom
     const ids = (await tx.agentProject.findMany({ where, select: { id: true } })).map(({ id }) => id);
     return { ...await tx.agentProject.updateMany({ where, data: { agentBotId: null } }), ids };
   }],
+  // Before the unassign, which bumps updatedAt past the cutoff.
+  [COORDINATOR_COLUMN, async (tx, slug, before) => {
+    const ids = await clearDeletedCoordinator(tx, slug, before);
+    return { count: ids.length, ids };
+  }],
   [OPEN_CARD_COLUMN, unassignOpenCards],
 ];
 
 /**
  * Remove or detach every row naming `slug` from before `before`, in one
  * transaction; counts by column. `openCardsOnly` (a profile-only delete that
- * keeps the bot's data) runs just the open-card step. Open boards are told
+ * keeps the bot's data) runs just the open-card steps. Open boards are told
  * which cards and projects changed.
  */
 export async function removeDeletedBotRows(
@@ -156,10 +164,10 @@ export async function removeDeletedBotRows(
   const removed = await db.$transaction(async (tx) => {
     const counts: DeletedBotCounts = {};
     for (const [column, step] of STEPS) {
-      if (openCardsOnly && column !== OPEN_CARD_COLUMN) continue;
+      if (openCardsOnly && !CARD_COLUMNS.includes(column)) continue;
       const { count, ids } = await step(tx, slug, before);
       if (count) counts[column] = count;
-      if (column === OPEN_CARD_COLUMN) changed.cards = new Set(ids);
+      if (CARD_COLUMNS.includes(column)) for (const id of ids ?? []) changed.cards.add(id);
       if (column === PROJECT_COLUMN) changed.projects = new Set(ids);
     }
     return counts;

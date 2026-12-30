@@ -56,6 +56,16 @@ def skip_heard(text: str, heard: list[str]) -> tuple[int, list[str]]:
     return end, heard[passed:]
 
 
+def ends_bubble(event: dict) -> bool:
+    """Whether the bot's own tool starts here, ending its text bubble. A
+    sub-agent's tool runs beside the bot's text and ends nothing."""
+    return (
+        event.get("_type") == "tool_event"
+        and event.get("event") == "tool_start"
+        and not event.get("parent_tool_use_id")
+    )
+
+
 @dataclasses.dataclass(eq=False)
 class HeldTurn:
     # The turn_start event, replayed when chat voice takes the turn over.
@@ -76,6 +86,8 @@ class HeldTurn:
     arrived: dict[int, float] = dataclasses.field(default_factory=dict)
     completed_at: float | None = None
     end: int = 0
+    # The bot went on to a tool after its last text (TASK-4681).
+    bubble_over: bool = False
     # Connections that already took it, and the speech one of them opened.
     takers: list[Any] = dataclasses.field(default_factory=list)
     synth: Any = None
@@ -97,8 +109,11 @@ class HeldTurn:
                 self.completed_at = time.time()
             self._skip_heard()
             return
+        if ends_bubble(event):
+            self.bubble_over = True
         if event.get("_type") != "tts_delta":
             return
+        self.bubble_over = False
         text, offset = event.get("delta") or "", event.get("tts_offset")
         if not text or type(offset) is not int or offset < 0:
             return  # the finished turn's full text covers it

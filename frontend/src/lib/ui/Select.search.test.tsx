@@ -59,6 +59,51 @@ test("a searchable list filters as you type, and Enter picks the match", async (
   await act(async () => root.unmount());
 });
 
+test("groups get a heading that can't be picked, and it goes when nothing under it matches", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { Select } = await import("./Select");
+  const picked: string[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(
+    <Select value="" onChange={(v) => picked.push(v)} searchPlaceholder="Search…" options={[
+      { value: "", label: "Default" },
+      { value: "ann", label: "Ann", group: "First" },
+      { value: "bob", label: "Bob", group: "Second" },
+      { value: "cat", label: "Cat", group: "Second" },
+    ]} />,
+  ));
+  await act(async () => host.querySelector<HTMLElement>('[role="combobox"]')!.click());
+  const layout = () => [...document.querySelectorAll('[role="listbox"] > *')].map((el) =>
+    el.getAttribute("role") === "group"
+      ? [el.getAttribute("aria-label"), ...[...el.querySelectorAll('[role="option"]')].map((o) => o.textContent)]
+      : el.textContent);
+  assert.deepEqual(layout(), ["Default", ["First", "Ann"], ["Second", "Bob", "Cat"]]);
+
+  await act(async () => document.querySelector<HTMLElement>('[role="group"] > [aria-hidden]')!.click());
+  assert.deepEqual(picked, []);
+
+  const search = document.querySelector<HTMLInputElement>('input[placeholder="Search…"]')!;
+  const key = (k: string) => act(async () => {
+    search.dispatchEvent(new window.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }) as unknown as Event);
+  });
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(search, "b");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  assert.deepEqual(layout(), [["Second", "Bob"]]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(search, "");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  await key("ArrowDown");
+  await key("ArrowDown");
+  await key("Enter");
+  assert.deepEqual(picked, ["bob"], "arrow keys step over headings");
+  await act(async () => root.unmount());
+});
+
 test("the whole menu stays in the area above a phone keyboard", async () => {
   const { createRoot } = await import("react-dom/client");
   const { Select } = await import("./Select");

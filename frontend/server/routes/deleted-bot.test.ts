@@ -16,7 +16,8 @@ function app(opts: { verified?: boolean; exists?: boolean | Error } = {}) {
     findMany: async () => { txCalls.push(`${name}.findMany`); return []; },
   });
   const tx = new Proxy({}, {
-    get: (_t, key: string) => key === "$queryRaw" ? async () => [{ present: true }]
+    get: (_t, key: string) => key === "$queryRaw"
+      ? async (sql: TemplateStringsArray) => sql.join("").includes("to_regclass") ? [{ present: true }] : []
       : key === "$executeRaw" ? async () => { txCalls.push("$executeRaw"); return 0; }
       : model(key),
   });

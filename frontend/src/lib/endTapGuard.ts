@@ -10,9 +10,14 @@ const PRESS_FRESH_MS = 2000;
 const APPEARED_MS = 400;
 
 export interface EndPress { at: number; x: number; y: number; target: EventTarget | null }
-/** End takes taps this far past its edge, above, below and to its right: it is small and at the screen's edge (TASK-4539). `END_REACH` draws it. */
+/**
+ * End takes taps this far past its edge, above and below (TASK-4539), and further
+ * to its right, where only the screen's edge is: a thumb landed 9 px out there
+ * (TASK-4543). `END_REACH` draws both.
+ */
 const REACH = 6;
-export const END_REACH = "relative before:absolute before:-inset-y-1.5 before:-right-1.5 before:left-0 before:content-['']";
+const REACH_RIGHT = 12;
+export const END_REACH = "relative before:absolute before:-inset-y-1.5 before:-right-3 before:left-0 before:content-['']";
 
 interface Box { left: number; top: number; right: number; bottom: number }
 
@@ -22,7 +27,7 @@ export function endTapBlockedBy(
 ): "press-elsewhere" | "just-appeared" | null {
   // The keyboard and screen readers click without a press.
   if (detail === 0 || !press || now - press.at > PRESS_FRESH_MS) return null;
-  const inside = press.x >= box.left && press.x <= box.right + REACH && press.y >= box.top - REACH && press.y <= box.bottom + REACH;
+  const inside = press.x >= box.left && press.x <= box.right + REACH_RIGHT && press.y >= box.top - REACH && press.y <= box.bottom + REACH;
   if (!onButton || !inside) return "press-elsewhere";
   return press.at - shownAt < APPEARED_MS ? "just-appeared" : null;
 }

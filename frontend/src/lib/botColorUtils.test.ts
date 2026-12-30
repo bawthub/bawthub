@@ -7,7 +7,7 @@ test("semantic profile colors remain renderable without database mappings", () =
   const map = buildColorMap([]);
   assert.equal(map.emerald.hex, "#059669");
   assert.equal(map.sky.hex, "#0284c7");
-  assert.equal(map.slate.hex, "#64748b");
+  assert.equal(map.slate.hex, "#334155");
 });
 
 test("database palette mappings override semantic defaults", () => {

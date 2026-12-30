@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="ring_top">54dp</dimen>
+    <dimen name="ring_bottom">54dp</dimen>
+    <dimen name="ring_picture">128dp</dimen>
+    <dimen name="ring_name">36sp</dimen>
+    <dimen name="ring_button">76dp</dimen>
+    <dimen name="ring_button_pad">22dp</dimen>
+</resources>

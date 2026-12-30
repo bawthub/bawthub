@@ -19,7 +19,7 @@ const setCall = (on: boolean) => {
       inCall: true, isStarting: false, botLabel: "Beta", callDuration: 65, isMuted: false, isPaused: false,
       conversationPhase: "listening", hangUp() {}, setMuted() {}, setPaused() {}, sendNow: () => true, callBot: "beta",
       sendText: () => true, cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0,
-      voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {},
+      voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {}, switchBot() {}, async setNarrator() {},
     } as VoiceCallControls : null,
   });
   // An ended call stays on screen for a moment (TASK-4539); not what is checked here.

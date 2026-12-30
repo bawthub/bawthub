@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { BellRing, Smartphone } from "lucide-react";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { Link } from "react-router-dom";
-import { devicePush, disablePush, enablePush, sendTestPush, type DevicePush } from "@/lib/notifications/webPush";
+import { devicePush, disablePush, enablePush, openRingScreenSettings, sendTestPush, type DevicePush } from "@/lib/notifications/webPush";
 
 const BUTTON = "inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-caption text-white/85 transition hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-45";
 
@@ -61,6 +61,11 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
     if (!sent) throw new Error("No enabled device took the test push");
   });
 
+  const allowRingScreen = () => run(async () => {
+    await openRingScreenSettings();
+    await check();
+  });
+
   if (!device) return null;
   const { state } = device;
   return (
@@ -91,6 +96,12 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
           )}
           <button type="button" onClick={test} disabled={busy} className={BUTTON}>Send test</button>
           <button type="button" onClick={disable} disabled={busy} className={BUTTON}>Turn off</button>
+        </div>
+      )}
+      {state === "on" && device.ringScreenBlocked && (
+        <div className="mt-1 flex items-center gap-1.5">
+          <span className="mr-auto min-w-0 text-caption text-amber-200/90">Bots&apos; calls can&apos;t fill your lock screen yet</span>
+          <button type="button" onClick={allowRingScreen} disabled={busy} className={`${BUTTON} shrink-0`}>Allow in Android</button>
         </div>
       )}
       {state === "blocked" && (

@@ -16,6 +16,8 @@ export interface ResolvedSetting {
   source: string;
   /** false when this setting is inert on the bot's type (agent/chat). */
   consumed?: boolean;
+  /** Kept from someone who isn't an admin: neither the value nor its source is known. */
+  withheld?: boolean;
 }
 
 export type ContextKey =
@@ -356,16 +358,17 @@ export function formatContextValue(value: unknown): string {
  *   (incl. the `consumed` inert-on-this-bot signal).
  * - the context-seed `sizing` block is authoritative for the sizing knobs
  *   (history_scope / history_tokens / summary_count).
+ * Someone who isn't an admin gets neither, so `eff` is null and every key is withheld.
  */
 export function buildResolvedFromBot(
-  eff: EffectiveConfigResponse,
+  eff: EffectiveConfigResponse | null,
   seed: ContextSeedResponse | null,
 ): Map<string, ResolvedSetting> {
   const map = new Map<string, ResolvedSetting>();
-  for (const f of eff.flags ?? []) {
+  for (const f of eff?.flags ?? []) {
     map.set(f.key, { value: f.value, source: f.source, consumed: f.consumed });
   }
-  for (const s of eff.settings ?? []) {
+  for (const s of eff?.settings ?? []) {
     if (!map.has(s.key)) map.set(s.key, { value: s.value, source: s.source });
   }
   if (seed?.sizing) {
@@ -375,7 +378,7 @@ export function buildResolvedFromBot(
     }
   }
   for (const key of ALL_CONTEXT_KEYS) {
-    if (!map.has(key)) map.set(key, { value: undefined, source: "code_default" });
+    if (!map.has(key)) map.set(key, { value: undefined, source: "code_default", withheld: eff === null });
   }
   return map;
 }

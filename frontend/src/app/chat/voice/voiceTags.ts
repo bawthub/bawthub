@@ -17,6 +17,24 @@ export function voiceTagLine(v: MultiProviderVoice): string {
   return g ? (g === "female" ? "Female" : "Male") : "";
 }
 
+/**
+ * Voice menu options under Female, Male and Other headings, each keeping its
+ * order (TASK-4666). Other is the voices nothing says a gender for; when that
+ * is all of them, there is nothing to split and no headings.
+ */
+export function groupByGender<V, O extends object>(
+  voices: readonly V[], genderOf: (voice: V) => VoiceGender | null, option: (voice: V) => O,
+): (O & { group?: string })[] {
+  const of = (gender: VoiceGender | null) => voices.filter((v) => genderOf(v) === gender).map(option);
+  const female = of("female"), male = of("male"), other = of(null);
+  if (!female.length && !male.length) return other;
+  return [
+    ...female.map((o) => ({ ...o, group: "Female" })),
+    ...male.map((o) => ({ ...o, group: "Male" })),
+    ...other.map((o) => ({ ...o, group: "Other" })),
+  ];
+}
+
 /** A voice's star: provider and the ID the shared catalog lists it under. */
 export const voiceFavoriteKey = (v: Pick<MultiProviderVoice, "provider" | "id">) => `${v.provider}:${v.id}`;
 

@@ -1,6 +1,6 @@
 import type { AllTasksRow } from "../_components/useTasksGrid";
 
-// WAITING never sits on the operator (REVIEW is the lane that needs him), so
+// WAITING never sits on the operator (NEEDS_USER is the status that needs them), so
 // grouping follows waitingOn alone.
 export const WAIT_GROUPS = [
   { id: "decision", label: "Decision" },

@@ -14,7 +14,7 @@ const settle = () => act(async () => { await new Promise((resolve) => setTimeout
 const LINE = { id: "1", text: "Try the new menu", link: null, setBy: "ada", setAt: "2026-01-01T00:00:00Z", dismissedAt: null };
 
 const panels: [name: string, panel: ReactElement, path: RegExp, says: RegExp, press?: RegExp][] = [
-  ["Look at", <HomeLookAt key="look" />, /look-at\/1\/dismiss/, /Couldn't save: It broke/, /looked at/i],
+  ["Look at", <HomeLookAt key="look" />, /look-at\/1\/dismiss/, /Couldn't save\. Try again\./, /looked at/i],
   ["Task activity", <HomeTaskActivity key="tasks" />, /api\/tasks\/home/, /Task activity is unavailable/],
   ["Quotas", <QuotaSummary key="quota" />, /v1\/usage/, /Usage request failed \(500\)/],
 ];

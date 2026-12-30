@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BOTS_QUERY_KEY, type BotRecord } from "@/lib/useBots";
 import { MessageAuthorHeader } from "./MessageAuthorHeader";
 import type { MessageAuthor } from "./messageAuthor";
+import { NarratorOnlyContext } from "./narrator/narratorLine";
 import { SideRowContext } from "./sideChat/sideChatContext";
 
 // TASK-1609: the mobile-only avatar in a message header is hidden from sm up.
@@ -66,4 +67,17 @@ test("without the mobile avatar the header shows no grant mark at all", () => {
     </QueryClientProvider>,
   );
   assert.doesNotMatch(html, /grant-gold/);
+});
+
+test("the caller's words only Narrator heard say so (TASK-4669)", () => {
+  const caller: MessageAuthor = { ...author, entityType: "user", entityId: "casey", displayName: "Casey" };
+  const tab = (narratorOnly: boolean) => renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <NarratorOnlyContext.Provider value={narratorOnly}>
+        <MessageAuthorHeader author={caller} palette={null} showCompactAvatar />
+      </NarratorOnlyContext.Provider>
+    </QueryClientProvider>,
+  );
+  assert.match(tab(true), />Casey<.*to OpenAI Narrator only/);
+  assert.doesNotMatch(tab(false), /OpenAI Narrator/);
 });

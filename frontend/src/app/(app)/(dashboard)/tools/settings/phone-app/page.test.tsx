@@ -5,13 +5,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { UPDATES_KEY } from "../updates/useUpdatesView";
+import type { ShellCapability } from "@/lib/nativeShell";
 import { DownloadCard } from "./page";
 
-const card = (phone: string, server: string) =>
+const card = (phone: string, server: string, capabilities: ShellCapability[] = []) =>
   renderToStaticMarkup(
     <DownloadCard
       build={{ available: true, versionName: server }}
-      shell={{ shellApi: 1, appVersion: phone, platform: "android", capabilities: [], callSupported: true }}
+      shell={{ shellApi: 1, appVersion: phone, platform: "android", capabilities, callSupported: true }}
     />,
   );
 
@@ -31,6 +32,13 @@ test("an update is offered only when the server's app is newer than the phone's 
     assert.match(html, new RegExp(`This phone has version ${phone}, which is newer\\.`));
     assert.doesNotMatch(html, /ownload/);
   }
+});
+
+test("an app that can't install its own update opens the browser for it (TASK-4703)", () => {
+  const html = card("1.0.58", "1.0.59", ["updateApp"]);
+  assert.match(html, /<button[^>]*>.*Update in browser/);
+  assert.doesNotMatch(html, /href="\/api\/shell\/app\/download"/);
+  assert.doesNotMatch(card("1.0.59", "1.0.59", ["updateApp"]), /Update in browser/);
 });
 
 test("the download waits until the phone has an address it can open (TASK-4376)", async (t) => {

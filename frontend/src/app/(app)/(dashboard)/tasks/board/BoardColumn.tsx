@@ -114,6 +114,7 @@ export function BoardColumn<T>({
   headerAction,
   groupedItems,
   caption,
+  note,
   rail,
   lit = false,
 }: {
@@ -136,6 +137,8 @@ export function BoardColumn<T>({
   /** A custom body for a lane with its own grouping and pagination. */
   groupedItems?: ReactNode;
   caption?: string;
+  /** Two or three words at the header's end: whose lane it is. */
+  note?: string;
   /** Extra stats on the minimized rail, under the count (Waiting's per-kind counts). */
   rail?: ReactNode;
 }) {
@@ -144,8 +147,8 @@ export function BoardColumn<T>({
   const last = shown.at(-1);
   const data: LaneDropData = { lane, ...(lane.focus === "focused" && last !== undefined && { lastId: itemId(last) }) };
   const { setNodeRef, isOver } = useDroppable({ id: `${COLUMN_DROP_PREFIX}${lane.id}`, data });
-  // TASK-2718: Review is the one lane that needs the operator.
-  const attention = lane.id === "review";
+  // TASK-2718: Needs you is the one lane that needs the operator.
+  const attention = lane.id === "needs-you";
   // Side by side, a column is only as tall as its cards (a shut drawer sits
   // right under them), and an empty one without drawers is slim rather than a
   // wide empty box. An open drawer takes the column back to full height.
@@ -225,24 +228,26 @@ export function BoardColumn<T>({
         {/* One action instance: scrolls below the phone chrome; on desktop
             display:contents keeps the header outside the card scroller.
             The pager already names the lane, but must not hide its actions. */}
-        <header className={`${headerAction || caption ? "flex" : "hidden"} min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-0 px-1 pb-2 task-cards:flex task-cards:px-3 task-cards:pb-0`}>
+        <header className={`${headerAction || caption || note ? "flex" : "hidden"} min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-0 px-1 pb-2 task-cards:flex task-cards:px-3 task-cards:pb-0`}>
           <span className="hidden items-center gap-2 task-cards:contents">
             <Icon className={`h-4 w-4 ${attention ? "text-amber-300" : color}`} aria-hidden />
             <h2 className={`text-label font-semibold ${attention ? "text-amber-100" : "text-white/90"}`}>{lane.label}</h2>
             <span className="text-caption tabular-nums text-white/50">
               {items.length}
             </span>
+            {note && <span className="ml-auto text-caption text-white/65">{note}</span>}
             {/* In the desktop-only span: the phone pager shows one column at a time. */}
             <button
               type="button"
               onClick={() => setMinimized(lane.id, true)}
               title={`Minimize ${lane.label}`}
               aria-label={`Minimize ${lane.label}`}
-              className="-mr-1.5 ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+              className={`-mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${note ? "" : "ml-auto"}`}
             >
               <ChevronsRightLeft className="h-4 w-4" aria-hidden />
             </button>
           </span>
+          {note && <p className="basis-full text-caption text-white/65 task-cards:hidden">{note}</p>}
           {caption && <p className="basis-full text-caption text-white/65">{caption}</p>}
           {headerAction}
         </header>

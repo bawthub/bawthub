@@ -15,6 +15,7 @@ const charges: UsageCharges = {
     { path: "anthropic-api", earlier_key: false, model: "small", bot_id: null, calls: 5, unpriced: 0, cost_usd: "0.4" },
   ],
   deleted: [{ path: "anthropic-api", earlier_key: true, model: null, calls: 2, unpriced: 0, cost_usd: "0.1" }],
+  bots: { renamed: {}, deleted: [] },
 };
 const paid = (extra: Parameters<typeof turn>[0]) => turn({ billing_mode: "metered", model: "claude-opus-5-6@anthropic-api", ...extra });
 

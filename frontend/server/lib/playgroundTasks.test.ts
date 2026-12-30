@@ -20,7 +20,7 @@ test("a design spec on a card approves exactly the revision it names", () => {
 });
 
 test("a draft spec whose card still asks about it is not approved", () => {
-  const item = filled({}, card({ status: "REVIEW", specArtifacts: [{ id: ID, revision: 3 }], checkLinks: link }));
+  const item = filled({}, card({ status: "NEEDS_USER", specArtifacts: [{ id: ID, revision: 3 }], checkLinks: link }));
   assert.deepEqual([item.card_state, item.approved_revisions], ["needs_you", []]);
 });
 
@@ -32,15 +32,16 @@ test("a card write settles a spec it attaches, and one it stops asking about", (
   assert.deepEqual(settledBy(card({ specArtifacts: spec(3) }), card({ status: "COMPLETED", specArtifacts: spec(3) })), [],
     "an unrelated change leaves an item moved back to the Inbox alone");
   assert.deepEqual(settledBy(card({}), card({ specArtifacts: spec() })), [], "no revision named, nothing approved");
-  const asking = card({ status: "REVIEW", specArtifacts: spec(3), checkLinks: link });
+  const asking = card({ status: "NEEDS_USER", specArtifacts: spec(3), checkLinks: link });
   assert.deepEqual(settledBy(asking, { ...asking, status: "IN_PROGRESS" }), [ID]);
   assert.deepEqual(settledBy(asking, { ...asking, checkLinks: [] }), [ID]);
   assert.deepEqual(settledBy(asking, asking), []);
 });
 
 test("needs you only when a card in review links to this item", () => {
-  assert.equal(filled({ task_id: "TASK-1" }, card({ status: "REVIEW" })).card_state, null);
+  assert.equal(filled({ task_id: "TASK-1" }, card({ status: "NEEDS_USER" })).card_state, null);
   assert.equal(filled({ task_id: "TASK-1" }, card({ checkLinks: link })).card_state, null);
+  assert.equal(filled({ task_id: "TASK-1" }, card({ status: "REVIEW", checkLinks: link })).card_state, null, "a coordinator checks REVIEW, not the user");
   assert.equal(filled({ task_id: "TASK-1" }, card({ status: "COMPLETED" })).card_state, "done");
   assert.equal(filled({ task_id: "TASK-1" }, card({}), card({ shortId: "TASK-2", status: "COMPLETED", checkLinks: link })).card_state, null, "another card finishing isn't this one");
 });

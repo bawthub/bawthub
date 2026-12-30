@@ -5,7 +5,7 @@
  * Status, check links, image edits and focus have parsers of their own.
  */
 
-import { TASK_PRIORITIES, type TaskPriority } from "@/lib/taskStatuses";
+import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority } from "@/lib/taskStatuses";
 import { stringList } from "./taskImageEdits";
 import { normalizeStatus } from "./statusValidation";
 
@@ -24,6 +24,7 @@ export interface TaskFields {
   modelId?: string | null;
   projectId?: string | null;
   agentBotId?: string | null;
+  coordinatorBotId?: string | null;
   planned?: boolean;
 }
 
@@ -121,8 +122,24 @@ export function parseTaskFields(raw: unknown, mode: Mode): Parsed<TaskFields> {
     modelId: field.id("modelId"),
     projectId: field.id("projectId"),
     agentBotId: field.id("agentBotId"),
+    coordinatorBotId: field.id("coordinatorBotId"),
     planned: field.flag("planned"),
   }));
+}
+
+/** What the caller read before deciding: the write is refused (409) when the card has moved since. */
+export interface ExpectedTask {
+  status?: string;
+  coordinatorBotId?: string | null;
+}
+
+export function parseExpectedTask(raw: unknown): Parsed<ExpectedTask | undefined> {
+  if (raw === undefined) return { ok: true, value: undefined };
+  const parsed = parse(raw, "edit", (field) => ({
+    status: field.oneOf("status", TASK_STATUSES),
+    coordinatorBotId: field.id("coordinatorBotId"),
+  }));
+  return parsed.ok ? parsed : { ok: false, error: `expected: ${parsed.error}` };
 }
 
 export function parseProjectFields(raw: unknown, mode: Mode): Parsed<ProjectFields> {

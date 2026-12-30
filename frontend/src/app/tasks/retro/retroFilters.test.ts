@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseRetroView, presetOf, presetRange, retroQueryString, stepRange } from "./retroFilters";
+import { parseRetroView, presetOf, presetRange, retroQueryString, stepRange, withPreset, withRetroView } from "./retroFilters";
 import { retroTurnMatcher, summarizeRetro, type RetroTurn } from "@/lib/taskRetro";
 
 const now = new Date("2026-12-03T12:00:00Z"); // a Thursday
@@ -16,6 +16,21 @@ test("presets round-trip, URL keeps bots and known roles only", () => {
   const parsed = parseRetroView(new URLSearchParams(retroQueryString(view) + "&roles=coder,boss"), now);
   assert.deepEqual(parsed, view);
   assert.deepEqual(stepRange(view, -1), { ...view, from: "2026-11-20", to: "2026-11-26" });
+});
+test("choosing Custom range from any preset keeps its dates, stays custom through a reload, and a preset ends it", () => {
+  for (const preset of ["week", "7d", "30d"] as const) {
+    const before = { ...presetRange(preset, now), bots: ["al"], roles: [] };
+    const chosen = withPreset(before, "custom", now);
+    assert.deepEqual([presetOf(chosen, now), chosen.from, chosen.to], ["custom", before.from, before.to]);
+    const url = withRetroView(new URLSearchParams("taskModal=TASK-1&by=models"), chosen);
+    assert.deepEqual(parseRetroView(url, now), chosen);
+    assert.equal(url.get("taskModal"), "TASK-1");
+    assert.equal(retroQueryString(chosen), retroQueryString(before)); // the same figures: nothing to load again
+    assert.equal(presetOf(stepRange(chosen, -1), now), "custom");
+    const back = withPreset(chosen, preset, now);
+    assert.deepEqual(back, before);
+    assert.equal(withRetroView(url, back).get("range"), null);
+  }
 });
 test("matcher filters by bot and inferred role; a REVIEW delivery is a reviewer turn", () => {
   const tags = new Map([["al", ["coder"]], ["snark", ["coordinator"]]]);

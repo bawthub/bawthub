@@ -14,7 +14,7 @@ mock.module("../useChatVoiceControls", { namedExports: {
   useChatVoiceControls: () => ({
     ttsUp: true, voiceUnavailableReason: null, voicesLoading: false, voicesFailed: false, voiceLoading: false,
     voices: [{ id: "v1", name: "Sample", provider: "pocket", description: null, extras: {} }],
-    overrideVoiceId: null, effectiveVoiceId: voice, setOverrideVoiceId: () => {}, speed: null, setSpeed: () => {}, reloadVoices: async () => [],
+    overrideVoiceId: null, effectiveVoiceId: voice, setVoice: async () => {}, speed: null, setSpeed: () => {}, reloadVoices: async () => [],
   }),
 } });
 

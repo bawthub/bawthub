@@ -5,7 +5,7 @@
 // focus there; the app shell already holds a transient one around replay.
 //
 // BufferAudio covers the HTMLAudioElement subset responseAudioStore uses:
-// src, currentTime, duration, paused, play/pause/load/removeAttribute and the
+// src, currentTime, duration, paused, muted, play/pause/load/removeAttribute and the
 // play, pause, ended, error, timeupdate, loadedmetadata and seeked events.
 // The whole file is fetched and decoded before it plays; saved replies are
 // short recordings, so that costs a moment rather than streaming.
@@ -54,6 +54,8 @@ export class BufferAudio extends EventTarget {
   private timer: ReturnType<typeof setInterval> | null = null;
   private endTimer: ReturnType<typeof setTimeout> | null = null;
   paused = true;
+  /** Applies to what starts next: a seek, or play(). */
+  muted = false;
 
   get src(): string { return this.url; }
   set src(value: string) {
@@ -142,7 +144,7 @@ export class BufferAudio extends EventTarget {
     const ctx = audioContext();
     const node = ctx.createBufferSource();
     node.buffer = this.buffer;
-    node.connect(native ? native.input : ctx.destination);
+    if (!this.muted) node.connect(native ? native.input : ctx.destination);
     const ended = () => {
       if (this.source !== node) return; // stopped for a pause, seek or new src
       this.source = null;

@@ -7,11 +7,11 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
-import sphn
 
 from bawthub.tts import chat_tts_driver as driver
 from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
+from bawthub.tts.opus_output import OpusOutput
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +46,9 @@ class Session:
             assert self.error is not None
             raise self.error
         self.sent.append(text)
+
+    def follow(self, _previous: object) -> None:
+        pass
 
     async def send_eos(self) -> None:
         if self.input_error:
@@ -84,7 +87,7 @@ def context(sessions: Sequence[Session]) -> Any:
         websocket=AsyncMock(),
         template=cast(Any, Template(sessions)),
         engine_voice="melina",
-        opus_writer=sphn.OpusStreamWriter(24000),
+        opus_writer=OpusOutput(),
     )
 
 
@@ -213,8 +216,9 @@ async def test_scrubbed_turn_never_sends_raw_markdown_to_provider() -> None:
 async def test_question_form_is_spoken_between_reply_blocks() -> None:
     # TASK-3251: the form is read aloud; the reply's scrubbed stream and its
     # terminal repair still line up around it.
-    session = Session()
-    ctx = context([session])
+    # The question ends the bubble (TASK-4681), so what follows is a new one.
+    session, after = Session(), Session()
+    ctx = context([session, after])
     await handle_event(
         {"_type": "turn_start", "turn_id": "ask", "tts_scrubbed": True}, ctx
     )
@@ -258,9 +262,10 @@ async def test_question_form_is_spoken_between_reply_blocks() -> None:
     assert session.sent == [
         "One thing.",
         " Question: Ship it. Options: one, Yes; two, No. ",
-        " Done.",
     ]
+    assert after.sent == [" Done."]
     await wait_for_turn_end(ctx)
+    assert [m["type"] for m in messages(ctx)].count("bubble_end") == 1
 
 
 @pytest.mark.asyncio

@@ -142,3 +142,26 @@ test("editing a bot's name says what its ID becomes; punctuation alone changes n
   assert.doesNotMatch(host.textContent!, /ID changes|test-bot/);
   assert.equal(reads, readBefore, "no profile was read again");
 });
+
+test("someone who isn't an admin is told a bot's summary and attributes are kept from them (TASK-4325)", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request) =>
+    String(url).includes("admin-access") ? Response.json({ isAdmin: false })
+      : String(url).includes("/v1/bots/") ? Response.json({ slug: "fern", name: "Fern", description: "Notes", system_prompt: null })
+        : new Response("{}", { status: 404 }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  t.after(async () => { await act(async () => root.unmount()); client.clear(); });
+  await act(async () => root.render(
+    <QueryClientProvider client={client}><BrowserRouter><SaveBarScope>
+      <ProfileEditor target={{ type: "bot", id: "fern" }} aside={<p>Prompt</p>} />
+    </SaveBarScope></BrowserRouter></QueryClientProvider>,
+  ));
+  const fold = () => [...host.querySelectorAll("button")].find((el) => el.textContent?.startsWith("Profile summary"));
+  for (let i = 0; i < 40 && fold()?.textContent !== "Profile summary & attributes"; i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  assert.equal(fold()?.textContent, "Profile summary & attributes", "no count of what was withheld");
+  await act(async () => fold()!.click());
+  assert.match(host.textContent!, /Only an admin can see this bot's summary and attributes\./);
+  assert.doesNotMatch(host.textContent!, /Add attribute|No attributes/);
+});

@@ -69,13 +69,13 @@ export async function readLookAt(entityId: string): Promise<LookAtItem[]> {
 }
 
 /**
- * TASK-3630: every REVIEW card waiting on a Playground item, as Look at items.
+ * TASK-3630: every NEEDS_USER card waiting on a Playground item, as Look at items.
  * They are derived, never stored, so they can't be forgotten and leave when
- * the card leaves REVIEW. The cap applies only to coordinator items.
+ * the card leaves NEEDS_USER. The cap applies only to coordinator items.
  */
 export async function readReviewItems(): Promise<LookAtItem[]> {
   const cards = await prisma.agentTask.findMany({
-    where: { status: "REVIEW", archivedAt: null },
+    where: { status: "NEEDS_USER", archivedAt: null },
     select: { shortId: true, title: true, checkLinks: true, updatedAt: true, agentBotId: true },
     orderBy: { updatedAt: "asc" },
   });
@@ -273,7 +273,7 @@ export async function restoreRevisedLookAt(entityId: string, artifactId: string)
 
 /**
  * TASK-3630: after a task write, re-send each user's list when the set of
- * review items changed (a card entered or left REVIEW, or what its row shows changed).
+ * review items changed (a card entered or left NEEDS_USER, or what its row shows changed).
  * Users without a stored list get theirs on their next load or resync.
  */
 let lastReviewKey: string | null = null;
@@ -288,7 +288,7 @@ export function refreshReviewLookAt(): Promise<void> {
     if (key === lastReviewKey) return;
     lastReviewKey = key;
     const rows = await prisma.userPreference.findMany({ where: { key: LOOK_AT_PREF_KEY }, select: { entityId: true, value: true } });
-    // Read after the dismissals: one missing here belongs to a card that has left REVIEW.
+    // Read after the dismissals: one missing here belongs to a card that has left NEEDS_USER.
     const waiting = new Set((await readReviewItems()).map((item) => item.id));
     for (const row of rows) {
       const gone = parseStored(row.value).reviewDismissed.filter((id) => !waiting.has(id));

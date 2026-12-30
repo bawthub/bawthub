@@ -363,6 +363,9 @@ class MoshiTTSProvider(BaseTTSProvider):
         both carry the same path the seed id holds (saved voice selections
         reference it) but the curated name wins: it is what the admin saved.
         """
+        from bawthub.tts.house_voices import HOUSE_GENDERS
+        from bawthub.tts.moshi_voice_pins import mix_gender
+
         seed = list(self._voice_catalog)
         try:
             from bawthub.tts.settings import get_store
@@ -375,10 +378,13 @@ class MoshiTTSProvider(BaseTTSProvider):
         # names as a fallback and store order within each group.
         curated = sorted(curated, key=lambda voice: not voice.enabled)
         saved_names: dict[str, str] = {}
+        saved_genders: dict[str, str] = {}
         for c in curated:
             path = c.config.get("path_on_server")
             if isinstance(path, str) and path and c.name:
                 saved_names.setdefault(path, c.name)
+            if path and (gender := c.config.get("gender")):
+                saved_genders.setdefault(path, gender)
         catalog = []
         for v in seed:
             name = saved_names.get(str(v.extras.get("path_on_server") or ""))
@@ -389,22 +395,31 @@ class MoshiTTSProvider(BaseTTSProvider):
             if not isinstance(path, str) or not path or path in known:
                 continue
             known.add(path)
-            catalog.append(
-                VoiceInfo(
-                    id=c.voice_id,
-                    name=c.name,
-                    provider="moshi",
-                    extras={"source_type": "file", "path_on_server": path},
+            extras: dict[str, Any] = {"source_type": "file", "path_on_server": path}
+            if mix := c.config.get("mix"):
+                gender = mix_gender(s["path"] for s in mix) or HOUSE_GENDERS.get(
+                    c.voice_id
                 )
+                if gender:
+                    extras["gender"] = gender
+            catalog.append(
+                VoiceInfo(id=c.voice_id, name=c.name, provider="moshi", extras=extras)
             )
-        return [self._with_embedding_status(self._with_tags(v)) for v in catalog]
+        return [
+            self._with_embedding_status(self._with_tags(v, saved_genders))
+            for v in catalog
+        ]
 
     @staticmethod
-    def _with_tags(v: VoiceInfo) -> VoiceInfo:
-        """TASK-2988: gender and same-speaker group from the offline scan."""
+    def _with_tags(v: VoiceInfo, saved_genders: dict[str, str]) -> VoiceInfo:
+        """TASK-2988: gender and same-speaker group from the offline scan, under
+        the gender whoever saved the voice gave it."""
         from bawthub.tts.moshi_voice_pins import voice_tag_extras
 
-        tags = voice_tag_extras(str(v.extras.get("path_on_server") or ""))
+        path = str(v.extras.get("path_on_server") or "")
+        tags = voice_tag_extras(path)
+        if gender := saved_genders.get(path):
+            tags["gender"] = gender
         return v.model_copy(update={"extras": {**v.extras, **tags}}) if tags else v
 
     @staticmethod

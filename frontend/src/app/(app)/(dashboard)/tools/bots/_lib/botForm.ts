@@ -48,6 +48,9 @@ export function toForm(
     color: profile.color || "",
     avatar: profile.avatar || "",
     default_voice: defaultVoice,
+    live_voice_model: text(settingValue(botRuntimeSettings, "live_voice_model")),
+    live_voice_name: text(settingValue(botRuntimeSettings, "live_voice_name")),
+    live_voice_answers: settingValue(botRuntimeSettings, "live_voice_answers") === "answer" ? "answer" : "",
     system_prompt: profile.system_prompt || "",
     default_model: profile.default_model || "",
     harness:

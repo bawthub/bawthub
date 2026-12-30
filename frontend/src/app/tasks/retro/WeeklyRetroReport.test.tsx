@@ -4,9 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { RETRO_NOTES, retroTotals, summarizeRetro, type RetroTurn, type WeeklyRetro } from "@/lib/taskRetro";
-import { spendRows, type UsageCharges } from "@/lib/usageSpend";
+import { spendOf, spendRows, type UsageCharges } from "@/lib/usageSpend";
 import { WeeklyRetroReport } from "./WeeklyRetroReport";
-import { compact, costSlices, dateRange, nextSort, percentText, roleRows, shareOf, sortRows, tokenTotal } from "./weeklyRetroRows";
+import { spendGroups, spendItems } from "./SpendBreakdown";
+import type { UsageView } from "./retroFilters";
+import { compact, costItem, costSlices, dateRange, nextSort, percentText, ringOf, roleRows, shareOf, sortRows, tokenTotal } from "./weeklyRetroRows";
 
 const turn = (id: string, bot: string, task: string, cost: number | null, requests: number | null = 2): RetroTurn => ({
   id, bot_id: bot, task_ref: task, created_at: "2026-11-03T00:00:00.000Z", ended_at: null, attribution_source: "exact",
@@ -14,7 +16,8 @@ const turn = (id: string, bot: string, task: string, cost: number | null, reques
   vendor: "anthropic", cost_usd: cost, fresh_input_tokens: 10, cache_read_tokens: 90, cache_write_tokens: 5,
   output_tokens: 3, model_requests: requests, model: "claude-opus-5-6@anthropic-oauth",
 });
-const NO_CHARGES: UsageCharges = { paths: {}, background: [], deleted: [] };
+const NO_BOTS: UsageCharges["bots"] = { renamed: {}, deleted: [] };
+const NO_CHARGES: UsageCharges = { paths: {}, background: [], deleted: [], bots: NO_BOTS };
 function weekly(turns: RetroTurn[], left: RetroTurn[] = [], warnings: string[] = [], charges = NO_CHARGES): WeeklyRetro {
   const refs = [...new Set(turns.map((t) => t.task_ref!))];
   return {
@@ -23,13 +26,13 @@ function weekly(turns: RetroTurn[], left: RetroTurn[] = [], warnings: string[] =
     tasks: refs.map((shortId) => ({ shortId, title: `Title ${shortId}`, status: "IN_PROGRESS",
       totals: retroTotals(turns.filter((t) => t.task_ref === shortId)) })),
     unattributed: retroTotals(left), warnings: [...warnings, ...RETRO_NOTES],
-    spend: spendRows([...turns, ...left], charges, () => true, true),
+    spend: spendRows([...turns, ...left], charges, () => true, true), deletedBots: charges.bots.deleted,
   };
 }
 const client = new QueryClient();
 after(() => client.clear()); // rendered queries leave GC timers that hold the test process open
-const html = (data: WeeklyRetro) => renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter>
-  <WeeklyRetroReport data={data} query="from=2026-11-02&to=2026-11-08&bots=robin" />
+const html = (data: WeeklyRetro, by: UsageView = "overview") => renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter>
+  <WeeklyRetroReport data={data} query="from=2026-11-02&to=2026-11-08&bots=robin" by={by} />
 </MemoryRouter></QueryClientProvider>);
 
 const row = (key: string, cost: number | null) => ({ key, label: key, totals: retroTotals([turn(key, "robin", key, cost)]) });
@@ -54,20 +57,23 @@ test("tokens add fresh input, cache reads and output, never cache writes", () =>
   assert.deepEqual([3723224279, 448669680, 18210, 0, null].map(compact), ["3.7B", "449M", "18.2K", "0", "—"]);
 });
 
-test("cost by role keeps five slices at most and leaves out unpriced roles", () => {
-  const estimates = (rows: Parameters<typeof costSlices>[0]) => costSlices(rows).subscription;
-  assert.deepEqual(estimates([row("a", 3), row("none", null), row("b", 1)]).map((s) => [s.label, s.share]), [["a", 75], ["b", 25]]);
-  assert.deepEqual(estimates([6, 5, 4, 3, 2, 1].map((n) => row(`r${n}`, n))).map((s) => [s.label, s.cost]),
-    [["r6", 6], ["r5", 5], ["r4", 4], ["r3", 3], ["Other", 3]]);
-  assert.deepEqual(costSlices([row("none", null)]), { api: [], subscription: [] });
+test("a graph keeps five slices at most, leaves out unpriced rows, and never gives a missing amount a share", () => {
+  const estimates = (rows: ReturnType<typeof row>[]) => costSlices(rows.map(costItem)).map((s) => [s.label, s.share.subscription]);
+  assert.deepEqual(estimates([row("a", 3), row("none", null), row("b", 1)]), [["a", 75], ["b", 25]]);
+  assert.deepEqual(estimates([6, 5, 4, 3, 1, 1].map((n) => row(`r${n}`, n))), [["r6", 30], ["r5", 25], ["r4", 20], ["r3", 15], ["Other", 10]]);
+  assert.equal(estimates([5, 4, 3, 2, 1].map((n) => row(`r${n}`, n))).length, 5);
+  assert.deepEqual(costSlices([costItem(row("none", null))]), []);
+  assert.equal(costSlices([costItem(row("a", 3))])[0].share.api, null);
+  assert.equal(costItem({ ...row("TASK-1", 3), label: "Its title", task: "TASK-1" }).label, "Its title");
 });
 
-test("each kind of cost has its own ring, with a role in the same place and color in both", () => {
-  const paid = { ...turn("p", "robin", "x", 1), billing_mode: "metered" };
-  const { api, subscription } = costSlices([row("a", 30), { ...row("b", 10), totals: retroTotals([turn("s", "robin", "x", 10), paid]) }]);
-  assert.deepEqual(api.map((s) => [s.label, s.share]), [["a", 0], ["b", 100]]);
-  assert.deepEqual(subscription.map((s) => [s.label, s.share]), [["a", 75], ["b", 25]]);
-  assert.deepEqual(api.map((s) => s.color), subscription.map((s) => s.color));
+test("each kind of cost has its own ring, ranked by the larger share of either", () => {
+  const slices = costSlices([
+    { key: "a", label: "a", spend: { api: null, subscription: 90 } },
+    { key: "b", label: "b", spend: { api: 3, subscription: 10 } }]);
+  assert.deepEqual(slices.map((s) => [s.label, s.share]), [["b", { api: 100, subscription: 10 }], ["a", { api: null, subscription: 90 }]]);
+  assert.equal(ringOf(slices, "subscription"), `conic-gradient(${slices[0].color} 0% 10%,${slices[1].color} 10% 100%)`);
+  assert.doesNotMatch(ringOf([], "api"), /gradient/);
 });
 
 test("percentages never round a part up to the whole or a real amount to zero", () => {
@@ -146,6 +152,7 @@ test("charges and estimates are never added, one legend names them, and missing 
       "openrouter-chat": { kind: "api", vendor: "openrouter", key_name: null, connected_at: null } },
     background: [{ path: "openrouter-chat", earlier_key: false, model: "small@x", bot_id: null, calls: 9, unpriced: 1, cost_usd: "0.5" }],
     deleted: [{ path: "openrouter-chat", earlier_key: false, model: null, calls: 2, unpriced: 0, cost_usd: "0.25" }],
+    bots: NO_BOTS,
   }));
   assert.equal(page.match(/not actual cost through subscription/g)?.length, 1);
   assert.doesNotMatch(page, /API estimate|USD estimate|\$6\.\d\d/);
@@ -162,13 +169,41 @@ test("opening a model lists each bot that used it, and work with no bot, with it
     ({ ...turn(id, bot, "TASK-1", cost), billing_mode: "metered", model: "deep-1@openrouter-chat" });
   const page = html(weekly([used("1", "robin", 1.25), used("2", "robin", 1), used("3", "wren", 0.5)], [], [], {
     paths: { "openrouter-chat": { kind: "api", vendor: "openrouter", key_name: null, connected_at: null } },
-    background: [{ path: "openrouter-chat", earlier_key: false, model: "deep-1@openrouter-chat", bot_id: null, calls: 9, unpriced: 0, cost_usd: "0.75" }],
-    deleted: [],
+    background: [{ path: "openrouter-chat", earlier_key: false, model: "deep-1@openrouter-chat", bot_id: null, job: "chat titles", calls: 9, unpriced: 0, cost_usd: "0.75" }],
+    deleted: [], bots: NO_BOTS,
   }));
   const models = page.slice(page.indexOf('aria-label="By model"'), page.indexOf('aria-label="By account"'));
   const opened = models.slice(models.indexOf("</summary>"), models.indexOf("</details>"));
   assert.match(models, /\$3\.50/); // the row's total
-  for (const own of [/robin[\s\S]*\$2\.25/i, /wren[\s\S]*\$0\.50/i, /No bot[\s\S]*Background[\s\S]*\$0\.75/]) assert.match(opened, own);
+  for (const own of [/robin[\s\S]*\$2\.25/i, /wren[\s\S]*\$0\.50/i, /Chat titles[\s\S]*Background[\s\S]*\$0\.75/]) assert.match(opened, own);
+});
+
+test("background work is listed by job in every view, with its bot when one is known, and adds up", () => {
+  const work = ([job, bot_id, cost_usd]: [string | null, string | null, string]) =>
+    ({ path: "openrouter-chat", earlier_key: false, model: "deep-1", bot_id, job, calls: 9, unpriced: 0, cost_usd });
+  const data = weekly([], [], [], { ...MIXED, bots: NO_BOTS, background: ([["chat titles", null, "0.5"],
+    ["chat titles", "wren", "0.125"], ["dreams", null, "0.25"], [null, null, "0.0625"]] as [string | null, string | null, string][]).map(work) });
+  const page = html(data, "bots");
+  const panel = (name: string) => page.slice(page.indexOf(`aria-label="By ${name}"`)).split("</section>")[0];
+  for (const name of ["model", "account"]) for (const own of [
+    // Done for a bot and for none: one total, opening to both.
+    /<summary[^>]*><span>Chat titles<\/span>[\s\S]*?18[\s\S]*?\$0\.63[\s\S]*?<\/summary>[\s\S]*?No bot recorded[\s\S]*?\$0\.50[\s\S]*?wren[\s\S]*?\$0\.13[\s\S]*?<\/details>/i, /Dreams<\/span>[\s\S]*?\$0\.25/, /Job not recorded[\s\S]*?\$0\.06/]) assert.match(panel(name), own);
+  assert.match(panel("bot"), /<b>Background work<\/b><small>3 jobs · no bot recorded</);
+  assert.match(panel("bot"), /Background · Chat titles/); // the one done for a bot is under that bot
+  for (const name of ["model", "account"]) assert.equal(panel(name).match(/Chat titles/g)?.length, 1);
+  const { bots } = spendGroups(data.spend, [], []);
+  assert.deepEqual(bots.map((g) => [g.name, spendOf(g.rows).api, g.parts?.map((p) => p.name)]),
+    [["Background work", 0.8125, ["Chat titles", "Dreams", "Job not recorded"]], ["wren", 0.125, undefined]]);
+});
+
+test("a model's dated versions are one line that opens to each, and a lone one keeps its name", () => {
+  const used = (id: string, model: string, cost: number) =>
+    ({ ...turn(id, "robin", "TASK-1", cost), billing_mode: "metered", model: `${model}@openrouter-chat` });
+  const data = weekly([used("1", "flash", 1), used("2", "flash-1214", 2), used("3", "image-2-2026-04-21", 4), used("4", "qwen-256k", 0.5)], [], [], MIXED);
+  const { models } = spendGroups(data.spend, [], []);
+  assert.deepEqual(models.map((g) => [g.name, spendOf(g.rows).api, g.parts?.map((p) => p.name)]),
+    [["image-2-2026-04-21", 4, undefined], ["flash", 3, ["flash-1214", "flash"]], ["qwen-256k", 0.5, undefined]]);
+  assert.match(html(data, "models"), /<b>flash<\/b><small>2 versions</);
 });
 
 test("Ollama Cloud turns are counted apart from local ones, at no price", () => {
@@ -178,4 +213,49 @@ test("Ollama Cloud turns are counted apart from local ones, at no price", () => 
   assert.match(page, /<b>Local<\/b><small>2 turns</);
   assert.match(page, /<b>Ollama Cloud<\/b><small>1 turn</);
   assert.match(page, /2 turns local · 1 turn on Ollama Cloud/);
+});
+
+const paidBy = (id: string, bot: string, cost: number | null, api: boolean): RetroTurn => ({ ...turn(id, bot, "TASK-1", cost),
+  ...(api ? { billing_mode: "metered", model: "deep-1@openrouter-chat" } : {}) });
+const MIXED: UsageCharges = { ...NO_CHARGES, bots: { renamed: {}, deleted: ["probe-a", "probe-b"] },
+  paths: { "openrouter-chat": { kind: "api", vendor: "openrouter", key_name: null, connected_at: null } } };
+const mixed = () => weekly([paidBy("1", "robin", 6, false), paidBy("2", "robin", 1, true), paidBy("3", "robin", null, true),
+  paidBy("4", "probe-a", 2, false), paidBy("5", "probe-b", 3, true)], [], [], MIXED);
+
+test("the graph shows the open view's own rows and total, and the other views stay closed", () => {
+  const titles: [UsageView, string][] = [["overview", "Cost by role"], ["models", "Cost by model"], ["accounts", "Cost by account"], ["bots", "Cost by bot"]];
+  for (const [by, title] of titles) {
+    const page = html(mixed(), by);
+    assert.deepEqual(page.match(/Cost by \w+/g), [title]);
+    // Overview counts task work and the others everything, so each says which.
+    assert.deepEqual(page.match(/Task work only|All usage|Task tokens|Task activity/g),
+      by === "overview" ? ["Task work only"] : ["All usage", "Task tokens", "Task activity"]);
+    const open = ["model", "account", "bot"].filter((name) => page.includes(`<div><section class="panel" aria-label="By ${name}"`));
+    assert.deepEqual(open, by === "overview" ? ["model", "account", "bot"].filter(() => false) : [by.slice(0, -1)]);
+  }
+});
+
+test("every view's rows add up to the same amounts, each kind apart", () => {
+  const data = mixed();
+  const groups = spendGroups(data.spend, data.deletedBots, []);
+  for (const view of ["models", "accounts", "bots"] as const) {
+    const items = spendItems(groups[view]);
+    assert.deepEqual([items.reduce((n, i) => n + (i.spend.api ?? 0), 0), items.reduce((n, i) => n + (i.spend.subscription ?? 0), 0)], [4, 8], view);
+  }
+  assert.deepEqual(spendOf(data.spend), { api: 4, subscription: 8 });
+});
+
+test("bots that no longer exist are one row that opens to each of them", () => {
+  const data = mixed();
+  const { bots } = spendGroups(data.spend, data.deletedBots, []);
+  assert.deepEqual(bots.map((g) => [g.name, g.parts?.map((b) => b.name)]), [["Deleted bots", ["probe-b", "probe-a"]], ["robin", undefined]]);
+  const page = html(data, "bots");
+  assert.match(page, /<b>Deleted bots<\/b><small>2 bots<\/small>/);
+});
+
+test("an opened row says each line's turns, unpriced turns and share of that row's own kind of cost", () => {
+  const page = html(mixed(), "bots");
+  const robin = page.slice(page.lastIndexOf("<details", page.lastIndexOf("robin", page.indexOf("Includes background work"))));
+  assert.match(robin, /2<em> turns<\/em>.*?1<em> unpriced<\/em>.*?API charges.*?100%.*?\$1\.00/);
+  assert.match(robin, /1<em> turn<\/em>.*?—<em> unpriced<\/em>.*?subscription estimates.*?100%.*?\$6\.00/);
 });

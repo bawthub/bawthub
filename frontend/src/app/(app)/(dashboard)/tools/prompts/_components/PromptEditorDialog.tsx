@@ -3,7 +3,6 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Textarea, Notice } from "@/lib/ui";
 import StatusBadge from "@/app/(app)/(dashboard)/tools/_components/StatusBadge";
 import { formatShortTimestamp } from "@/lib/dates";
-import { ADMIN_ONLY_NOTE } from "@/lib/useIsAdmin";
 import type {
   PromptRecord,
   PromptScopeType,
@@ -33,8 +32,6 @@ import PromptModal from "./PromptModal";
 import RetryButton from "../../../tasks/_components/RetryButton";
 
 export type PromptEditorDialogProps = {
-  /** The text and its history, for someone who isn't an admin. */
-  readOnly?: boolean;
   promptKey: string;
   scopeType?: PromptScopeType;
   scopeId?: string;
@@ -75,7 +72,6 @@ export type PromptEditorDialogProps = {
 
 /** Shared prompt editor popup; the scoped controller owns state and writes. */
 export default function PromptEditorDialog({
-  readOnly = false,
   promptKey,
   scopeType = "global",
   scopeId,
@@ -134,7 +130,7 @@ export default function PromptEditorDialog({
           <VersionCard
             key={version.version}
             version={version}
-            onRestore={readOnly ? undefined : () => {
+            onRestore={() => {
               setEditor((current) => (current
                 ? { ...current, body: version.body, changeNote: `Restored v${version.version}` }
                 : null));
@@ -153,7 +149,7 @@ export default function PromptEditorDialog({
       description={promptKey}
       onClose={closeEditor}
       footer={
-        editor && selectedPrompt && !readOnly ? (
+        editor && selectedPrompt ? (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-[auto_auto_1fr_auto]">
             <Btn
               onClick={() => {
@@ -205,18 +201,16 @@ export default function PromptEditorDialog({
             </span>
           </div>
           <p className="text-body text-white/60">
-            {readOnly ? ADMIN_ONLY_NOTE : <>
-              Saving any change creates a tenant override, even if the text is unchanged.{" "}
-              {scopeType === "bot" ? "Remove override returns to the global prompt." : "Reset follows the current and future product defaults."}
-              {selectedPrompt.default_version ? ` Current product version: ${selectedPrompt.default_version.slice(0, 8)}.` : ""}
-            </>}
+            Saving any change creates a tenant override, even if the text is unchanged.{" "}
+            {scopeType === "bot" ? "Remove override returns to the global prompt." : "Reset follows the current and future product defaults."}
+            {selectedPrompt.default_version ? ` Current product version: ${selectedPrompt.default_version.slice(0, 8)}.` : ""}
           </p>
 
           {retired ? (
             <Notice tone="warning">{retiredPromptMessage(selectedPrompt)}</Notice>
           ) : null}
 
-          {!readOnly && <label className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-body text-white/70">
+          <label className="flex items-start gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-body text-white/70">
             <input
               type="checkbox"
               className="mt-1 h-4 w-4 shrink-0"
@@ -239,7 +233,7 @@ export default function PromptEditorDialog({
                   : "Saving does not publish this text or remove your override. Export requires explicit key selection and approval."}
               </span>
             </span>
-          </label>}
+          </label>
 
           {notice ? (
             <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.message}</Notice>
@@ -249,13 +243,6 @@ export default function PromptEditorDialog({
           {scopeDetails}
 
           <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.75fr)]">
-            {readOnly ? <>
-              <pre className={`min-w-0 self-start whitespace-pre-wrap break-words rounded-2xl border border-white/[0.08] bg-slate-950/70 p-4 ${promptMonoClass} text-body leading-relaxed text-white/85`}>{selectedPrompt.body || "This prompt is empty."}</pre>
-              <section aria-label="History" className="grid min-w-0 content-start gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4">
-                <h3 className="text-body font-medium text-white/80">History</h3>
-                {history}
-              </section>
-            </> : <>
             <div className="grid min-w-0 gap-4 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3 sm:p-4">
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <label className="grid gap-1.5 text-body text-white/50">
@@ -513,7 +500,6 @@ export default function PromptEditorDialog({
                 ) : null}
               </div>
             </aside>
-            </>}
           </div>
         </div>
       ) : null}

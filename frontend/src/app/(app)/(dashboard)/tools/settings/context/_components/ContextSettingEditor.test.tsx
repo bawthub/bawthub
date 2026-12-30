@@ -274,3 +274,20 @@ test("someone who isn't an admin reads every value in the list, with nothing to 
     assert.doesNotMatch(h.host.textContent ?? "", /Advanced job parameters/);
   }
 });
+
+test("TASK-4325: values kept from someone who isn't an admin say so, never a default or a zero budget", async (t) => {
+  const h = await harness(t);
+  const { buildResolvedFromBot } = await import("../_lib/contextModel");
+  const seed = { bot_id: "fixture", model: "sample-model", budget: null, budget_tokens: null, sizing: null, binding_limit: null,
+    messages: [], stats: { summary_count: 2, message_count: 3, total_count: 5, approx_tokens: 1200, oldest_timestamp: null, newest_timestamp: null },
+  } satisfies ContextSeedResponse;
+  await h.render(<List scope={{ type: "bot", slug: "fixture" }} schema={{ history_tokens: { default: 8000 } }}
+    resolved={buildResolvedFromBot(null, seed)} readOnly budget={<Budget seed={seed} />} />);
+  const rows = [...h.host.querySelectorAll("[data-context-key]")];
+  assert.ok(rows.length > 0);
+  for (const row of rows) assert.match(row.textContent!, /Admin only$/);
+  assert.equal(h.host.querySelectorAll('[role="img"], [role="meter"], input').length, 0);
+  assert.match(h.host.textContent!, /Context budget: Only an admin can see this\./);
+  assert.match(h.host.textContent!, /1,200 tokens.*3 raw messages/);
+  assert.doesNotMatch(h.host.textContent!, /8,000|\d%/);
+});

@@ -25,7 +25,7 @@ function open(avatar: boolean) {
     avatar,
     send: (frame) => { frames.push(frame); },
     chooseBot: (bot) => { chosen.push(bot); },
-    callMoved: (bot) => { moved.push(bot); },
+    callMoved: (bot, from) => { moved.push(`${from} to ${bot}`); },
     notice: (message) => { notices.push(message); },
     silence: () => {},
   });
@@ -43,6 +43,8 @@ function engine(patch: Partial<VoiceCallControls> = {}) {
     sendNow: press("send_now"), sendText: press("send_text"), cancelPending: press("cancel"), startOver: press("start_over"),
     stopTalking: press("stop_talking"), micLevel: () => 0, setVoice: () => {},
     speed: 1.2, setSpeed: (v) => { pressed.push(`speed ${v}`); },
+    switchBot: (bot) => { pressed.push(`switch ${bot}`); },
+    setNarrator: async (on) => { pressed.push(`narrator ${on}`); },
     ...patch,
   });
 }
@@ -74,7 +76,7 @@ describe("browser window", () => {
     link.receive({ type: "call", bot_id: "bot-b", running: true, moved: true, state: { callDuration: 5 } });
     assert.equal(store.getState().controls?.callBot, "bot-b");
     link.receive({ type: "state", state: { botLabel: "Bot B" } });
-    assert.deepEqual(moved, ["bot-b"]);
+    assert.deepEqual(moved, ["bot-a to bot-b"]);
   });
 
   it("asks the server where to start, and starts nothing here meanwhile", () => {
@@ -113,7 +115,9 @@ describe("browser window", () => {
 
   it("shows the avatar's call and sends it the button presses", () => {
     open(false);
-    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "speaking_tts", botReply: "Hello", botHeard: true } });
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "speaking_tts", botReply: "Hello", voiceLine: { id: "lv-1", bot: "bot-a", text: "Hello", at: 1, answers: [], over: false }, botHeard: true, botSpeaking: true } });
+    assert.equal(store.getState().voiceLine?.text, "Hello");
+    assert.equal(store.getState().botSpeaking, true);
     const controls = store.getState().controls!;
     assert.equal(controls.inCall, true);
     assert.equal(controls.callDuration, 3);
@@ -133,7 +137,9 @@ describe("browser window", () => {
     link.receive({ type: "idle" });
     assert.equal(store.getState().controls, null);
     assert.equal(store.getState().botReply, "");
+    assert.equal(store.getState().voiceLine, null);
     assert.equal(store.getState().botHeard, false);
+    assert.equal(store.getState().botSpeaking, false);
   });
 
   it("shows that the call is being dialled again, in the window running it and the one watching", () => {
@@ -164,7 +170,38 @@ describe("browser window", () => {
     link.receive({ type: "command", name: "start_over" });
     link.receive({ type: "command", name: "set_speed", value: 1.4 });
     link.receive({ type: "command", name: "set_speed", value: null });
-    assert.deepEqual(pressed, ["start_over", "speed 1.4", "speed null"]);
+    link.receive({ type: "command", name: "set_narrator", value: true });
+    assert.deepEqual(pressed, ["start_over", "speed 1.4", "speed null", "narrator true"]);
+  });
+
+  it("shows who speaks on the other window's call, and keeps it when the call moves here", () => {
+    open(false);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "review", narrator: true } });
+    assert.equal(store.getState().controls!.cancelPending(), true);
+    assert.equal(store.getState().narrator, true, "dropping the words says nothing about who speaks");
+    void store.getState().controls!.setNarrator(false);
+    assert.deepEqual(last(), { type: "command", name: "set_narrator", value: false });
+    link.receive({ type: "run", bot_id: "bot-a", state: { callDuration: 3, narrator: true } });
+    assert.equal(store.getState().resume?.narrator, true);
+  });
+
+  it("has the window running the call move it to a picked bot, and hears why it couldn't", () => {
+    open(true);
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3 } });
+    store.getState().controls!.switchBot("bot-b");
+    assert.deepEqual(last(), { type: "command", name: "switch_bot", value: "bot-b" });
+    assert.equal(store.getState().controls!.callBot, "bot-a");
+    const refused = { bot: "bot-b", reason: "bot_unavailable" };
+    link.receive({ type: "state", state: { switchRefused: refused } });
+    assert.deepEqual(store.getState().switchRefused, refused);
+    link.dispose();
+    store.setState(fresh, true);
+    open(false);
+    engine();
+    link.receive({ type: "command", name: "switch_bot", value: "bot-b" });
+    assert.deepEqual(pressed, ["switch bot-b"]);
+    store.setState({ switchRefused: refused });
+    assert.deepEqual(last(), { type: "state", state: { switchRefused: refused } });
   });
 
   it("holds a mute pressed while the call is between windows", () => {
@@ -228,7 +265,7 @@ describe("browser window", () => {
     const s = store.getState();
     assert.equal(s.startRequested, true);
     assert.equal(s.requestedBot, "bot-a");
-    assert.deepEqual(s.resume, { seconds: 61, muted: true, paused: false });
+    assert.deepEqual(s.resume, { seconds: 61, muted: true, paused: false, narrator: null });
     assert.equal(s.remoteControls, null);
     assert.deepEqual(notices, ["why"]);
     engine();

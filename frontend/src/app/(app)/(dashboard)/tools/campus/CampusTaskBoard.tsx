@@ -24,6 +24,7 @@ const NOTE_COLOR: Record<string, string> = {
   WAITING: "#9fd3f7",
   BLOCKED: "#f59a8b",
   REVIEW: "#b7e59a",
+  NEEDS_USER: "#ffc46b",
   BUG: "#f38fb6",
 };
 export const noteColor = (status: string) => NOTE_COLOR[status] ?? "#f3ead2";

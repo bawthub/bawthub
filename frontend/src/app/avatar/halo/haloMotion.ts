@@ -97,6 +97,9 @@ const DROP = 130;
 /** How far the bot's picture reaches above and below the middle of the band, in halo units. */
 const PICTURE = 24;
 
+/** Halo units kept free under the window's edge: the band sways as it rests, and her head moves the picture. */
+export const EDGE = 8;
+
 /**
  * The highest the middle of a band can be with all of it under `limit`.
  * Pixels up from the middle of the canvas; `focal` is the camera's distance in
@@ -105,6 +108,25 @@ const PICTURE = 24;
 export function bandTop(limit: number, r: number, unit: number, focal: number, tilt = TILT): number {
   const deep = r * unit * Math.cos(tilt), lean = r * unit * Math.sin(tilt), picture = PICTURE * unit;
   return Math.min(limit * (1 - deep / focal) + lean, limit * (1 + deep / focal) - lean) - picture;
+}
+
+/** The other way round: the lowest `limit` that a band with its middle at `y` fits under. */
+export function limitFor(y: number, r: number, unit: number, focal: number): number {
+  const deep = r * unit * Math.cos(TILT), lean = r * unit * Math.sin(TILT), top = y + PICTURE * unit;
+  return Math.max((top - lean) / (1 - deep / focal), (top + lean) / (1 + deep / focal));
+}
+
+/** The most of the window's height the picture moves down by. */
+const MOST_DOWN = 0.22;
+
+/**
+ * Pixels to move the picture down by while a band that belongs at `y` shows,
+ * so it fits under `limit`: none when there's room. Her chin stays in a window
+ * `height` tall, so in a close-up the band can still come to rest lower.
+ */
+export function makeRoom(y: number, limit: number, r: number, unit: number, focal: number, height: number, head: Pick<SeenHead, "y" | "hh">): number {
+  const chin = Math.max(0, head.y - head.hh + height / 2);
+  return Math.max(0, Math.min(limitFor(y, r, unit, focal) - limit, height * MOST_DOWN, chin));
 }
 
 /**
@@ -124,6 +146,20 @@ export interface SeenHead { x: number; y: number; hw: number; hh: number; hd: nu
 
 /** The arrow at its lowest, `tip` being its point at rest. */
 export const arrowLow = (tip: number) => tip - DIP;
+
+/** Pixels between her hair and the lowest of the band. */
+const CLEAR = 4;
+
+/**
+ * The height the band rests at with all of its near side above her hair,
+ * `low` halo units being the lowest thing on it.
+ */
+export function aboveHead(low: number, r: number, unit: number, focal: number, head: Pick<SeenHead, "y" | "hh" | "hd">): number {
+  // The front of her hair is nearer than her head's middle, so it looks higher.
+  const crown = ((head.y + head.hh) * focal) / (focal - head.hd * 0.5) + CLEAR * unit;
+  const near = (focal - (r * Math.cos(TILT) + low * Math.sin(TILT)) * unit) / focal;
+  return crown * near - (low * Math.cos(TILT) - r * Math.sin(TILT)) * unit;
+}
 
 /**
  * Whether something on the band's near side, `low` halo units from the band's

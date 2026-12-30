@@ -8,7 +8,8 @@ import type { SharedAudioOutput } from "../../VoiceCallContext";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../../nativeShell/playbackLock";
 import { speechTurn } from "../../callWindows/speechTurn";
 import { cutLiveCapture, noteLiveTurn } from "../responseAudio/responseAudioStore";
-import { OutputArbiter, type ArbiterState } from "./outputArbiter";
+import { OutputArbiter } from "./outputArbiter";
+import type { ArbiterState } from "./outputArbiterTypes";
 
 type Decoder = NonNullable<ReturnType<SharedAudioOutput["createTaggedDecoder"]>>;
 
@@ -32,7 +33,6 @@ interface ArbiterEnv {
   sockets: Map<string, SocketEntry>;
   io: { current: { playFrame: SharedAudioOutput["playFrame"]; getBufferedSeconds: () => number; sinkIdle: () => boolean; resetOutput: () => void; suspendOutput: () => void; createTaggedDecoder: SharedAudioOutput["createTaggedDecoder"] } };
   output: { current: SharedAudioOutput["outputRef"]["current"] };
-  buffered: { current: number };
 }
 
 /** Builds the arbiter around a mutable env the hook keeps current. */
@@ -67,7 +67,6 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
     flushOutput: () => {
       cutLiveCapture(); // before the reset: it needs the unheard backlog (TASK-3786)
       env.io.current.resetOutput();
-      env.buffered.current = 0;
     },
     suspendOutput: () => env.io.current.suspendOutput(),
     play: (frame, turnId) => {
@@ -82,11 +81,11 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
 }
 
 export function useOutputArbiter(audioOutput: SharedAudioOutput, call: { inCall: boolean; callBot: string | null }): OutputArbiterHandle {
-  const { outputRef, bufferedSecondsRef, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, playFrame, createTaggedDecoder } = audioOutput;
+  const { outputRef, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, playFrame, createTaggedDecoder } = audioOutput;
   const io = useRef({ playFrame, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, createTaggedDecoder });
   useEffect(() => { io.current = { playFrame, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, createTaggedDecoder }; }, [playFrame, getBufferedSeconds, sinkIdle, resetOutput, suspendOutput, createTaggedDecoder]);
   // The provider's output refs are stable for the app's lifetime.
-  const [env] = useState<ArbiterEnv>(() => ({ sockets: new Map(), io, output: outputRef, buffered: bufferedSecondsRef }));
+  const [env] = useState<ArbiterEnv>(() => ({ sockets: new Map(), io, output: outputRef }));
   const [{ arbiter, decoderFor }] = useState(() => buildArbiter(env));
   const sockets = env.sockets;
 

@@ -9,7 +9,7 @@ import { desktopMask } from "@/lib/desktopMode";
 import { findHead } from "../emotes/AvatarEmote";
 import { lookUp } from "../glance";
 import { buildHalo, disposeHalo, fadeHalo, haloPalette, type HaloBody, type HaloBot, type HaloFit } from "./haloModel";
-import { HaloClock, arrowLow, bandTop, clearOfBar, haloPose, overEyes, underControls, type Bar } from "./haloMotion";
+import { EDGE, HaloClock, aboveHead, arrowLow, bandTop, clearOfBar, haloPose, makeRoom, overEyes, underControls, type Bar } from "./haloMotion";
 import { guessHead, measureHead, type HeadSize } from "./measureHead";
 
 /** The halo's own lights and reflections, so it looks the same whatever the
@@ -52,13 +52,13 @@ function drawRound(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Ca
 /** The bot bar down the page's edge, pixels. */
 const BOT_BAR = 42;
 
-/** The idle-clip bar while it's showing over the canvas; it comes and goes with the mouse. */
-function floatingBar(canvas: HTMLCanvasElement): Bar | null {
+/** The idle-clip bar while it's showing over the canvas, for a picture moved `down`; it comes and goes with the mouse. */
+function floatingBar(canvas: HTMLCanvasElement, down: number): Bar | null {
   const row = document.querySelector("[data-clip-row]");
   if (!row || getComputedStyle(row.closest("[data-clip-review]") ?? row).opacity === "0") return null;
   const b = row.getBoundingClientRect(), c = canvas.getBoundingClientRect();
   const midX = c.left + c.width / 2, midY = c.top + c.height / 2;
-  return { left: b.left - midX, right: b.right - midX, top: midY - b.top, bottom: midY - b.bottom };
+  return { left: b.left - midX, right: b.right - midX, top: midY - b.top + down, bottom: midY - b.bottom + down };
 }
 
 /** Her head bone turns up a moment after she does. Past this many seconds she hasn't got one. */
@@ -88,6 +88,7 @@ export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, em
   emoteRef: RefObject<HTMLElement | null>;
 }) {
   const gl = useThree((s) => s.gl);
+  const view = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const colors = useBotColors();
   const clock = useMemo(() => new HaloClock<HaloBot>(), []);
   const stage = useRef<ReturnType<typeof haloScene> | null>(null);
@@ -100,6 +101,8 @@ export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, em
   const center = useRef(new THREE.Vector3());
   /** The canvas the band's place was worked out for. */
   const placedIn = useRef({ width: 0, height: 0 });
+  /** Pixels the picture is moved down by to make room for the band: wanted, and so far. */
+  const down = useRef({ want: 0, now: 0 });
   const time = useRef(0);
   const planes = useMemo(() => ({ near: [new THREE.Plane()], far: [new THREE.Plane()] }), []);
 
@@ -113,10 +116,11 @@ export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, em
       stage.current = null;
       desktopMask.held = false;
       lookUp.pitch = 0;
+      view.clearViewOffset();
       if (light) light.intensity = 0;
       if (mark) mark.style.visibility = "";
     };
-  }, [gl, emoteRef, lightRef]);
+  }, [gl, view, emoteRef, lightRef]);
 
   const record: HaloBot | null = bot
     ? { name: bot.name || bot.slug, color: getPalette(colors, bot.display_color ?? bot.color).hex, avatar: bot.avatar, avatarRender: bot.avatar_render }
@@ -151,7 +155,15 @@ export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, em
     const dt = Math.min(delta, 0.1);
     time.current += dt;
     const idle = clock.kind === "off";
-    if (idle && showing.current) {
+    const room = down.current;
+    if (idle) room.want = 0;
+    if (room.want || room.now) {
+      room.now += (room.want - room.now) * (1 - Math.exp(-dt * 8));
+      if (!room.want && room.now < 0.5) room.now = 0;
+      if (room.now) cam.setViewOffset(size.width, size.height, 0, -room.now, size.width, size.height);
+      else cam.clearViewOffset();
+    }
+    if (idle && showing.current && !room.now) {
       onDone(showing.current);
       showing.current = 0;
     }
@@ -208,17 +220,18 @@ export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, em
         if (on && b) {
           const hh = h.size.hh / px;
           const headX = rel.dot(right) / px, headY = rel.dot(up) / px;
-          // On her crown, but always whole inside the window and below its controls.
+          // Clear above her hair, but always whole inside the window and below its controls.
           const focal = depth / px;
-          const limit = size.height * (0.5 - coveredTop) - 2;
-          const highest = coveredTop > 0
-            ? bandTop(limit, b.r, unit, focal)
-            : size.height / 2 - 34 * unit - b.r * unit * 0.3;
-          let y = Math.min(headY + hh * 0.98, highest);
-          const room = Math.max(0, size.width / 2 - 10 - b.r * unit * 1.2);
-          let x = Math.max(-room, Math.min(room, headX));
+          const across = Math.max(0, size.width / 2 - 10 - b.r * unit * 1.2);
+          let x = Math.max(-across, Math.min(across, headX));
           // Its wider way across, whichever way she's facing.
           const seen = { x: headX, y: headY, hw: Math.max(h.size.hw, h.size.hd) / px, hh, hd: h.size.hd / px };
+          const above = aboveHead(arrowLow(b.tip), b.r, unit, focal, seen);
+          const edge = size.height * (0.5 - coveredTop) - EDGE * unit;
+          if (!warm) room.want = makeRoom(above, edge, b.r, unit, focal, size.height, seen);
+          // Heights here are in the picture, which moves down from the window's edge.
+          const limit = edge + room.want;
+          let y = Math.min(above, bandTop(limit, b.r, unit, focal));
           let ceiling = limit;
           // In a window of another size, both choices below are made afresh.
           if (placedIn.current.width !== size.width || placedIn.current.height !== size.height) {
@@ -229,7 +242,7 @@ export default function AvatarHalo({ bot, turn, onDone, coveredTop, lightRef, em
           }
           if (coveredTop > 0) {
             // Once it has made way for the bar it stays there, whatever the mouse does.
-            const bar = b.aside || warm ? null : floatingBar(gl.domElement);
+            const bar = b.aside || warm ? null : floatingBar(gl.domElement, room.want);
             if (bar) b.aside = clearOfBar(bar, x, y, b.wide, size.width / 2 - BOT_BAR, b.r, unit, focal, seen);
             if (b.aside) {
               b.moved = Math.min(1, b.moved + dt * 4);

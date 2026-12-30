@@ -59,6 +59,7 @@ import { useToolActivityFetch } from "./activity/useToolActivityFetch";
 import { useActivityForMessage } from "./activity/useActivityForMessage";
 import { useOrphanedActivityReKey } from "./activity/useOrphanedActivityReKey";
 import { useBotBySlug } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
 import { usePublishDisplayedThread } from "./threads/currentDisplayedThread";
 import { useEarlierSession } from "./threads/useEarlierSession";
 import { EarlierSessionStrip } from "./EarlierSessionStrip";
@@ -192,6 +193,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // ChatUI no longer threads include_summaries through the send path.
   const { bot: selectedBotData, isLoading: botPending, initialLookupFailed: botFailed, invalidateBots } = useBotBySlug(selectedBot);
   const { botName, botColor, isAgentBot } = chatBotMeta(selectedBotData);
+  const isAdmin = useIsAdmin();
   const forkAction = useForkAction(selectedBot, selectedUser || null, selectedBotData?.agent_backend);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -620,7 +622,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
           loadRecentHistory={loadRecentHistory}
           openSystemPromptEditor={openSystemPromptEditor}
           openPersonaSwitcher={openPersonaSwitcher}
-          hasActivePersona={!!selectedBotData?.prompt_override_id}
+          hasActivePersona={isAdmin ? !!selectedBotData?.prompt_override_id : undefined}
         />
       </div>
     </div></BackgroundJobsPaneContext.Provider></ForkProvider></ChatPaneBotContext.Provider>

@@ -5,6 +5,9 @@ import LinkToTaskModal from "@/app/tasks/link/LinkToTaskModal";
 import { useLinkTaskModalStore } from "@/app/tasks/link/useLinkTaskModalStore";
 import QuickSystemPromptEditor from "./QuickSystemPromptEditor";
 import PersonaSwitcher from "./PersonaSwitcher";
+import { Button } from "@/lib/ui";
+import { PopupShell } from "@/lib/ui/PopupShell";
+import { ADMIN_ONLY_INSTRUCTIONS, useIsAdmin } from "@/lib/useIsAdmin";
 
 interface ChatDialogsProps {
   lightbox: { attachments: MessageAttachment[]; index: number } | null;
@@ -22,6 +25,19 @@ interface ChatDialogsProps {
   onPersonaSwitched: () => void;
 }
 
+/** In place of an editor for instructions the server keeps from this person (TASK-4325). */
+function AdminOnlyDialog({ title, botName, onClose }: { title: string; botName: string; onClose: () => void }) {
+  return (
+    <PopupShell label={title} onClose={onClose} presentation="sheet" overlayClassName="bg-black/55 backdrop-blur-sm">
+      <div className="space-y-3 p-4">
+        <h2 className="text-body font-semibold text-white/90">{title} <span className="font-normal text-white/60">· {botName}</span></h2>
+        <p className="text-body text-white/70">{ADMIN_ONLY_INSTRUCTIONS}</p>
+        <div className="flex justify-end"><Button variant="ghost" className="min-h-11" onClick={onClose}>Close</Button></div>
+      </div>
+    </PopupShell>
+  );
+}
+
 /** Dialog chrome lives apart from ChatUI's hook-and-layout orchestration. */
 export default function ChatDialogs({
   lightbox, closeLightbox, linkTurnParams, closeLinkTurn,
@@ -29,6 +45,7 @@ export default function ChatDialogs({
   setPersonaSwitcherOpen, selectedBot, botName, isAgentBot, onBotsChanged,
   onPersonaSwitched,
 }: ChatDialogsProps) {
+  const isAdmin = useIsAdmin();
   return (
     <>
       {lightbox && (
@@ -44,7 +61,13 @@ export default function ChatDialogs({
           onClose={closeLinkTurn}
         />
       )}
-      {systemPromptEditorOpen && selectedBot && (
+      {!isAdmin && systemPromptEditorOpen && selectedBot && (
+        <AdminOnlyDialog title="System message" botName={botName} onClose={() => setSystemPromptEditorOpen(false)} />
+      )}
+      {!isAdmin && personaSwitcherOpen && selectedBot && (
+        <AdminOnlyDialog title="Persona" botName={botName} onClose={() => setPersonaSwitcherOpen(false)} />
+      )}
+      {isAdmin && systemPromptEditorOpen && selectedBot && (
         <QuickSystemPromptEditor
           key={selectedBot}
           selectedBot={selectedBot}
@@ -54,7 +77,7 @@ export default function ChatDialogs({
           onSaved={onBotsChanged}
         />
       )}
-      {personaSwitcherOpen && selectedBot && (
+      {isAdmin && personaSwitcherOpen && selectedBot && (
         <PersonaSwitcher
           key={selectedBot}
           selectedBot={selectedBot}

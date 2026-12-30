@@ -18,6 +18,7 @@ import {
   type StoredSettingRow,
 } from "@/app/(app)/(dashboard)/tools/bots/_lib/promptCacheTtl";
 import { useBotBySlug } from "@/lib/useBots";
+import { ADMIN_ONLY_SHORT, useIsAdmin } from "@/lib/useIsAdmin";
 import { Select } from "@/lib/ui";
 import { emitAppEvent } from "@/lib/appEvents";
 
@@ -44,11 +45,12 @@ export function defaultTtlLabel(global: StoredSettingRow): string {
  * only for claude-code bots. Uses the same settings API as the Bots page. */
 function PromptCacheTtlControl({ botSlug }: { botSlug: string }): React.ReactElement | null {
   const { bot } = useBotBySlug(botSlug);
+  const isAdmin = useIsAdmin();
   const queryClient = useQueryClient();
   const isClaudeCode = (bot?.agent_backend ?? "").toLowerCase() === "claude-code";
   const scope: SettingsScope = { type: "bot", slug: botSlug };
-  const botQuery = useRuntimeSettings(scope, { enabled: isClaudeCode, staleTime: 60_000 });
-  const globalQuery = useRuntimeSettings(GLOBAL_SETTINGS, { enabled: isClaudeCode, staleTime: 60_000 });
+  const botQuery = useRuntimeSettings(scope, { enabled: isClaudeCode && isAdmin, staleTime: 60_000 });
+  const globalQuery = useRuntimeSettings(GLOBAL_SETTINGS, { enabled: isClaudeCode && isAdmin, staleTime: 60_000 });
   const saveMutation = useMutation({
     mutationFn: async (choice: string) => {
       // Refetch before deciding, so a stale cache never rewrites a newer row.
@@ -85,7 +87,9 @@ function PromptCacheTtlControl({ botSlug }: { botSlug: string }): React.ReactEle
     >
       <Timer className={`h-3.5 w-3.5 flex-shrink-0 ${error ? "text-red-300" : "text-white/75"}`} />
       <span className="text-caption text-white/80">Cache</span>
-      {loading ? (
+      {!isAdmin ? (
+        <span className="ml-auto text-caption text-white/55">{ADMIN_ONLY_SHORT}</span>
+      ) : loading ? (
         <Loader2 className="ml-auto h-4 w-4 animate-spin text-white/40" />
       ) : (
         <Select<string>

@@ -3,6 +3,7 @@ import { until } from "@/lib/testing/until";
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const notices: string[] = [];
 mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => ({ bot: null }) } });
@@ -69,3 +70,19 @@ test("a decision that fails to send is taken back, and the card stays", async (t
   assert.deepEqual(deciding, [true, false]);
   assert.equal(isWaiting(), true);
 });
+
+for (const isAdmin of [true, false]) {
+  test(`a provider key change ${isAdmin ? "offers an admin Approve" : "tells anyone else to ask an admin"}`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () => Response.json({ isAdmin }));
+    useChatStore.getState().setPendingApproval("sample", {
+      requestId: "req-2", toolName: "mcp__bawthub__provider_key", arguments: {}, subject: "provider_key", label: "",
+      prompt: "Remove the Sample API key?", severity: "high", policyId: null, turnId: "turn-1", receivedAt: Date.now(),
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+    const { host } = await mountTest(<QueryClientProvider client={client}><ApprovalCard botId="sample" requestId="req-2" /></QueryClientProvider>);
+    const offers = (label: RegExp) => [...host.querySelectorAll("button")].some((each) => label.test(each.textContent!.trim()));
+    await until(() => host.textContent!.includes("Only an admin can change API keys. Ask one to do it.") === !isAdmin);
+    assert.equal(offers(/^approve/i), isAdmin);
+    assert.ok(offers(/^deny/i));
+  });
+}

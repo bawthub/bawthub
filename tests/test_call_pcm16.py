@@ -20,10 +20,12 @@ from bawthub.stt.opus_input import float32_to_pcm16
 @pytest.mark.asyncio
 async def test_the_voice_goes_out_as_pcm16():
     voice = np.linspace(-0.5, 0.5, 1920, dtype=np.float32)
-    items: list[Any] = [(SAMPLE_RATE, voice), ws.CloseStream()]
+    items: list[Any] = [(SAMPLE_RATE, voice)]
     sent: list[dict[str, Any]] = []
 
     async def emit():
+        if not items:
+            raise WebSocketClosedError()
         return items.pop(0)
 
     async def send_text(text: str) -> None:
@@ -35,12 +37,13 @@ async def test_the_voice_goes_out_as_pcm16():
         send_text=send_text,
         close=AsyncMock(),
     )
-    await ws.emit_loop(
-        cast(Any, socket),
-        cast(Any, SimpleNamespace(emit=emit)),
-        asyncio.Queue(),
-        pcm16=True,
-    )
+    with pytest.raises(WebSocketClosedError):
+        await ws.emit_loop(
+            cast(Any, socket),
+            cast(Any, SimpleNamespace(emit=emit)),
+            asyncio.Queue(),
+            pcm16=True,
+        )
     (delta,) = [m for m in sent if m["type"] == "response.audio.delta"]
     assert base64.b64decode(delta["delta"]) == float32_to_pcm16(voice)
 

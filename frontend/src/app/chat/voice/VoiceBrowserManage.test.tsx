@@ -131,7 +131,7 @@ test("every provider's saved voices can be renamed and deleted on the row, and a
   assert.ok(byLabel("Rename Studio voice"), "the row shows the new name without a reload");
 
   await click(byLabel("Delete Eve"));
-  assert.match(byLabel("Delete Eve")?.closest("li")?.textContent ?? "", /This is a default voice\. Choose another default before deleting it\./);
+  assert.match(byLabel("Delete Eve")?.closest("li")?.textContent ?? "", /This voice is in use: it's the default, or a bot speaks with it\. Choose another there first\./);
   assert.equal([...host.querySelectorAll("button")].some((b) => b.textContent === "Delete"), false);
 
   await click(byLabel("Delete Cloud"));

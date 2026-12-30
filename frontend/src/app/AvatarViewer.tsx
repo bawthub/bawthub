@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
 import AvatarToolbar, { FRAMINGS, findFraming } from "./AvatarToolbar";
 import AvatarControlPanel from "./AvatarControlPanel";
-import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
+import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS, TONE_CURVES } from "./SceneLighting";
 import { useVoiceCall } from "./VoiceCallContext";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { useAppStore } from "@/lib/useAppStore";
@@ -31,6 +31,7 @@ import { isAgentBot, useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
 import DesktopAvatarChrome, { DESKTOP_BAR_HEIGHT } from "./avatar/DesktopAvatarChrome";
 import DesktopUpdateNotice from "./avatar/DesktopUpdateNotice";
+import DesktopSwitchNotice from "./avatar/DesktopSwitchNotice";
 import { useDesktopUpdate } from "./avatar/desktopUpdate";
 import { useComputerUse } from "./avatar/computerUse";
 import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot, useAvatarHidden } from "@/lib/desktopMode";
@@ -74,6 +75,7 @@ import PoseLayer from "./avatar/pose/PoseLayer";
 import PoseBar from "./avatar/pose/PoseBar";
 import { usePoseMode } from "./avatar/pose/usePoseMode";
 import { notifyBotRailBounds } from "./(app)/botRailFill";
+import FirstDraw from "./avatar/FirstDraw";
 import FullScreenLoader from "./avatar/FullScreenLoader";
 import { beginLoad, diedLoading, LOAD_SETTLE_MS } from "./avatar/loadGuard";
 import { wantModel } from "./avatar/openModels";
@@ -302,6 +304,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // Loading state
   const [modelLoaded, setModelLoaded] = useState(false);
+  // Loaded, posed and on screen: the loader stays until then (TASK-4757).
+  const [modelDrawn, setModelDrawn] = useState(false);
   // Remounts the model.
   const [retryKey, setRetryKey] = useState(0);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -1197,6 +1201,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     >
       <FullScreenLoader
         modelLoaded={modelLoaded}
+        modelDrawn={modelLoaded && modelDrawn}
         error={loadHeld
           ? `The page closed last time while ${modelDisplayName} was loading. This device may not have enough free memory for it.`
           : loadError}
@@ -1223,7 +1228,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           data-avatar-canvas=""
           camera={{ position: activePreset.pos, fov: 44, near: 0.01, far: 100 }}
           shadows={{ type: THREE.PCFShadowMap }}
-          gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
+          gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance", toneMapping: TONE_CURVES[sceneSettings.toneMapping] }}
           // TASK-3645: with Studio beside the model, centre her in what's left.
           style={{ background: "transparent", transform: modelShift ? `translateX(-${modelShift}px)` : undefined, transition: "transform 200ms ease-out" }}
           frameloop={isAutomatedBrowser() || avatarHidden || frameRate !== "full" ? "demand" : "always"}
@@ -1350,6 +1355,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               <LazySceneExposer />
             </Suspense>
           )}
+          {modelLoaded && <FirstDraw model={modelGroupRef} onDrawn={setModelDrawn} />}
           {modelLoaded && (
             <CameraRig preset={cameraPreset} onPlaced={handleCameraPlaced} onUserView={pose.framing ? undefined : handleOwnView} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
               camVecRef.current = { pos: [p.x, p.y, p.z], tgt: [t.x, t.y, t.z] };
@@ -1409,6 +1415,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           </div>
         )}
         <div style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50, pointerEvents: "none" }}>
+          <DesktopSwitchNotice bots={voiceBots} />
           {desktopUpdate.status && desktopUpdate.notice ? (
             <DesktopUpdateNotice
               notice={desktopUpdate.notice}

@@ -10,6 +10,10 @@ speak through this.
 out. The next ``send()`` opens a new session, played after the previous one.
 Iterating yields every session's messages in order; word timings are shifted
 by the audio already played, so they stay relative to the reply's start.
+
+A pause can split one chat bubble into several sessions, so ``end_bubble()``
+marks where the bubble itself ends: ``on_bubble_end`` runs once everything sent
+before it has played out (TASK-4681).
 """
 
 from __future__ import annotations
@@ -37,6 +41,10 @@ SEGMENT_IDLE_S = 1.2
 SENTENCE_IDLE_S = 0.3
 
 
+class _BubbleEnd:
+    """Queued behind a bubble's last session."""
+
+
 def segment_idle_s(last_text: str) -> float:
     """How long to wait for more text after ``last_text``."""
     return SENTENCE_IDLE_S if ends_sentence(last_text) else SEGMENT_IDLE_S
@@ -60,11 +68,13 @@ class SegmentedTTS:
         level: VoiceLevel | None = None,
         fail_fast: bool = False,
         on_segment_end: Callable[[], Awaitable[None]] | None = None,
+        on_bubble_end: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._open_next = open_next
         self._level = level or VoiceLevel(None, None)
         self._fail_fast = fail_fast
         self._on_segment_end = on_segment_end
+        self._on_bubble_end = on_bubble_end
         self._current = first
         self._last = first
         self._has_text = False
@@ -73,7 +83,9 @@ class SegmentedTTS:
         self._opening: asyncio.Task[BaseTTSProvider] | None = None
         # Sessions still open; a closed one is skipped by playback.
         self._opened: list[BaseTTSProvider] = []
-        self._segments: asyncio.Queue[BaseTTSProvider | None] = asyncio.Queue()
+        self._segments: asyncio.Queue[BaseTTSProvider | _BubbleEnd | None] = (
+            asyncio.Queue()
+        )
         if first is not None:
             self._opened.append(first)
             self._segments.put_nowait(first)
@@ -166,6 +178,12 @@ class SegmentedTTS:
             await self._send_eos(session)
             return True
 
+    async def end_bubble(self) -> None:
+        """End the current session, and with it the bubble."""
+        await self.end_segment()
+        if not self._closed:
+            await self._segments.put(_BubbleEnd())
+
     async def send_eos(self) -> None:
         """No more text in this reply."""
         async with self._lock:
@@ -198,6 +216,10 @@ class SegmentedTTS:
     async def __aiter__(self) -> AsyncIterator[TTSMessage]:
         offset_s = 0.0
         while (session := await self._segments.get()) is not None:
+            if isinstance(session, _BubbleEnd):
+                if self._on_bubble_end is not None:
+                    await self._on_bubble_end()
+                continue
             if session not in self._opened:
                 continue
             played_s = 0.0

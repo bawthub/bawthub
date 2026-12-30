@@ -25,6 +25,8 @@ export interface ModelTriggerContext {
 interface ModelSelectCommonProps {
   /** Prepend a "None" option (bot editor wants it; chat picker does not). */
   includeNone?: boolean;
+  /** What picking none means here ("Use utility model"); shown on the trigger too. */
+  noneLabel?: string;
   size?: "sm" | "md";
   disabled?: boolean;
   className?: string;
@@ -83,10 +85,10 @@ function triggerParts(props: ModelSelectProps): { text: string; provider: ModelP
       const parts = endpointTriggerParts(selected);
       return { text: parts.name, provider: parts.provider, route: parts.route };
     }
-    return { text: props.value === null ? "" : props.currentLabel ?? "", provider: null, route: null };
+    return { text: props.value === null ? props.noneLabel ?? "" : props.currentLabel ?? "", provider: null, route: null };
   }
   const selected = props.value ? (props.models ?? []).find((m) => m.id === props.value) : undefined;
-  return { text: props.value, provider: selected ? shownProvider(selected) : null, route: null };
+  return { text: props.value || (props.noneLabel ?? ""), provider: selected ? shownProvider(selected) : null, route: null };
 }
 
 /**
@@ -162,6 +164,7 @@ export function ModelSelect(props: ModelSelectProps) {
     open,
     onClose: () => setOpen(false),
     includeNone: props.includeNone,
+    noneLabel: props.noneLabel,
     footerNote: props.footerNote,
     onAddModel: props.onAddModel,
   };

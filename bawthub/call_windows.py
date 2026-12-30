@@ -19,6 +19,12 @@ start one before it is back. One cut off before that socket opened gives up its
 start by itself (``CUT_OFF_MS`` in callWindowLink.ts) before ``START_S`` ends
 the hold here.
 
+A window is on this computer only once that is proven (TASK-4667): when the
+mouse moves over a browser page with no avatar known to be beside it, the
+user's avatars report where the mouse is on their own screens for a moment, and
+the one that saw the same movement is on the browser's computer. Until then a
+call stays in the browser it was started from.
+
 The same connection gives the windows turns to read replies aloud, one at a
 time per computer (speech_turns.py).
 
@@ -36,7 +42,14 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
-from bawthub.page_place import Place, place_of
+from bawthub.page_place import (
+    Place,
+    Point,
+    join_computer,
+    place_of,
+    same_mouse,
+    trail_of,
+)
 from bawthub.speech_turns import SpeechTurns
 from bawthub.voice_sessions import voice_sessions
 
@@ -77,6 +90,8 @@ class Page:
     # The page's own name, the same on its realtime socket and after a reconnect.
     page_id: str = ""
     heard_at: float = 0.0
+    # Its latest second of mouse movement, to find the avatar beside it.
+    trail: list[Point] = field(default_factory=list)
 
     def returns_as(self, other: "Page") -> bool:
         """``other`` is this same page on a new connection."""
@@ -87,6 +102,9 @@ class Page:
         )
 
     def beside(self, other: "Page") -> bool:
+        # A page loaded before browsers sent an id is still beside itself.
+        if self is other or self.returns_as(other):
+            return True
         return (
             self.user_id == other.user_id
             and self.automated == other.automated
@@ -163,6 +181,51 @@ class CallWindows:
             "state": call.state,
         }
 
+    # -- which avatar is on a browser's computer ---------------------------
+
+    def _unplaced_avatars(self, page: Page) -> list[Page]:
+        """The avatars that could be on this browser's computer; none once one
+        is known to be."""
+        if page.avatar or not page.place.browser or self._avatar_for(page):
+            return []
+        return [
+            other
+            for other in self.pages
+            if other.avatar
+            and other.place.browser
+            and other.user_id == page.user_id
+            and other.automated == page.automated
+        ]
+
+    def _look_for_avatar(self, page: Page) -> None:
+        if self._unplaced_avatars(page):
+            page.send({"type": "locate"})
+
+    def _compare_mouse(self, page: Page) -> None:
+        browsers = [p for p in self.pages if not p.avatar] if page.avatar else [page]
+        for browser in browsers:
+            for avatar in self._unplaced_avatars(browser):
+                if (not page.avatar or avatar is page) and same_mouse(
+                    browser.trail, avatar.trail
+                ):
+                    self._place_beside(browser, avatar)
+                    break
+
+    def _place_beside(self, browser: Page, avatar: Page) -> None:
+        call, other = self._call_for(browser), self._call_for(avatar)
+        if call is not None and other is not None:
+            return  # two calls can't become one; the next movement asks again
+        join_computer(browser.place, avatar.place)
+        logger.info(
+            "call windows: browser %s is on avatar %s's computer",
+            browser.label,
+            avatar.label,
+        )
+        if call is not None:
+            self._prefer_avatar(call)
+        elif other is not None:
+            browser.send(self._call_frame(other))
+
     # -- pages come and go -------------------------------------------------
 
     def join(self, page: Page) -> None:
@@ -172,6 +235,8 @@ class CallWindows:
         self.pages.append(page)
         self.speech.back(page)
         self._welcome_back(page)
+        for other in self.pages if page.avatar else [page]:
+            self._look_for_avatar(other)
         call = self._call_for(page)
         if not page.avatar:
             if call is not None:
@@ -355,10 +420,25 @@ class CallWindows:
         if kind == "speak":
             reply = str(msg.get("reply") or "")
             if reply:
-                self.speech.ask(page, reply, msg.get("read_aloud") is True)
+                waited = msg.get("waited_ms")
+                if not isinstance(waited, int | float) or not 0 <= waited < 1e9:
+                    waited = 0
+                read_aloud = msg.get("read_aloud") is True
+                self.speech.ask(page, reply, read_aloud, waited / 1000)
             return
         if kind == "spoken":
             self.speech.done(page)
+            return
+        if kind == "moving":
+            avatars = self._unplaced_avatars(page)
+            for avatar in avatars:
+                avatar.send({"type": "track"})
+            if not avatars:
+                page.send({"type": "located"})
+            return
+        if kind == "trail":
+            page.trail = trail_of(msg.get("points"))
+            self._compare_mouse(page)
             return
         call = self._call_for(page)
         if kind == "start":

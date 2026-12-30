@@ -22,7 +22,7 @@ let hangUps = 0;
 const callIsOn = (over: Partial<VoiceCallControls> = {}) => store.getState().setControls({
   inCall: true, isStarting: false, botLabel: "Alpha", callDuration: 65, isMuted: false, isPaused: false, conversationPhase: "listening",
   callBot: "alpha", setMuted: (isMuted) => callIsOn({ ...over, isMuted }), setPaused() {}, sendNow: () => true, sendText: () => true,
-  cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0.4, voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {},
+  cancelPending: () => true, startOver: () => true, stopTalking: () => true, micLevel: () => 0.4, voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {}, switchBot() {}, async setNarrator() {},
   hangUp: () => { hangUps++; block(HANG_UP_BLOCKS_MS); store.getState().setControls(null); },
   ...over,
 });
@@ -62,6 +62,16 @@ export async function verifyCallEndTaps() {
     await page.__tap(box.left + box.width / 2, box.bottom + 2);
     await wait(600);
     checks["a tap 2 px below End hangs up"] = hangUps === 1;
+    await wait(1500);
+    callIsOn();
+    await wait(700);
+    hangUps = 0;
+    const edge = end()!.getBoundingClientRect();
+    await page.__tap(edge.right + 9, edge.top + 4);
+    await wait(600);
+    checks["a tap 9 px right of End hangs up"] = hangUps === 1;
+    checks["End is thumb-sized on a phone"] = innerWidth >= 560 || (edge.width === 56 && edge.height === 40);
+    checks["End's reach doesn't widen the page"] = document.documentElement.scrollWidth <= innerWidth;
     await wait(1500);
 
     for (const rate of [1, 6]) {

@@ -14,21 +14,21 @@ import { useVoiceAudition } from "./useVoiceAudition";
 
 export type VoicePreviewState = "idle" | "loading" | "playing";
 
-/** A missing backend URL (still resolving) reports `available: false`. */
-export function useVoicePreview(backendServerUrl: string | null) {
+/** A missing backend URL (still resolving) reports `available: false`; `call` voices don't need one. */
+export function useVoicePreview(backendServerUrl: string | null, kind: "listed" | "call" = "listed") {
   const audition = useVoiceAudition(backendServerUrl ?? "");
   const { playingKey, loadingKey, error, toggle: toggleAudition, stop } = audition;
-  const keyOf = (voiceId: string) => auditionKey({ kind: "listed", voice: voiceId });
+  const keyOf = (voiceId: string) => auditionKey({ kind, voice: voiceId });
   const stateOf = (voiceId: string): VoicePreviewState => {
     const key = keyOf(voiceId);
     return playingKey === key ? "playing" : loadingKey === key ? "loading" : "idle";
   };
   const errorOf = (voiceId: string) => (error?.key === keyOf(voiceId) ? error.message : null);
   const toggle = useCallback(
-    (voiceId: string) => void toggleAudition({ kind: "listed", voice: voiceId }, ""),
-    [toggleAudition],
+    (voiceId: string) => void toggleAudition({ kind, voice: voiceId }, ""),
+    [toggleAudition, kind],
   );
-  return { stateOf, errorOf, toggle, stop, available: !!backendServerUrl };
+  return { stateOf, errorOf, toggle, stop, available: kind === "call" || !!backendServerUrl };
 }
 
 export type VoicePreview = ReturnType<typeof useVoicePreview>;

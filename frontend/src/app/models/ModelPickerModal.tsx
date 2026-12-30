@@ -21,6 +21,8 @@ interface PickerCommonProps {
   onClose: () => void;
   /** Offer a "None" row that clears the selection (bot editor wants it). */
   includeNone?: boolean;
+  /** That row's words, when "None" doesn't say what happens. */
+  noneLabel?: string;
   /** Optional context line pinned to the footer (e.g. the chat "next message" hint). */
   footerNote?: ReactNode;
   /** When set, show a "+ Add model" action in the footer that invokes this
@@ -66,7 +68,7 @@ export type ModelPickerModalProps = AliasPickerProps | EndpointPickerProps;
  * outside-click dismissal doesn't tear it down.
  */
 export function ModelPickerModal(props: ModelPickerModalProps) {
-  const { open, onClose, includeNone = false, footerNote, onAddModel } = props;
+  const { open, onClose, includeNone = false, noneLabel = "None", footerNote, onAddModel } = props;
   const [query, setQuery] = useState("");
   const [previousOpen, setPreviousOpen] = useState(open);
   if (previousOpen !== open) {
@@ -91,7 +93,7 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
     <ModelPickerShell subtitle={subtitle} query={query} onQuery={setQuery} onClose={onClose} onAddModel={onAddModel} footerNote={footerNote}>
       {includeNone && !query && (
         <div className="mb-1">
-          <PickerRow title={<span className="text-white/60">None</span>} selected={noneSelected} onClick={pickNone} />
+          <PickerRow title={<span className="text-white/60">{noneLabel}</span>} selected={noneSelected} onClick={pickNone} />
         </div>
       )}
 

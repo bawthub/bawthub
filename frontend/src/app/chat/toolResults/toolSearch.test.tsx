@@ -22,9 +22,11 @@ test("parses tool_reference lists (also as JSON text) and the no-match string", 
   assert.equal(parseToolSearch([{ type: "text", text: "x" }]), null);
 });
 
-test("header summary names loaded tools, counts many, keeps keyword context", () => {
+test("header summary names every loaded tool, keeps keyword context", () => {
+  assert.equal(toolSearchSummary(call({ query: "select:mcp__srv__media_add,mcp__srv__media_queue" },
+    [ref("mcp__srv__media_add"), ref("mcp__srv__media_queue")])), "Loaded Media add, Media queue");
   assert.equal(toolSearchSummary(call({ query: "select:mcp__srv__media_add" }, [ref("mcp__srv__media_add")])), "Loaded Media add");
-  assert.equal(toolSearchSummary(call({ query: "slack send" }, [ref("mcp__s__a"), ref("mcp__s__b")])), "Loaded 2 tools for “slack send”");
+  assert.equal(toolSearchSummary(call({ query: "slack send" }, [ref("mcp__s__a"), ref("mcp__s__b")])), "Loaded A, B for “slack send”");
   assert.equal(toolSearchSummary(call({ query: "nope" }, "No matching deferred tools found")), "No matching tools");
   assert.equal(toolDetail(call({ query: "select:mcp__srv__media_add" }, [ref("mcp__srv__media_add")])), "Loaded Media add");
 });

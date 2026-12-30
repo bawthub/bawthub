@@ -22,6 +22,8 @@ import {
   TaskStepProgress,
 } from "../_components/TaskCard";
 import type { AllTasksRow } from "../_components/useTasksGrid";
+import { CoordinatorLine } from "../_components/TaskCoordinator";
+import { showsCoordinator } from "../_components/taskCoordinatorView";
 import { BlockedReason } from "../_components/BlockedReasonDialog";
 import { readCheckLinks } from "@/lib/taskCheckLinks";
 import type { BoardLane } from "@/lib/taskBoard";
@@ -53,7 +55,7 @@ export function BoardCard({
   onOpen: (id: string) => void;
 }) {
   const palette = bot ? getPalette(colorMap, bot.color) : null;
-  const checkLinks = task.status === "REVIEW" ? readCheckLinks(task.checkLinks) : [];
+  const checkLinks = task.status === "NEEDS_USER" ? readCheckLinks(task.checkLinks) : [];
   return (
     // shrink-0: the column is a scrolling flex stack, and an overflow-hidden
     // card would otherwise be squashed to fit instead of scrolling.
@@ -64,7 +66,7 @@ export function BoardCard({
         palette={palette}
         badge={null}
         bot={bot ? { name: bot.name, avatar: bot.avatar, slug: bot.slug } : null}
-        timestamp={Date.parse((task.status === "REVIEW" || archiveTo !== undefined ? task.statusSince : null) ?? task.updatedAt) || null}
+        timestamp={Date.parse((task.status === "REVIEW" || task.status === "NEEDS_USER" || archiveTo !== undefined ? task.statusSince : null) ?? task.updatedAt) || null}
         now={now}
       />
       {offFocus && (
@@ -98,12 +100,15 @@ export function BoardCard({
           </p>
         </TaskCardDetail>
       )}
-      {task.status === "REVIEW" && (
+      {task.status === "NEEDS_USER" && (
         <TaskCardDetail>
+          {checkLinks[0]?.steps[0] && (
+            <p className="mb-1.5 line-clamp-4 text-label font-medium text-amber-300 [overflow-wrap:anywhere]">{checkLinks[0].steps[0]}</p>
+          )}
           <p className="flex items-start gap-1.5 text-caption font-medium text-sky-200">
             <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             <span className="min-w-0 [overflow-wrap:anywhere]">
-              {checkLinks.length ? checkLinks[0].label : "Open task for review details"}
+              {checkLinks.length ? checkLinks[0].label : "Open task for details"}
               {checkLinks.length > 1 && <span className="ml-1 text-white/65">+{checkLinks.length - 1} more</span>}
             </span>
           </p>
@@ -127,6 +132,7 @@ export function BoardCard({
               now={now}
             />
           }
+          owner={showsCoordinator(task) && <CoordinatorLine status={task.status} coordinatorBotId={task.coordinatorBotId} />}
         >
             {archiveTo !== undefined && onArchive && (
               <ArchiveButton shortId={task.shortId} archive={archiveTo} onClick={() => onArchive(archiveTo)} />

@@ -16,7 +16,6 @@ neither the caller nor the bot is then shut out.
 from __future__ import annotations
 
 import asyncio
-import collections
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Literal
@@ -24,6 +23,7 @@ from typing import Literal
 import numpy as np
 
 from bawthub.constants import SAMPLE_RATE
+from bawthub.live_voice.room_level import RoomLevel
 from bawthub.voice_filter import BOT_VOICE_MARGIN, VoiceFilter
 
 logger = logging.getLogger(__name__)
@@ -54,10 +54,6 @@ RECHECK_EVERY_SEC = 0.5
 SOUND_ENDS_SEC = 0.35
 # The caller's first words are written down 1.4 to 1.8 s after they start talking.
 NEW_SOUND_SEC = 2.0
-# Sound is this far over the room's own level.
-ROOM_FACTOR = 3.0
-MIN_LEVEL = 0.003
-ROOM_SEC = 5.0
 
 State = Literal["quiet", "deciding", "open", "echo", "shut"]
 
@@ -92,7 +88,7 @@ class MicGate:
         self._judged = 0.0
         self._doubts = 0
         self._known = False  # at the last look
-        self._levels: collections.deque[tuple[float, float]] = collections.deque()
+        self._room = RoomLevel()
 
     def put(self, end_sec: float, samples: np.ndarray) -> None:
         self._frames.put_nowait((end_sec, samples))
@@ -115,17 +111,8 @@ class MicGate:
     def caller_talking(self) -> bool:
         return self.state in ("deciding", "open")
 
-    def _is_sound(self, end_sec: float, samples: np.ndarray) -> bool:
-        level = float(np.sqrt(np.mean(np.square(samples)))) if samples.size else 0.0
-        self._levels.append((end_sec, level))
-        while self._levels[0][0] < end_sec - ROOM_SEC:
-            self._levels.popleft()
-        room = float(np.percentile([v for _, v in self._levels], 10))
-        # Speech from the very first frame would otherwise count as the room.
-        return level >= max(MIN_LEVEL, min(ROOM_FACTOR * room, 0.02))
-
     async def step(self, end_sec: float, samples: np.ndarray) -> None:
-        sound = self._is_sound(end_sec, samples)
+        sound = self._room.is_sound(end_sec, samples)
         if sound:
             self._sound_end = end_sec
         ended = end_sec - self._sound_end >= SOUND_ENDS_SEC

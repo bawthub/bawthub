@@ -27,6 +27,38 @@
         <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
     </style>
 
+    <!-- A bot's call on a locked phone (RingActivity, activity_ring.xml). -->
+    <style name="RingScreen" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/ring_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+    <style name="RingButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_gravity">center_horizontal</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_horizontal</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="RingButtonCircle">
+        <item name="android:layout_width">@dimen/ring_button</item>
+        <item name="android:layout_height">@dimen/ring_button</item>
+        <item name="android:duplicateParentState">true</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:padding">@dimen/ring_button_pad</item>
+        <item name="android:src">@drawable/ic_ring_phone</item>
+    </style>
+    <style name="RingButtonLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:textColor">#E2E8F0</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
     </style>

@@ -375,9 +375,14 @@ async def test_the_callers_words_after_echo_are_all_kept(
     ],
 )
 async def test_first_word_turned_away_is_judged_again_after_the_next(
-    monkeypatch: pytest.MonkeyPatch, around: float, close: float, said: str
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    around: float,
+    close: float,
+    said: str,
 ) -> None:
     """TASK-4566: too little of the caller was in yet when it was judged."""
+    caplog.set_level("DEBUG")
     call = Call(monkeypatch, 0.05)
     h = call.handler
     h.voice_filter.score_over_playback = AsyncMock(
@@ -393,6 +398,11 @@ async def test_first_word_turned_away_is_judged_again_after_the_next(
     assert call.said == said
     # The re-read of the turn starts from its first word.
     assert (h.turn_word_secs[0] == pytest.approx(first_sec)) == ("banana" in said)
+    # TASK-4758: a turned-away word may be a bystander's; the log never holds it.
+    assert "Ignoring another voice over the reply" in caplog.text
+    assert "Turned-away word" in caplog.text
+    if "banana" not in said:
+        assert "banana" not in caplog.text
 
 
 @pytest.mark.asyncio

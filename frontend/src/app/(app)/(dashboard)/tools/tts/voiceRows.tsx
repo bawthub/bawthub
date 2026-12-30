@@ -77,7 +77,7 @@ export function useSavedVoiceList<C>(backendServerUrl: string, provider: VoicePr
   const panels = useVoicePanels();
   return favoritesFirst(listed, ({ star }) => favorites.wasStarred(star)).map(({ voice, row, star }) => ({
     voice,
-    isDefault: manage.isDefault(row),
+    inUse: manage.inUse(row),
     actions: {
       ...panels.of(voice.id),
       favorite: { on: favorites.has(star), onToggle: () => favorites.toggle(star) },
@@ -99,12 +99,12 @@ export function SavedVoiceRow<C>({ item, provider, preview, onStudio, busy, onEn
   extra?: ReactNode;
   children?: ReactNode;
 }) {
-  const { voice, isDefault, actions } = item;
+  const { voice, inUse, actions } = item;
   const loading = preview.loadingKey === voice.id;
   const playing = preview.playingKey === voice.id;
   return (
     <VoiceRow {...actions} name={voice.name || voice.id} hint={voice.id} provider={provider}
-      subline={[...subline, isDefault ? "Default" : ""].filter(Boolean).join(" · ")}
+      subline={[...subline, inUse ? "In use" : ""].filter(Boolean).join(" · ")}
       leading={<EnabledToggle checked={voice.enabled} disabled={busy} label={voice.name || voice.id} onChange={onEnabled} />}
       play={{
         state: loading ? "loading" : playing ? "playing" : "idle",

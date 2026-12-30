@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolActivityCall } from "./activity/agentActivity";
-import { isSecretRequestName, savedSecretMessage, secretRequest } from "./secretRequest";
+import { isSecretRequestName, keyRefusedMessage, keySavedMessage, savedSecretMessage, secretRequest } from "./secretRequest";
 import { describeExpiry, expiryChoice } from "@/lib/botSecrets";
 
 const call = (over: Partial<ToolActivityCall>): ToolActivityCall => ({
@@ -21,7 +21,7 @@ test("recognizes the tool on any MCP server", () => {
 
 test("a completed request opens the form with its purpose and expiry", () => {
   assert.deepEqual(secretRequest(call({})), {
-    name: "api-key", purpose: "Fixture service login", expiry: "1d", alreadyStored: false,
+    name: "api-key", purpose: "Fixture service login", expiry: "1d", alreadyStored: false, providerKey: null,
   });
 });
 
@@ -47,4 +47,18 @@ test("expiry text", () => {
   assert.equal(describeExpiry("2026-01-01T12:30:00Z", now), "expires in 30 min");
   assert.equal(describeExpiry("2026-01-01T15:00:00Z", now), "expires in 3 h");
   assert.equal(describeExpiry("2026-01-01T11:00:00Z", now), "expired");
+});
+
+test("a provider's key names where it goes and what it replaces", () => {
+  const asked = (more: object) => secretRequest(call({ result: JSON.stringify({
+    status: "requested", name: "api-key", provider_id: "sample-api", provider: "Sample API", key_name: "Account 1", ...more }) }))?.providerKey;
+  assert.deepEqual(asked({}), { providerId: "sample-api", provider: "Sample API", keyName: "Account 1", replaces: null });
+  assert.deepEqual(asked({ replaces_last4: "2222", replaces_since: "2026-01-01" })?.replaces, { last4: "2222", since: "2026-01-01" });
+});
+
+test("what the bot is told keeps names and the provider's words in backticks", () => {
+  const key = { providerId: "sample-api", provider: "Sample API", keyName: "use `my` key", replaces: null };
+  assert.equal(keySavedMessage(key, "1111"), "The Sample API key `use my key` is connected. It ends in 1111.");
+  assert.equal(keyRefusedMessage({ ...key, keyName: "Sample API" }, "No `such`\nkey"),
+    "The Sample API key is not connected: `No such key`");
 });

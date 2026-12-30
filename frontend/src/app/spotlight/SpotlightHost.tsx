@@ -47,10 +47,15 @@ const Spotlight = dynamic<SearchProps>(() => import("./Spotlight"), { preload: t
 
 /** Owns the search shortcut. Search itself loads on first open, then stays mounted to keep its query. */
 export default function SpotlightHost() {
-  const { isOpen, toggle } = useSpotlight();
+  const { isOpen, toggle, given } = useSpotlight();
   const [used, setUsed] = useState(false);
   const [startQuery, setStartQuery] = useState("");
+  const [taken, setTaken] = useState(given);
   if (isOpen && !used) setUsed(true);
+  if (given && given !== taken) {
+    setTaken(given);
+    setStartQuery(given.words);
+  }
   useBackClosesViewer(isOpen);
 
   useEffect(() => {

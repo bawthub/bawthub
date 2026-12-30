@@ -9,6 +9,7 @@ import { VRM, VRMExpressionPresetName, VRMHumanBoneName } from "@pixiv/three-vrm
 import type { ModelType, MorphRef, BonesState } from "./types";
 import type { CreatureMotion } from "./creature/CreatureMotion";
 import type { PoseDriver } from "./pose/poseDriver";
+import { mouthShape, type MouthShape } from "./mouthShape";
 import { frameDrivers } from "./motionRecorder";
 import { GLANCE_HEAD_SHARE, GlanceController, lookUp, type GlanceOffsets } from "./glance";
 import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
@@ -138,7 +139,7 @@ export function useLipSync({
   conversationRef,
   pose,
 }: UseLipSyncArgs) {
-  const freqDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(512));
+  const freqDataRef = useRef<Float32Array<ArrayBuffer>>(new Float32Array(512));
   const timeDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(2048)); // waveform for RMS
   const overriddenExpressionsRef = useRef<Set<string>>(new Set()); // expressions an override set last frame
   const jawOpenRef = useRef(0);          // "aa" / jaw-open channel
@@ -146,7 +147,7 @@ export function useLipSync({
   const ouRef = useRef(0);               // "ou"/"oh" rounded-mouth channel
   const peakRef = useRef(0.15);          // AGC running peak for amplitude normalization
   const floorRef = useRef(0);            // AGC adaptive floor (sustained-sound baseline)
-  const centroidRef = useRef(0.4);       // low-passed spectral centroid → vowel SHAPE
+  const shapeRef = useRef<MouthShape>({ jaw: 0.5, wide: 0, round: 0.3 }); // low-passed vowel SHAPE
   const openRef = useRef(0);             // smoothed mouth-openness envelope (pre-gamma)
   const gestureRef = useRef(0);          // slow speech-energy follower → body/head/arm motion
   // Lazy one-time probe of which extra viseme expressions this VRM exposes.
@@ -260,9 +261,8 @@ export function useLipSync({
     // true loudness and real silences. getByteFrequencyData is a compressed dB
     // scale that stays high through continuous speech and PINS THE MOUTH OPEN —
     // the biggest single cause
-    // of the old erratic feel. The spectral centroid still picks the mouth SHAPE
-    // (0 = dark/rounded vowels, 1 = bright/spread), but it's noisy frame-to-frame
-    // so it gets a hard low-pass before it can wobble the visemes.
+    // of the old erratic feel. The spectrum picks the mouth SHAPE (mouthShape),
+    // smoothed a little so it can't wobble the visemes.
     let loudTarget = 0;   // 0..1 normalized loudness target (pre-smoothing/gamma)
     let speaking = false;
     const analyser = analyserRef.current;
@@ -295,24 +295,16 @@ export function useLipSync({
       );
       speaking = gated > 0.01;
 
-      // --- Shape: spectral centroid over the vocal band, heavily low-passed ---
+      // --- Shape: which vowel it sounds like ---
       const bins = analyser.frequencyBinCount;
-      if (freqDataRef.current.length !== bins) freqDataRef.current = new Uint8Array(bins);
-      analyser.getByteFrequencyData(freqDataRef.current);
-      const hzPerBin = analyser.context.sampleRate / 2 / bins;
-      // ~130Hz–3600Hz: the band carrying the formants that separate vowels.
-      const lo = Math.max(1, Math.floor(130 / hzPerBin));
-      const hi = Math.min(bins, Math.ceil(3600 / hzPerBin));
-      let weighted = 0;
-      let magSum = 0;
-      for (let i = lo; i < hi; i++) {
-        const m = freqDataRef.current[i] / 255;
-        weighted += m * i;
-        magSum += m;
-      }
-      if (magSum > 0.0001) {
-        const c = THREE.MathUtils.clamp((weighted / magSum - lo) / Math.max(1, hi - lo), 0, 1);
-        centroidRef.current += (c - centroidRef.current) * fps60(0.08); // ~120ms low-pass
+      if (freqDataRef.current.length !== bins) freqDataRef.current = new Float32Array(bins);
+      analyser.getFloatFrequencyData(freqDataRef.current);
+      const heard = speaking ? mouthShape(freqDataRef.current, analyser.context.sampleRate / 2 / bins) : null;
+      if (heard) {
+        const shape = shapeRef.current, k = fps60(0.25); // ~60ms low-pass
+        shape.jaw += (heard.jaw - shape.jaw) * k;
+        shape.wide += (heard.wide - shape.wide) * k;
+        shape.round += (heard.round - shape.round) * k;
       }
     } else if (isSpeaking) {
       loudTarget = audioAmplitudeRef.current;
@@ -327,8 +319,6 @@ export function useLipSync({
     // speech reaches a clearly open mouth (TASK-3099: 1.3/0.95 barely moved it).
     openRef.current += (loudTarget - openRef.current) * fps60(loudTarget > openRef.current ? 0.6 : 0.35);
     const open = Math.min(1, openRef.current * 1.3);
-    // Remap the (low-biased) smoothed centroid into a usable spread factor.
-    const spread = THREE.MathUtils.clamp((centroidRef.current - 0.12) * 3.0, 0, 1);
 
     // Slow speech-energy follower that drives ALL body/head/arm gesture below.
     // Ramps in over ~0.3s and fades out over ~0.8s, so gestures swell and settle
@@ -360,17 +350,21 @@ export function useLipSync({
       }
 
       if (!mouthOverridden) {
-        // Blend three mouth channels from loudness (open) + vowel shape (spread):
-        //  aa — jaw drop, dominant on open/central vowels
-        //  ih — lips spread wide (bright vowels, high formant)
-        //  ou — lips rounded (dark vowels, low formant)
-        const targetAa = open * (0.7 + 0.3 * (1 - Math.abs(spread - 0.5) * 2));
-        const targetIh = open * spread;
-        const targetOu = open * (1 - spread) * 0.9;
+        // Blend three mouth channels from loudness (open) + vowel shape:
+        //  aa — jaw drop, for open vowels; the only one some models have, so
+        //       there it follows loudness alone
+        //  ih — lips spread wide
+        //  ou — lips rounded
+        const support = visemeSupportRef.current;
+        const shape = shapeRef.current;
+        const lips = !!support && hasAaExpression && (support.ih || support.ee) && (support.ou || support.oh);
+        const targetAa = open * (lips ? 0.35 + 0.65 * shape.jaw : 1);
+        const targetIh = open * shape.wide;
+        const targetOu = open * shape.round * 0.9;
         // Asymmetric slew: quick to open, and a brisk close so the mouth snaps
         // shut between syllables instead of hanging open through the whole line.
         const slew = (cur: number, tgt: number) =>
-          THREE.MathUtils.lerp(cur, tgt, fps60(tgt > cur ? 0.5 : 0.42));
+          THREE.MathUtils.lerp(cur, tgt, fps60(tgt > cur ? 0.75 : 0.6));
         jawOpenRef.current = slew(jawOpenRef.current, targetAa);
         ihRef.current = slew(ihRef.current, targetIh);
         ouRef.current = slew(ouRef.current, targetOu);

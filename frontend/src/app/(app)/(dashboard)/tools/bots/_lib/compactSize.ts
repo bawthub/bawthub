@@ -60,7 +60,5 @@ export function useCompactSize(form: Pick<BotEditorForm, "agent_backend" | "endp
     endpoint, issue,
     placeholder: size > 0 ? tokens(size) : followed ?? "",
     note: `Leave blank to use the model’s setting${followed === null ? "" : ` (${followed})`}.`,
-    /** The size in use, for someone who can't edit it. */
-    shown: form.agent_compact_size ? say(Number(form.agent_compact_size)) : followed ?? "Same as its model",
   };
 }

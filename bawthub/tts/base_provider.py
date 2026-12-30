@@ -49,6 +49,17 @@ class TTSWordTiming(BaseModel):
     text: str
     start_s: float
     stop_s: float
+    #: The engine gives no word times, so these are spread by length: close
+    #: enough to find a sentence, not to light a word (TASK-4196).
+    estimated: bool = False
+
+
+def word_fields(word: TTSWordTiming) -> dict[str, object]:
+    """A word as clients get it: `at` is seconds into its audio."""
+    fields: dict[str, object] = {"text": word.text, "at": round(word.start_s, 3)}
+    if word.estimated:
+        fields["estimated"] = True
+    return fields
 
 
 TTSMessage = Annotated[

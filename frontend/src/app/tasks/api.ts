@@ -44,6 +44,8 @@ export interface AgentTask {
   waitingOn?: TaskWaitingOn | null;
   waitingReason?: string | null;
   waitingSince?: string | null;
+  /** TASK-4685: the bot that checks the finished work; null = the app picks one at REVIEW. */
+  coordinatorBotId?: string | null;
   /** TASK-1422: stored "Where to look" links, read with readCheckLinks (@/lib/taskCheckLinks). */
   checkLinks?: unknown;
   /** TASK-3558: Playground artifacts that are the design spec, read with readSpecArtifacts (@/lib/taskSpecArtifacts). */
@@ -337,7 +339,7 @@ export const agentsApi = {
     }),
 
   /** `hold`: the server doesn't message the bot this write gives the card to; the caller does. */
-  updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "outcome" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { hold?: boolean; imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
+  updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "outcome" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "coordinatorBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { hold?: boolean; imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
     requestTask<AgentTask>(`/api/tasks/tasks/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),

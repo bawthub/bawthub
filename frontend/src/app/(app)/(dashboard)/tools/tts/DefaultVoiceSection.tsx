@@ -17,6 +17,7 @@ import {
 import RetryButton from "../../tasks/_components/RetryButton";
 import { requestJson } from "@/lib/apiClient";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
+import { groupByGender, voiceGender } from "@/app/chat/voice/voiceTags";
 import { SectionCard } from "./SectionCard";
 
 const KEY = "default_voice";
@@ -27,8 +28,7 @@ export function defaultVoiceOptions(voices: readonly MultiProviderVoice[], curre
   if (current && !voices.some((v) => v.id === current)) {
     opts.push({ value: current, label: savedVoiceLabel(current, voices) });
   }
-  for (const v of voices) opts.push({ value: v.id, label: `${v.name || v.id} · ${engineLabel(v.provider)}` });
-  return opts;
+  return [...opts, ...groupByGender(voices, voiceGender, (v) => ({ value: v.id, label: `${v.name || v.id} · ${engineLabel(v.provider)}` }))];
 }
 
 export default function DefaultVoiceSection({ backendServerUrl }: { backendServerUrl: string }) {

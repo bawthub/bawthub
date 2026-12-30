@@ -29,3 +29,14 @@ test("feedback opens with a trimmed prefill, and run ids never repeat after a cl
   assert.equal(second?.prefill, "");
   assert.ok(second && first && second.openId > first.openId);
 });
+
+test("limits opens, and running it again closes it", () => {
+  const open = () => useAppActionStore.getState().limitsOpen;
+  runAppAction("limits");
+  assert.equal(open(), true);
+  runAppAction("limits");
+  assert.equal(open(), false);
+  runAppAction("limits");
+  useAppActionStore.getState().closeLimits();
+  assert.equal(open(), false);
+});

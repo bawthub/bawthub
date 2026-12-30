@@ -5,11 +5,10 @@ import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { insertSnippet, PROMPT_SNIPPETS } from "./promptSnippets";
 
 /** The system prompt in the whole window. A saved bot can also be saved from here. */
-export function PromptFullscreenModal({ name, text, onText, preview: previewing, onPreview, onClose, save }: {
+export function PromptFullscreenModal({ name, text, onText, preview, onPreview, onClose, save }: {
   name: string;
   text: string;
-  /** Left out for someone who may only read it. */
-  onText?: (text: string) => void;
+  onText: (text: string) => void;
   preview: boolean;
   onPreview: (preview: boolean) => void;
   onClose: () => void;
@@ -17,7 +16,6 @@ export function PromptFullscreenModal({ name, text, onText, preview: previewing,
 }) {
   useBackClosesViewer();
   const boxRef = useRef<HTMLTextAreaElement | null>(null);
-  const preview = previewing || !onText;
   return (
     <PopupShell onClose={onClose} label="System Prompt"
       overlayClassName="bg-slate-950/95 backdrop-blur-sm"
@@ -29,7 +27,7 @@ export function PromptFullscreenModal({ name, text, onText, preview: previewing,
           <p className="shrink-0 text-body font-semibold text-white/80">System Prompt</p>
           {name && <span title={name} className="min-w-0 truncate text-caption text-white/40">{name}</span>}
           <span className="shrink-0 text-caption text-white/35 tabular-nums">{text.length} chars</span>
-          {onText && <div className="flex shrink-0 items-center rounded-md border border-white/10 overflow-hidden">
+          <div className="flex shrink-0 items-center rounded-md border border-white/10 overflow-hidden">
             <button
               type="button"
               onClick={() => onPreview(false)}
@@ -44,10 +42,10 @@ export function PromptFullscreenModal({ name, text, onText, preview: previewing,
             >
               Preview
             </button>
-          </div>}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onText && !preview && (
+          {!preview && (
             <>
               {PROMPT_SNIPPETS.map((snippet) => (
                 <button
@@ -86,7 +84,7 @@ export function PromptFullscreenModal({ name, text, onText, preview: previewing,
         <textarea
           ref={boxRef}
           value={text}
-          onChange={(event) => onText?.(event.target.value)}
+          onChange={(event) => onText(event.target.value)}
           className="flex-1 w-full px-6 py-4 bg-transparent text-body leading-relaxed text-cyan-50 placeholder:text-white/30 focus:outline-none resize-none"
           autoFocus
         />

@@ -51,10 +51,35 @@ export interface VoiceCallControls {
   /** TASK-2785: voices the call bot can speak with, and the one in use. */
   voices: { id: string; name: string; /** TASK-2788: the voice honours a speech speed. */ speed?: boolean; /** The Moshi recording it speaks with; the voice's own speed is saved with it (TASK-3838). */ moshiPath?: string; provider?: string; locale?: string }[];
   voiceId: string | null;
-  setVoice: (voiceId: string | null) => void;
+  setVoice: (voiceId: string | null) => void | Promise<void>;
   /** TASK-4523: the call bot's own speech speed; null follows its voice's. */
   speed: number | null;
   setSpeed: (speed: number | null) => void;
+  /** TASK-4740: move the call to this bot. Nothing changes until it has moved; `switchRefused` says when it can't. */
+  switchBot: (bot: string) => void;
+  /** TASK-4742: Narrator speaks on this call, not the bot itself. This call only; rejects with why it can't. */
+  setNarrator: (on: boolean) => Promise<void>;
+}
+
+/** TASK-4740: a bot picked by hand that the call couldn't move to. */
+export interface SwitchRefused {
+  bot: string;
+  /** The voice server's reason, or `connecting` when it couldn't be asked yet. */
+  reason: string;
+}
+
+export const SWITCH_REFUSED_MS = 6_000;
+let refusedTimer: ReturnType<typeof setTimeout> | undefined;
+/** Say it for a moment in the windows showing the call. */
+export function refuseSwitch(bot: string, reason: string): void {
+  clearTimeout(refusedTimer);
+  useVoiceCallControls.setState({ switchRefused: { bot, reason } });
+  refusedTimer = setTimeout(forgetRefusal, SWITCH_REFUSED_MS);
+}
+/** It no longer holds: another bot is being tried, or the call has moved, ended or connected. */
+export function forgetRefusal(): void {
+  clearTimeout(refusedTimer);
+  if (useVoiceCallControls.getState().switchRefused) useVoiceCallControls.setState({ switchRefused: null });
 }
 
 /** TASK-2785: the finished utterance shown for review before it is sent. */
@@ -105,6 +130,8 @@ export interface CallResume {
   seconds: number;
   muted: boolean;
   paused: boolean;
+  /** Whether Narrator spoke on it. Without it the bot's own setting holds. */
+  narrator?: boolean | null;
 }
 
 /** `source` of a start the shared call asked for; it runs in this window. */
@@ -181,8 +208,12 @@ interface VoiceCallControlsState {
   turnFailed: boolean;
   /** Id of this window's call once its server session is set up. */
   callSession: string | null;
+  /** TASK-4742: Narrator speaks on the call on screen, or the bot itself; null until the voice server says. */
+  narrator: boolean | null;
   /** TASK-4241: the bot this window's call is about to go on with. */
   callSwitch: { id: string; bot: string } | null;
+  /** Set by `refuseSwitch`, for a moment. */
+  switchRefused: SwitchRefused | null;
   startRequested: boolean;
   /** Bot of the pane that asked for the call; the call binds to it, not the primary pane. */
   requestedBot: string | null;
@@ -218,6 +249,12 @@ interface VoiceCallControlsState {
   /** TASK-4101: this window is playing the bot's voice right now. Unlike
    *  botHeard it goes false in a pause mid-reply, while the bot works. */
   botSpeaking: boolean;
+  /** TASK-4692: what a live voice is saying itself, until the chat has its saved message. */
+  voiceLine: VoiceLine | null;
+  /** The words heard next are this line's; the same id again changes nothing. */
+  voiceLineBegan: (id: string, bot: string, tells?: string) => void;
+  /** The call is over: its last line stays until the saved message can have come. */
+  dropVoiceLine: (id: string) => void;
   appendBotSpeech: (delta: string) => void;
   clearBotSpeech: () => void;
   pendingSubmit: PendingSubmit | null;
@@ -261,6 +298,22 @@ interface VoiceCallControlsState {
   setCallBarClearance: (v: { bot: string; px: number } | null) => void;
 }
 
+export interface VoiceLine {
+  /** Its saved message's id. */
+  id: string;
+  bot: string;
+  /** The prompt whose reply it tells; empty for words of its own. */
+  tells?: string;
+  /** As much as has been heard. */
+  text: string;
+  /** Seconds, when it began. */
+  at: number;
+  /** The caller's lines (heardItems) it came after. */
+  answers: string[];
+  /** Words heard now belong to another reply. */
+  over: boolean;
+}
+
 /** Add a piece with the spaces it came with (a word of its own starts with one),
  *  leaving no doubled space and none before punctuation. */
 export function joinTranscript(text: string, piece: string): string {
@@ -283,7 +336,9 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   callConnected: false,
   turnFailed: false,
   callSession: null,
+  narrator: null,
   callSwitch: null,
+  switchRefused: null,
   startRequested: false,
   requestedBot: null,
   callThread: null,
@@ -341,8 +396,19 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   botHeard: false,
   setBotHeard: (botHeard) => set({ botHeard }),
   botSpeaking: false,
-  appendBotSpeech: (delta) => set((s) => ({ botReply: joinTranscript(s.botReply, delta) })),
-  clearBotSpeech: () => set({ botReply: "", botHeard: false }),
+  voiceLine: null,
+  voiceLineBegan: (id, bot, tells) => set((s) => (s.voiceLine?.id === id ? s : {
+    voiceLine: { id, bot, tells, text: "", at: Date.now() / 1000, answers: s.heardItems.map(({ item }) => item), over: false },
+  })),
+  dropVoiceLine: (id) => set((s) => (s.voiceLine?.id === id ? { voiceLine: null } : s)),
+  appendBotSpeech: (delta) => set((s) => ({
+    botReply: joinTranscript(s.botReply, delta),
+    ...(s.voiceLine && !s.voiceLine.over && { voiceLine: { ...s.voiceLine, text: joinTranscript(s.voiceLine.text, delta) } }),
+  })),
+  clearBotSpeech: () => set((s) => ({
+    botReply: "", botHeard: false,
+    ...(s.voiceLine && { voiceLine: { ...s.voiceLine, over: true } }),
+  })),
   pendingSubmit: null,
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
   droppedUtterance: null,
@@ -397,6 +463,16 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     });
   },
 }));
+
+const canMove = (c: VoiceCallControls | null) => !!c?.inCall && !c.reconnecting;
+// Every window showing the call has its own copy of the refusal, so each watches the call itself.
+useVoiceCallControls.subscribe(({ controls: now, switchRefused }, { controls: was }) => {
+  if (!switchRefused || now === was) return;
+  const ended = !!was?.inCall && !now?.inCall;
+  const moved = !!was?.callBot && !!now?.callBot && was.callBot !== now.callBot;
+  const connected = switchRefused.reason === "connecting" && !canMove(was) && canMove(now);
+  if (ended || moved || connected) forgetRefusal();
+});
 
 /** The call to show: the live one, or the one that is ending. */
 export function useShownCall(): VoiceCallControls | null {

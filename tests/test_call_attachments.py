@@ -12,6 +12,7 @@ import bawthub.llm.llm_utils as llm_mod
 import bawthub.openai_realtime_api_events as ora
 from bawthub.call_attachments import CallAttachments, with_attachments
 from bawthub.call_windows import CallWindows
+from bawthub.carried_attachments import CarriedAttachments
 from bawthub.handler import BawtHubHandler
 from bawthub.llm import llm_utils
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER, StatelessLLMStream
@@ -386,6 +387,27 @@ async def test_removed_from_the_box_while_going_out_stays_removed():
     held.update(item("a", "removed"))
     held.give_back(taken)
     assert (await held.take()).ids == ["asset-b"]
+
+
+@pytest.mark.asyncio
+async def test_two_messages_out_at_once_keep_their_own():
+    """TASK-4749: Narrator can hand over a second request before the first is in."""
+    box = CallAttachments()
+    told: list[Any] = []
+    first, second = (
+        CarriedAttachments(box, StatelessLLMStream(), words, told.append)
+        for words in ("one", "two")
+    )
+    box.update(item("a"))
+    await first.take()
+    box.update(item("b"))
+    await second.take()
+    second.settle()
+    # The page frees every claim when one message is in, so "a" is claimed anew.
+    assert [e.keys for e in told] == [["a"], ["a", "b"], ["b"], ["a"]]
+    first.settle(httpx.ConnectTimeout("slow"))
+    assert told[-1].keys == []
+    assert (await box.take()).ids == ["asset-a"]
 
 
 @pytest.mark.asyncio

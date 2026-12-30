@@ -13,6 +13,10 @@ if TYPE_CHECKING:
 for _name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
     os.environ.pop(_name, None)
 
+# No test reaches a live llm-bawt on this machine: constants.py reads this at
+# import and falls back to localhost:8642. Nothing listens on port 9.
+os.environ["BAWTHUB_LLM_URL"] = "http://127.0.0.1:9"
+
 
 @pytest.fixture(autouse=True)
 def ensure_event_loop():

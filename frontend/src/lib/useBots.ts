@@ -51,6 +51,8 @@ export interface BotRecord {
   tags?: string[] | null;
   /** What its role tags let it do, sorted, e.g. "coordinate". Null = unreadable. */
   capabilities?: string[] | null;
+  /** Made by `bawt-testbot`: starts hidden in bot lists. See `@/lib/hiddenBots`. */
+  test_bot?: boolean;
   /** Retired slugs that resolve to this bot (llm-bawt TASK-1900), cleaned form.
    *  Null = unreadable: unknown routes then fail closed as unavailable. */
   aliases?: string[] | null;

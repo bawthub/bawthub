@@ -24,6 +24,10 @@ export const isMac = () => /Mac|iPhone|iPad/i.test(navigator.platform);
 interface SpotlightContextValue {
   isOpen: boolean;
   open: () => void;
+  /** Opens search with these words already in it. */
+  openWith: (words: string) => void;
+  /** The words last given to `openWith`, a new object each time. */
+  given: { words: string } | null;
   close: () => void;
   toggle: () => void;
 }
@@ -32,10 +36,12 @@ const SpotlightContext = createContext<SpotlightContextValue | null>(null);
 
 export function SpotlightProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [given, setGiven] = useState<SpotlightContextValue["given"]>(null);
   const open = useCallback(() => setIsOpen(true), []);
+  const openWith = useCallback((words: string) => { setGiven({ words }); setIsOpen(true); }, []);
   const close = useCallback(() => setIsOpen(false), []);
   const toggle = useCallback(() => setIsOpen((v) => !v), []);
-  const value = useMemo(() => ({ isOpen, open, close, toggle }), [isOpen, open, close, toggle]);
+  const value = useMemo(() => ({ isOpen, open, openWith, given, close, toggle }), [isOpen, open, openWith, given, close, toggle]);
   return <SpotlightContext.Provider value={value}>{children}</SpotlightContext.Provider>;
 }
 
@@ -47,6 +53,8 @@ export function useSpotlight(): SpotlightContextValue {
     return {
       isOpen: false,
       open: () => {},
+      openWith: () => {},
+      given: null,
       close: () => {},
       toggle: () => {},
     };

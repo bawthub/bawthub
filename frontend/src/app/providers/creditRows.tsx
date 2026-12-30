@@ -11,8 +11,7 @@ import type { ProviderUsage } from "@/app/chat/useUsage";
 import { formatDuration } from "@/lib/dates";
 import type { ProviderKey } from "./useProviders";
 
-/** One row per API key or prepaid account: the same columns on Home, Limits and
- * under each provider in Models. A narrow sheet folds "In" under the date and
+/** One row per API key, under its provider in Models. A narrow sheet folds "In" under the date and
  * the last four into the breakdown. */
 const COLUMNS = "grid-cols-[minmax(0,1fr)_70px_86px_12px] @max-[330px]:grid-cols-[minmax(0,1fr)_74px_72px_11px] @[31rem]:grid-cols-[minmax(0,1fr)_124px_75px_90px_14px] @[41rem]:grid-cols-[minmax(0,1fr)_80px_130px_76px_94px_14px]";
 const WIDE = "hidden @[41rem]:block";
@@ -30,15 +29,14 @@ export function CreditHeader({ name = "Account" }: { name?: string }) {
 }
 
 /** A row that opens its details right below itself. */
-export function Expandable({ columns, label, tone, startOpen = false, details, children }: {
+function Expandable({ columns, label, tone, details, children }: {
   columns: string;
   label: string;
   tone?: "warning" | "error";
-  startOpen?: boolean;
   details: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(startOpen);
+  const [open, setOpen] = useState(false);
   const id = useId();
   return (
     <div>
@@ -48,7 +46,7 @@ export function Expandable({ columns, label, tone, startOpen = false, details, c
   );
 }
 
-export function RowIssue({ issue }: { issue: { text: string; tone: "warning" | "error" } }) {
+function RowIssue({ issue }: { issue: { text: string; tone: "warning" | "error" } }) {
   return (
     <span className={clsx("col-span-full flex items-center gap-1.5 pb-1 text-caption", issue.tone === "error" ? "text-red-300" : "text-amber-200")}>
       <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{issue.text}
@@ -99,23 +97,21 @@ export function CreditRow({ title, note, dot, last4, report, left, issue, detail
   );
 }
 
-export function DetailLine({ left, right }: { left: ReactNode; right?: ReactNode }) {
+function DetailLine({ left, right }: { left: ReactNode; right?: ReactNode }) {
   return <div className="flex min-h-6 items-center justify-between gap-3"><span className="min-w-0 break-words">{left}</span>{right && <span className="shrink-0 text-right tabular-nums">{right}</span>}</div>;
 }
 
-export function readText(report: ProviderUsage | null | undefined): string | null {
+function readText(report: ProviderUsage | null | undefined): string | null {
   if (!report?.fetched_at) return report?.cached ? "Cached" : null;
   const age = Date.now() / 1000 - report.fetched_at;
   return `${report.cached ? "Cached" : "Read"} ${age < 5 ? "just now" : `${formatDuration(age)} ago`}`;
 }
 
 /** Whose key it is, each dated part of its credit, and how the balance is worked out. */
-export function CreditBreakdown({ report, accountKey = report?.key, name, actions, children }: {
+export function CreditBreakdown({ report, accountKey = report?.key, name, children }: {
   report: ProviderUsage | null;
   accountKey?: ProviderKey | null;
   name: string;
-  /** Beside how the balance is worked out, to save a line. */
-  actions?: ReactNode;
   children?: ReactNode;
 }) {
   const balance = report?.balance;
@@ -127,10 +123,7 @@ export function CreditBreakdown({ report, accountKey = report?.key, name, action
       <DetailLine key={index} left={`${creditExpiry(credit).full}${hasExpired(credit) ? " · expired" : ""}`} right={balanceAmount(balance, credit.remaining_usd)} />
     ))}
     {balance?.source === "provider_reported" && <p>Reported by the provider.</p>}
-    {(balance || actions) && <div className="flex flex-wrap items-start gap-x-4">
-      {balance && <div className="min-w-0 flex-1 basis-28"><BalanceCostNotice balance={balance} /></div>}
-      {actions && <div className={`ml-auto ${rowActions}`}>{actions}</div>}
-    </div>}
+    {balance && <BalanceCostNotice balance={balance} />}
     {children}
   </>;
 }

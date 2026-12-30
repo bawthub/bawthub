@@ -8,7 +8,7 @@
 
 export const TASK_STATUSES = [
   "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW",
-  "COMPLETED", "FAILED", "BUG", "CANCELLED", "DELETED", "BLOCKED", "WAITING",
+  "COMPLETED", "FAILED", "BUG", "CANCELLED", "DELETED", "BLOCKED", "WAITING", "NEEDS_USER",
 ] as const;
 
 /**
@@ -35,7 +35,7 @@ export interface TaskStatusInfo {
   order: number;
   /**
    * Lifecycle grouping used by the open/closed filters:
-   *  - "open":   live work that still needs attention (incl. BUG, REVIEW, BLOCKED)
+   *  - "open":   live work that still needs attention (incl. BUG, REVIEW, NEEDS_USER, BLOCKED)
    *  - "closed": terminal states
    *  - "hidden": tombstone (DELETED), never in a filter or the picker
    */
@@ -50,7 +50,10 @@ export const TASK_STATUS_INFO: Record<TaskStatus, TaskStatusInfo> = {
   // TASK-2115: built work parked on a restart, release, decision or outside
   // event. Shown in the In Progress column; doesn't count toward a bot's WIP.
   WAITING: { label: "Waiting", order: 3.5, group: "open" },
+  // TASK-4685: finished work its coordinator checks. It never needs the user.
   REVIEW: { label: "Review", order: 4, group: "open" },
+  // The only status that means the user is needed; checkLinks say where and for what.
+  NEEDS_USER: { label: "Needs you", order: 4.5, group: "open" },
   // TASK-1368: the only gate between a task and COMPLETED: open work waiting
   // on something only a person can do or decide (blockedReason says what).
   BLOCKED: { label: "Blocked", order: 5, group: "open" },

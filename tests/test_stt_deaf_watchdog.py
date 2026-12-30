@@ -63,6 +63,8 @@ async def test_loud_mic_with_no_words_reconnects_stt(
     handler = listening_handler(monkeypatch, stt)
     reconnect = AsyncMock()
     monkeypatch.setattr(handler.stt_link, "_reconnect", reconnect)
+    # The check for an unheard voice, which is quicker, has its own tests.
+    monkeypatch.setattr(handler.stt_link, "watch_unheard", lambda *_: None)
 
     with caplog.at_level(logging.WARNING, logger="bawthub.stt_link"):
         await feed(handler, LOUD, STT_DEAF_AUDIBLE_SEC - 1)
@@ -103,6 +105,7 @@ async def test_reconnect_that_hears_nothing_backs_off(
     handler = listening_handler(monkeypatch, stt)
     reconnect = AsyncMock()
     monkeypatch.setattr(handler.stt_link, "_reconnect", reconnect)
+    monkeypatch.setattr(handler.stt_link, "watch_unheard", lambda *_: None)
 
     await feed(handler, LOUD, STT_DEAF_AUDIBLE_SEC + 0.2)
     await asyncio.sleep(0)

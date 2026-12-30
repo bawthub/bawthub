@@ -7,8 +7,10 @@ import { asRecord, clip, closeJson, finishedResult, list, num, plural, records, 
 
 /* ─── Web search ────────────────────────────────────────── */
 
-export interface SearchHit { title: string; url: string; snippet?: string }
-export interface SearchView { query?: string; providers: string[]; hits: SearchHit[]; answer?: string }
+/** `facts`: who wrote it, when, and its upvotes, views or likes. */
+export interface SearchHit { title: string; url: string; snippet?: string; facts?: string }
+/** `problem`: why nothing could be searched, which is not the same as finding nothing. */
+export interface SearchView { query?: string; providers: string[]; hits: SearchHit[]; answer?: string; problem?: string }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
@@ -47,7 +49,7 @@ export function readablePageText(markdown: string): string {
 function hitOf(raw: Json): SearchHit | null {
   const url = str(raw.url) ?? str(raw.link);
   if (!url) return null;
-  // x_search posts have no title: the post text leads, its date follows.
+  // Posts from the retired x_search tool have no title: the post text leads, its date follows.
   const post = str(raw.text);
   if (!str(raw.title) && post) {
     const text = plainSnippet(post);
@@ -58,16 +60,21 @@ function hitOf(raw: Json): SearchHit | null {
     return { title, url, snippet: [title === text ? undefined : text, meta].filter(Boolean).join(" · ") || undefined };
   }
   const snippet = str(raw.snippet) ?? str(raw.description) ?? str(raw.content);
-  return { title: plainSnippet(str(raw.title) ?? url), url, snippet: snippet ? plainSnippet(snippet) : undefined };
+  const published = str(raw.published);
+  const facts = [str(raw.author), published === "undated" ? undefined : published?.slice(0, 10), str(raw.popularity)].filter(Boolean).join(" · ");
+  return { title: plainSnippet(str(raw.title) ?? url), url, snippet: snippet ? plainSnippet(snippet) : undefined, ...(facts ? { facts } : {}) };
 }
 
 function searchOf(value: unknown): SearchView | null {
   const record = asRecord(value);
   if (!record || !Array.isArray(record.results)) return null;
+  const hits = records(record.results).map(hitOf).filter((hit): hit is SearchHit => hit !== null);
+  const problem = hits.length ? undefined : str(record.error);
   return {
     query: str(record.query),
     providers: [...list(record.providers), record.provider].filter((item): item is string => typeof item === "string"),
-    hits: records(record.results).map(hitOf).filter((hit): hit is SearchHit => hit !== null),
+    hits,
+    ...(problem ? { problem } : {}),
   };
 }
 
@@ -144,6 +151,7 @@ export function parseCutWebSearch(raw: unknown): SearchView | null {
 export function webSearchSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
   const view = finishedResult(call, parseWebSearch);
   if (!view) return null;
+  if (view.problem) return clip(view.problem, 90);
   const query = view.query ?? str(toolArgs(call.arguments).query);
   const count = view.hits.length ? plural(view.hits.length, "result") : "No results";
   return query ? `${count} for “${clip(query, 60)}”` : count;

@@ -59,6 +59,10 @@ export interface PhysicsChain {
   /** Per-node settings by case-insensitive name pattern; first match wins. */
   overrides?: { match: string; settings: PhysicsSettings; colliders?: string[] }[];
   colliders?: string[];
+  /** The modelled pose already hangs under gravity (default false): the chain
+   *  settles exactly there with the body upright, however strong the gravity,
+   *  and only a tilt or a movement swings it away. */
+  balanced?: boolean;
   /** Hold the chain at rest while this blend shape is on. For a style made by
    *  morphing a mesh that is still skinned to the chain (e.g. a "short hair"
    *  morph of long hair), swinging the bones would move the morphed vertices
@@ -133,6 +137,7 @@ export function readPhysicsProfile(json: unknown): PhysicsProfile | null {
     if (c.skip !== undefined && !re(c.skip)) return null;
     if (c.overrides !== undefined && !Array.isArray(c.overrides)) return null;
     if (c.gate !== undefined && !okGate(c.gate)) return null;
+    if (c.balanced !== undefined && typeof c.balanced !== "boolean") return null;
     for (const o of c.overrides ?? []) {
       if (!o || !re(o.match) || !okSettings(o.settings) || !okIds(o.colliders)) return null;
     }
@@ -153,6 +158,8 @@ export class ProfilePhysics {
   private autoUpdate = new Map<THREE.Object3D, boolean>();
   /** `hold` eases between 0 (free) and 1 (at rest) so crossing the gate never snaps. */
   private gates: { above: number; targets: { mesh: THREE.Mesh; index: number }[]; joints: VRMSpringBoneJoint[]; hold: number | null }[] = [];
+  /** Joints of balanced chains, parent first, with their modelled rotation. */
+  private modelled = new Map<VRMSpringBoneJoint, THREE.Quaternion>();
   /** Scene world scale the joints were built at; radii are profile units × this. */
   readonly scale: number;
   enabled = true;
@@ -204,6 +211,7 @@ export class ProfilePhysics {
       }, groups(ov?.colliders ?? chain.colliders));
       this.manager.addJoint(j);
       gated?.push(j);
+      if (chain.balanced) this.modelled.set(j, bone.quaternion.clone());
       native.add(bone);
     };
     const walk = (o: THREE.Object3D, chain: PhysicsChain, isRoot: boolean) => {
@@ -243,6 +251,48 @@ export class ProfilePhysics {
     this.manager.setInitState();
     if (profile.fitColliders !== false) this.inRestPose(() => this.fit());
     this.manager.setInitState();
+    if (this.modelled.size) this.inRestPose(() => this.balance());
+  }
+
+  /**
+   * Aim each balanced joint's spring a little above its modelled direction, so
+   * that spring and gravity together pull it exactly onto that direction.
+   * Gravity must be weaker than the spring; a joint where it isn't sags.
+   */
+  private balance(): void {
+    const from = new THREE.Vector3(), dir = new THREE.Vector3(), aim = new THREE.Vector3();
+    const turn = new THREE.Quaternion(), parent = new THREE.Quaternion();
+    for (const [j, modelled] of this.modelled) {
+      const { gravityPower, stiffness, gravityDir } = j.settings;
+      const pull = gravityPower / stiffness;
+      if (!(pull > 0 && pull < 1)) continue;
+      const inner = j as unknown as { _initialLocalRotation: THREE.Quaternion; _initialLocalMatrix: THREE.Matrix4 };
+      from.setFromMatrixPosition(j.bone.matrixWorld);
+      dir.copy(j.initialLocalChildPosition).applyMatrix4(j.bone.matrixWorld).sub(from).normalize();
+      // aim + pull * gravityDir must point along dir, with aim of length 1.
+      const along = pull * dir.dot(gravityDir);
+      aim.copy(dir).multiplyScalar(along + Math.sqrt(1 - pull * pull + along * along)).addScaledVector(gravityDir, -pull).normalize();
+      turn.setFromUnitVectors(dir, aim);
+      j.bone.parent?.getWorldQuaternion(parent);
+      inner._initialLocalRotation.copy(parent).invert().multiply(turn).multiply(parent).multiply(modelled);
+      inner._initialLocalMatrix.compose(j.bone.position, inner._initialLocalRotation, j.bone.scale);
+    }
+  }
+
+  /** Put one joint at rest; a balanced one rests at its modelled rotation, not at its spring's aim. */
+  private rest(j: VRMSpringBoneJoint): void {
+    const modelled = this.modelled.get(j);
+    if (!modelled) { j.reset(); return; }
+    const aim = (j as unknown as { _initialLocalRotation: THREE.Quaternion })._initialLocalRotation;
+    const keep = aim.clone();
+    aim.copy(modelled);
+    j.reset();
+    aim.copy(keep);
+  }
+
+  private restAll(): void {
+    this.manager.reset();
+    for (const j of this.modelled.keys()) this.rest(j);
   }
 
   /**
@@ -330,7 +380,7 @@ export class ProfilePhysics {
   /** Put every joint back at rest (preset switch, tab return, teleport). */
   reset(): void {
     this.acc = 0;
-    this.manager.reset();
+    this.restAll();
     this.rootSeen = false;
     for (const g of this.gates) g.hold = null;
   }
@@ -343,7 +393,7 @@ export class ProfilePhysics {
     this.rootSeen = true;
     if (delta > RESET_GAP_S || jumped) {
       this.acc = 0;
-      this.manager.reset();
+      this.restAll();
       for (const g of this.gates) g.hold = null;
       return;
     }
@@ -374,8 +424,8 @@ export class ProfilePhysics {
       if (!stepped || g.hold === 0) continue;
       const w = g.hold * g.hold * (3 - 2 * g.hold);
       for (const j of g.joints) {
-        if (w >= 1) { j.reset(); continue; }
-        const rest = (j as unknown as { _initialLocalRotation: THREE.Quaternion })._initialLocalRotation;
+        if (w >= 1) { this.rest(j); continue; }
+        const rest = this.modelled.get(j) ?? (j as unknown as { _initialLocalRotation: THREE.Quaternion })._initialLocalRotation;
         j.bone.quaternion.slerp(rest, w);
         j.bone.updateMatrix();
         j.bone.matrixWorld.multiplyMatrices(j.bone.parent ? j.bone.parent.matrixWorld : IDENTITY, j.bone.matrix);
@@ -384,7 +434,7 @@ export class ProfilePhysics {
   }
 
   dispose(): void {
-    this.manager.reset();
+    this.restAll();
     for (const c of this.colliders) c.removeFromParent();
     // three-vrm turns off matrixAutoUpdate on joint bones; give them back.
     for (const [bone, auto] of this.autoUpdate) bone.matrixAutoUpdate = auto;

@@ -177,6 +177,8 @@ export interface Message {
   /** Live-only: the turn a steer message was delivered into. Orders that turn's
    * committed reply after it, as history does (TASK-2146). */
   steerTurnId?: string;
+  /** On a line Narrator said (`lv-` id): the prompt whose reply it tells (TASK-4742). */
+  tellsMessageId?: string;
   /** Client-only (TASK-4004): a bot's or the system's queued message, drawn from
    * its delivery. Nothing is saved until the bot gets it. */
   unsent?: boolean;

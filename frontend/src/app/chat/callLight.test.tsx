@@ -40,8 +40,8 @@ test("TASK-3046: the capsule has Mute, the time that opens the menu, and End", (
   // TASK-3130: the time shows from 40rem; narrower the chevron alone opens the menu.
   // TASK-3798: the mic meter sits before the time.
   assert.match(html, /data-testid="call-time"[^>]*><span[^>]*data-testid="call-mini-meter".*?<\/span><span class="hidden @\[40rem\]\/composer:inline">1:15</);
-  assert.match(html, /data-testid="call-end" class="[^"]*inline-flex h-\[30px\] min-w-\[30px\] @\[22rem\]/);
-  assert.match(html, /data-testid="call-end"/);
+  // TASK-4543: thumb-sized wherever it shows only its icon.
+  assert.match(html, /data-testid="call-end" class="[^"]*@max-\[35rem\]\/composer:h-10 @max-\[35rem\]\/composer:w-14/);
   assert.doesNotMatch(html, /call-speaker/, "Speaker only in the phone app");
   const muted = renderToStaticMarkup(createElement(CallCapsule, { controls: { ...controls, isMuted: true } }));
   assert.match(muted, /aria-label="Unmute"/);

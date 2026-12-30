@@ -1,11 +1,11 @@
-import { LoaderCircle, Maximize2, Pencil, Undo2, WandSparkles } from "lucide-react";
+import { Maximize2, Pencil } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { avatarStyle, getPalette, UNSET_BOT_COLOR } from "@/lib/botColorUtils";
 import { useIdentityColorMap, useIdentityColorOptions } from "@/lib/useIdentityColors";
-import { Button } from "@/lib/ui";
 import { EmojiPickerPopup } from "./EmojiPickerPopup";
 import { PromptFullscreenModal } from "./PromptFullscreenModal";
+import { PromptWriterRow } from "./PromptWriterRow";
 import { CARD, INPUT, LABEL, LINK, WARN, WARN_BORDER } from "./styles";
 import { useGrowingTextarea } from "./useGrowingTextarea";
 import type { PromptWriter } from "./usePromptWriter";
@@ -21,8 +21,7 @@ export interface BotBasicsFields { name: string; avatar: string; color: string; 
  */
 export function BotBasics({ fields, onChange, writer, canWrite, nameId, nameMissing = false, nameNote, model }: {
   fields: BotBasicsFields;
-  /** Changes to the name or face; the prompt goes through `writer`. */
-  onChange: (changes: Partial<Omit<BotBasicsFields, "prompt">>) => void;
+  onChange: (changes: Partial<BotBasicsFields>) => void;
   writer: PromptWriter;
   /** False while there is no model to write with. */
   canWrite: boolean;
@@ -36,7 +35,6 @@ export function BotBasics({ fields, onChange, writer, canWrite, nameId, nameMiss
 }) {
   const noteId = useId();
   const askId = useId();
-  const writeNoteId = useId();
   const colors = useIdentityColorMap();
   const [pickingFace, setPickingFace] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -44,7 +42,8 @@ export function BotBasics({ fields, onChange, writer, canWrite, nameId, nameMiss
   const askRef = useRef<HTMLTextAreaElement | null>(null);
   useGrowingTextarea(askRef, fields.prompt, { min: ASK_MIN_PX, max: ASK_MAX_PX });
   const note = nameMissing ? "Give it a name." : nameNote;
-  const writing = writer.state.kind === "writing";
+  const busy = !!writer.busy;
+  const onPrompt = (prompt: string) => onChange({ prompt });
 
   return (
     <div className={`space-y-6 p-4 @[36rem]:p-6 ${CARD}`}>
@@ -70,18 +69,15 @@ export function BotBasics({ fields, onChange, writer, canWrite, nameId, nameMiss
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-3">
           <label htmlFor={askId} className={LABEL}>What should it do?</label>
-          <button type="button" disabled={writing} onClick={() => setEditorOpen(true)} className={`inline-flex items-center gap-1.5 disabled:opacity-50 ${LINK}`}>
+          <button type="button" disabled={busy} onClick={() => setEditorOpen(true)} className={`inline-flex items-center gap-1.5 disabled:opacity-50 ${LINK}`}>
             <Maximize2 className="h-3.5 w-3.5" aria-hidden />Bigger editor
           </button>
         </div>
-        <textarea ref={askRef} id={askId} value={fields.prompt} readOnly={writing} aria-busy={writing || undefined}
-          onChange={(event) => writer.edited(event.target.value)}
+        <textarea ref={askRef} id={askId} value={fields.prompt} readOnly={busy} aria-busy={busy || undefined}
+          onChange={(event) => onPrompt(event.target.value)}
           placeholder="Help me look after my garden: what to plant, what needs watering, and what's eating the tomatoes."
           className={`min-h-36 !resize-none leading-relaxed read-only:opacity-60 ${INPUT}`} />
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <WriteButton writer={writer} blank={!fields.prompt.trim()} canWrite={canWrite} describedBy={writeNoteId} />
-          <WriteNote id={writeNoteId} writer={writer} />
-        </div>
+        <PromptWriterRow writer={writer} blank={!fields.prompt.trim()} canWrite={canWrite} />
       </div>
 
       {model}
@@ -91,41 +87,10 @@ export function BotBasics({ fields, onChange, writer, canWrite, nameId, nameMiss
           above={<ColorSwatches value={fields.color} onPick={(color) => onChange({ color })} />} />
       )}
       {editorOpen && (
-        <PromptFullscreenModal name={fields.name} text={fields.prompt} onText={writer.edited}
+        <PromptFullscreenModal name={fields.name} text={fields.prompt} onText={onPrompt}
           preview={preview} onPreview={setPreview} onClose={() => setEditorOpen(false)} />
       )}
     </div>
-  );
-}
-
-/** One button in one place: it writes, and once it has, it undoes. Focus stays on it throughout. */
-function WriteButton({ writer, blank, canWrite, describedBy }: { writer: PromptWriter; blank: boolean; canWrite: boolean; describedBy: string }) {
-  const { kind } = writer.state;
-  const written = kind === "written";
-  const writing = kind === "writing";
-  const off = !written && (blank || !canWrite);
-  return (
-    // aria-disabled while writing, because a disabled button would drop the focus.
-    <Button variant="secondary" size="lg" disabled={off} aria-disabled={writing || undefined} aria-describedby={describedBy}
-      onClick={() => { if (written) writer.undo(); else if (!writing) writer.write(); }}
-      className="min-h-11 w-full shrink-0 whitespace-nowrap !px-3.5 aria-disabled:opacity-50 @[36rem]:w-auto">
-      {written ? <Undo2 className="h-4 w-4" aria-hidden />
-        : writing ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />
-        : <WandSparkles className="h-4 w-4" aria-hidden />}
-      {written ? "Undo" : kind === "failed" ? "Try again" : "Write the prompt for me"}
-    </Button>
-  );
-}
-
-function WriteNote({ id, writer }: { id: string; writer: PromptWriter }) {
-  const { state } = writer;
-  return (
-    <p id={id} role="status" className={`min-w-0 flex-1 basis-56 text-caption leading-relaxed ${state.kind === "failed" ? "text-rose-300" : "text-white/65"}`}>
-      {state.kind === "writing" ? "Writing a prompt from your description…"
-        : state.kind === "written" ? "Written from your description. Edit anything you like."
-        : state.kind === "failed" ? `Couldn't write it: ${state.reason} Your description is unchanged.`
-        : "Or leave it in your own words. Blank makes a general helper."}
-    </p>
   );
 }
 

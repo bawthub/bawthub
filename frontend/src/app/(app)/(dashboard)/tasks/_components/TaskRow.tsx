@@ -399,7 +399,7 @@ export default function TaskRow({
           ? "border-cyan-400/40 bg-cyan-400/[0.04] ring-1 ring-cyan-400/20"
           : t.status === "BLOCKED"
             ? "border-orange-400/35 bg-orange-500/[0.05] border-l-[3px] border-l-orange-400/70"
-          : t.status === "REVIEW"
+          : t.status === "NEEDS_USER"
             ? "border-amber-400/30 bg-amber-500/[0.03] border-l-2 border-l-amber-400/50"
             : expanded
               ? "border-blue-400/30 bg-blue-500/[0.04] border-l-[3px] border-l-blue-400/65 shadow-[0_8px_24px_-12px_rgba(59,130,246,0.35)]"

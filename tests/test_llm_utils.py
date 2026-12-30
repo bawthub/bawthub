@@ -1114,3 +1114,28 @@ async def test_list_items_are_spoken_as_separate_sentences(size: int):
 )
 async def test_a_finished_message_is_read_like_a_live_reply(text: str, spoken: str):
     assert await speech_text(text) == spoken
+
+
+@pytest.mark.asyncio
+async def test_a_narrated_reply_names_the_bots_steps_and_never_speaks_them(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-4696"""
+    seen: list = []
+    step = {"object": "service.step", "doing": "Bash: Run the tests"}
+    wire = (
+        _chunk("Hello")
+        + f": llm-bawt-event {json.dumps(step)}\n\n"
+        + _chunk(" there.")
+        + "data: [DONE]\n\n"
+    )
+    llm = _stream_llm(monkeypatch, wire, seen, narrated=True)
+    steps: list[str] = []
+    llm.on_step = steps.append
+    result = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert "".join(result) == "Hello there."
+    assert steps == ["Bash: Run the tests"]
+    body = json.loads(seen[0].content)
+    assert body["narrated"] is True and "tts_mode" not in body

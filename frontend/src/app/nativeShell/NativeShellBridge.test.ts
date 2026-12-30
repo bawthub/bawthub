@@ -19,9 +19,12 @@ function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Re
   const storage = new Map(Object.entries(opts.storage ?? {}));
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const page = new EventTarget();
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
+      addEventListener: page.addEventListener.bind(page),
+      removeEventListener: page.removeEventListener.bind(page),
       get localStorage() { return globalThis.localStorage; },
       Capacitor: {
         isNativePlatform: () => true,
@@ -58,7 +61,7 @@ function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Re
   });
   const emit = (event: string, data: unknown) => listeners.get(event)?.(data);
   const methods = () => calls.map((c) => c.method).filter((m) => m !== "info" && m !== "takePendingAction" && m !== "audioFocus");
-  return { calls, emit, methods };
+  return { calls, emit, methods, page };
 }
 
 function controls(over: Partial<VoiceCallControls>): VoiceCallControls {
@@ -365,7 +368,7 @@ test("picking the earpiece in a hands-free call calls again as a phone call, the
   await moved;
   const s = store.getState();
   assert.deepEqual([s.startRequested, s.requestedBot, s.callThread], [true, "helper", "private-1"]);
-  assert.deepEqual(s.resume, { seconds: 42, muted: true, paused: false });
+  assert.deepEqual(s.resume, { seconds: 42, muted: true, paused: false, narrator: null });
   assert.equal(phoneMicOn({ platform: "android" }), false);
   assert.equal(loadRoutePref(), "earpiece");
   s.setControls(controls({ inCall: false })); // the new call's engine mounts
@@ -597,4 +600,31 @@ test("a call given up while the last one is still ending places no phone call, a
   await setImmediate();
   t.mock.timers.tick(10_000);
   await stuck;
+});
+
+test("the phone hears which chats are on screen, and when an approval is decided", async (t) => {
+  const shell = fakeShell(t, { caps: ["push", "pushSeen"] });
+  const sent = (method: string) => shell.calls.filter((c) => c.method === method).map((c) => c.options);
+  const leaveFirst = useVoiceCallControls.getState().registerPane("sample");
+  t.after(() => useVoiceCallControls.setState({ panes: [] }));
+  t.after(connectNativeShell());
+  await setImmediate();
+  const leaveSecond = useVoiceCallControls.getState().registerPane("second");
+  // Anything else that changes in the store says nothing new.
+  useVoiceCallControls.setState({ startRequested: false });
+  leaveSecond();
+  leaveFirst();
+  assert.deepEqual(sent("pushSeen"), [{ bots: ["sample"] }, { bots: ["sample", "second"] }, { bots: ["sample"] }, { bots: [] }]);
+
+  shell.page.dispatchEvent(new CustomEvent("app:approval-resolved", { detail: { bot_id: "sample", request_id: "a1", status: "denied" } }));
+  assert.deepEqual(sent("pushDecided"), [{ approval: "a1" }]);
+});
+
+test("an app without it is told nothing about chats on screen", async (t) => {
+  const shell = fakeShell(t, { caps: ["push"] });
+  t.after(() => useVoiceCallControls.setState({ panes: [] }));
+  t.after(connectNativeShell());
+  await setImmediate();
+  useVoiceCallControls.getState().registerPane("sample");
+  assert.equal(shell.calls.some((c) => c.method === "pushSeen"), false);
 });

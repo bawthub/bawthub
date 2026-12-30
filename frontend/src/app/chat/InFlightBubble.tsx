@@ -7,13 +7,12 @@ import { AssistantTurn, type AssistantTurnProps } from "./AssistantTurn";
 import { StreamingHeightLock } from "./StreamingHeightLock";
 import { AssistantFooter } from "./AssistantFooter";
 import { BackgroundJobList } from "./BackgroundJobList";
-import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
-import { liveReplyKey } from "./responseAudio/responseAudioInfo";
 import type { Message } from "./useChatStore";
 import type { TurnCompaction } from "./messageTypes";
 import { compactionMarkers, useLiveCompactionsFor } from "./status/inlineCompaction";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
+import { NarratorRow } from "./narrator/NarratorBubble";
 import { canonicalMessageAuthor, type MessageAuthor } from "./messageAuthor";
 import { aggregateLiveChangedFiles } from "./changedFiles/liveChangedFiles";
 import { useChatStore } from "./useChatStore";
@@ -42,6 +41,8 @@ interface InFlightBubbleProps {
   /** User steering bubbles anchored within this still-streaming assistant turn. */
   interrupts?: TurnInterrupt[];
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
+  /** What Narrator said of this reply so far. */
+  narration?: readonly Message[];
   /**
    * True when a tracked pending agent turn (or the active single-turn resume
    * marker) targets this user message. This is the signal `useInFlightTurn`
@@ -66,8 +67,6 @@ interface InFlightBubbleProps {
   /** TASK-3227: false where the composer's status notch already says the bot
    *  is working, so the transcript shows no "…" typing bubble. */
   typingDots?: boolean;
-  /** `useLatestSpokenId`: this running reply has the audio bar when it is named. */
-  latestSpokenId?: string | null;
 }
 
 /**
@@ -95,12 +94,12 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   calls,
   interrupts,
   renderInterrupt,
+  narration,
   pendingTurn = false,
   onHeight,
   committed,
   ownRow = false,
   typingDots = true,
-  latestSpokenId,
 }: InFlightBubbleProps) {
   const [replyCollapsed, setReplyCollapsed] = useState(false);
   const replyFold = React.useMemo(() => ({
@@ -124,7 +123,6 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     ? liveState
     : { ...frozenRef.current, isInFlight: false, isErrored: liveState.isErrored };
   const liveChangedFiles = useChatStore((store) => committed ? undefined : store.liveChangedFilesByBot?.[botId]);
-  const speechKey = liveReplyKey(userMessageId);
   // TASK-3239: changed files show only in the dock; here they just keep the
   // action bar visible on a reply that has changed files but no text yet.
   const liveFiles = React.useMemo(() => aggregateLiveChangedFiles(liveChangedFiles) ?? undefined, [liveChangedFiles]);
@@ -227,7 +225,8 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     graceActive,
     wasInFlight: wasInFlightRef.current,
   });
-  if (!committed && !showBubble) return null;
+  // Between turns, or with a reply that never came, its words stand alone.
+  if (!committed && !showBubble) return narration ? <NarratorRow lines={narration} author={author ?? canonicalMessageAuthor("bot", botId)} /> : null;
 
   // Delegate to the single turn renderer — identical to the committed path.
   // Wrap in StreamingHeightLock so the live bubble's height is monotonic:
@@ -256,11 +255,10 @@ export const InFlightBubble = React.memo(function InFlightBubble({
           // one. The leading slot mirrors the committed footer's optional
           // credential card, so the bar keeps its React position (and state)
           // when final props arrive instead of remounting.
-          bubbleFooter: <ResponseAudioPlayer messageId={speechKey} palette={palette} latest={!!speechKey && speechKey === latestSpokenId} />,
           footer: throttledContent.trim() || liveFiles ? (
             <>{null}<AssistantFooter message={liveMessage} streamState={liveStreamState} selectedBot={botId} /></>
           ) : null,
-        })} compactions={compactions} replyFold={replyFold} />
+        })} narration={narration} compactions={compactions} replyFold={replyFold} />
       </StreamingHeightLock>
       {/* Outside the height lock, so a job that ends gives its row back at once. */}
       {!committed && calls && <BackgroundJobList botId={botId} calls={calls} onReveal={unfoldReply} />}

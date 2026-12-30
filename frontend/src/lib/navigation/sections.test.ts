@@ -31,7 +31,11 @@ test("old URLs redirect with their query and hash", () => {
   assert.equal(legacyRedirectTarget("/avatar/bones"), "/avatar");
   assert.equal(legacyRedirectTarget("/settings/tuning", "?bot=a", "#memory"), "/bots/tuning?bot=a#memory");
   assert.equal(legacyRedirectTarget("/tools/settings/tuning"), "/bots/tuning");
-  assert.equal(legacyRedirectTarget("/tools/no-such-page"), "/ops");
+  // TASK-4663: a guessed /tools address drops the prefix, never lands on Ops.
+  assert.equal(legacyRedirectTarget("/tools/settings/phone-app", "?a=1", "#b"), "/settings/phone-app?a=1#b");
+  assert.equal(legacyRedirectTarget("/tools/no-such-page"), "/no-such-page");
+  assert.equal(legacyRedirectTarget("/tools//example.com"), "/example.com");
+  assert.equal(legacyRedirectTarget("/Docker"), null);
   assert.equal(legacyRedirectTarget("/unraid"), "/ops/services");
 });
 

@@ -1,8 +1,8 @@
 /**
  * The voice a bot speaks with (TASK-1702). llm-bawt resolves it once
  * (bot default_voice ?? global default_voice) and returns it on /v1/bots as
- * `effective_voice`; a per-user chat override sits on top of that in
- * useChatVoiceControls. Null means no voice: callers show voice as
+ * `effective_voice`; a pick by someone who can't edit bots sits on top
+ * of that in useChatVoiceControls. Null means no voice: callers show voice as
  * unavailable and never substitute one.
  */
 import type { BotRecord } from "@/lib/useBots";

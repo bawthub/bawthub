@@ -1,10 +1,12 @@
 /**
  * Which voice audio is playing, per bot (TASK-1702). Two independent players
  * publish here: the streaming turn voice (ChatVoiceEngine) and bubble
- * read-aloud (useManualSpeak). The composer Stop button and the `...` menu
+ * read-aloud (useManualSpeak); a reply being replayed counts too, playing or
+ * paused (TASK-4196). The composer Stop button and the `...` menu
  * voice section read it, so neither needs to own a player.
  */
 import { create } from "zustand";
+import { stopReplay, useResponseAudio } from "../responseAudio/responseAudioStore";
 import type { StreamingVoiceStatus } from "../useStreamingVoice";
 
 export interface VoicePlayer {
@@ -56,12 +58,14 @@ export function isVoicePlaying(state: PlaybackSlice, bot: string): boolean {
   return !!state.stream[bot]?.active || !!state.bubble[bot]?.active;
 }
 
-/** Stop both players for a bot. */
+/** Stop everything a bot is saying. */
 export function stopVoice(state: PlaybackSlice, bot: string): void {
   if (state.stream[bot]?.active) state.stream[bot].stop();
   if (state.bubble[bot]?.active) state.bubble[bot].stop();
+  stopReplay(bot);
 }
 
 export function useVoicePlaying(bot: string): boolean {
-  return useVoicePlaybackStore((s) => isVoicePlaying(s, bot));
+  const replaying = useResponseAudio((s) => s.activeId !== null && s.activeBot === bot);
+  return useVoicePlaybackStore((s) => isVoicePlaying(s, bot)) || replaying;
 }

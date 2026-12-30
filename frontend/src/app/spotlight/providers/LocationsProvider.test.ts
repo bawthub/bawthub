@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { useAppActionStore } from "@/app/appActions/appActionStore";
 import { availablePages } from "@/lib/installCapabilities";
 import { DEFAULT_NAVIGATION_PAYLOAD } from "@/lib/navigation/home";
 import { resolveMainMenu } from "@/lib/navigation/main";
@@ -31,6 +32,19 @@ test("Usage and Limits are found by their names, their old names and what they s
   }
   assert.equal(find("usage")[0]?.href, "/tasks/usage");
   assert.equal(find("limits")[0]?.href, "/ops/limits");
+});
+
+test("Limits opens its popup from Search, ahead of the page with the same name", async () => {
+  const provider = createLocationsProvider(payload());
+  const find = async (query: string) => (await provider.search(query, { signal: new AbortController().signal, limit: 50 })).results;
+  const [popup, page] = await find("limits");
+  assert.equal(page?.href, "/ops/limits");
+  popup!.onSelect!();
+  assert.equal(useAppActionStore.getState().limitsOpen, true);
+  useAppActionStore.getState().closeLimits();
+  assert.ok((await find("credit")).some((item) => item.id === "action:limits"));
+  assert.ok(!(await find("next active")).some((item) => item.onSelect), "an action for one page isn't offered everywhere");
+  assert.ok((await find("")).every((item) => !item.onSelect), "suggestions are pages");
 });
 
 test("custom menu labels, nested context and catalog names remain searchable without duplicate links", () => {

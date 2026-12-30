@@ -10,6 +10,8 @@ export interface CreditExpiry {
   date: string;
   /** "26 days", "1 day", "Expired", or "—". */
   span: string;
+  /** "Jan 21, 8:45 PM" in the viewer's own time; empty when it never ends. */
+  at: string;
   /** "Jan 21, 2027 · 8:45 PM EST" in the viewer's own time. */
   full: string;
   /** Yellow from 7 days out, red from one, only while more than $10 of it is left. */
@@ -33,7 +35,7 @@ export function nextCredit(balance: UsageBalance | null | undefined, now = Date.
 }
 
 export function creditExpiry(credit: UsageCredit | null | undefined, now = Date.now(), timeZone = viewerTimeZone()): CreditExpiry {
-  if (credit?.expires_at == null) return { date: "No date", span: "—", full: "No expiry set", tone: null };
+  if (credit?.expires_at == null) return { date: "No date", span: "—", at: "", full: "No expiry set", tone: null };
   const at = new Date(credit.expires_at * 1000);
   const days = Math.ceil((at.getTime() - now) / DAY_MS);
   const part = (options: Intl.DateTimeFormatOptions) => at.toLocaleString("en-US", { timeZone, ...options });
@@ -43,6 +45,7 @@ export function creditExpiry(credit: UsageCredit | null | undefined, now = Date.
   return {
     date: day,
     span: days <= 0 ? "Expired" : days === 1 ? "1 day" : `${days} days`,
+    at: `${day}, ${part({ hour: "numeric", minute: "2-digit" })}`,
     full: `${day}, ${year} · ${part({ hour: "numeric", minute: "2-digit", timeZoneName: "short" })}`,
     tone: !warns ? null : days <= 1 ? "now" : "soon",
   };

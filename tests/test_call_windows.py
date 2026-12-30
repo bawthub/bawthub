@@ -1,6 +1,7 @@
 """TASK-3794: the avatar window and the browser share one call."""
 
 import asyncio
+import math
 from typing import Any
 
 import pytest
@@ -17,9 +18,10 @@ def anyio_backend():
     return "asyncio"
 
 
-PC = Place("Windows", "10.0.0.1", "16")
-LAPTOP = Place("Mac", "10.0.0.1", "8")
-PHONE = Place("Android", "10.0.0.1", "8")
+PC = Place("pc-browser")
+LAPTOP = Place("laptop-browser")
+# A page from before browsers sent their id.
+UNKNOWN = Place()
 
 
 class FakePage(cw.Page):
@@ -104,7 +106,25 @@ async def test_without_an_avatar_the_page_runs_its_own_call():
     assert len(browser.got("run")) == 1
 
 
-@pytest.mark.parametrize("place", [LAPTOP, PHONE])
+async def test_a_page_that_sends_no_browser_id_keeps_its_call(short_waits: None):
+    page = FakePage(UNKNOWN)
+    page.page_id = "page-1"
+    hub = _open(page)
+    hub.receive(page, {"type": "start", "bot_id": "bot-a"})
+    hub.receive(page, {"type": "running", "bot_id": "bot-a"})
+    await asyncio.sleep(0.05)
+    assert not page.got("stop") and not page.cut
+    assert len(hub.calls) == 1
+
+    back = FakePage(UNKNOWN)
+    back.page_id = "page-1"
+    hub.join(back)
+    hub.receive(back, {"type": "running", "bot_id": "bot-a"})
+    hub.receive(back, {"type": "ended"})
+    assert hub.calls == []
+
+
+@pytest.mark.parametrize("place", [LAPTOP, UNKNOWN])
 async def test_an_avatar_on_another_computer_is_left_alone(place: Place):
     away, avatar = FakePage(place), FakePage(avatar=True)
     hub = _open(away, avatar)
@@ -369,7 +389,7 @@ def test_the_socket_moves_a_call_between_two_windows():
     app = FastAPI()
     app.include_router(cw.router)
     agent = {"user-agent": "Windows"}
-    url = "/v1/calls/windows?user_id=user-a&cores=8"
+    url = "/v1/calls/windows?user_id=user-a&browser=pc-browser"
 
     def next_of(ws: Any, kind: str):
         while (frame := ws.receive_json())["type"] != kind:
@@ -392,3 +412,96 @@ def test_the_socket_moves_a_call_between_two_windows():
         browser.send_json({"type": "running", "bot_id": "bot-a"})
         browser.send_json({"type": "ended"})
     assert cw.call_windows.pages == [] and cw.call_windows.calls == []
+
+
+# TASK-4667: an avatar shares a browser's call once both saw the same mouse move.
+
+
+def _moves(start: float = 1_000.0, zoom: float = 1.0, left: float = 0.0):
+    """A second of mouse movement along a curve, every 20 ms."""
+    return [
+        [start + t, left + zoom * t * 0.4, zoom * 200 * math.sin(t / 300)]
+        for t in range(0, 1_000, 20)
+    ]
+
+
+def _window(browser: str, avatar: bool = False) -> FakePage:
+    return FakePage(Place(browser), avatar=avatar)
+
+
+def _move_mouse(hub: cw.CallWindows, browser: FakePage, points: Any, **screens: Any):
+    """The mouse moves over ``browser``; each avatar reports its own screen."""
+    hub.receive(browser, {"type": "moving"})
+    hub.receive(browser, {"type": "trail", "points": points})
+    for page in tuple(hub.pages):
+        if page.avatar and page.got("track"):  # type: ignore[attr-defined]
+            hub.receive(page, {"type": "trail", "points": screens[page.place.browser]})
+
+
+async def test_a_call_stays_on_its_computer_beside_a_strange_avatar():
+    """Two alike computers behind one proxy: nothing else tells them apart."""
+    browser, avatar = _window("strange-1"), _window("strange-2", avatar=True)
+    hub = _open(avatar, browser)
+    assert browser.got("locate")
+    _move_mouse(hub, browser, _moves(), **{"strange-2": [[1_000, 5, 5], [2_000, 5, 5]]})
+    hub.receive(browser, {"type": "start", "bot_id": "bot-a"})
+    assert browser.got("run") and not avatar.got("run")
+
+
+async def test_the_avatar_that_saw_the_mouse_gets_the_call():
+    browser = _window("home-1")
+    beside, away = _window("home-2", avatar=True), _window("home-3", avatar=True)
+    hub = _open(browser, away, beside)
+    _move_mouse(
+        hub,
+        browser,
+        _moves(),
+        **{
+            "home-2": _moves(start=990, zoom=1.5, left=640),
+            "home-3": [[t, -y, x] for t, x, y in _moves()],
+        },
+    )
+    hub.receive(browser, {"type": "start", "bot_id": "bot-a"})
+    assert beside.got("run") and not away.got("run") and not browser.got("run")
+    hub.receive(browser, {"type": "moving"})
+    assert browser.last() == {"type": "located"}
+    # A reload is the same browser on the same computer.
+    hub.leave(browser)
+    again = _window("home-1")
+    hub.join(again)
+    assert again.last()["type"] == "call" and not again.got("locate")
+
+
+async def test_a_call_already_running_moves_once_the_avatar_is_placed():
+    browser, avatar = _window("late-1"), _window("late-2", avatar=True)
+    hub = _open(browser, avatar)
+    hub.receive(browser, {"type": "running", "bot_id": "bot-a"})
+    assert not browser.got("release")
+    _move_mouse(hub, browser, _moves(), **{"late-2": _moves()})
+    assert browser.last() == {"type": "release"}
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [
+        [],
+        "nonsense",
+        [[float("nan"), 1, 2]],
+        _moves(start=60_000),  # the same path at another time
+        [[t, 1_000 - x, y] for t, x, y in _moves()],
+        [[t, x / 20, y / 20] for t, x, y in _moves()],  # hardly moved
+    ],
+)
+async def test_other_movement_proves_nothing(screen: Any):
+    browser, avatar = _window("other-1"), _window("other-2", avatar=True)
+    hub = _open(browser, avatar)
+    _move_mouse(hub, browser, _moves(), **{"other-2": screen})
+    assert not browser.beside(avatar)
+
+
+async def test_a_page_that_sends_no_id_is_never_placed():
+    browser, avatar = FakePage(UNKNOWN), _window("old-2", avatar=True)
+    hub = _open(browser, avatar)
+    assert not browser.frames
+    hub.receive(browser, {"type": "start", "bot_id": "bot-a"})
+    assert browser.got("run") and not avatar.got("run")

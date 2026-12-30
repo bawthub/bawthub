@@ -91,7 +91,13 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Object storage", detail: "File and media storage connection." },
     { label: "Releases & deploy", detail: "GitHub release token, release workflow dispatch, GHCR container registry pull." },
     { label: "Code hosting", detail: "GitHub account for repository access." },
-    { label: "Search", detail: "X, Brave, Tavily and NewsAPI search keys." },
+    { label: "Search", detail: "X, Brave and Tavily search keys." },
+  ],
+  "/settings/search": [
+    { label: "Default search", detail: "Deep search reads pages; quick search returns links and previews." },
+    { label: "Model for sorting results", detail: "The model that picks the most useful findings in a deep search." },
+    { label: "Sources", detail: "Turn web, news and social search sources on or off, and test them." },
+    { label: "X search", detail: "Off, only when asked, or also for news. X searches are paid." },
   ],
   "/ops/limits": [
     { label: "Usage limits", detail: "Provider quotas, today spent, this month spent, API credit left." },

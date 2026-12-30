@@ -1,9 +1,10 @@
 """TASK-4241: a live call moves to another bot without a hang-up.
 
 The bot on the call asks for it with a tool, because the caller asked to talk to
-the other one. The page is asked first: it knows the new bot's voice and which of
-its conversations is open. Then the old bot's reply ends early, its turn left to
-finish on its own, and in one step the call is the new bot's.
+the other one, or the caller picks it by hand. The page is asked first: it knows
+the new bot's voice and which of its conversations is open. Then the old bot's
+reply ends early, its turn left to finish on its own, and in one step the call is
+the new bot's.
 
 Until that step the words said still belong to the old bot; nothing is sent to
 either one meanwhile, so each word goes out exactly once.
@@ -52,8 +53,9 @@ class _Pending:
     bot_id: str
     agent_bot: bool
     live_voice: bool
-    ticket: str
-    bare_ticket: str
+    # Lets the new bot speak first. None when picked by hand: it only listens.
+    ticket: str | None
+    bare_ticket: str | None
     switch_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     page: asyncio.Future[ora.BawtHubCallSwitchReady] = field(
         default_factory=lambda: asyncio.get_running_loop().create_future()
@@ -73,10 +75,12 @@ class CallSwitch:
         self._tasks: set[asyncio.Task[None]] = set()
         # Goes out with the first message to the bot this call was moved to.
         self.ticket: str | None = None
+        self._last_pick = ""
 
-    @property
-    def open_bots_only(self) -> bool:
-        return self._call.open_bots_only
+    def can_go_to(self, profile: dict[str, Any] | None) -> bool:
+        return profile is not None and not (
+            self._call.open_bots_only and is_private(profile)
+        )
 
     @property
     def pending(self) -> bool:
@@ -111,8 +115,8 @@ class CallSwitch:
         *,
         agent_bot: bool,
         live_voice: bool,
-        ticket: str,
-        bare_ticket: str,
+        ticket: str | None,
+        bare_ticket: str | None,
     ) -> Refused | None:
         """Start moving the call; None once the page has agreed."""
         if self._pending is not None:
@@ -141,6 +145,38 @@ class CallSwitch:
         self._spawn(self._move(pending, page))
         return None
 
+    def pick(self, bot_id: str) -> None:
+        """TASK-4740: the caller picked this bot by hand; the last pick counts.
+
+        Runs beside the page's messages, because the page's answer is one.
+        """
+        self._last_pick = pick = uuid.uuid4().hex
+        self._spawn(self._go_to_picked(bot_id, pick))
+
+    async def _go_to_picked(self, bot_id: str, pick: str) -> None:
+        call = self._call
+        profile = await call_bot_profile(bot_id)
+        if self._last_pick != pick or call.ended:
+            return
+        reason: Refused | None = "bot_unavailable"
+        if profile is not None and self.can_go_to(profile):
+            self.cancel()
+            if bot_id == call.bot_id:
+                return
+            reason = await self.request(
+                bot_id,
+                agent_bot=bool(profile.get("agent_backend")),
+                live_voice=has_live_voice(profile),
+                ticket=None,
+                bare_ticket=None,
+            )
+        if reason is None or self._last_pick != pick or call.ended:
+            return
+        logger.info("Call with bot=%s not moved to %s: %s", call.bot_id, bot_id, reason)
+        await call.output_queue.put(
+            ora.BawtHubCallSwitchRefused(bot_id=bot_id, reason=reason)
+        )
+
     def page_ready(self, answer: ora.BawtHubCallSwitchReady) -> None:
         pending = self._pending
         if (
@@ -163,9 +199,10 @@ class CallSwitch:
 
     async def _move(self, pending: _Pending, page: ora.BawtHubCallSwitchReady) -> None:
         call = self._call
+        by_hand = pending.ticket is None
         try:
             while True:
-                await self._let_finish(call.reply)
+                await self._let_finish(call.reply, 0 if by_hand else LAST_WORDS_SEC)
                 async with call.turn_transition_lock:
                     if self._pending is not pending or call.ended:
                         return
@@ -207,16 +244,16 @@ class CallSwitch:
         logger.info("Call moved to bot=%s", pending.bot_id)
         if call.tts_mode:
             await call.prepare_voice()
-        if not acting:
+        if not acting and not by_hand:
             await call.generate_response(opening=True)
 
-    async def _let_finish(self, reply: Reply) -> None:
+    async def _let_finish(self, reply: Reply, last_words_sec: float) -> None:
         """End the reply after the words it has said so far."""
         reply.handed_off.set()
         clock = asyncio.get_running_loop().time
-        deadline = clock() + LAST_WORDS_SEC
+        deadline = clock() + last_words_sec
         while not reply.over:
-            if clock() > deadline:
+            if clock() >= deadline:
                 await self._call.interrupt_bot(keep_unheard=False)
                 reply.over = True
             await asyncio.sleep(REPLY_CHECK_SEC)
@@ -323,7 +360,7 @@ async def switch_call(body: SwitchRequest) -> dict[str, Any]:
     if asked is None or asked.switch is None:
         return refused("not_asked")
     profile = await call_bot_profile(body.to_bot)
-    if profile is None or (asked.switch.open_bots_only and is_private(profile)):
+    if profile is None or not asked.switch.can_go_to(profile):
         return refused("bot_unavailable")
     reason = await asked.switch.request(
         body.to_bot,

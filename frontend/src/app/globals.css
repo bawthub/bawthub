@@ -8,6 +8,7 @@
 @import "../lib/motion.css";
 @import "./chat/callLight.css";
 @import "./chat/CallFollowerCard.css";
+@import "./chat/narrator/NarratorBubble.css";
 
 /* TASK-4147: a message row has two layouts, and the width of the chat it is in
    picks one, never the window's: from 640px the avatar has its own column;
@@ -1625,63 +1626,16 @@ html[data-turning] .app-primary-nav {
   flex: 0 0 var(--app-right-panel-width, 0px);
 }
 
-.tools-subnav-pill {
-  /* Soft sheen (2026-11-03): top light fading into a tone-tinted bottom edge, full
-     bleed so there's no inner highlight shape. `--pill-rgb` is the tone's 300 shade,
-     set per tone in SecondaryNav.tsx. */
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.13) 0%,
-    rgba(255, 255, 255, 0.03) 50%,
-    rgb(var(--pill-rgb, 148 163 184) / 0) 70%,
-    rgb(var(--pill-rgb, 148 163 184) / 0.14) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgb(var(--pill-rgb, 148 163 184) / 0.35),
-    0 4px 10px rgba(2, 6, 23, 0.3);
-  /* No backdrop-filter here. These pills live inside `.app-top-nav-capsule-glass`,
-     which already blurs the page content behind the whole bar. A second
-     `backdrop-filter` on each pill is a NESTED filter (blur-inside-blur): visually
-     imperceptible at rest (the pill's translucent fill sits over an already-blurred
-     backdrop), but during streaming — when content scrolls under the bar and both
-     filters recompute every frame — Chromium fringes the pill's bottom edge white.
-     Dropping the redundant inner blur removes that artifact and one filter pass per
-     pill. (Diagnosed 2026-05-27.) */
+/* Main menu buttons. Only the selected section has a background: a flat tint of
+   its colour, no rim, sheen or shadow, so nothing crosses the label in a 56 px
+   phone slot. `--pill-rgb` is the section's 300 shade, set in SecondaryNav.tsx.
+   No backdrop-filter here: the bar already blurs the page behind it, and a nested
+   blur fringes the button's bottom edge white while content scrolls under it. */
+.tools-subnav-pill:not([data-active="true"]):hover {
+  background-color: rgb(var(--pill-rgb) / 0.08);
 }
-
 .tools-subnav-pill[data-active="true"] {
-  /* Selected: same sheen, stronger tone at the bottom and a faint tone ring. */
-  background-image: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.03) 50%,
-    rgb(var(--pill-rgb, 148 163 184) / 0) 65%,
-    rgb(var(--pill-rgb, 148 163 184) / 0.22) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -1px 0 rgb(var(--pill-rgb, 148 163 184) / 0.5),
-    inset 0 0 0 1px rgb(var(--pill-rgb, 148 163 184) / 0.18),
-    0 8px 18px rgba(2, 6, 23, 0.3);
-}
-
-/* Primary nav (2026-11-03): only the selected section is a pill. Inactive
-   sections are a muted-colour icon + neutral label on the bar (hover brings back a faint
-   tone-tinted pill as a target cue); the selected pill keeps its full tone with
-   a more see-through fill. Scoped to the primary nav; page sub-navs keep pills. */
-.app-primary-nav .tools-subnav-pill:not([data-active="true"]) {
-  background-color: transparent;
-  background-image: none;
-  box-shadow: none;
-  border-color: transparent;
-  transition: background-color 0.2s ease;
-}
-.app-primary-nav .tools-subnav-pill:not([data-active="true"]):hover {
-  background-color: rgb(var(--pill-rgb, 148 163 184) / 0.08);
-}
-.app-primary-nav .tools-subnav-pill[data-active="true"]:not([data-busy="true"]) {
-  background-color: color-mix(in oklab, var(--pill-deep, rgb(30 41 59)) 22%, transparent);
+  background-color: rgb(var(--pill-rgb) / 0.21);
 }
 /* Mid-turn Chat: the bubble icon gives a short, settling tilt every 4s, three
    times, then holds. Transform-only on the icon's own layer, so the blurred
@@ -1953,27 +1907,12 @@ nextjs-portal {
   animation: scale-in 0.12s ease-out;
 }
 
-/* Chat nav "on" state while bots are mid-turn (TASK-1355). Only transform-only
-   motion is allowed here (see the icon wiggle below): the pill sits inside the
+/* Chat's tint turns emerald while bots are mid-turn (TASK-1355). Only transform-only
+   motion is allowed here (see the icon wiggle above): the button sits inside the
    backdrop-filtered top-nav capsule, so an opacity/colour loop re-blurs that
    surface every frame (~30% of a core in headless Chromium, ~1% static). */
 .tools-subnav-pill[data-busy="true"] {
   --pill-rgb: 110 231 183;
-  position: relative;
-  isolation: isolate;
-  border-color: rgba(52, 211, 153, 0.55);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 0 0 1px rgba(52, 211, 153, 0.14),
-    0 0 8px rgba(52, 211, 153, 0.22),
-    0 4px 10px rgba(2, 6, 23, 0.12);
-}
-.tools-subnav-pill[data-busy="true"][data-active="true"] {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 0 1px rgba(52, 211, 153, 0.14),
-    0 0 8px rgba(52, 211, 153, 0.22),
-    0 8px 18px rgba(2, 6, 23, 0.18);
 }
 /* Bell approval arrival (TASK-1363): the pending ring is static (see the
    TASK-1355 note above; the bell lives in the same blurred capsule). A new
@@ -2340,6 +2279,16 @@ html[data-typing-short] [data-transcript-top-bars] {
 /* TASK-2948: the word a bot is speaking during a call, lit in its bubble. */
 ::highlight(call-spoken-word) {
   color: #fde047;
+}
+
+/* TASK-4196: the sentence of a reply being read aloud, and the one a mouse can pick. */
+[data-read-line] {
+  position: absolute;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+}
+[data-read-line="hover"] {
+  background: rgba(0, 0, 0, 0.16);
 }
 
 /* TASK-3423: search matches in the raw turn log viewer; the current one is brighter. */

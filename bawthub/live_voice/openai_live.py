@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -16,11 +17,18 @@ from typing import Any
 import numpy as np
 import websockets
 
-from bawthub.connections import connections, require_field
+from bawthub.connections import (
+    ConnectionKey,
+    ConnectionUnavailable,
+    connections,
+    require_field,
+)
 from bawthub.constants import SAMPLE_RATE
+from bawthub.live_voice.pace import Pace
 from bawthub.live_voice.provider import (
     HeardText,
     LiveEvent,
+    NotConnected,
     SpokenAudio,
     SpokenText,
     Usage,
@@ -30,29 +38,46 @@ from bawthub.live_voice.provider import (
 logger = logging.getLogger(__name__)
 
 URL = "wss://api.openai.com/v1/live/sessions"
-VOICE = "marin"
+CONNECTION: ConnectionKey = "provider/openai-api"
+NOT_CONNECTED = "OpenAI isn't connected, so OpenAI Narrator can't start."
+KEY_REFUSED = "OpenAI refused the saved API key, so OpenAI Narrator can't start."
 OPEN_TIMEOUT_SEC = 10.0
 CLOSE_TIMEOUT_SEC = 4.0
-# One append takes 500 tokens; prose runs about 4 characters to a token.
-PIECE_CHARS = 1500
+# One append takes 500 tokens. No script needs more than a token for 3 bytes.
+PIECE_BYTES = 1400
+# The instructions (chat.live_voice) say what to do with what stands in these. As
+# commentary, what a reply quotes never arrives with the weight of an instruction
+# (TASK-4668).
+REPLY = "<reply>\n{}\n</reply>"
+PROGRESS = "<progress>{}</progress>"
+_TAG = re.compile(r"<\s*/?\s*(?:reply|progress)\s*>", re.IGNORECASE)
 
 
 async def api_key() -> str:
-    conn = await asyncio.to_thread(connections.get, "provider/openai-api")
+    try:
+        conn = await asyncio.to_thread(connections.get, CONNECTION)
+        if conn is None:  # it may have been connected since that was remembered
+            connections.forget(CONNECTION)
+            conn = await asyncio.to_thread(connections.get, CONNECTION)
+    except ConnectionUnavailable as exc:
+        if exc.reason == "not_connected":
+            raise NotConnected(NOT_CONNECTED) from None
+        raise
     if conn is None:
-        raise RuntimeError("OpenAI API is not connected")
-    return require_field("provider/openai-api", conn, "secret", "api_key")
+        raise NotConnected(NOT_CONNECTED)
+    return require_field(CONNECTION, conn, "secret", "api_key")
 
 
 def pieces(text: str) -> list[str]:
     """``text`` cut into appendable pieces, at a sentence or word where it can."""
     out = []
     text = text.strip()
-    while len(text) > PIECE_CHARS:
-        cut = max(text.rfind(mark, 0, PIECE_CHARS) for mark in (". ", "\n", "? ", "! "))
-        if cut < PIECE_CHARS // 2:
-            cut = text.rfind(" ", 0, PIECE_CHARS)
-        cut = PIECE_CHARS if cut <= 0 else cut + 1
+    while len(data := text.encode()) > PIECE_BYTES:
+        most = len(data[:PIECE_BYTES].decode(errors="ignore"))
+        cut = max(text.rfind(mark, 0, most) for mark in (". ", "\n", "? ", "! ", "。"))
+        if cut < most // 2:
+            cut = text.rfind(" ", 0, most)
+        cut = most if cut <= 0 else cut + 1
         out.append(text[:cut].strip())
         text = text[cut:].strip()
     return [*out, text] if text else out
@@ -60,14 +85,19 @@ def pieces(text: str) -> list[str]:
 
 class OpenAILive:
     def __init__(
-        self, *, model: str, instructions: str, history: list[dict[str, str]]
+        self,
+        *,
+        model: str,
+        voice: str,
+        instructions: str,
+        history: list[dict[str, str]],
     ) -> None:
         self._session = {
             "model": model,
             "instructions": instructions,
             "audio": {
                 "format": {"type": "audio/pcm", "rate": SAMPLE_RATE},
-                "output": {"voice": VOICE},
+                "output": {"voice": voice},
             },
             "delegation": {"type": "client"},
             # Waits longest before it takes a pause for the end of a turn. Needs
@@ -91,15 +121,22 @@ class OpenAILive:
         }
         self._ws: Any = None
         self._ended = asyncio.Event()
+        self._pace = Pace(self._send_pcm)
 
     async def open(self) -> None:
         key = await api_key()
         async with asyncio.timeout(OPEN_TIMEOUT_SEC):
-            self._ws = await websockets.connect(
-                URL,
-                additional_headers={"Authorization": f"Bearer {key}"},
-                max_size=None,
-            )
+            try:
+                self._ws = await websockets.connect(
+                    URL,
+                    additional_headers={"Authorization": f"Bearer {key}"},
+                    max_size=None,
+                )
+            except websockets.InvalidStatus as exc:
+                if exc.response.status_code not in (401, 403):
+                    raise
+                connections.forget(CONNECTION)  # the next call reads a replaced key
+                raise NotConnected(KEY_REFUSED) from None
             try:
                 await self._send("session.start", session=self._session)
                 async for raw in self._ws:
@@ -117,19 +154,32 @@ class OpenAILive:
         await self._ws.send(json.dumps({"type": kind, **fields}))
 
     async def send_audio(self, pcm: np.ndarray) -> None:
+        await self._pace.put(pcm)
+
+    async def _send_pcm(self, pcm: np.ndarray) -> None:
         data = (np.clip(pcm, -1.0, 1.0) * 32767).astype("<i2").tobytes()
         await self._send(
             "session.input_audio.append", audio=base64.b64encode(data).decode()
         )
 
-    async def _append(self, kind: str, text: str, work_id: str | None) -> None:
+    async def _append(
+        self, kind: str, text: str, work_id: str | None, form: str = "{}"
+    ) -> None:
         for piece in pieces(text):
             await self._send(
                 f"session.{kind}.append",
                 event_id=f"event_{uuid.uuid4().hex}",
                 delegation_id=work_id,
-                content=piece,
+                content=form.format(piece),
             )
+
+    async def tell_reply(self, text: str, work_id: str | None = None) -> None:
+        # A tag of its own could end the reply early. A space, so that taking one
+        # out can't leave another.
+        await self._append("commentary", _TAG.sub(" ", text), work_id, REPLY)
+
+    async def tell_progress(self, text: str, work_id: str | None = None) -> None:
+        await self._append("commentary", _TAG.sub(" ", text), work_id, PROGRESS)
 
     async def tell(self, text: str, work_id: str | None = None) -> None:
         await self._append("commentary", text, work_id)
@@ -165,6 +215,7 @@ class OpenAILive:
             self._ended.set()
 
     async def close(self) -> None:
+        self._pace.stop()
         if self._ws is None:
             return
         try:

@@ -79,6 +79,11 @@ export const botSpeedOptions = (own: number | null, set: number | null): Setting
   { value: "", label: `Voice default${own === null ? "" : ` (${speedOptions([own])[0].label})`}`, also: ["default"] },
   ...speedOptions(savedSpeedChoices(own ?? 1, ...(set === null ? [] : [set]))),
 ];
+/** TASK-4742: Narrator, a separate voice that tells what the bot writes, or the bot itself. */
+export const speakerOptions = (bot: string): SettingOption[] => [
+  { value: true, label: "OpenAI Narrator", also: ["narrator", "on"] },
+  { value: false, label: `${bot}'s own voice`, also: ["your own voice", "native", "normal", "bot", "off"] },
+];
 const SWITCH: SettingOption[] = [{ value: true, label: "On", also: ["true", "yes"] }, { value: false, label: "Off", also: ["false", "no"] }];
 
 const onOff = (value: boolean, write: (on: boolean) => void, note?: string): Live =>
@@ -150,6 +155,17 @@ export const CALL_SETTINGS: readonly CallSetting[] = [
         note: "Your voice in calls and in chat.",
       };
     },
+  },
+  {
+    name: "voice_mode",
+    label: "Who speaks",
+    also: ["narrator", "speaker"],
+    live: (ctx) => ({
+      value: store().narrator === true,
+      options: speakerOptions(ctx.call().botLabel),
+      write: (on) => ctx.call().setNarrator(on === true),
+      note: "This call only. The change comes once this reply is over; until then the user hears the old voice.",
+    }),
   },
   {
     name: "speech_speed",

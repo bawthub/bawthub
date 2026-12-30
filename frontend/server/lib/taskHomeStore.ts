@@ -9,7 +9,7 @@ const taskSelect = {
   focusRank: true, outcome: true, response: true, blockedReason: true, waitingReason: true,
 } satisfies Prisma.AgentTaskSelect;
 type DigestRow = Prisma.AgentTaskGetPayload<{ select: typeof taskSelect }>;
-const SUMMARY_LANES = ["doing", "review", "blocked"] as const;
+const SUMMARY_LANES = ["doing", "needs-you", "blocked"] as const;
 const summaryLanes = KANBAN_LANES.filter((lane) => SUMMARY_LANES.some((id) => lane.id === id));
 
 /** A bounded plain-text excerpt, not a generated progress claim. Full copy stays in the modal. */
@@ -31,7 +31,7 @@ function projectTask(row: DigestRow): HomeTask {
     summary = taskHomeExcerpt(row.waitingReason);
   } else {
     // Outcomes on unfinished work can be a planned goal, not something shipped.
-    const finished = ["COMPLETED", "REVIEW"].includes(row.status);
+    const finished = ["COMPLETED", "REVIEW", "NEEDS_USER"].includes(row.status);
     const choices = finished
       ? [[row.outcome, "Outcome"], [row.response, "Update"]] as const
       : [[row.response, "Update"], [row.outcome, "Goal"]] as const;
@@ -68,7 +68,7 @@ export async function readTaskHome(limit: number, db = prisma): Promise<TaskHome
       _count: { _all: true },
     }),
   ]);
-  const counts = { doing: 0, review: 0, blocked: 0 };
+  const counts = { doing: 0, "needs-you": 0, blocked: 0 };
   for (const id of SUMMARY_LANES) {
     const lane = summaryLanes.find((lane) => lane.id === id)!;
     counts[id] = statuses.reduce((sum, entry) => sum + (lane.statuses.includes(entry.status) ? entry._count._all : 0), 0);

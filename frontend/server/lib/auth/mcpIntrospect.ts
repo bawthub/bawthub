@@ -5,16 +5,13 @@
  * secret, only the service token it already holds for the internal port.
  *
  * Active only when the token's audience includes one of this deployment's MCP
- * resources and it carries that resource's own scope: `mcp` for the full tools,
- * `voice` for the small voice set (TASK-4247). The scope is checked here as well
- * as at issue, because a client that signed in without naming a resource may
- * name any one when it refreshes. The answer names the BawtHub user entity
- * (e.g. "operator") the MCP server then checks against its allowed set.
+ * resources and it carries the `mcp` scope; the answer names the BawtHub user
+ * entity (e.g. "operator") the MCP server then checks against its allowed set.
  */
 
 import type { PrismaClient } from "@prisma/client";
 import { getOAuthProviderApi } from "@better-auth/oauth-provider";
-import { oauthProviderOptions, voiceResource, type AuthInstance } from "./instance";
+import { oauthProviderOptions, type AuthInstance } from "./instance";
 import { isPersonalToken, resolvePersonalToken } from "./personalTokens";
 
 export type McpIntrospection =
@@ -41,8 +38,8 @@ export async function introspectMcpToken(
 ): Promise<McpIntrospection> {
   if (!resources.length || !token) return { active: false };
   if (isPersonalToken(token)) {
-    // TASK-2897: a personal connection token is good for the full MCP tools,
-    // not the voice set; a short exp keeps revocation within a minute.
+    // TASK-2897: a personal connection token is good for every MCP resource of
+    // this deployment; a short exp keeps revocation within a minute.
     const found = users.authPersonalToken ? await resolvePersonalToken({ authPersonalToken: users.authPersonalToken }, token) : null;
     if (!found) return { active: false };
     const user = await users.authUser.findUnique({ where: { id: found.userId }, select: { entityId: true, banned: true } });
@@ -66,9 +63,9 @@ export async function introspectMcpToken(
   }
   if (payload.active !== true || typeof payload.sub !== "string") return { active: false };
   const scope = typeof payload.scope === "string" ? payload.scope : "";
-  const granted = scope.split(" ");
-  const needs = new Map(resources.flatMap((r) => [[strip(r), "mcp"], [voiceResource(r), "voice"]] as const));
-  const resource = audiences(payload.aud).map(strip).find((a) => needs.has(a) && granted.includes(needs.get(a)!));
+  if (!scope.split(" ").includes("mcp")) return { active: false };
+  const allowed = new Set(resources.map(strip));
+  const resource = audiences(payload.aud).map(strip).find((a) => allowed.has(a));
   if (!resource) return { active: false };
   const user = await users.authUser.findUnique({ where: { id: payload.sub }, select: { entityId: true, banned: true } });
   if (!user || user.banned) return { active: false };

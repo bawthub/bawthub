@@ -12,6 +12,7 @@ from starlette.websockets import WebSocketState
 import bawthub.main_websocket as ws
 import bawthub.openai_realtime_api_events as ora
 from bawthub.constants import SAMPLE_RATE
+from bawthub.exceptions import WebSocketClosedError
 from bawthub.handler import BawtHubHandler
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 from tests.call_reply import start_reply
@@ -50,11 +51,12 @@ async def test_emit_loop_counts_from_the_start_of_the_call():
         second,  # e.g. a spoken status line between replies
         ora.ResponseTextDelta(delta="two", at=-0.5, end=0.25),
         ora.ResponseTextDelta(delta="plain"),
-        ws.CloseStream(),
     ]
     sent: list[dict[str, Any]] = []
 
     async def emit():
+        if not items:
+            raise WebSocketClosedError()
         return items.pop(0)
 
     async def send_text(text: str) -> None:
@@ -69,11 +71,12 @@ async def test_emit_loop_counts_from_the_start_of_the_call():
         send_text=send_text,
         close=close,
     )
-    await ws.emit_loop(
-        cast(Any, socket),
-        cast(Any, SimpleNamespace(emit=emit)),
-        asyncio.Queue(),
-    )
+    with pytest.raises(WebSocketClosedError):
+        await ws.emit_loop(
+            cast(Any, socket),
+            cast(Any, SimpleNamespace(emit=emit)),
+            asyncio.Queue(),
+        )
     words = {m["delta"]: m["at"] for m in sent if m["type"] == "response.text.delta"}
     assert words == {"one": 0.25, "two": 1.5, "plain": None}
     ends = {m["delta"]: m["end"] for m in sent if m["type"] == "response.text.delta"}

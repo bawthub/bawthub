@@ -1,10 +1,11 @@
 "use client";
 
 import { useBots } from "@/lib/useBots";
-import { useIsWide, useSplitView } from "./useSplitView";
-import { supportsWorkspaceSplit } from "@/lib/workspaceRoutes";
+import { effectiveLayout } from "./splitPanes";
+import { chatAreaSize, SPLIT_WIDE_QUERY, useIsWide, useSplitView } from "./useSplitView";
+import { isChatSurface, supportsWorkspaceSplit } from "@/lib/workspaceRoutes";
 import { isStartRoute, useStartPane } from "../start/startPane";
-import { isAvatarRoute, useAvatarChatSidePanes, useAvatarPane, useAvatarSplitWide } from "../avatar/avatarPane";
+import { AVATAR_SPLIT_MIN_WIDTH, isAvatarRoute, useAvatarChatSidePanes, useAvatarPane, useAvatarSplitWide } from "../avatar/avatarPane";
 
 // TASK-3927: pinning a bot or adding a pane is asking to see it, so chats that
 // stepped aside on the avatar page come back.
@@ -38,6 +39,17 @@ export function useWorkspaceChatPane(pathname: string): { pinnedBot: string | nu
   const pinnedBot = ownChat ? ownBot : realPinnedBot;
   const pinnedBotExists = !!pinnedBot && bots.some((bot) => bot.slug === pinnedBot);
   return { pinnedBot, ownChat, split: wide && pinnedBotExists && supportsWorkspaceSplit(pathname) };
+}
+
+/** Whether a pinned chat has a pane on this page now, for a one-off check outside render. */
+export function pinHasPane(pathname: string): boolean {
+  if (isChatSurface(pathname)) {
+    const { w, h } = chatAreaSize();
+    return effectiveLayout(useSplitView.getState().orientation, w, h).maxPanes > 1;
+  }
+  if (!supportsWorkspaceSplit(pathname)) return false;
+  if (!isAvatarRoute(pathname)) return window.matchMedia(SPLIT_WIDE_QUERY).matches;
+  return !useAvatarPane.getState().aside && window.innerWidth >= AVATAR_SPLIT_MIN_WIDTH;
 }
 
 /**

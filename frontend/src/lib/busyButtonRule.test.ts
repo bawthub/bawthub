@@ -18,7 +18,6 @@ const COPIES = /copy/i;
 const ANSWERS_ITSELF = [
   "app/AccountMenu.tsx",
   "app/NotificationCenterControl.tsx",
-  "app/chat/AssistantFooter.tsx",
   "app/(app)/(dashboard)/tools/turn-logs/page.tsx",
 ];
 

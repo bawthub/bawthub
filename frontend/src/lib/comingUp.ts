@@ -4,6 +4,7 @@
  * them, and the words the homepage uses for them.
  */
 import { clockAt, clockLabel, dayNumber } from "./topicReports";
+import { viewerTimeZone, zonedLocal } from "./viewerTimeZone";
 
 /** Rows shown before "Show more". */
 export const COMING_UP_SHOWN = 4;
@@ -56,6 +57,22 @@ export function dayAndTime(iso: string, timeZone: string, now: number): string {
     ...(year(date) === year(new Date(now)) ? {} : { year: "numeric" }),
   }).format(date);
   return `${day} at ${clockAt(iso, timeZone)}`;
+}
+
+/**
+ * "Tomorrow at 10:00 AM" on `zone`'s clock (this browser's by default), as of
+ * now; undefined for something that isn't a time. A time with no offset is
+ * already on that clock.
+ */
+export function dayAndTimeHere(at: string, zone = viewerTimeZone()): string | undefined {
+  try {
+    if (!/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(at)) return capital(dayAndTime(at, zone, Date.now()));
+    // Worked out in UTC, which has no clock changes: read as an instant, 2:30 AM can move an hour.
+    const today = Date.parse(`${zonedLocal(new Date().toISOString(), zone)}Z`);
+    return capital(dayAndTime(`${at.replace(" ", "T")}Z`, "UTC", today));
+  } catch {
+    return undefined; // not a time, or not a time zone
+  }
 }
 
 const DAY = 86_400;

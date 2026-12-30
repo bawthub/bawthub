@@ -22,7 +22,7 @@ const SEGMENT = {
  * shared tab track. Use it for a setting or form field; views of a page use
  * `ViewTabs`. Arrow keys, Home and End move and select, as radios do.
  */
-export function SegmentedControl<K extends string>({ label, items, value, onChange, fill = false, size = "md" }: {
+export function SegmentedControl<K extends string>({ label, items, value, onChange, fill = false, size = "md", disabled = false }: {
   label: string;
   items: readonly SegmentedItem<K>[];
   value: K;
@@ -31,6 +31,7 @@ export function SegmentedControl<K extends string>({ label, items, value, onChan
   fill?: boolean;
   /** "sm" fits a toolbar row; the hit area stays touch-sized. "lg" leads a form. */
   size?: "sm" | "md" | "lg";
+  disabled?: boolean;
 }) {
   const refs = useRef<Partial<Record<string, HTMLButtonElement | null>>>({});
   const pick = (index: number) => {
@@ -47,7 +48,7 @@ export function SegmentedControl<K extends string>({ label, items, value, onChan
     event.preventDefault();
   };
   return (
-    <div role="radiogroup" aria-label={label} className={`tab-menu-track ${size === "sm" ? "gap-0.5 p-0.5" : "gap-1 p-1"} ${fill ? "grid w-full auto-cols-fr grid-flow-col" : "inline-flex"}`}>
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={`tab-menu-track ${disabled ? "opacity-50" : ""} ${size === "sm" ? "gap-0.5 p-0.5" : "gap-1 p-1"} ${fill ? "grid w-full auto-cols-fr grid-flow-col" : "inline-flex"}`}>
       {items.map((item, index) => {
         const checked = item.key === value;
         return (
@@ -59,9 +60,10 @@ export function SegmentedControl<K extends string>({ label, items, value, onChan
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
             title={item.title}
+            disabled={disabled}
             onClick={() => onChange(item.key)}
             onKeyDown={(event) => onKeyDown(event, index)}
-            className={`touch-hit inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${SEGMENT[size]} font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 ${
+            className={`touch-hit inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:pointer-events-none ${SEGMENT[size]} font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 ${
               checked ? "bg-white/[0.12] text-white shadow-sm" : "text-white/60 hover:bg-white/[0.05] hover:text-white/90"
             }`}
           >

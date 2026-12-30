@@ -5,6 +5,7 @@ import { X, Layers } from "lucide-react";
 import { toolsApi } from "@/app/tools/api";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { Notice } from "@/lib/ui/Notice";
+import { ADMIN_ONLY_SETTINGS, useAdminCheck } from "@/lib/useIsAdmin";
 
 /**
  * Effective-config inspector drawer (TASK-487/507).
@@ -54,13 +55,14 @@ interface Props {
 }
 
 export default function EffectiveConfigDrawer({ slug, open, onClose }: Props) {
+  const { isAdmin, checked } = useAdminCheck();
   const { data: fetchedData, isFetching: loading, error } = useQuery({
     queryKey: ["effective-config", slug, open],
     queryFn: () => toolsApi.getEffectiveConfig(slug),
-    enabled: open && Boolean(slug),
+    enabled: checked && isAdmin && open && Boolean(slug),
     staleTime: 0,
   });
-  const data = loading ? null : fetchedData;
+  const data = loading || !isAdmin ? null : fetchedData;
 
   if (!open) return null;
 
@@ -86,7 +88,8 @@ export default function EffectiveConfigDrawer({ slug, open, onClose }: Props) {
 
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
           {loading && <p className="text-caption text-white/45">Resolving…</p>}
-          {error && (
+          {!isAdmin && <p className="text-body text-white/70">{ADMIN_ONLY_SETTINGS}</p>}
+          {isAdmin && error && (
             <Notice tone="error" size="sm">Inspection failed: {error.message}</Notice>
           )}
 

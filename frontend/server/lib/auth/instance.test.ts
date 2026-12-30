@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Hono } from "hono";
 import { memoryAdapter } from "better-auth/adapters/memory";
-import { consentAccess } from "@/app/oauth/consent/consentAccess";
 import { CLIENT_IP_HEADER, requestWithClientIp } from "./clientIp";
 import { createAuthInstance, passkeyOptions, verifiesPlaceholder } from "./instance";
 import { createAuthRuntime } from "./runtime";
@@ -361,93 +360,4 @@ test("MCP OAuth flow: authorize sends a signed-out user to /login, sign-in resum
   const after = await introspectMcpToken(auth, users, [MCP], String(renewed.access_token));
   assert.equal(after.active, true, JSON.stringify(after));
   assert.equal(after.active && after.entityId, "owner");
-});
-
-const VOICE = "https://mcp.example.test/voice/mcp";
-
-/** Register, sign in, consent and exchange, as a client asking for `scope` at `resource`. */
-async function connectClient(peer: string, scope: string | undefined, resource: string | undefined) {
-  const { app, runtime, db } = setup(DEFAULT_AUTH_SETTINGS, peer, [MCP]);
-  await createOwner(runtime);
-  const redirectUri = "https://assistant.example.test/callback";
-  const form = (body: Record<string, string>) => app.request("/api/auth/oauth2/token", {
-    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString(),
-  });
-  const named = (r: string | undefined): Record<string, string> => (r ? { resource: r } : {});
-  const reg = await app.request("/api/auth/oauth2/register", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_name: "Assistant", redirect_uris: [redirectUri], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }),
-  });
-  const { client_id } = (await reg.json()) as { client_id: string };
-  const { createHash, randomBytes } = await import("node:crypto");
-  const verifier = randomBytes(32).toString("base64url");
-  const q = new URLSearchParams({
-    response_type: "code", client_id, redirect_uri: redirectUri, state: "s1", ...(scope ? { scope } : {}), ...named(resource),
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
-  });
-  const auth1 = await app.request(`/api/auth/oauth2/authorize?${q}`);
-  const login = new URL(auth1.headers.get("location") ?? "", ORIGIN);
-  const signedIn = await app.request("/api/auth/sign-in/email", json({ email: "owner@example.test", password: "correct horse battery", oauth_query: login.search.slice(1) }));
-  const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0];
-  const consent = new URL(((await signedIn.json()) as { url: string }).url, ORIGIN);
-  const shown = consentAccess(consent.searchParams);
-  const accepted = await app.request("/api/auth/oauth2/consent", json({ accept: true, scope: shown.scopes.join(" "), oauth_query: consent.search.slice(1) }, { cookie }));
-  const code = new URL(((await accepted.json()) as { url: string }).url).searchParams.get("code")!;
-  const tok = await form({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id, code_verifier: verifier, ...named(resource) });
-  const tokens = (await tok.json()) as { access_token: string; refresh_token: string; scope: string };
-  assert.equal(tok.status, 200, JSON.stringify(tokens));
-
-  const { introspectMcpToken } = await import("./mcpIntrospect");
-  const rows = (db as unknown as { authUser: Array<{ id: string; entityId: string }> }).authUser;
-  const users = { authUser: { findUnique: async ({ where }: { where: { id: string } }) => rows.find((u) => u.id === where.id) ?? null } } as never;
-  const auth = await runtime.getAuth();
-  return {
-    tokens,
-    shown,
-    /** The resource the MCP server would accept this token for; null when none. */
-    goodFor: async (token: string) => {
-      const seen = await introspectMcpToken(auth, users, [MCP], token);
-      return seen.active ? seen.resource : null;
-    },
-    refresh: async (r: string | undefined) => {
-      const res = await form({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id, ...named(r) });
-      return { status: res.status, body: (await res.json()) as { access_token?: string } };
-    },
-  };
-}
-
-test("a voice client's token is good for the voice tools and survives a refresh", async () => {
-  const c = await connectClient("203.0.113.81", "voice offline_access", VOICE);
-  assert.equal(await c.goodFor(c.tokens.access_token), VOICE);
-  const again = await c.refresh(VOICE);
-  assert.equal(again.status, 200, JSON.stringify(again.body));
-  assert.equal(await c.goodFor(String(again.body.access_token)), VOICE);
-});
-
-test("a voice client can't refresh its way to the full tools", async () => {
-  const c = await connectClient("203.0.113.82", "voice offline_access", VOICE);
-  const widened = await c.refresh(MCP);
-  assert.notEqual(await c.goodFor(String(widened.body.access_token ?? "")), MCP);
-});
-
-test("a voice client that signed in without naming a resource still can't reach the full tools", async () => {
-  const c = await connectClient("203.0.113.83", "voice offline_access", undefined);
-  assert.equal(await c.goodFor(c.tokens.access_token), null);
-  const widened = await c.refresh(MCP);
-  assert.notEqual(await c.goodFor(String(widened.body.access_token ?? "")), MCP);
-});
-
-test("a client that asks for every scope at the voice address is shown, and gets, only the voice tools", async () => {
-  const c = await connectClient("203.0.113.84", undefined, VOICE);
-  assert.equal(c.shown.voiceOnly, true);
-  assert.deepEqual(c.shown.scopes, ["openid", "profile", "offline_access", "voice"]);
-  assert.deepEqual(c.tokens.scope.split(" ").sort(), [...c.shown.scopes].sort());
-  assert.equal(await c.goodFor(c.tokens.access_token), VOICE);
-});
-
-test("a client that asks for every scope at the full address is shown full access", async () => {
-  const c = await connectClient("203.0.113.85", undefined, MCP);
-  assert.equal(c.shown.voiceOnly, false);
-  assert.ok(c.shown.scopes.includes("mcp"));
-  assert.equal(await c.goodFor(c.tokens.access_token), MCP);
 });

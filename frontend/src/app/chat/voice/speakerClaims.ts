@@ -11,6 +11,7 @@
 
 import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { noteBotMessaged } from "../../callWindows/botInUse";
+import { browserQuery } from "../../callWindows/pageId";
 
 type Frame = Record<string, unknown>;
 
@@ -66,18 +67,6 @@ export function openAvatarView(botId: string): () => void {
   };
 }
 
-/**
- * Helps the server tell whether two pages run on one computer. WebKit (Safari,
- * the Mac avatar window) rounds the processor count down and Brave makes one
- * up, so those leave it out: a wrong count reads as a second computer and
- * calls stop moving between the browser and the avatar.
- */
-export function computerQuery(): string {
-  const nav = globalThis.navigator;
-  if (!nav?.hardwareConcurrency || nav.vendor?.startsWith("Apple") || "brave" in nav) return "";
-  return `&cores=${nav.hardwareConcurrency}`;
-}
-
 /** The user touched or typed on this page. */
 export function noteUserInput(): void {
   const now = Date.now();
@@ -127,7 +116,7 @@ export function openChatVoiceSocket(
       // TASK-3300/3794: the desktop avatar window speaks its bot's replies to
       // messages sent from the computer it runs on.
       (DESKTOP_AVATAR ? "&stage=1" : "") +
-      computerQuery(),
+      browserQuery(),
   );
   const onInput = () => noteUserInput();
   let detach: (() => void) | null = null;

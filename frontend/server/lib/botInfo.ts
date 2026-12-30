@@ -13,6 +13,8 @@ export interface BotInfo {
   /** TASK-1329 tags; null when llm-bawt could not read them (checks fail restrictive). */
   tags: string[] | null;
   include_in_global_search?: boolean | null;
+  /** The avatar as a data: URL; absent when it has none or it couldn't be drawn. */
+  avatar_render?: string;
 }
 
 const TTL_MS = 60_000;
@@ -52,6 +54,7 @@ async function fetchBotMap(): Promise<Map<string, BotInfo>> {
         : null,
       include_in_global_search:
         typeof bot.include_in_global_search === "boolean" ? bot.include_in_global_search : null,
+      ...(typeof bot.avatar_render === "string" ? { avatar_render: bot.avatar_render } : {}),
     });
   }
   return map;

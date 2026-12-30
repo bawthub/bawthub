@@ -5,6 +5,10 @@ containers. `server/lib/opsHealth.ts` consumes a narrow internal API hosted by
 llm-bawt's independent `ops-reconciler` service. It is **not** a Docker API proxy
 and exposes no service actions.
 
+This page covers how container checks get their data. For adding a monitor of any
+kind, see [Monitors in the user guide](USER_GUIDE.md#monitors); the fields are defined
+and validated in `frontend/src/lib/systemHealth.ts`.
+
 ## Contract and topology
 
 `BAWTHUB_OPS_HEALTH_URL` is a server-only deployment address, defaulting to
@@ -19,6 +23,8 @@ through Traefik. Ops lifecycle/deployment details live in llm-bawt's
 | `GET /health/ready` | Cached DB, Docker, executor prerequisites, and actual reconciliation progress; 200 ready, 503 otherwise |
 | `GET /v1/health/containers` | Cached sanitized container observations; 200 complete/fresh, 503 unavailable |
 | `GET /v1/health/services` | Compose services with their instances (TASK-1169); 200 both halves fresh, 503 otherwise with `inventoryFresh`/`catalogFresh` |
+| `GET /v1/health/services/{id}` | The same for one service |
+| `GET /v1/health/changes/{seen}` | Long poll for a change version (TASK-2105); a change reruns the checks at once instead of at the next 60-second run |
 
 Readiness returns `{status, checkedAt, checks:[{name,status,reason}]}`. Inventory
 returns `{schemaVersion:1, checkedAt, status, reason, containers:[{name,state,
@@ -36,7 +42,7 @@ across all Docker checks in an aggregate. There is no direct-socket fallback.
 Services return `{schemaVersion:1, fresh, inventoryFresh, catalogFresh,
 inventoryObservedAt, catalogObservedAt, reason, services:[{id, project, service,
 instances:[{instanceId, name, state, health, startedAt, restartCount}],
-capabilities}]}`. Hono uses only the inventory half, so a 503 with a stale
+capabilities}]}`. Health checks use only the inventory half, so a 503 with a stale
 catalog and `inventoryFresh:true` is still a usable observation; a stale
 inventory is unavailable. Freshness is judged on `inventoryObservedAt`, never on
 the older combined `observedAt`. Ids must be `<project>.<service>` and match
@@ -53,8 +59,8 @@ inventory doesn't list it), and **degraded** with counts otherwise (`1/2
 instances down`, `1/1 healthcheck starting`). `kind:docker` remains as a legacy
 exact-container-name target, shown as "legacy container"; TASK-1173 removes it.
 
-Existing `kind:docker` rows are upgraded at runtime on the first list per
-process (`upgradeLegacyDockerHealthChecks`):
+Existing `kind:docker` rows are upgraded once per database
+(`upgradeLegacyDockerHealthChecks`, run when the checks are listed):
 
 - an untouched shipped default becomes its service default with the same slug,
   name, group and criticality, and stays an untouched default;
@@ -62,7 +68,7 @@ process (`upgradeLegacyDockerHealthChecks`):
   with an instance of that exact name; its other fields are kept and a
   `health_check.converted` activity row records the change;
 - no match, an ambiguous match, or an unavailable inventory leaves the row
-  `kind:docker` and writes nothing; an unavailable pass retries on a later list.
+  `kind:docker` and writes nothing; an unavailable pass runs again on a later list.
 
 Writes are keyed on the read's `updatedAt`, so a concurrent edit wins.
 
@@ -83,21 +89,10 @@ dependency is not added.
 - A new aggregate retries the failed observation; successful recovery clears the
   failure. No cached green is re-stamped as fresh.
 
-## Activation and limits
+## Limits
 
-This is a source change, not implicit permission to restart/recreate services or
-release production. Load and verify the ops service before accepting the consumer
-cutover. Until then, a dev HMR consumer correctly reports ops unavailable. Verify
-all three endpoints from the frontend network, aggregate failure/recovery, and
-production image identity when separately authorized to release.
+Only the ops containers mount the Docker socket. **Do not give it to the frontend or
+Traefik to repair health**; fix the ops service instead.
 
-**Do not add the Docker socket's group to frontend-prod to repair health.** The
-previous `group_add:123` proposal is superseded.
-
-The first-party service console now reads `/v1/health/services` through Hono
-and links actions to the ops catalog. The old Docker container API,
-its direct Docker client, the Unraid GraphQL routes and the Unraid integration
-were removed. Frontend
-socket mounts remain until a separately approved production release and
-recreate remove them; Traefik and other consumers require their own topology
-and migration decisions before Docker privileges are confined to ops.
+Ops › Services reads `/v1/health/services` through Hono and links actions to the ops
+catalog.

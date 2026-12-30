@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { disposeOutput, isSoundBlocked, onSoundBlockedChange, remainingBufferedSeconds, resumeOutputNodes, settleWithin, suspendOutputNodes } from "./useRealtimeAudioOutput";
+import { disposeOutput, isSoundBlocked, onSoundBlockedChange, QueuedSound, resumeOutputNodes, settleWithin, suspendOutputNodes } from "./useRealtimeAudioOutput";
+import { shippedPlayer } from "./shippedPlayerRig";
 
 // Mimics Chromium: resume()/suspend() resolve later, and `state` only flips
 // when they settle, applied in call order.
@@ -57,19 +58,54 @@ test("does not suspend a closed context", () => {
     assert.deepEqual(ctx.queue, []);
   });
 
-// TASK-3003: the backlog counts down only while the context plays. The hook
-// stores what is left when it suspends; reading the raw backlog from the last
-// chunk after an idle suspend made a finished reply look like it was playing.
-test("buffered audio counts down while playing and holds while suspended", () => {
-  // 3 s queued when the last chunk arrived at t=1000 ms.
-  assert.equal(remainingBufferedSeconds(3, 1000, 2000, true), 2);
-  assert.equal(remainingBufferedSeconds(3, 1000, 5000, true), 0);
-  // What suspend stores after the reply drained: 0, not the stale 3 s.
-  const frozen = remainingBufferedSeconds(3, 1000, 5000, true);
-  assert.equal(remainingBufferedSeconds(frozen, 5000, 9000, false), 0);
-  // A context suspended mid-reply keeps what it had left.
-  assert.equal(remainingBufferedSeconds(1.5, 2500, 9000, false), 1.5);
-  assert.equal(remainingBufferedSeconds(0, 0, 9000, true), 0);
+// TASK-4196: what has been heard is what was sent less what is queued. The
+// queue used to be known only once the player answered, so each frame that
+// arrived put it ahead and back, and the last word lit again for a moment.
+test("what has been heard only moves on, through frames arriving, a wait to start and a tool pause", () => {
+  const queued = new QueuedSound();
+  const worklet = shippedPlayer((m) => { if (typeof m.playedSamples === "number") answers.push(m.playedSamples); });
+  const answers: number[] = [];
+  let sent = 0, last = 0;
+  const heard = () => {
+    const now = sent - queued.samples();
+    assert.ok(now >= last, `went back from ${last} to ${now}`);
+    return (last = now);
+  };
+  const send = (samples: number) => {
+    sent += samples;
+    queued.wrote(samples);
+    worklet.port.onmessage({ data: { type: "audio", frame: new Float32Array(samples).fill(0.5), micDuration: 0 } });
+  };
+  // The page hears of what played only a few quanta later.
+  const play = (quanta: number) => {
+    for (let i = 0; i < quanta; i++) {
+      worklet.process([], [[new Float32Array(128)]]);
+      if (i % 5 === 4) for (const a of answers.splice(0)) queued.report(a);
+      heard();
+    }
+  };
+  send(3840);
+  play(20);
+  assert.equal(heard(), 0, "nothing is heard while the player waits to start");
+  for (let i = 0; i < 20; i++) { send(3840); play(10); }
+  play(1000);
+  assert.equal(heard(), sent, "all of it was heard");
+  // The bot worked for a while, and speaks again.
+  const before = sent;
+  for (let i = 0; i < 4; i++) { send(3840); assert.equal(heard(), before); }
+  play(1000);
+  assert.equal(heard(), sent);
+});
+
+test("a reply cut off leaves nothing queued, even when an older count comes in after it", () => {
+  const queued = new QueuedSound();
+  queued.wrote(48_000);
+  queued.report(9_600);
+  queued.clear();
+  queued.report(12_000);
+  assert.equal(queued.samples(), 0);
+  queued.wrote(4_800);
+  assert.equal(queued.samples(), 4_800);
 });
 
 // TASK-3020: an untouched page refuses the sink's play(). Record the block so

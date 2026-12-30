@@ -13,5 +13,5 @@ test("on a narrow screen Home is one column in a fixed order, whichever sections
   assert.match(narrow, /\.home-content-grid \{[^}]*display: flex;[^}]*flex-direction: column;/);
   const order = [...narrow.matchAll(/\.home-(?:content-grid__)?([\w-]+) \{ order: (\d)/g)]
     .sort((a, b) => Number(a[2]) - Number(b[2])).map((match) => match[1]);
-  assert.deepEqual(order, ["agents", "comingup", "lookat", "tiles", "task-activity", "quotas"]);
+  assert.deepEqual(order, ["agents", "needs", "comingup", "lookat", "tiles", "task-activity", "quotas"]);
 });

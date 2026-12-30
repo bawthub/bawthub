@@ -9,17 +9,22 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Loader2, LockKeyhole } from "lucide-react";
+import { Check } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, listBotSecrets, saveBotSecret, type ExpiryChoice } from "@/lib/botSecrets";
 import type { ToolActivityCall } from "./activity/agentActivity";
+import { ProviderKeyForm } from "./ProviderKeyForm";
+import { SecretCardFrame, SecretInput, SecretSaveButton } from "./secretCardParts";
 import { savedSecretMessage, secretRequest, type SecretRequest } from "./secretRequest";
 import { useSendFromCard } from "./useSendFromCard";
 
 export default function SecretRequestCard({ call }: { call: ToolActivityCall }) {
   const request = secretRequest(call);
-  return request ? <SecretForm request={request} /> : null;
+  if (!request) return null;
+  return request.providerKey
+    ? <ProviderKeyForm request={request.providerKey} purpose={request.purpose} />
+    : <SecretForm request={request} />;
 }
 
 function SecretForm({ request }: { request: SecretRequest }) {
@@ -64,78 +69,55 @@ function SecretForm({ request }: { request: SecretRequest }) {
   };
 
   return (
-    <div className="px-2.5 pb-2" data-testid="secret-request-card" onClick={(e) => e.stopPropagation()}>
-      <div className="flex w-full max-w-[460px] flex-col gap-2 rounded-xl border border-emerald-300/30 bg-emerald-400/[0.06] px-3 py-2.5">
-        <div className="flex items-start gap-2.5">
-          <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <div className="break-all font-mono text-body text-white/90">{request.name}</div>
-            {request.purpose && <div className="text-caption text-white/65">{request.purpose}</div>}
-            {current && !editing && (
-              <div className="mt-1 inline-flex items-center gap-1 text-caption text-emerald-200">
-                <Check className="h-3 w-3" aria-hidden /> Saved · {describeExpiry(current.expires_at)}
-              </div>
+    <SecretCardFrame
+      title={<div className="break-all font-mono text-body text-white/90">{request.name}</div>}
+      purpose={request.purpose}
+      status={current && !editing && (
+        <div className="mt-1 inline-flex items-center gap-1 text-caption text-emerald-200">
+          <Check className="h-3 w-3" aria-hidden /> Saved · {describeExpiry(current.expires_at)}
+        </div>
+      )}
+      error={error}
+    >
+      {showForm ? (
+        <form
+          className="flex flex-col gap-2"
+          autoComplete="off"
+          onSubmit={(e) => { e.preventDefault(); void save(); }}
+        >
+          <SecretInput id={inputId} label={`Value for ${request.name}`} placeholder="Paste or type the secret" value={value} onChange={setValue} />
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex min-h-[44px] items-center gap-2 text-caption text-white/60">
+              Expires
+              <select
+                value={expiry}
+                onChange={(e) => setExpiry(e.target.value as ExpiryChoice)}
+                className="min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-2 text-body text-white"
+              >
+                {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+            </label>
+            <SecretSaveButton disabled={!value} saving={saving}>Save</SecretSaveButton>
+            {editing && (
+              <button type="button" onClick={() => { setEditing(false); setValue(""); }} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
+                Cancel
+              </button>
             )}
           </div>
+          <p className="text-caption text-white/45">Stored encrypted. The bot gets only the name, never the value.</p>
+        </form>
+      ) : current ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setEditing(true)} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
+            Update
+          </button>
+          <Link to="/settings/secrets" className="inline-flex min-h-[44px] items-center px-2 text-caption text-white/55 underline-offset-2 hover:underline">
+            Manage in Settings
+          </Link>
         </div>
-
-        {showForm ? (
-          <form
-            className="flex flex-col gap-2"
-            autoComplete="off"
-            onSubmit={(e) => { e.preventDefault(); void save(); }}
-          >
-            <label htmlFor={inputId} className="sr-only">Value for {request.name}</label>
-            <input
-              id={inputId}
-              type="password"
-              autoComplete="new-password"
-              spellCheck={false}
-              placeholder="Paste or type the secret"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              className="min-h-[44px] w-full rounded-lg border border-white/10 bg-black/30 px-3 text-body text-white placeholder:text-white/35 focus:border-emerald-300/50 focus:outline-none"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex min-h-[44px] items-center gap-2 text-caption text-white/60">
-                Expires
-                <select
-                  value={expiry}
-                  onChange={(e) => setExpiry(e.target.value as ExpiryChoice)}
-                  className="min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-2 text-body text-white"
-                >
-                  {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                </select>
-              </label>
-              <button
-                type="submit"
-                disabled={!value || saving}
-                className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-emerald-500/80 px-4 text-body font-medium text-white disabled:opacity-50"
-              >
-                {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Save
-              </button>
-              {editing && (
-                <button type="button" onClick={() => { setEditing(false); setValue(""); }} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
-                  Cancel
-                </button>
-              )}
-            </div>
-            <p className="text-caption text-white/45">Stored encrypted. The bot gets only the name, never the value.</p>
-          </form>
-        ) : current ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setEditing(true)} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
-              Update
-            </button>
-            <Link to="/settings/secrets" className="inline-flex min-h-[44px] items-center px-2 text-caption text-white/55 underline-offset-2 hover:underline">
-              Manage in Settings
-            </Link>
-          </div>
-        ) : (
-          <div className="text-caption text-white/45">{stored.isError ? "Couldn't check saved secrets." : "Checking…"}</div>
-        )}
-        {error && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">{error}</p>}
-      </div>
-    </div>
+      ) : (
+        <div className="text-caption text-white/45">{stored.isError ? "Couldn't check saved secrets." : "Checking…"}</div>
+      )}
+    </SecretCardFrame>
   );
 }

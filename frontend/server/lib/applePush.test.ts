@@ -13,6 +13,7 @@ const pem = (curve: string) => generateKeyPairSync("ec", { namedCurve: curve }).
 const KEY: AppleKey = { keyId: "ABCDE12345", teamId: "TEAM123456", key: pem("prime256v1") };
 const DEVICE = `https://api.push.apple.com/3/device/${"ab".repeat(32)}`;
 const SANDBOX = DEVICE.replace("api.", "api.sandbox.");
+const CALLS = DEVICE.replaceAll("ab", "cd");
 const WEB = "https://web.push.apple.com/QO";
 const SERVER = "https://one.example.test";
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)";
@@ -62,11 +63,16 @@ test("a device is the app's only on Apple's own address, and needs the app's ID"
   assert.equal(isAppleDevice(WEB), false);
   assert.equal(isAppleDevice(`${DEVICE}/../x`), false);
   assert.deepEqual(parseSubscription({ endpoint: DEVICE, topic: "com.example.app", server: SERVER }),
-    { endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: false });
+    { endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: false, ringEndpoint: null });
   for (const server of [undefined, "", `${SERVER}/`, `${SERVER}/chat`, "one.example.test", "capacitor://localhost"]) {
     assert.ok("error" in parseSubscription({ endpoint: DEVICE, topic: "com.example.app", server }), String(server));
   }
   assert.ok("error" in parseSubscription({ endpoint: DEVICE, server: SERVER }));
+  const ringing = parseSubscription({ endpoint: DEVICE, topic: "com.example.app", server: SERVER, ring: CALLS });
+  assert.ok(!("error" in ringing) && ringing.rings && ringing.ringEndpoint === CALLS);
+  for (const ring of [WEB, true, ""]) {
+    assert.ok("error" in parseSubscription({ endpoint: DEVICE, topic: "com.example.app", server: SERVER, ring }), String(ring));
+  }
   assert.ok("error" in parseSubscription({ endpoint: DEVICE, topic: "a\r\nb", server: SERVER }));
 });
 
@@ -85,8 +91,8 @@ function deps(over: Partial<WebPushDeps>) {
   const all: WebPushDeps = {
     vapid: async () => ({ publicKey: "pub", privateKey: "priv" }),
     list: async () => [
-      { id: "app", endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: false },
-      { id: "web", endpoint: "https://fcm.googleapis.com/x", p256dh: "k", auth: "a", apnsTopic: null, appServer: null, rings: false },
+      { id: "app", endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: false, ringEndpoint: null },
+      { id: "web", endpoint: "https://fcm.googleapis.com/x", p256dh: "k", auth: "a", apnsTopic: null, appServer: null, rings: false, ringEndpoint: null },
     ],
     remove: async (ids) => void removed.push(...ids),
     markSent: async () => {},
@@ -106,6 +112,29 @@ test("one message reaches the app and the browsers", async () => {
   assert.deepEqual(d.sent.sort(), [`app com.example.app ${SERVER}/chat/fixture`, "web"]);
 });
 
+test("a call rings an iPhone that can, and never comes with an ordinary notification too", async () => {
+  const call = { ...MESSAGE, ring: true };
+  const row = { id: "app", endpoint: DEVICE, p256dh: "", auth: "", apnsTopic: "com.example.app", appServer: SERVER, rings: true, ringEndpoint: CALLS };
+  const pushed = async (refuse: Error | null, message = call) => {
+    const to: string[] = [];
+    const outcome = await pushToUsers(["user-a"], message, deps({
+      list: async () => [row],
+      sendApple: async (_key, push) => {
+        to.push(push.endpoint);
+        assert.equal(push.ringUntil !== undefined, push.endpoint === CALLS);
+        if (refuse && push.endpoint === CALLS) throw refuse;
+      },
+    }).all);
+    return { to, sent: outcome.sent, rang: outcome.rang, pruned: outcome.pruned };
+  };
+  assert.deepEqual(await pushed(null), { to: [CALLS], sent: 1, rang: 1, pruned: 0 });
+  assert.deepEqual(await pushed(null, { ...MESSAGE, ring: false }), { to: [DEVICE], sent: 1, rang: 0, pruned: 0 });
+  // Apple refused the call: it comes as a notification, and the phone stays on.
+  assert.deepEqual(await pushed(Object.assign(new Error("x"), { statusCode: 410 })), { to: [CALLS, DEVICE], sent: 1, rang: 0, pruned: 0 });
+  // No answer: it may have rung.
+  assert.deepEqual(await pushed(new Error("Apple push timed out")), { to: [CALLS], sent: 0, rang: 0, pruned: 0 });
+});
+
 test("without an Apple key the browsers still get it and the phone stays on", async () => {
   const d = deps({ appleKey: async () => null });
   assert.deepEqual(await pushToUsers(["user-a"], MESSAGE, d.all), { devices: 2, sent: 1, rang: 0, failed: 1, pruned: 0 });
@@ -114,7 +143,7 @@ test("without an Apple key the browsers still get it and the phone stays on", as
 
 test("Apple's answer decides: taken, device gone, or a failure with its reason", async (t) => {
   const seen: Array<Record<string, unknown>> = [];
-  const answers = [[200, ""], [410, '{"reason":"Unregistered"}'], [400, '{"reason":"BadDeviceToken"}'], [403, '{"reason":"InvalidProviderToken"}']] as const;
+  const answers = [[200, ""], [200, ""], [410, '{"reason":"Unregistered"}'], [400, '{"reason":"BadDeviceToken"}'], [403, '{"reason":"InvalidProviderToken"}']] as const;
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
@@ -136,6 +165,12 @@ test("Apple's answer decides: taken, device gone, or a failure with its reason",
   assert.equal(seen[0]["apns-topic"], "com.example.app");
   assert.equal(seen[0]["apns-collapse-id"], "bawthub-fixture");
   assert.match(String(seen[0].authorization), /^bearer /);
+  assert.equal(seen[0]["apns-push-type"], "alert");
+  await sendApplePush(KEY, { ...push, ringUntil: 5 });
+  assert.equal(seen[1]["apns-topic"], "com.example.app.voip");
+  assert.equal(seen[1]["apns-push-type"], "voip");
+  assert.equal(seen[1]["apns-collapse-id"], undefined);
+  assert.deepEqual(seen[1].body, { aps: {}, title: MESSAGE.title, url: MESSAGE.url, server: SERVER, ringUntil: 5 });
   await assert.rejects(sendApplePush(KEY, push), { statusCode: 410 });
   await assert.rejects(sendApplePush(KEY, push), { statusCode: 410 });
   await assert.rejects(sendApplePush(KEY, push), { statusCode: 403, reason: "InvalidProviderToken" });

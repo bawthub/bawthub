@@ -28,6 +28,7 @@ import { useHoldMenuLayout } from "../AnchoredChatActionsPanel";
 import { addedFromRow, type AddedVoice } from "./useAddVoice";
 import { botVoice } from "./botVoice";
 import { useChatVoicePrefs } from "./useChatVoicePrefs";
+import { GLOBAL_SETTINGS, runtimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
 import { useSpeakToggle } from "./useSpeakToggle";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 import VoicePickerPanel from "./VoicePickerPanel";
@@ -77,7 +78,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   const { voice: baseVoice, source } = botVoice(bot);
   const { volume, setVolume } = useChatVoicePrefs(selectedBot);
   const { enabled, toggle: onToggleEnabled, claim } = useSpeakToggle(selectedBot);
-  const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voicesFailed, voiceLoading, overrideVoiceId, effectiveVoiceId, setOverrideVoiceId, reloadVoices } =
+  const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voicesFailed, voiceLoading, overrideVoiceId, effectiveVoiceId, setVoice, reloadVoices } =
     useChatVoiceControls(selectedBot, baseVoice, botLoading);
   const backendServerUrl = useBackendServerUrl();
   const manage = useVoiceManagement(backendServerUrl, voices, reloadVoices);
@@ -87,19 +88,26 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   const speaking = spokenVoice && manage.speaking(spokenVoice);
   const preview = useVoicePreview(backendServerUrl);
   const isAdmin = useIsAdmin();
+  // An admin's pick is the bot's own voice, so its default is the app's (TASK-4666).
+  const globals = useRuntimeSettings(GLOBAL_SETTINGS, { enabled: isAdmin }).data;
+  const appDefault = runtimeSetting(globals, "default_voice");
+  const onBot = isAdmin && overrideVoiceId === null && source === "bot";
+  const defaultVoice = !onBot ? baseVoice : typeof appDefault === "string" && appDefault ? appDefault : null;
   const [adding, setAdding] = useState(false);
   // Inline in the wide menu: a resize must not swap the layout out from under the sheet.
   useHoldMenuLayout(adding);
   const player = useVoicePlaybackStore((s) => s.stream[selectedBot]);
 
   const onSelectVoice = useCallback(
-    (voiceId: string) => {
-      setOverrideVoiceId(voiceId);
+    async (voiceId: string) => {
       claim();
+      await setVoice(voiceId);
     },
-    [setOverrideVoiceId, claim],
+    [setVoice, claim],
   );
-  const onUseDefault = useCallback(() => setOverrideVoiceId(null), [setOverrideVoiceId]);
+  // setVoice has already said why it failed.
+  const onUseDefault = useCallback(() => { setVoice(null).catch(() => {}); }, [setVoice]);
+  const onPick = useCallback((voiceId: string) => { onSelectVoice(voiceId).catch(() => {}); }, [onSelectVoice]);
 
   // TASK-1797: refresh the picker; Add & use then switches this bot to the
   // new voice. A voice the catalog can't list (provider down) fails visibly.
@@ -108,7 +116,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
     if (!use) return;
     const id = pickerVoiceId(list, added);
     if (!id) throw new Error("Added, but the voice list doesn't offer it yet (is its provider up?)");
-    onSelectVoice(id);
+    await onSelectVoice(id);
     setAdding(false);
   }, [reloadVoices, onSelectVoice]);
   const onUseAdded = useCallback((row: AddableVoice) => onAdded(addedFromRow(row), true), [onAdded]);
@@ -117,13 +125,13 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   // the picker can always show (and return to) the current voice.
   const displayVoices = useMemo(() => {
     const list = [...voices];
-    for (const id of [baseVoice, effectiveVoiceId]) {
+    for (const id of [defaultVoice, effectiveVoiceId]) {
       if (id && !list.some((v) => v.id === id)) {
         list.push({ id, name: null, provider: "other", description: null, extras: {} });
       }
     }
     return list;
-  }, [voices, baseVoice, effectiveVoiceId]);
+  }, [voices, defaultVoice, effectiveVoiceId]);
 
   // Adding a voice is admin-only (TASK-4453), like Rename, Delete and Speed.
   const onAddVoice = isAdmin && !voiceLoading && backendServerUrl ? () => setAdding(true) : undefined;
@@ -159,10 +167,10 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           speaking={!!player?.active}
           onStop={() => player?.stop()}
           effectiveVoiceId={effectiveVoiceId}
-          botDefaultVoice={baseVoice}
-          defaultLabel={source === "global" ? "Global default" : "Default"}
-          hasOverride={overrideVoiceId !== null}
-          onSelect={onSelectVoice}
+          botDefaultVoice={defaultVoice}
+          defaultLabel={source === "global" || onBot ? "Global default" : "Default"}
+          hasOverride={overrideVoiceId !== null || (onBot && !!globals)}
+          onSelect={onPick}
           onUseDefault={onUseDefault}
           manage={manage}
           onAddVoice={onAddVoice}

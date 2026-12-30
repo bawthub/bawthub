@@ -18,7 +18,6 @@ from bawthub.heard_cut import HeardTracker
 from bawthub.llm.spoken_answer import last_user_text
 from bawthub.page_place import Place
 from bawthub.reply import Reply
-from bawthub.stream_types import CloseStream
 from bawthub.voice_sessions import voice_sessions
 
 Script = Callable[["Bots", str], AsyncIterator[str]]
@@ -331,6 +330,80 @@ async def test_a_page_that_never_answers_leaves_the_call_alone(call: LiveCall) -
 
 
 @pytest.mark.asyncio
+async def test_a_bot_picked_by_hand_gets_the_call_and_only_listens(
+    call: LiveCall,
+) -> None:
+    async def long_story(_bots: Bots, _message_id: str) -> AsyncIterator[str]:
+        yield "Once upon a time. "
+        await asyncio.sleep(0.3)
+        yield "The end. "
+
+    call.bots.answers["alpha"] = long_story
+    await call.say("Tell me a story.")
+    await call.until(lambda: "Once" in call.page.spoken())
+    asked = asyncio.get_running_loop().time()
+    call.handler.switch.pick("beta")
+    await call.until(lambda: call.page.moves() == ["beta"])
+    assert asyncio.get_running_loop().time() - asked < 0.25, "not after the story"
+    await call.until(lambda: "alpha" in call.bots.finished)
+    assert "The end" not in call.page.spoken()
+    assert call.handler.tts_voice == "voice-beta"
+    assert call.sent_to("beta") == [], "nobody asked it to speak"
+    await call.say("Hello beta.")
+    await call.until(lambda: call.sent_to("beta") == ["Hello beta."])
+    assert call.bots.sent[-1]["ticket"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bot", "page_answers", "reason"),
+    [
+        ("gone", True, "bot_unavailable"),
+        ("hidden", True, "bot_unavailable"),
+        ("beta", False, "page_unavailable"),
+    ],
+)
+async def test_a_pick_that_cannot_move_the_call_says_why(
+    call: LiveCall, bot: str, page_answers: bool, reason: str
+) -> None:
+    call.handler.open_bots_only = True
+    call.page.answers = page_answers
+    call.handler.switch.pick(bot)
+
+    def refused() -> list[tuple[str, str]]:
+        return [
+            (e.bot_id, e.reason)
+            for e in call.page.told
+            if isinstance(e, ora.BawtHubCallSwitchRefused)
+        ]
+
+    await call.until(lambda: bool(refused()))
+    assert refused() == [(bot, reason)]
+    assert call.handler.bot_id == "alpha" and call.page.moves() == []
+
+
+@pytest.mark.asyncio
+async def test_the_last_of_quick_picks_gets_the_call(call: LiveCall) -> None:
+    call.page.answers = False
+    call.handler.switch.pick("beta")
+    await call.until(lambda: call.handler.switch.pending)
+    call.page.answers = True
+    call.handler.switch.pick("gamma")
+    await call.until(lambda: call.page.moves() == ["gamma"])
+    # Picking the call's own bot takes the pick before it back.
+    call.page.answers = False
+    call.handler.switch.pick("beta")
+    await call.until(lambda: call.handler.switch.pending)
+    call.handler.switch.pick("gamma")
+    await call.until(lambda: not call.handler.switch.pending)
+    await asyncio.sleep(0.25)
+    assert call.handler.bot_id == "gamma" and call.page.moves() == ["gamma"]
+    assert not [
+        e for e in call.page.told if isinstance(e, ora.BawtHubCallSwitchRefused)
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
@@ -441,19 +514,6 @@ async def test_what_was_asked_just_before_the_line_dropped_still_counts(
 
 
 @pytest.mark.asyncio
-async def test_a_goodbye_from_the_old_bot_does_not_hang_up(call: LiveCall) -> None:
-    async def goodbye(bots: Bots, message_id: str) -> AsyncIterator[str]:
-        yield "Here's beta, bye! "
-        await bots.ask_to_move(message_id)
-
-    call.bots.answers["alpha"] = goodbye
-    await call.say("Put beta on.")
-    await call.until(lambda: "beta" in call.bots.finished)
-    await asyncio.sleep(1.1)
-    assert not any(isinstance(e, CloseStream) for e in call.page.told)
-
-
-@pytest.mark.asyncio
 async def test_waiting_replies_of_the_old_bot_are_left_to_its_chat(
     call: LiveCall,
 ) -> None:
@@ -472,7 +532,7 @@ async def test_waiting_replies_of_the_old_bot_are_left_to_its_chat(
 
 def test_the_other_windows_hear_which_bot_has_the_call() -> None:
     told: list[dict[str, Any]] = []
-    place = Place("192.0.2.1", "desk")
+    place = Place("desk")
     holder = Page("sample", place, lambda _f: None, page_id="one")
     other = Page("sample", place, told.append, page_id="two")
     moved = Call("alpha", origin=holder, holder=holder, running=True)

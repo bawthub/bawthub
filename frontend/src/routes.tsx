@@ -1,7 +1,8 @@
 import { lazy, Suspense } from "react";
 import type { RouteObject } from "react-router-dom";
-import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import { legacyRedirectTarget } from "@/lib/navigation/catalog";
+import { redirect } from "@/app/routeRedirects";
 import { loadOpeningChat } from "@/app/chat/LazyChatUI";
 import ChatBotPage from "@/app/(app)/(fullscreen)/chat/[bot]/page";
 import ChatBotLayout from "@/app/(app)/(fullscreen)/chat/[bot]/layout";
@@ -31,7 +32,6 @@ const ChatThreadsIndexPage = lazy(() => import("@/app/(app)/(fullscreen)/chat/[b
 
 // Dashboard pages
 const HomePage = lazy(() => import("@/app/(app)/(dashboard)/HomePage"));
-const RelayPage = lazy(() => import("@/app/(app)/(dashboard)/relay/page"));
 const StudioPage = lazy(() => import("@/app/(app)/(dashboard)/studio/page"));
 const StudioEntry = lazy(() => import("@/app/(app)/(dashboard)/studio/StudioEntry"));
 const TasksPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/page"));
@@ -68,6 +68,7 @@ const ToolsSettingsAutomationPage = lazy(() => import("@/app/(app)/(dashboard)/t
 const ToolsSettingsModelsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/models/page"));
 const ToolsSettingsQuotasPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/quotas/page"));
 const ToolsSettingsGuidancePage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/guidance/page"));
+const ToolsSettingsSearchPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/search/page"));
 const ToolsSettingsSystemPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/system/page"));
 const ToolsSettingsTuningPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/tuning/page"));
 const ToolsSettingsHostAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/host-access/page"));
@@ -164,37 +165,22 @@ function FullscreenLayout() {
 
 /** Preserve legacy task quicklinks: the projects page with the task popup
  *  open, named in the URL (`?taskModal=`) so reload keeps it (TASK-1616 F9). */
-function TaskQuicklinkRoute() {
-  const { taskId } = useParams<{ taskId: string }>();
-  const search = taskId ? withTaskModalParam("", taskId) : "";
-  return <Navigate to={`/tasks/projects${search}`} replace />;
-}
+const taskQuicklink = redirect(({ params }) =>
+  `/tasks/projects${params.taskId ? withTaskModalParam("", params.taskId) : ""}`);
 
 /** Bare /tasks opens the Board (TASK-3399). Old Relay links with a ?query
  *  (`/tasks?filter=…`) still reach the Relay, which used to live here. */
-function TasksIndexRedirect() {
-  const { search, hash } = useLocation();
-  return <Navigate to={`${search ? "/tasks/relay" : "/tasks/board"}${search}${hash}`} replace />;
-}
+const tasksIndex = redirect(({ search, hash }) => `${search ? "/tasks/relay" : "/tasks/board"}${search}${hash}`);
 
 /** Retired URLs (old /tools pages, /docker, /unraid) go to their catalog
  *  destination, keeping the original ?query and #hash (TASK-2174). */
-function LegacyNavigationRedirect() {
-  const location = useLocation();
-  return <Navigate to={legacyRedirectTarget(location.pathname, location.search, location.hash)} replace />;
-}
+const legacyPage = redirect(({ pathname, search, hash }) => legacyRedirectTarget(pathname, search, hash));
+
+const legacyProfile = redirect(({ search }) => legacyProfileHref(new URLSearchParams(search)));
 
 /** The voice page is retired (TASK-2428): calls run in chat, so /voice links
  *  open the bot's chat. */
-function LegacyProfileRoute() {
-  const { search } = useLocation();
-  return <Navigate to={legacyProfileHref(new URLSearchParams(search))} replace />;
-}
-
-function VoiceRedirect() {
-  const { bot } = useParams<{ bot: string }>();
-  return <Navigate to={bot ? `/chat/${encodeURIComponent(bot)}` : "/chat"} replace />;
-}
+const voicePage = redirect(({ params }) => (params.bot ? `/chat/${encodeURIComponent(params.bot)}` : "/chat"));
 
 /** Keep recovery for startup and nested chat; ordinary pages wait locally. */
 function S({ children, startup = false, chatRecovery = false }: {
@@ -242,7 +228,7 @@ export const routes: RouteObject[] = [
               // TASK-4073: the first report, the first task and what this install runs on.
               { path: "start", element: <S><StartPage /></S> },
 
-              { path: "docker", element: <LegacyNavigationRedirect /> },
+              { path: "docker", ...legacyPage },
 
               // Repos — git working-tree viewer (TASK-634)
               // TASK-2168: Changes and Files are Repos' pages under one section bar.
@@ -257,7 +243,7 @@ export const routes: RouteObject[] = [
               ...(DiffFixturePage ? [{ path: "dev/diff-fixture", element: <S><DiffFixturePage /></S> }] : []),
 
               // Relay
-              { path: "relay", element: <S><RelayPage /></S> },
+              { path: "relay", ...legacyPage },
 
               // Studio
               {
@@ -275,23 +261,23 @@ export const routes: RouteObject[] = [
                 element: <S><TasksLayout><Outlet /></TasksLayout></S>,
                 children: [
                   // Tasks opens on the Board; the Relay has its own page (TASK-3399).
-                  { index: true, element: <TasksIndexRedirect /> },
+                  { index: true, ...tasksIndex },
                   { path: "relay", element: <S><TasksPage /></S> },
                   // Old deep links reach the replacement instead of rendering a blank unmatched route.
-                  { path: "next", element: <Navigate to="/tasks/board" replace /> },
+                  { path: "next", ...redirect(() => "/tasks/board") },
                   { path: "all", element: <S><TasksAllPage /></S> },
                   { path: "projects", element: <S><TasksProjectsPage /></S> },
                   { path: "board", element: <S><TasksBoardPage /></S> },
                   { path: "releases", element: <S><TasksReleasesPage /></S> },
                   { path: "usage", element: <S><TasksRetroPage /></S> },
-                  { path: "retro", element: <LegacyNavigationRedirect /> },
+                  { path: "retro", ...legacyPage },
                   { path: "queue", element: <S><TasksQueuePage /></S> },
-                  { path: "tasks/:taskId", element: <TaskQuicklinkRoute /> },
+                  { path: "tasks/:taskId", ...taskQuicklink },
                 ],
               },
 
               // Bots, Ops, Settings and the pages moved out of Tools (TASK-2174).
-              // Old /tools URLs reach these through catalog aliases (LegacyNavigationRedirect).
+              // Old /tools URLs reach these through catalog aliases (legacyPage).
               {
                 element: <S><ToolsLayout><Outlet /></ToolsLayout></S>,
                 children: [
@@ -303,7 +289,7 @@ export const routes: RouteObject[] = [
                       { path: "skills", element: <S><ToolsSkillsPage /></S> },
                       { path: "prompts", element: <S><ToolsPromptsPage /></S> },
                       { path: "memory", element: <S><ToolsMemoryPage /></S> },
-                      { path: "profiles", element: <LegacyProfileRoute /> },
+                      { path: "profiles", ...legacyProfile },
                       { path: "campus", element: <S><ToolsCampusPage /></S> },
                       { path: "playground", element: <S><PlaygroundPage /></S> },
                       // TASK-2168: moved from /settings/tuning; keeps the Settings reading column.
@@ -313,14 +299,14 @@ export const routes: RouteObject[] = [
                   {
                     path: "ops",
                     children: [
-                      { index: true, element: <Navigate to="/ops/approvals" replace /> },
+                      { index: true, ...redirect(() => "/ops/approvals") },
                       { path: "approvals", element: <S><ToolsGovernancePage /></S> },
                       { path: "services", element: <S><ToolsDockerPage /></S> },
                       { path: "schedules", element: <S><ToolsSchedulesPage /></S> },
                       { path: "automation", element: <S><ToolsSettingsAutomationPage /></S> },
                       { path: "turn-logs", element: <S><ToolsTurnLogsPage /></S> },
                       { path: "limits", element: <S><ToolsSettingsQuotasPage /></S> },
-                      { path: "usage", element: <LegacyNavigationRedirect /> },
+                      { path: "usage", ...legacyPage },
                       { path: "system", element: <S><ToolsSettingsSystemPage /></S> },
                       { path: "raw", element: <S><ToolsRawPage /></S> },
                     ],
@@ -337,6 +323,7 @@ export const routes: RouteObject[] = [
                       { path: "models", element: <S><ToolsSettingsModelsPage /></S> },
                       { path: "integrations", element: <S><ToolsIntegrationsPage /></S> },
                       { path: "integrations/:integrationId", element: <S><ToolsIntegrationDetailPage /></S> },
+                      { path: "search", element: <S><ToolsSettingsSearchPage /></S> },
                       { path: "mcp-servers", element: <S><ToolsSettingsMcpServersPage /></S> },
                       { path: "host-access", element: <S><ToolsSettingsHostAccessPage /></S> },
                       { path: "secrets", element: <S><ToolsSettingsSecretsPage /></S> },
@@ -344,26 +331,27 @@ export const routes: RouteObject[] = [
                       { path: "updates", element: <S><ToolsSettingsUpdatesPage /></S> },
                       { path: "name-service", element: <S><ToolsSettingsNameServicePage /></S> },
                       { path: "context", element: <S><ToolsSettingsContextPage /></S> },
-                      { path: "tuning", element: <LegacyNavigationRedirect /> },
+                      { path: "tuning", ...legacyPage },
                     ],
                   },
                   { path: "users", element: <S><ToolsUsersPage /></S> },
                   { path: "chat/history", element: <S><ToolsChatPage /></S> },
                   // Moved under Bots (TASK-2190); old links and bells redirect through the catalog alias.
-                  { path: "chat/playground", element: <LegacyNavigationRedirect /> },
+                  { path: "chat/playground", ...legacyPage },
                   { path: "voice/voices", element: <S><ToolsTtsPage /></S> },
                   { path: "voice/voices/mixer", element: <S><ToolsVoiceMixerPage /></S> },
                   { path: "avatar/animations", element: <S><ToolsAvatarAnimationsPage /></S> },
                   // Bones are mapped in the avatar's Studio (TASK-3983).
-                  { path: "avatar/bones", element: <LegacyNavigationRedirect /> },
+                  { path: "avatar/bones", ...legacyPage },
                   { path: "studio/media", element: <S><ToolsMediaPage /></S> },
                 ],
               },
 
-              // Every retired /tools URL (and /docker, /unraid) redirects through the catalog.
-              { path: "tools/profile", element: <LegacyProfileRoute /> },
-              { path: "tools/*", element: <LegacyNavigationRedirect /> },
-              { path: "tools", element: <LegacyNavigationRedirect /> },
+              // Every retired /tools URL (and /docker, /unraid) redirects through the catalog;
+              // an address that never existed ends on the not-found page (TASK-4663).
+              { path: "tools/profile", ...legacyProfile },
+              { path: "tools/*", ...legacyPage },
+              { path: "tools", ...legacyPage },
             ],
           },
 
@@ -400,13 +388,13 @@ export const routes: RouteObject[] = [
               },
 
               // Retired voice page: old links open the bot's chat.
-              { path: "voice", element: <VoiceRedirect /> },
-              { path: "voice/:bot/*", element: <VoiceRedirect /> },
+              { path: "voice", ...voicePage },
+              { path: "voice/:bot/*", ...voicePage },
             ],
           },
 
           // ── Standalone (app layout only, no sub-layout) ──────────
-          { path: "unraid", element: <LegacyNavigationRedirect /> },
+          { path: "unraid", ...legacyPage },
 
           // Unknown URLs keep the app shell and show a 404 instead of a blank page.
           { path: "*", element: <NotFound /> },

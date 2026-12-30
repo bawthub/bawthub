@@ -11,7 +11,7 @@ import type { TaskStatusWrite } from "./status";
 
 /**
  * Open work a manual dispatch may (re)claim. Finished work (REVIEW,
- * COMPLETED, CANCELLED) comes back only when asked for; BUG only by a human.
+ * NEEDS_USER, COMPLETED, CANCELLED) comes back only when asked for; BUG only by a human.
  */
 export const DISPATCHABLE_STATUSES = ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "FAILED", "BLOCKED", "WAITING"] as const;
 
@@ -22,7 +22,7 @@ export const DISPATCH_CLAIMED_STATUS: Record<DispatchMode, "IN_PROGRESS" | "PLAN
 
 /**
  * A bot takes the task to work on it; only while the task is open. Feedback
- * also returns a REVIEW task, and `reopen` (a person running it again) takes
+ * also returns a REVIEW or NEEDS_USER task, and `reopen` (a person running it again) takes
  * finished work back.
  */
 export function dispatchClaim(
@@ -33,7 +33,7 @@ export function dispatchClaim(
   const from = [
     ...DISPATCHABLE_STATUSES,
     ...(opts.allowBug ? ["BUG" as const] : []),
-    ...(mode === "review" || opts.reopen ? ["REVIEW" as const] : []),
+    ...(mode === "review" || opts.reopen ? ["REVIEW" as const, "NEEDS_USER" as const] : []),
     ...(opts.reopen ? ["COMPLETED" as const, "CANCELLED" as const] : []),
   ];
   return {

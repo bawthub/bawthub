@@ -1,0 +1,42 @@
+/* TASK-4696: Narrator's words under the reply they tell. One look for every bot,
+   so it never reads as the bot's own bubble. */
+.narrator-bubble {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 70ch;
+  margin: 5px 0 2px;
+  padding: 11px 15px 13px;
+  border: 1px solid #425567;
+  border-radius: 18px;
+  background: #152438;
+  color: #edf3fa;
+  font-size: 16px;
+  line-height: 1.52;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+@container messages (width >= 660px) {
+  .narrator-bubble { padding: 13px 18px 15px; font-size: 17px; }
+}
+.narrator-bubble[data-narrator="speaking"] { border-color: #469f93; background: #123336; color: #fff; }
+
+.narrator-label { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; color: #c9d8e7; font-size: max(var(--text-caption), 15px); font-weight: 650; line-height: 22px; }
+.narrator-label small { font-size: max(var(--text-caption), 14px); font-weight: 500; }
+.narrator-label small::before { content: "·"; margin-right: 8px; }
+[data-narrator="speaking"] .narrator-label { color: #8af5d6; }
+
+.narrator-now { border-radius: 5px; background: rgba(0, 0, 0, 0.25); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.narrator-word { color: #fde047; }
+
+.narrator-meter { display: inline-flex; align-items: center; gap: 2px; height: 20px; }
+.narrator-meter i { width: 3px; height: 8px; border-radius: 2px; background: currentColor; }
+.narrator-meter i:nth-child(2) { height: 16px; }
+.narrator-meter i:nth-child(3) { height: 20px; }
+.narrator-meter i:nth-child(4) { height: 12px; }
+.narrator-meter i:nth-child(5) { height: 6px; }
+@keyframes narrator-pulse { from { transform: scaleY(0.4); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  [data-sounding] .narrator-meter i { animation: narrator-pulse 0.28s ease-in-out infinite alternate; }
+  [data-sounding] .narrator-meter i:nth-child(2n) { animation-delay: -0.18s; }
+  [data-sounding] .narrator-meter i:nth-child(3n) { animation-delay: -0.32s; }
+}

@@ -55,10 +55,8 @@ export function NewBotEditor({
   const slug = draftSlug(typedSlug, draft.name, used);
   const { start, noModels } = useNewBotStart(draft, setDraft);
   const runtime = useBotRuntime({ form: draft, setForm: setDraft, onVisibleEndpointsChange, pickSoleModel: true });
-  const writer = usePromptWriter({
-    text: draft.system_prompt, name: draft.name,
-    onText: (system_prompt) => setDraft((prev) => prev && { ...prev, system_prompt }),
-  });
+  const setPrompt = (system_prompt: string) => setDraft((prev) => prev && { ...prev, system_prompt });
+  const writer = usePromptWriter({ text: draft.system_prompt, name: draft.name, onText: setPrompt });
   const voiceOptions = useMemo(() => buildVoiceSelectOptions(voices, draft.default_voice), [voices, draft.default_voice]);
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -116,7 +114,10 @@ export function NewBotEditor({
         <h2 className="px-1 pt-1 text-title font-semibold text-white">New bot</h2>
         <BotBasics
           fields={{ name: draft.name, avatar: draft.avatar, color: draft.color, prompt: draft.system_prompt }}
-          onChange={(changes) => setDraft((prev) => prev && { ...prev, ...changes })}
+          onChange={({ prompt, ...changes }) => {
+            setDraft((prev) => prev && { ...prev, ...changes });
+            if (prompt !== undefined) setPrompt(prompt);
+          }}
           writer={writer} canWrite={!noModels} nameId={ids.name} nameMissing={!!issues.name}
           nameNote={typedSlug === null ? followedIdNote(draft.name, slug, bots) : null}
           model={noModels ? (

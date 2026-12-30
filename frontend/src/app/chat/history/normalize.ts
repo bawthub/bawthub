@@ -52,6 +52,7 @@ export type HistoryPayloadRecord = {
   completed_at?: unknown;
   /** Persisted mid-turn interrupt anchor for user rows. */
   interrupt_source_message_id?: unknown;
+  tells_message_id?: unknown;
   interrupt_content_offset?: unknown;
 };
 
@@ -206,6 +207,9 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
           } : {}),
           ...(typeof record.reply_to_message_id === "string" && record.reply_to_message_id
             ? { replyToMessageId: record.reply_to_message_id }
+            : {}),
+          ...(typeof record.tells_message_id === "string" && record.tells_message_id
+            ? { tellsMessageId: record.tells_message_id }
             : {}),
           ...(typeof record.session_id === "string" && record.session_id
             ? { sessionId: record.session_id }

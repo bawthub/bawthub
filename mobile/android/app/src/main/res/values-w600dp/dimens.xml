@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An opened foldable: the ring screen's buttons stay near the middle. -->
+<resources>
+    <dimen name="ring_side">72dp</dimen>
+</resources>

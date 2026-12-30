@@ -19,6 +19,8 @@ import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -28,6 +30,7 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.IconCompat
 import org.json.JSONObject
 import java.io.File
+import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -41,9 +44,12 @@ object MessageNotification {
     const val CHANNEL = "messages"
     /** How long the pictures may take, all in all. */
     const val PICTURE_MS = 12_000L
+    /** Long enough for Android to show a new message's banner. */
+    private const val BANNER_MS = 6_000L
     private const val TAG = "BawtHubPush"
     private const val ID = 1
-    private const val ICON_PX = 256
+    /** Sharp enough for the ring screen's circle (RingActivity). */
+    private const val ICON_PX = 384
     private const val PICTURE_WIDTH_DP = 260
     private const val PICTURE_HEIGHT_DP = 200
     private const val KEEP_DAYS = 7L
@@ -100,6 +106,7 @@ object MessageNotification {
         val tag = "$server ${m.tag}"
         ensureChannel(context)
         post(context, tag, build(context, server, tag, m, null, null, loaded = false, silent))
+        clearSeenIn(context, BANNER_MS)
         if (m.image == null && m.icon == null) return
 
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PICTURE_MS)
@@ -120,6 +127,55 @@ object MessageNotification {
         post(context, tag, build(context, server, tag, m, picture, portrait, loaded = true, silent))
     }
 
+    /**
+     * TASK-4708: Android's number on the app icon counts the notifications still in the
+     * shade, so one that was seen has to go. The page says which bots' chats it shows.
+     */
+    @Volatile private var chatsShown: Set<String> = emptySet()
+
+    fun showsChats(context: Context, bots: Set<String>) {
+        chatsShown = bots
+        clearSeen(context)
+    }
+
+    /** The app is on its way to [url]: until its page says so, the chats it showed before don't count as looked at. */
+    fun opening(url: String) {
+        if (botIn(url) !in chatsShown) chatsShown = emptySet()
+    }
+
+    /** Whether someone looking at the chats of [bots] has seen what [url] leads to. "/" is the app itself. */
+    fun seenIn(url: String, bots: Set<String>): Boolean = url == "/" || botIn(url) in bots
+
+    /** The approval [url] opens over its bot's chat. */
+    fun approvalIn(url: String): String? =
+        Regex("[?&]approval=([^&#]+)").find(url)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") }
+
+    /** An approval that was decided, here or elsewhere, asks for nothing any more. */
+    fun approvalDecided(context: Context, id: String) = clear(context) { approvalIn(it) == id }
+
+    /** [clearSeen] in a moment: the banner of a new one shows first, and an opened app reaches its page. */
+    fun clearSeenIn(context: Context, ms: Long) {
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).postDelayed({ clearSeen(app) }, ms)
+    }
+
+    private fun clearSeen(context: Context) {
+        if (PlaybackLock.mainVisible) clear(context) { seenIn(it, chatsShown) }
+    }
+
+    /** Takes back this server's message notifications whose link [matches]; calls and rings have none. */
+    private fun clear(context: Context, matches: (String) -> Boolean) {
+        val server = Servers.current(context).url
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (shown in manager.activeNotifications) {
+            val extras = shown.notification.extras
+            val url = extras.getString(NotificationTapActivity.EXTRA_URL) ?: continue
+            if (shown.id == ID && extras.getString(NotificationTapActivity.EXTRA_SERVER) == server && matches(url)) {
+                manager.cancel(shown.tag, ID)
+            }
+        }
+    }
+
     private data class Picture(val uri: Uri, val type: String)
 
     /** [loaded]: the second time round, with whichever pictures could be loaded. */
@@ -136,6 +192,11 @@ object MessageNotification {
             .setOnlyAlertOnce(loaded)
             .setSilent(silent)
             .setContentIntent(tapIntent(context, server, tag, m.url))
+            // What clear() goes by.
+            .addExtras(Bundle().apply {
+                putString(NotificationTapActivity.EXTRA_SERVER, server)
+                putString(NotificationTapActivity.EXTRA_URL, m.url)
+            })
             .apply {
                 if (m.image == null) {
                     setStyle(NotificationCompat.BigTextStyle().bigText(m.body))

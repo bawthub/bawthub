@@ -12,7 +12,7 @@ import { useMinuteNow } from "@/lib/useMinuteNow";
 import { HOME_BOARD_HREF, TASK_HOME_QUERY_KEY, type TaskHomeReply } from "@/lib/taskHome";
 
 const action = "focus-visible:outline-2 focus-visible:outline-sky-300 hover:bg-white/[0.05] transition-colors";
-const lanes = [{ id: "doing", label: "Doing" }, { id: "review", label: "Review" }, { id: "blocked", label: "Blocked" }] as const;
+const lanes = [{ id: "doing", label: "Doing" }, { id: "needs-you", label: "Needs you" }, { id: "blocked", label: "Blocked" }] as const;
 
 async function fetchHomeTasks(signal: AbortSignal): Promise<TaskHomeReply> {
   const response = await fetch("/api/tasks/home", failureShownByCaller({ signal, cache: "no-store" }));
@@ -33,12 +33,12 @@ interface CardProps {
 export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, openTask, now }: CardProps) {
   return (
     <section aria-labelledby="home-task-activity-title" className="home-task-activity min-w-0 overflow-hidden rounded-2xl border border-sky-200/[0.14] bg-slate-900/60">
-      <header className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
-        <div className="min-w-0">
+      <header className="home-task-activity__head flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
+        <div className="home-task-activity__title min-w-0">
           <h2 id="home-task-activity-title" className="text-reading font-semibold text-white/90">Task activity</h2>
         </div>
-        <Link href={HOME_BOARD_HREF} className={`inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-label text-sky-300 ${action}`}>
-          View all <ArrowRight className="h-4 w-4" aria-hidden />
+        <Link href={HOME_BOARD_HREF} className={`home-task-activity__board inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-label text-sky-300 ${action}`}>
+          Board <ArrowRight className="h-4 w-4" aria-hidden />
         </Link>
       </header>
       {pending && !data ? (
@@ -58,7 +58,7 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
       ) : null}
       {data ? (
         <>
-          <div aria-label="Board summary" className="flex items-center gap-2 border-b border-white/[0.06] px-4">
+          <div aria-label="Board summary" className="home-task-activity__lanes flex items-center gap-2 border-b border-white/[0.06] px-4">
             {lanes.map(({ id, label }) => (
               <Link key={id} href={`${HOME_BOARD_HREF}&lane=${id}`}
                 className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-label text-slate-300 ${action}`}>
@@ -71,20 +71,21 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
               <li key={task.id} className={index === 0 ? "home-task-activity__latest" : undefined}>
                 <button type="button" onClick={() => openTask(task.id)}
                   aria-label={`Open ${task.shortId}: ${task.title}. Full task details`}
-                  className={`block min-h-11 w-full px-4 py-3 text-left ${action}`}>
-                  <span className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
+                  title={task.title}
+                  className={`home-task-activity__row block min-h-11 w-full px-4 py-3 text-left ${action}`}>
+                  <span className="home-task-activity__line grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
                     <TaskTag shortId={task.shortId} />
-                    <span className="col-span-2 row-start-2 min-w-0 text-body font-medium leading-snug text-white/90 [overflow-wrap:anywhere]">{task.title}</span>
-                    <span className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                    <span className="home-task-activity__name col-span-2 row-start-2 min-w-0 text-body font-medium leading-snug text-white/90 [overflow-wrap:anywhere]">{task.title}</span>
+                    <span className="home-task-activity__meta col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
                       <TaskStatusBadge status={task.status} />
                       {task.focused ? <span className="text-amber-200" title="Pinned focus">
                         <Pin className="h-3.5 w-3.5" aria-hidden /><span className="sr-only">Focus</span>
                       </span> : null}
                       <time dateTime={task.updatedAt} title={new Date(task.updatedAt).toLocaleString()}
-                        className="text-label tabular-nums text-slate-400">{timeAgo(task.updatedAt, now)}</time>
+                        className="home-task-activity__time text-label tabular-nums text-slate-400">{timeAgo(task.updatedAt, now)}</time>
                     </span>
                   </span>
-                  <span className="mt-1.5 block text-body leading-snug text-slate-300 [overflow-wrap:anywhere]">
+                  <span className="home-task-activity__summary mt-1.5 block text-body leading-snug text-slate-300 [overflow-wrap:anywhere]">
                     {task.summaryLabel ? <span className="text-slate-400">{task.summaryLabel}: </span> : null}{task.summary}
                   </span>
                 </button>

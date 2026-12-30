@@ -101,6 +101,7 @@ export async function refineText({
     body: JSON.stringify({
       prompt,
       system: guard,
+      caller: "refine",
       temperature,
       // Scale the output allowance with the source instead of truncating long drafts.
       max_tokens: Math.max(512, Math.min(8192, Math.ceil(source.length / 2))),

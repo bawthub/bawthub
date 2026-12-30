@@ -118,8 +118,8 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
       durationMs: null,
       action: { label: "Play", onClick: play },
     });
-    // After the target's own handlers run: a tap on the reply's saved-audio
-    // player starts that recording instead, so drop the live copy rather
+    // After the target's own handlers run: a tap on the reply's own speaker
+    // starts its recording instead, so drop the live copy rather
     // than speak it a second time afterwards.
     const onIncidental = () => setTimeout(() => {
       if (settled) return; // the prompt's own Play

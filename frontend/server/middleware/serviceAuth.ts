@@ -28,6 +28,12 @@ const CRON_HEADER = "x-agent-cron";
  * runs without it (TASK-4024).
  */
 const TURN_USER_HEADER = "x-agent-turn-user";
+/**
+ * Whose turn a bot's task write came from (TASK-4689). It says only whose
+ * conversation a card it hands over belongs to, and grants nothing: the admin
+ * header above is the one that does.
+ */
+const FOR_USER_HEADER = "x-agent-for-user";
 /** Same shape as a bot slug / job name; anything else is not an attribution. */
 const CALLER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
@@ -36,7 +42,8 @@ function attributed(c: Context, verified: boolean): ServiceCaller | "malformed" 
   if (botId) {
     if (verified && !CALLER_ID_RE.test(botId)) return "malformed";
     const actingUser = verified ? c.req.header(TURN_USER_HEADER)?.trim() : undefined;
-    return { kind: "bot", botId, verified, ...(actingUser ? { actingUser } : {}) };
+    const forUser = verified ? c.req.header(FOR_USER_HEADER)?.trim() : undefined;
+    return { kind: "bot", botId, verified, ...(actingUser ? { actingUser } : {}), ...(forUser ? { forUser } : {}) };
   }
   const job = c.req.header(CRON_HEADER)?.trim();
   if (job) return !verified || CALLER_ID_RE.test(job) ? { kind: "cron", job, verified } : "malformed";

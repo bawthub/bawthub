@@ -19,14 +19,19 @@
  *   signIn() (capability "signIn": browser sign-in handoff)
  *   takePendingShare() -> { bot?, text?, files?[] }; setShareTargets({ bots[] });
  *   shareTargetUsed({ id }) (capability "share")
- *   pushState() / pushEnable({ vapid? }) -> { permission: "granted" | "denied" | "prompt", endpoint?, topic?, keys? };
+ *   pushState() / pushEnable({ vapid? }) -> { permission: "granted" | "denied" | "prompt", endpoint?, topic?, ring?, keys? };
  *   pushDisable() (capability "push": only pushEnable asks permission. iPhone: an Apple address and
- *   topic. Android: a web push address with its keys, made for the server's `vapid` key)
+ *   topic, and in `ring` its address for calls, which ring on Apple's own call screen. Android: a web push address with its keys, made for the server's `vapid` key)
+ *   pushSeen({ bots[] }) / pushDecided({ approval }) (capability "pushSeen": the chats on screen now, and a
+ *   decided approval; the phone removes their notifications)
  *   speechFrame({ pcm, stream }) -> { left } / speechHold({ on, stream }) / speechClear({ stream })
- *   (capability "ring": a push that says so rings as an incoming call; only declared, no method)
+ *   (capability "ring": a push that says so rings as an incoming call. When Android keeps that off the lock
+ *   screen, pushState() adds ringScreenBlocked: true, and ringScreenSettings() opens the switch for it)
  *   (capability "speechOut": the app plays replies over other apps' music; nativeShell/nativeSpeech.ts)
  *   download({ name, type?, url } | { name, type?, data }) (capability "download": saves a file of this server,
  *   or base64 bytes, to the phone's Downloads; nativeShell/downloads.ts)
+ *   updateApp() (capability "updateApp": opens a newer build's download page in the browser; an app without
+ *   it downloads and installs the build itself)
  * Events: callState { state }, hangupRequested { source }, muted { muted },
  *   muteRequested { muted, source } (the notification's Mute button),
  *   route { current }, routes { available[] }, action { action, bot?, muted?, url? },
@@ -38,7 +43,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "pushSeen" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring" | "updateApp";
 
 export interface ShellInfo {
   shellApi: number;

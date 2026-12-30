@@ -465,6 +465,8 @@ model WebPushSubscription {
   appServer   String?
   /// TASK-4242: this device can ring for a call from a bot.
   rings       Boolean   @default(false)
+  /// TASK-4736: Apple's address for calls to the iPhone app, a second one next to its notifications'.
+  ringEndpoint String?
   userAgent   String?
   createdAt   DateTime  @default(now())
   lastSentAt  DateTime?
@@ -508,6 +510,9 @@ enum TaskStatus {
   // TASK-2115: built work parked on an outside event (restart, release, decision).
   // AgentTask.waitingOn/waitingReason say what; waitingSince is when it started.
   WAITING
+  // TASK-4685: the only status that means the user is needed: their hands, their
+  // login or their decision. REVIEW is finished work its coordinator checks.
+  NEEDS_USER
 }
 
 // TASK-2115: what a WAITING task is waiting on.
@@ -591,7 +596,7 @@ model AgentTask {
   waitingOn     TaskWaitingOn?
   waitingReason String?
   waitingSince  DateTime?
-  // TASK-1422 "Where to look": [{label, path, steps[]}], app-relative paths (src/lib/taskCheckLinks.ts). Bots must give at least one to enter REVIEW.
+  // TASK-1422 "Where to look": [{label, path, steps[]}], app-relative paths (src/lib/taskCheckLinks.ts). Bots must give at least one to enter NEEDS_USER.
   checkLinks    Json     @default("[]")
   // TASK-3558: Playground artifacts that are this task's design spec: [{id, revision?, caption?}] (src/lib/taskSpecArtifacts.ts).
   specArtifacts Json     @default("[]")
@@ -602,6 +607,8 @@ model AgentTask {
   projectId  String?
   project    AgentProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
   agentBotId String?
+  // TASK-4685: the bot that checks the finished work (server/lib/taskCoordinator.ts); never agentBotId.
+  coordinatorBotId String?
   // Internal dispatch-attempt identity; lifecycle/response/owner writes clear it.
   dispatchClaimId String?
   createdAt  DateTime     @default(now())

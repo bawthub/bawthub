@@ -22,3 +22,8 @@ test("uses the last user during the stream-registration gap", () => {
   assert.equal(tailInFlightIndex([user("operator")], new Set(), new Set()), 0);
   assert.equal(tailInFlightIndex([user("operator"), assistant("reply")], new Set(), new Set(["operator"])), -1);
 });
+
+test("a line said to the live call voice waits for no reply", () => {
+  assert.equal(tailInFlightIndex([user("lv-1")], new Set(), new Set()), -1);
+  assert.equal(tailInFlightIndex([user("operator"), user("lv-1")], new Set(["operator"]), new Set()), 0);
+});

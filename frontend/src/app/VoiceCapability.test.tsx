@@ -42,6 +42,7 @@ for (const configured of [false, true]) {
     const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
     // The app shell has the health verdict cached before chat mounts; TASK-3208:
     // its Voice row carries provider health, so chat reads no provider list.
+    client.setQueryData(["admin-access", ""], { isAdmin: true });
     client.setQueryData(["system-health"], {
       status: "ok", checkedAt: "2026-01-01T00:00:00.000Z", summary: { ok: 1, degraded: 0, down: 0 },
       checks: [{ id: null, slug: "voice.pipeline", name: "Voice pipeline", group: "Voice", kind: "http", critical: true,

@@ -13,7 +13,8 @@ import type { Context } from "hono";
 
 export type ServiceCaller =
   // actingUser: llm-bawt admitted this bot to an admin route for this user (TASK-3840).
-  | { kind: "bot"; botId: string; verified: boolean; actingUser?: string }
+  // forUser: the person whose turn the bot is in; attribution only, never access (TASK-4689).
+  | { kind: "bot"; botId: string; verified: boolean; actingUser?: string; forUser?: string }
   | { kind: "cron"; job: string; verified: boolean }
   | { kind: "service"; verified: true };
 
@@ -27,6 +28,15 @@ export function setServiceCaller(c: Context, caller: ServiceCaller): void {
 
 export function serviceCaller(c: Context): ServiceCaller | null {
   return (c.get(SERVICE_CALLER_KEY) as ServiceCaller | undefined) ?? null;
+}
+
+/**
+ * The person whose turn a verified bot is writing from, or null. Use it to
+ * record whose request the work is, never to decide what the caller may do.
+ */
+export function botTurnUser(c: Context): string | null {
+  const caller = verifiedServiceCaller(c);
+  return caller?.kind === "bot" ? caller.forUser ?? null : null;
 }
 
 /** A caller that proved itself with the service token. */

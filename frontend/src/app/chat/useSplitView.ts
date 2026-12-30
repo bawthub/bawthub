@@ -91,7 +91,7 @@ export function useIsWide(): boolean {
 }
 
 /** Window extent available to chat panes (minus app chrome for rows). */
-function readWindowSize() {
+export function chatAreaSize() {
   return typeof window === "undefined" ? { w: 0, h: 0 } : { w: window.innerWidth, h: window.innerHeight - 120 };
 }
 
@@ -100,10 +100,10 @@ function readWindowSize() {
  *  Uses the window rather than the chat container so the bot rail shares it. */
 export function useSplitLayout(): { orientation: SplitOrientation; maxPanes: number; canSwitch: boolean; maxStackedPanes: number; maxColumnPanes: number } {
   const preferred = useSplitView((s) => s.orientation);
-  const [size, setSize] = useState(readWindowSize);
+  const [size, setSize] = useState(chatAreaSize);
   useEffect(() => {
     const onResize = () => {
-      const next = readWindowSize();
+      const next = chatAreaSize();
       // Android's resizes-content keyboard changes innerHeight after focus.
       // Keep the active pane mounted; width still follows the real window.
       const composing = document.activeElement?.matches('[data-chat-composer="true"]') ?? false;

@@ -44,7 +44,7 @@ test("delete targets only added voices, by their saved ID, and never a default",
   assert.deepEqual(deleteTarget(voice("moshi", "seed", { path_on_server: "vctk/file.wav" }), config, none),
     { provider: "moshi", id: "curated", enabled: true, config: { path_on_server: "vctk/file.wav" } });
   assert.equal(deleteTarget(voice("pocket", "pocket:mine"), config, new Set(["eve"])).id, "pocket:mine");
-  assert.throws(() => deleteTarget(voice("grok", "eve"), config, new Set(["eve"])), /default voice/);
+  assert.throws(() => deleteTarget(voice("grok", "eve"), config, new Set(["eve"])), /voice is in use/);
   for (const candidate of [voice("other", "x"), voice("azure", "new-cloud"), voice("moshi", "seed")]) {
     assert.throws(() => deleteTarget(candidate, config, none), /Only voices you added/);
   }
@@ -62,8 +62,8 @@ test("the global default and every bot's default are protected, not just the ope
   ]);
   assert.deepEqual(ids, ["pocket:global", "pocket:mine", "eve"]);
   const guarded = protectedVoiceIds(ids, [], globalCfg);
-  assert.throws(() => deleteTarget(voice("pocket", "pocket:global"), globalCfg, guarded), /default voice/);
-  assert.throws(() => deleteTarget(voice("grok", "eve"), globalCfg, guarded), /default voice/);
+  assert.throws(() => deleteTarget(voice("pocket", "pocket:global"), globalCfg, guarded), /voice is in use/);
+  assert.throws(() => deleteTarget(voice("grok", "eve"), globalCfg, guarded), /voice is in use/);
   // No bot inherits the global default: it is still protected by the global setting itself.
   assert.ok(defaultVoiceIds("pocket:global", []).includes("pocket:global"));
 });
@@ -72,17 +72,17 @@ test("a Moshi catalog alias can't reach a protected saved row, in either directi
   // Codex r1 repro 2: catalog seed (path alias) resolves to the saved default row.
   const seed = voice("moshi", "seed", { path_on_server: "vctk/file.wav" });
   const savedDefault = protectedVoiceIds(["curated"], [seed], config);
-  assert.throws(() => deleteTarget(seed, config, savedDefault), /default voice/);
+  assert.throws(() => deleteTarget(seed, config, savedDefault), /voice is in use/);
   // The default is named by its catalog alias: the saved row itself is protected too.
   const aliasDefault = protectedVoiceIds(["seed"], [seed], config);
   assert.ok(aliasDefault.has("curated"));
-  assert.throws(() => deleteTarget(voice("moshi", "curated", { path_on_server: "vctk/file.wav" }), config, aliasDefault), /default voice/);
+  assert.throws(() => deleteTarget(voice("moshi", "curated", { path_on_server: "vctk/file.wav" }), config, aliasDefault), /voice is in use/);
 });
 
 test("TASK-3711: a default says why it can't be removed; a voice that isn't added offers nothing", () => {
   const eve = voice("grok", "eve");
   assert.equal(removeBlockReason(eve, config, new Set()), null);
-  assert.match(removeBlockReason(eve, config, new Set(["eve"])) ?? "", /default voice/);
+  assert.match(removeBlockReason(eve, config, new Set(["eve"])) ?? "", /voice is in use/);
   assert.equal(removeBlockReason(voice("grok", "ara"), config, new Set()), undefined);
 });
 
@@ -119,5 +119,5 @@ test("TASK-3829: a confirmation acts only on the saved voice it opened on, never
     assert.throws(() => deleteTarget(row, rows(twin), new Set(), "curated"), /already deleted/);
     assert.throws(() => renameTarget(row, rows(twin), "curated"), /already deleted/);
   }
-  assert.throws(() => deleteTarget(seed, both, new Set(["second"]), "second"), /default voice/);
+  assert.throws(() => deleteTarget(seed, both, new Set(["second"]), "second"), /voice is in use/);
 });

@@ -1,6 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alignSpokenWord, pickSpokenBubble } from "./callSpokenWord";
+import { useVoiceCallControls } from "../../voiceCallControls";
+import { alignSpokenWord, pickSpokenBubble, SPOKEN_HOLD_MS, whenCallQuiet } from "./callSpokenWord";
+
+test("a call's last word goes dark once the voice has stopped, not in a gap between words", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const speaking = (botSpeaking: boolean) => useVoiceCallControls.setState({ botSpeaking });
+  speaking(true);
+  let dark = 0;
+  const stop = whenCallQuiet(() => { dark++; });
+  t.mock.timers.tick(10_000);
+  speaking(false);
+  t.mock.timers.tick(SPOKEN_HOLD_MS - 1);
+  speaking(true);
+  t.mock.timers.tick(10_000);
+  assert.equal(dark, 0);
+  speaking(false);
+  // Other changes to the call don't start the wait again.
+  t.mock.timers.tick(SPOKEN_HOLD_MS - 1);
+  useVoiceCallControls.setState({ liveUserText: "um" });
+  t.mock.timers.tick(1);
+  assert.equal(dark, 1);
+  stop();
+  const next = whenCallQuiet(() => { dark++; });
+  next();
+  t.mock.timers.tick(10_000);
+  assert.equal(dark, 1, "the next word cancels it");
+  useVoiceCallControls.setState({ liveUserText: "" });
+});
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean);
 
@@ -63,14 +90,22 @@ test("the light moves on when a reply continues in a second bubble (TASK-4105)",
   // The newer reply below comes from another bot and is never spoken here.
   const lit = follow(words(`${FIRST} ${SECOND}`), [FIRST, SECOND, "Avatar model files now have version history on the settings page."]);
   words(FIRST).forEach((_, i) => { if (i > 1) assert.deepEqual(lit[i], [0, i]); });
-  words(SECOND).forEach((_, i) => { if (i > 0) assert.deepEqual(lit[n + i], [1, i]); });
+  words(SECOND).forEach((_, i) => assert.deepEqual(lit[n + i], [1, i]));
 });
 
 test("bubbles with the same opening light in turn (TASK-4105)", () => {
   const a = "Here is what I found about the logs today.", b = "Here is what I found about the build this morning.";
   const lit = follow(words(`${a} ${b}`), [a, b]);
   assert.deepEqual(lit[words(a).length - 1], [0, 8]);
-  words(b).forEach((_, i) => { if (i > 0) assert.deepEqual(lit[words(a).length + i], [1, i]); });
+  words(b).forEach((_, i) => assert.deepEqual(lit[words(a).length + i], [1, i]));
+});
+
+test("the first word after the bot worked is lit in the bubble it goes on in (TASK-4196)", () => {
+  const a = "Foxes adapt well to life near people.", b = "Owls fly almost silently.";
+  const lit = follow(words(`${a} ${b}`), [a, b]);
+  words(b).forEach((_, i) => assert.deepEqual(lit[words(a).length + i], [1, i]));
+  // A word that is only somewhere inside a later bubble moves nothing.
+  assert.deepEqual(follow(words(`${a} fly`), [a, b]).at(-1), [0, words(a).length - 1]);
 });
 
 test("a skipped span in the second bubble doesn't send the light back (TASK-4105)", () => {

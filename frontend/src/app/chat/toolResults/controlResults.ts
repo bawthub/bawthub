@@ -4,7 +4,7 @@
  * React-free.
  */
 
-import { cronText } from "@/lib/comingUp";
+import { cronText, dayAndTimeHere } from "@/lib/comingUp";
 import { asRecord, clip, everyRow, finishedResult, humanize, list, num, plural, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 
 type Call = { status?: string; error?: boolean; result?: unknown; arguments?: unknown };
@@ -94,7 +94,13 @@ export interface WakeupRow {
   at?: string;
   taskId?: string;
   repeat?: string;
+  /** The tool's own `for_user`; missing on a result saved before the tool said. */
+  forUser?: boolean;
+  /** Rings their phone when it fires. */
+  ring?: boolean;
 }
+
+const flag = (value: unknown) => typeof value === "boolean" ? value : undefined;
 
 function wakeupRow(raw: Json): WakeupRow | null {
   const id = str(raw.id);
@@ -112,13 +118,16 @@ function wakeupRow(raw: Json): WakeupRow | null {
     at: str(raw.next_run_at) ?? str(timing?.once_at),
     taskId: str(raw.description)?.match(/task_id=(TASK-\d+)/)?.[1],
     repeat: cron ? cronText(cron) ?? `cron ${cron}` : interval ? `every ${interval}s` : undefined,
+    forUser: flag(raw.for_user),
+    ring: flag(raw.ring),
   };
 }
 
 export interface WakeupView { action: string; rows: WakeupRow[] }
 
 export function parseWakeup(raw: unknown, args?: unknown): WakeupView | null {
-  const action = str(toolArgs(args).action) ?? "create";
+  const request = toolArgs(args);
+  const action = str(request.action) ?? "create";
   return unwrapToolResult(raw, (value) => {
     const record = asRecord(value);
     if (!record) return null;
@@ -127,18 +136,42 @@ export function parseWakeup(raw: unknown, args?: unknown): WakeupView | null {
       return rows ? { action, rows } : null;
     }
     const row = wakeupRow(record);
-    return row ? { action, rows: [row] } : null;
+    // Older results didn't say who it's for, but the request that made it did.
+    return row ? { action, rows: [{ ...row, forUser: row.forUser ?? flag(request.for_user), ring: row.ring ?? flag(request.ring) }] } : null;
   });
 }
 
-export function wakeupSummary(call: Call): string | null {
+/** Who a wake-up is for, as marked beside the tool's name: from the request at once, then the result. */
+export function wakeupAudience(call: Call): { forUser: boolean; bot?: string; inBody: boolean } | null {
+  const request = toolArgs(call.arguments);
+  if (request.action === "list") return null;
+  const row = finishedResult(call, (raw) => parseWakeup(raw, call.arguments))?.rows[0];
+  return { forUser: row?.forUser ?? request.for_user === true, bot: row?.bot ?? str(request.target_bot_id), inBody: !!row };
+}
+
+/** "10am · Tomorrow", "9am · Every Monday", "7:17am" today: the clock first, where only a few letters fit. */
+const clockFirst = (when: string) => {
+  const [, day, hour, minute, half] = /^(.+) at (\d+):(\d\d)\s(AM|PM)$/.exec(when) ?? [];
+  if (!day) return when;
+  const clock = `${hour}${minute === "00" ? "" : `:${minute}`}${half.toLowerCase()}`;
+  return day === "Today" ? clock : `${clock} · ${day}`;
+};
+
+/** That it's over, or when it fires; then what it's about. Who it's for is marked before this, where it
+ * can't be cut off. `narrow` is a phone card's wording. */
+export function wakeupSummary(call: Call, narrow = false): string | null {
   const view = finishedResult(call, (raw) => parseWakeup(raw, call.arguments));
   if (!view) return null;
-  if (view.action === "list") return view.rows.length ? plural(view.rows.length, "wake-up") : "No wake-ups";
+  if (view.action === "list") {
+    const mine = view.rows.filter((row) => row.forUser).length;
+    if (view.rows.length === 0) return "No wake-ups";
+    return [plural(view.rows.length, "wake-up"), mine ? `${mine} for you` : null].filter(Boolean).join(" · ");
+  }
   const row = view.rows[0];
   if (!row) return null;
-  const verb = view.action === "cancel" ? "Cancelled" : humanize(row.lifecycle ?? view.action);
-  return [verb, clip(row.label, 50), row.taskId].filter(Boolean).join(" · ");
+  const ended = view.action === "cancel" ? "Cancelled" : /^active$/i.test(row.lifecycle ?? "") ? null : humanize(row.lifecycle ?? view.action);
+  const when = ended ?? row.repeat ?? (row.at && dayAndTimeHere(row.at));
+  return [when && narrow ? clockFirst(when) : when, row.ring ? "Phone call" : null, clip(row.label, 50), row.taskId].filter(Boolean).join(" · ");
 }
 
 /* ─── Ops catalog ────────────────────────────────────── */

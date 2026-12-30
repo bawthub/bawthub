@@ -30,6 +30,9 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("POST", "/v1/ops/jobs/j1/release-holds"), "admin");
   assert.equal(operatorRoute("POST", "/v1/ops/catalog-proposals/b1/decide"), "admin");
   assert.equal(operatorRoute("GET", "/v1/ops/catalog-proposals"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/search/settings"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/search/providers/brave/test"), "admin");
+  assert.equal(operatorRoute("GET", "/v1/search/settings"), null);
   assert.equal(operatorRoute("POST", "/v1/skills/sources"), "admin");
   for (const action of ["check", "update", "rollback"]) {
     assert.equal(operatorRoute("POST", `/v1/skills/sources/team/${action}`), "admin");

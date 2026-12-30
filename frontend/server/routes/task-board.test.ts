@@ -115,6 +115,7 @@ for (const query of [
   "project=none&priority=HIGH",
   "q=board",
   "view=kanban&updated=all&lane=doing",
+  "view=kanban&updated=all&lane=needs-you",
   "view=kanban&updated=all&lane=review",
   "view=kanban&updated=all&lane=blocked&bot=missing",
   "view=status&lane=REVIEW",
@@ -129,6 +130,7 @@ test("the default board: kanban, every column then its shown drawers", async () 
   const reply = await board("");
   assert.deepEqual([reply.view, reply.updated, reply.q, reply.filters], ["kanban", "7d", "", { project: "all", bot: "all", priority: "all" }]);
   assert.deepEqual(laneShape(reply), [
+    { id: "needs-you", in: undefined, shown: 0, older: 0, rows: [] },
     { id: "review", in: undefined, shown: 1, older: 0, rows: ["TASK-7"] },
     { id: "doing", in: undefined, shown: 1, older: 0, rows: ["TASK-5"] },
     { id: "waiting", in: undefined, shown: 0, older: 0, rows: [] },
@@ -139,7 +141,7 @@ test("the default board: kanban, every column then its shown drawers", async () 
     { id: "archived", in: "done", shown: 1, older: 0, rows: ["TASK-11"] },
   ]);
   assert.deepEqual(reply.lanes.map((l) => [l.label, l.windowed]), [
-    ["Review", false], ["Doing", false], ["Waiting", false], ["Blocked & bugs", false], ["To do", false], ["Backlog", true], ["Done", true], ["Archived", true],
+    ["Needs you", false], ["Review", false], ["Doing", false], ["Waiting", false], ["Blocked & bugs", false], ["To do", false], ["Backlog", true], ["Done", true], ["Archived", true],
   ]);
 });
 
@@ -203,6 +205,7 @@ test("rows=active keeps every lane and its counts, with cards only in the open c
   assert.deepEqual(
     active.lanes.map((l) => [l.id, l.active, l.shown, l.older, l.rowsOmitted ?? false, l.rows.map((r) => r.shortId)]),
     [
+      ["needs-you", true, 0, 0, false, []],
       ["review", true, 1, 0, false, ["TASK-7"]],
       ["doing", true, 1, 0, false, ["TASK-5"]],
       ["waiting", true, 0, 0, false, []],

@@ -42,7 +42,7 @@ class Taken:
 class CallAttachments:
     def __init__(self, wait_s: float = UPLOAD_WAIT_S) -> None:
         self._items: dict[str, ora.BawtHubAttachment] = {}
-        # Taken by a message llm-bawt hasn't answered for yet.
+        # Narrator can have more than one message out at once.
         self._out: set[str] = set()
         self._changed = asyncio.Event()
         # A stalled upload holds up one message, not every one after it.
@@ -82,13 +82,23 @@ class CallAttachments:
         ready = [i for i in self._items.values() if i.status == "ready"]
         for item in ready:
             del self._items[item.key]
-        self._out = {i.key for i in ready}
+        self._out |= {i.key for i in ready}
         return Taken(ready, list(self._items))
 
     def give_back(self, taken: Taken) -> None:
         """The message never got in: what is still in the box waits for the next."""
         back = {i.key: i for i in taken.items if i.key in self._out}
         self._items = back | self._items
+        self.gone(taken)
+
+    def gone(self, taken: Taken) -> None:
+        """The message is no longer going out."""
+        self._out -= {i.key for i in taken.items}
+
+    @property
+    def going_out(self) -> list[str]:
+        """Taken by a message llm-bawt hasn't answered for yet."""
+        return sorted(self._out)
 
 
 def with_attachments(message: dict[str, Any], taken: Taken | None) -> dict[str, Any]:

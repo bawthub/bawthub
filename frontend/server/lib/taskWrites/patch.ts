@@ -14,10 +14,11 @@ import { applyImageLabelsEdit, readImageLabels, type ImageLabelsEdit } from "@/l
 import { applySpecArtifactsEdit, readSpecArtifacts, type SpecArtifact, type SpecArtifactsEdit } from "@/lib/taskSpecArtifacts";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
 import { resolveStatusEntry } from "../taskStatusValidation";
+import { resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
 import { archiveMeta, archivesOnClose, writeArchivedAt, type ArchiveChange } from "./archive";
 import { applyFocusOp, FocusConflictError, lockFocus, lockedFocusOrder } from "./focus";
 import { assertBugLock, TaskWriteConflictError } from "./records";
-import type { TaskFields } from "../taskFields";
+import type { ExpectedTask, TaskFields } from "../taskFields";
 import { updateTaskRow, writePositions } from "./rows";
 import type { ScopedActivity, WriteScope } from "./scope";
 import { statusExitAudits } from "./status";
@@ -37,8 +38,12 @@ export interface PatchTaskInput {
     /** Raw request value (TASK-1422); checked by the status entry rules against the locked row. */
     checkLinks?: unknown;
   };
+  /** What the caller decided from; the locked row must still match it. */
+  expected?: ExpectedTask;
   /** The bot starting the card (startingBot): its owner, only if the locked row is still unowned. */
   ownerFallback?: { botId: string; modelId: string | null };
+  /** Who the request wants to coordinate the card (requestedCoordinator). */
+  coordinator?: CoordinatorRequest;
   /** Auto-resolved model when the bot changed and modelId was not supplied. */
   autoModelId?: string | null;
   /** Normalized dependency ids to `set`, or undefined to leave unchanged. */
@@ -74,6 +79,7 @@ export interface PatchTaskResult {
 interface LockedTask {
   status: string;
   agentBotId: string | null;
+  coordinatorBotId: string | null;
   projectId: string | null;
   position: number;
   focusRank: number | null;
@@ -103,11 +109,17 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   // TASK-1380: the focus lock comes before any row lock (focus.ts).
   if (focus) await lockFocus(tx);
   const [locked] = await tx.$queryRaw<LockedTask[]>`
-    SELECT "status"::text AS "status", "agentBotId", "projectId", "position", "focusRank", "archivedAt", "checkLinks", "specArtifacts", "imageUrls", "imageLabels",
+    SELECT "status"::text AS "status", "agentBotId", "coordinatorBotId", "projectId", "position", "focusRank", "archivedAt", "checkLinks", "specArtifacts", "imageUrls", "imageLabels",
       "title", "description", "outcome", "response", "priority"::text AS "priority", "modelId", "planned",
       "blockedReason", "waitingOn"::text AS "waitingOn", "waitingReason"
     FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
   if (!locked) throw new TaskWriteConflictError("Task no longer exists");
+  for (const field of ["status", "coordinatorBotId"] as const) {
+    const expected = input.expected?.[field];
+    if (expected !== undefined && expected !== locked[field]) {
+      throw new TaskWriteConflictError(`The task changed: ${field} is ${locked[field] ?? "empty"}, not ${expected ?? "empty"}`);
+    }
+  }
 
   const status = fields.status;
   assertBugLock(s.actor, locked.status, status);
@@ -115,9 +127,11 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   const fallback = fields.agentBotId === undefined && !locked.agentBotId ? input.ownerFallback : undefined;
   const agentBotId = fields.agentBotId !== undefined ? fields.agentBotId : fallback?.botId;
   const resultingOwner = agentBotId !== undefined ? agentBotId : locked.agentBotId;
-  if (status === "REVIEW" && status !== locked.status && !resultingOwner) {
-    throw new TaskWriteConflictError("Cannot move task to REVIEW without an assigned bot.");
+  if ((status === "REVIEW" || status === "NEEDS_USER") && status !== locked.status && !resultingOwner) {
+    throw new TaskWriteConflictError(`Cannot move task to ${status} without an assigned bot.`);
   }
+  const coordinator = resolveCoordinator(locked.coordinatorBotId, { agentBotId: resultingOwner, status: resultingStatus }, input.coordinator ?? {});
+  if (!coordinator.ok) throw new TaskWriteConflictError(coordinator.error);
   const entry = resolveStatusEntry(locked.status, status, {
     blockedReason: fields.blockedReason, waitingOn: fields.waitingOn, waitingReason: fields.waitingReason,
     checkLinks: fields.checkLinks, currentCheckLinks: locked.checkLinks,
@@ -180,6 +194,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     ...(fields.modelId === undefined && fallback && { modelId: fallback.modelId }),
     ...(fields.projectId !== undefined && { projectId: fields.projectId }),
     ...(agentBotId !== undefined && { agentBotId }),
+    ...(coordinator.coordinatorBotId !== undefined && { coordinatorBotId: coordinator.coordinatorBotId }),
     ...(fields.planned !== undefined && { planned: fields.planned }),
     ...(dependsOnIds !== undefined && { dependsOn: { set: dependsOnIds.map((id) => ({ id })) } }),
   };

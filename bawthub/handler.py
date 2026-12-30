@@ -13,8 +13,9 @@ import websockets
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub.barge_in import BargeIn
-from bawthub.call_attachments import CallAttachments, Taken
+from bawthub.call_attachments import CallAttachments
 from bawthub.call_switch import CallSwitch
+from bawthub.carried_attachments import CarriedAttachments
 from bawthub.constants import (
     FINAL_ONLY_STT_PROVIDERS,
     MIN_SILENCE_BEFORE_PAUSE_SEC,
@@ -23,6 +24,7 @@ from bawthub.constants import (
     MIN_SPEECH_SEC,
     MIN_SPEECH_WORDS,
     PAUSE_THRESHOLD,
+    PREPARE_AFTER_QUIET_SEC,
     PREPARE_BEFORE_PAUSE_SEC,
     PREPARE_PAUSE_SCORE,
     SAMPLE_RATE,
@@ -33,6 +35,7 @@ from bawthub.constants import (
 from bawthub.exceptions import make_ora_error
 from bawthub.heard_cut import HeardTracker, post_heard_cut
 from bawthub.live_voice.front import LiveFront
+from bawthub.live_voice.who_speaks import WhoSpeaks
 from bawthub.llm.chatbot import Chatbot
 from bawthub.llm.llm_utils import (
     INTERRUPTION_CHAR,
@@ -41,7 +44,6 @@ from bawthub.llm.llm_utils import (
     USER_SILENCE_MARKER,
     StatelessLLMStream,
     exception_has_cause,
-    http_status,
     rechunk_to_words,
     refused_before_admission,
     stream_with_retry,
@@ -59,7 +61,6 @@ from bawthub.speaker_level_gate import (
 )
 from bawthub.stream_types import (
     AsyncStreamHandler,
-    CloseStream,
     audio_to_float32,
     wait_for_item,
 )
@@ -229,7 +230,10 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-4246: whether a live speech model answers this bot's calls, and
         # the one answering now. It takes the place of recognizer, turns and TTS.
         self.live_voice = False
+        # TASK-4732: whether the caller asked for one; None follows the bot.
+        self.narrator: bool | None = None
         self.front: LiveFront | None = None
+        self.who_speaks = WhoSpeaks(self)
         # TASK-3268: the question form this call last read aloud.
         self._spoken_question_id: str | None = None
         self.session_id: str | None = None  # Optional owned chat conversation
@@ -352,14 +356,28 @@ class BawtHubHandler(AsyncStreamHandler):
                 self._speak_delivered_loop()
             )
 
-    def _free_to_speak(self) -> bool:
+    def _between_turns(self) -> bool:
         return (
             self.bot_id is not None  # the call's voice and bot are set
             and not self.switch.pending
             and not self.turn_in_flight
             and self.phase == "listening"
-            and self.chatbot.conversation_state() != "user_speaking"
             and self.stt_link.end_of_flush_time is None
+        )
+
+    def _free_to_speak(self) -> bool:
+        return (
+            self._between_turns()
+            and self.chatbot.conversation_state() != "user_speaking"
+        )
+
+    def nothing_left_to_say(self) -> bool:
+        """Whether a live voice could take the call without cutting anything off."""
+        return (
+            self._between_turns()
+            and not self._delivered
+            and not self.stt_link.swapping
+            and not self.stt_link.catching_up
         )
 
     async def _next_delivered(self) -> tuple[str, float, str] | None:
@@ -486,7 +504,8 @@ class BawtHubHandler(AsyncStreamHandler):
 
     async def sync_front(self) -> None:
         """Let a live voice answer when this bot has one (TASK-4246)."""
-        wanted = self.live_voice and self.tts_mode and bool(self.bot_id)
+        chosen = self.live_voice if self.narrator is None else self.narrator
+        wanted = chosen and self.tts_mode and bool(self.bot_id)
         front = self.front
         if front is not None and (
             not wanted or front.key != (self.bot_id, self.user_id, self.session_id)
@@ -496,13 +515,15 @@ class BawtHubHandler(AsyncStreamHandler):
             if not wanted and not self.stt_link.started:
                 await self.stt_link.start_up()
         if wanted and self.front is None and not self.ended:
-            self.front = LiveFront(self)
+            self.front = LiveFront(self, asked=bool(self.narrator))
             self.front.start()
+        await self.who_speaks.tell(changed=True)
         cut, self._cut_replies = self._cut_replies, []
         for carry_on, heard_words in cut:
             await carry_on(self, heard_words)
 
     async def cleanup(self):
+        self.who_speaks.cancel()
         if self.front is not None:
             self.front.close_later()
         self._release_unspoken()
@@ -707,7 +728,9 @@ class BawtHubHandler(AsyncStreamHandler):
         # could drain its audio queue faster than new words arrive, causing
         # a 1–2s gap after the opening words. Prebuffer a small lead so the
         # TTS engine always has text ahead of its playback head.
-        TTS_PREBUFFER_CHARS = 40  # ~6-8 short words
+        # TASK-4671: Moshi also waits for a few words itself, so a lead of 20
+        # starts 0.1-0.4 s sooner than 40 did, with no gaps at 6 words/s.
+        TTS_PREBUFFER_CHARS = 20  # ~3-4 short words
         tts_prebuffer: list[str] = []
         tts_prebuffer_flushed = False
         tts_prebuffer_chars = 0
@@ -769,55 +792,20 @@ class BawtHubHandler(AsyncStreamHandler):
         # a typed message, one that carries attachments never answers a form.
         said = last_user_text(messages)
         leave, self._leave_attachments = self._leave_attachments, False
-        taken: Taken | None = None
+        carried = CarriedAttachments(
+            self.attachments, llm, said, lambda e: self.output_queue.put_nowait(e)
+        )
         if (
             scripted is None
             and not leave
-            and self.attachments
             and said.strip() not in ("", USER_SILENCE_MARKER)
         ):
-            taken = await self.attachments.take()
-            llm.attachments = taken
-
-        def settle_attachments(exc: BaseException | None = None) -> None:
-            # The box empties only when the message is in, so whatever ends
-            # the call before then, a hang-up too, leaves them there.
-            nonlocal taken
-            if taken is None:
-                return
-            done, taken = taken, None
-            if exc is not None and (
-                not llm.request_sent or refused_before_admission(exc)
-            ):
-                self.attachments.give_back(done)
-                if done.items:
-                    self.output_queue.put_nowait(ora.BawtHubAttachmentsClaimed(keys=[]))
-            elif done.items or done.unsent:
-                # Any other 4xx turned the message itself down. The box keeps
-                # its attachments, but they don't go again by themselves: one
-                # that can't be accepted would fail every message after it.
-                rejected = exc is not None and 400 <= (http_status(exc) or 0) < 500
-                keys = [item.key for item in done.items]
-                self.output_queue.put_nowait(
-                    ora.BawtHubAttachmentsSent(
-                        keys=[] if rejected else keys,
-                        unsent=done.unsent,
-                        rejected=keys if rejected else [],
-                        user_message_id=llm.user_message_id,
-                        text=said,
-                    )
-                )
-
-        if taken is not None:
-            llm.on_accepted = settle_attachments
-            if taken.items:
-                self.output_queue.put_nowait(
-                    ora.BawtHubAttachmentsClaimed(keys=[i.key for i in taken.items])
-                )
+            await carried.take()
+            llm.on_accepted = carried.settle
         if scripted is None and self.ended:
             # TASK-4199: the call went on in another connection, which has
             # these words and sends them itself.
-            settle_attachments(asyncio.CancelledError())
+            carried.settle(asyncio.CancelledError())
             reply.answer_ready.set()
             return
 
@@ -858,7 +846,7 @@ class BawtHubHandler(AsyncStreamHandler):
         # them again could answer the form and post a message.
         spoken = (
             None
-            if scripted is not None or (taken is not None and taken.items)
+            if scripted is not None or carried
             else await answer_spoken(
                 bot=self.bot_id or None,
                 user_id=self.user_id or "default",
@@ -869,7 +857,7 @@ class BawtHubHandler(AsyncStreamHandler):
         )
         if self.ended and reply.unsent_words:
             # The page redialled during the check's connect and has the words.
-            settle_attachments(asyncio.CancelledError())
+            carried.settle(asyncio.CancelledError())
             reply.answer_ready.set()
             return
         if spoken is None and unsent and not reply.unsent_words and not self.ended:
@@ -892,7 +880,7 @@ class BawtHubHandler(AsyncStreamHandler):
             if said.strip() not in ("", USER_SILENCE_MARKER):
                 self.switch.words_sent(getattr(llm, "user_message_id", ""))
         elif scripted is None:
-            settle_attachments()  # The words answered a form; no message goes.
+            carried.settle()  # The words answered a form; no message goes.
 
         def words_left_out(exc: BaseException | None = None) -> str:
             # TASK-4239: the caller's words, if they never got in. Not ones that
@@ -1028,10 +1016,10 @@ class BawtHubHandler(AsyncStreamHandler):
             # Interrupted (interrupt_bot cancels this task). interrupt_bot
             # releases the gate itself, so don't fight it here.
             turn_handed_off = True
-            settle_attachments(exc)
+            carried.settle(exc)
             raise
         except Exception as exc:
-            settle_attachments(exc)
+            carried.settle(exc)
             disconnected = exception_has_cause(exc, httpx.RemoteProtocolError)
             # TASK-2265 — HTTP status errors (5xx/429), timeouts and queued
             # delivery identity ValueErrors must end the turn, not propagate
@@ -1128,7 +1116,6 @@ class BawtHubHandler(AsyncStreamHandler):
             self.speak_delivered(*reply.lead_in)
         await self.add_chat_message_delta("", "user")
         await asyncio.sleep(1)
-        await self.check_for_bot_goodbye(reply)
         if self.turn_in_flight:
             # A new turn (e.g. typed prompt) started during the grace sleep;
             # don't clobber its phase.
@@ -1188,6 +1175,7 @@ class BawtHubHandler(AsyncStreamHandler):
         if self.stt_link.end_of_flush_time is None:
             self.stt_link.watch_deafness(stt, amplitude, array.shape[0])
             self.stt_link.watch_unheard(stt, amplitude, array.shape[0])
+            self.stt_link.watch_stall(stt)
             await self.detect_long_silence()
             await self.review.hold_on_speech(stt)
 
@@ -1289,13 +1277,20 @@ class BawtHubHandler(AsyncStreamHandler):
     def _prepare_near_pause(self, stt: SpeechToText) -> None:
         """TASK-4250: the turn looks about to end; get its text ready."""
         silence = self._turn_silence(stt)
-        if (
-            silence is not None
-            and silence[1] - silence[0] <= PREPARE_BEFORE_PAUSE_SEC
+        if silence is None:
+            return
+        ending = (
+            silence[1] - silence[0] <= PREPARE_BEFORE_PAUSE_SEC
             # TASK-4502: Vosk sends a stretch's words all at once and its pause
             # after them. Before that, only the first words may have been heard,
             # and what is prepared from those is thrown away.
             and stt.pause_prediction.value > PREPARE_PAUSE_SCORE
+        )
+        if ending or (
+            self.stt_link.punctuates
+            and self.review.quiet_since(
+                self.audio_received_sec() - PREPARE_AFTER_QUIET_SEC
+            )
         ):
             self.review.prepare()
 
@@ -1418,6 +1413,10 @@ class BawtHubHandler(AsyncStreamHandler):
                 if text and word_input_sec < self.start_over_sec:
                     logger.info("Ignoring a word spoken before Start over")
                     continue
+                # So can Narrator, who hears the caller itself. Kept, the last words
+                # of a closing recognizer would go out with a later message.
+                if self.front is not None:
+                    continue
 
                 await self.output_queue.put(
                     ora.ConversationItemInputAudioTranscriptionDelta(
@@ -1476,7 +1475,9 @@ class BawtHubHandler(AsyncStreamHandler):
             logger.info("STT connection closed while receiving messages.")
         self.stt_link.lost(stt)
 
-    async def _select_voice(self) -> tuple[BaseTTSProvider, str | None] | None:
+    async def _select_voice(
+        self, *, warn: bool = True
+    ) -> tuple[BaseTTSProvider, str | None] | None:
         """The engine and engine-native voice for this call, or None to stay
         text-only. A chosen voice that can't speak is never swapped for
         another one: the caller is told once why there is no voice."""
@@ -1493,7 +1494,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 voice, registry=registry, strict=False
             )
         except VoiceUnavailableError as exc:
-            if self._voice_warning != exc.detail:
+            if warn and self._voice_warning != exc.detail:
                 self._voice_warning = exc.detail
                 await self.output_queue.put(
                     make_ora_error(
@@ -1505,13 +1506,15 @@ class BawtHubHandler(AsyncStreamHandler):
         self._voice_warning = None
         return selected
 
-    async def prepare_voice(self) -> None:
+    async def prepare_voice(self, *, warn: bool = True) -> bool:
         """A call just picked its voice: warn now if it can't speak, and wake a
-        sleeping Moshi so it is up by the time the first reply is due."""
+        sleeping Moshi so it is up by the time the first reply is due. Gives
+        whether there is a voice to speak with."""
         self._voice_warning = None
-        selected = await self._select_voice()
+        selected = await self._select_voice(warn=warn)
         if selected is not None and selected[0].provider_name == "moshi":
             get_tts_power().request_wake()
+        return selected is not None
 
     async def start_up_tts(self, reply: Reply) -> Quest[BaseTTSProvider] | None:
         """Pick a TTS provider via the registry and stand up a Quest for it.
@@ -1739,6 +1742,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     | ora.ResponseCreated
                     | ora.BawtHubCallSwitchPrepare
                     | ora.BawtHubCallSwitched
+                    | ora.BawtHubCallSwitchRefused
                     | ora.BawtHubWordsWaiting
                     | ora.BawtHubVoiceNotice
                     | ora.ConversationItemInputAudioTranscriptionDelta,
@@ -1763,27 +1767,6 @@ class BawtHubHandler(AsyncStreamHandler):
                 await self.output_queue.put(ora.BawtHubUtteranceDiscarded())
             # TASK-299 — bot turn cancelled; we're listening to the user again.
             await self.set_phase("listening")
-
-    async def check_for_bot_goodbye(self, reply: Reply):
-        # TASK-3473: another bot's delivered words never hang up the call, nor
-        # does a goodbye from the one it just left.
-        if reply.scripted is not None or reply.handed_off.is_set():
-            return
-        last_assistant_message = next(
-            (
-                msg
-                for msg in reversed(self.chatbot.chat_history)
-                if msg["role"] == "assistant"
-            ),
-            {"content": ""},
-        )["content"]
-
-        # Using function calling would be a more robust solution, but it would make it
-        # harder to swap LLMs.
-        if last_assistant_message.lower().endswith("bye!"):
-            await self.output_queue.put(
-                CloseStream("The assistant ended the conversation. Bye!")
-            )
 
     async def detect_long_silence(self):
         """Handle situations where the user doesn't answer for a while."""
@@ -1842,8 +1825,13 @@ class BawtHubHandler(AsyncStreamHandler):
             )
         if scope_changed and session.resumed is None:
             self.switch.cancel()
+        starting = self.bot_id is None
         if route_changed:
             self._release_waiting()
+            if not starting:
+                await self.who_speaks.chat_changed()
+                if session.bot_id and session.bot_id != self.bot_id:
+                    self.narrator = None  # the next bot's own setting holds
 
         self.session_id = next_session_id
         if session.user_id:
@@ -1882,6 +1870,8 @@ class BawtHubHandler(AsyncStreamHandler):
             logger.info("Speech rate: %s", self.speech_rate or "the voice's own")
 
         self.tts_voice = next_voice
+        if voice_changed and self.front is not None and not route_changed:
+            await self.front.bot_voice_changed()
 
         if session.tts_mode is not None:
             self.tts_mode = session.tts_mode
@@ -1906,6 +1896,12 @@ class BawtHubHandler(AsyncStreamHandler):
             self.avatar_visible = session.avatar_visible
             logger.info(f"Avatar visible set to: {self.avatar_visible}")
 
+        if session.narrator is not None:
+            if starting:
+                self.narrator = session.narrator  # sync_front starts it
+            else:
+                await self.who_speaks.ask(session.narrator)
+
         if session.resumed is not None:
             await self._resume(session.resumed)
 
@@ -1927,6 +1923,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self.bot_id = bot_id
         self.agent_bot = agent_bot
         self.live_voice = live_voice
+        self.narrator = None
+        await self.who_speaks.chat_changed()
         self.tts_voice = voice
         self.speech_rate = speech_rate
         self.session_id = session_id
@@ -1986,7 +1984,7 @@ class BawtHubHandler(AsyncStreamHandler):
             return
 
         if self.front is not None:
-            await self.front.typed(prompt)
+            await self.front.typed(prompt, attachments)
             return
 
         if self.chatbot.conversation_state() == "bot_speaking":

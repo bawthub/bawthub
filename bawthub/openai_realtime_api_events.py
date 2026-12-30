@@ -111,6 +111,11 @@ class SessionConfig(BaseModel):
     animations: list[AnimationDescriptor] | None = None
     avatar_visible: bool | None = None
     resumed: ResumedCall | None = None
+    # TASK-4732: true puts Narrator on this call and false the bot's own voice,
+    # whatever the bot's setting; None = unchanged. During a call the change waits
+    # for a quiet moment, and `bawthub.narrator` answers (TASK-4742). It lasts until
+    # the call moves to another bot. A caller that reconnects sends it again.
+    narrator: bool | None = None
 
 
 class SessionUpdate(BaseEvent[Literal["session.update"]]):
@@ -183,6 +188,13 @@ class BawtHubCallSwitchReady(BaseEvent[Literal["bawthub.call_switch_ready"]]):
     session_id: str | None = None
 
 
+class BawtHubCallSwitchRequest(BaseEvent[Literal["bawthub.call_switch_request"]]):
+    """TASK-4740: the caller picked another bot by hand. Answered like any move,
+    or with ``call_switch_refused``."""
+
+    bot_id: str = Field(min_length=1)
+
+
 class BawtHubInterrupt(BaseEvent[Literal["bawthub.interrupt"]]):
     """TASK-2785: the caller pressed Stop talking; cut the bot's reply off."""
 
@@ -208,6 +220,11 @@ class ResponseTextDelta(BaseEvent[Literal["response.text.delta"]]):
     end: float | None = None
     # The text has its own spaces and may be part of a word; otherwise it is a word.
     spaced: bool = False
+    # The id Narrator's line is saved in the chat under (TASK-4692); "" when the
+    # bot's own voice reads a reply the chat already has.
+    line_id: str = ""
+    # The chat message whose reply that line tells, when it tells one (TASK-4742).
+    tells: str = ""
 
 
 class ResponseAudioDelta(BaseEvent[Literal["response.audio.delta"]]):
@@ -254,6 +271,17 @@ class BawtHubVoiceNotice(BaseEvent[Literal["bawthub.voice_notice"]]):
     unsent_text: str = ""
     # TASK-4301: no answer is coming, so the page plays a tone as well.
     failed: bool = False
+
+
+class BawtHubNarrator(BaseEvent[Literal["bawthub.narrator"]]):
+    """TASK-4742: whether Narrator speaks on this call, or the bot itself.
+
+    Sent when that changes, and to answer a caller who asked for either. It then
+    counts from the next line on. ``error``: why what they asked for can't be.
+    """
+
+    on: bool
+    error: str = ""
 
 
 # Explicit voice conversation phase (TASK-299).
@@ -386,6 +414,13 @@ class BawtHubCallSwitched(BaseEvent[Literal["bawthub.call_switched"]]):
     bot_id: str
 
 
+class BawtHubCallSwitchRefused(BaseEvent[Literal["bawthub.call_switch_refused"]]):
+    """TASK-4740: the bot the caller picked can't take the call; it stays as it was."""
+
+    bot_id: str
+    reason: str
+
+
 # Server events (from OpenAI to client)
 ServerEvent = Union[
     Error,
@@ -409,6 +444,8 @@ ServerEvent = Union[
     BawtHubAttachmentsSent,
     BawtHubCallSwitchPrepare,
     BawtHubCallSwitched,
+    BawtHubCallSwitchRefused,
+    BawtHubNarrator,
 ]
 
 # Client events (from client to OpenAI)
@@ -422,4 +459,5 @@ ClientEvent = Union[
     BawtHubStartOver,
     BawtHubInterrupt,
     BawtHubCallSwitchReady,
+    BawtHubCallSwitchRequest,
 ]

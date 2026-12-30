@@ -95,10 +95,8 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
   const id = useId();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const { bots } = useBots({ includeInactive: true });
-  const writer = usePromptWriter({
-    text: draft.systemPrompt, name: draft.name,
-    onText: (systemPrompt) => onChange((latest) => ({ ...latest, systemPrompt })),
-  });
+  const setPrompt = (systemPrompt: string) => onChange((latest) => ({ ...latest, systemPrompt }));
+  const writer = usePromptWriter({ text: draft.systemPrompt, name: draft.name, onText: setPrompt });
   // An ID left empty goes back to following the name.
   const setSlug = (typed: string) => onChange((latest) => typed
     ? { ...latest, slug: typed.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"), slugTouched: true }
@@ -132,7 +130,10 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
       )}
       <BotBasics
         fields={{ name: draft.name, avatar: draft.avatar, color: draft.color, prompt: draft.systemPrompt }}
-        onChange={(changes) => onChange((latest) => ({ ...latest, ...changes }))}
+        onChange={({ prompt, ...changes }) => {
+          onChange((latest) => ({ ...latest, ...changes }));
+          if (prompt !== undefined) setPrompt(prompt);
+        }}
         writer={writer} canWrite={endpointQuery.isSuccess && !libraryEmpty} nameId={`${id}-name`}
         nameNote={draft.slugTouched ? null : followedIdNote(draft.name, draft.slug, bots)}
         model={(

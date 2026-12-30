@@ -12,6 +12,7 @@ import type { Bones } from "./boneTurns";
 import { Gaze } from "./gaze";
 import { HandClearance } from "./handClearance";
 import { HangingHands } from "./hangingHands";
+import { HAND_ROOM_MAX } from "./idleAdapter";
 import { IdleReview } from "./idleReview";
 import { Spring } from "./spring";
 import { lookUp } from "../glance";
@@ -105,6 +106,22 @@ const WEIGHT_SHIFT = { hips: 0.045, spine: -0.03, chest: -0.012 };
 /** Seconds the weight rests on one leg before it may move. */
 const WEIGHT_HOLD = [4, 9] as const;
 
+/**
+ * How a human body stands on the shared motion, written into the model itself
+ * (`bawthubStance` in its scene extras). `sway` scales the shifts from leg to
+ * leg and the shared clips' side-to-side lean and shuffling (0 stands square,
+ * 1 plays them in full); `skipClips` names shared clips it never plays. Invalid values are
+ * ignored.
+ */
+function readStance(vrm: VRM): { sway: number; skipClips: string[] } {
+  const v = vrm.scene?.userData?.bawthubStance as { sway?: unknown; skipClips?: unknown } | null | undefined;
+  const sway = v?.sway, skip = v?.skipClips;
+  return {
+    sway: typeof sway === "number" && sway >= 0 && sway <= 1 ? sway : 1,
+    skipClips: Array.isArray(skip) ? skip.filter((n): n is string => typeof n === "string") : [],
+  };
+}
+
 export interface CreatureMotionOptions {
   /** The file is the shared humanoid motion, not one made on this model. */
   retargeted?: boolean;
@@ -132,6 +149,7 @@ const MIN_GESTURE_GAP = 1.6;
 
 const _q = new THREE.Quaternion();
 const _undo = new THREE.Quaternion();
+const _v = new THREE.Vector3();
 const _Y = new THREE.Vector3(0, 1, 0);
 /** Body turn speed (rad/s) that cues a look-away mix-in. */
 const TURN_CUE_SPEED = 0.3;
@@ -218,6 +236,8 @@ export class CreatureMotion {
   private listenLean = 0;
   private weight = 0;
   private weightTarget = 0;
+  /** This body's share of the full weight shift and sideways lean. */
+  private readonly sway: number = 1;
   private nextWeightAt = 2;
   private readonly bones: Bones = {};
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
@@ -228,6 +248,8 @@ export class CreatureMotion {
   private nextSweepAt = 7 + Math.random() * 4;
   /** A person's body on the shared motion, rather than a creature on its own. */
   private readonly relaxed: boolean;
+  private readonly sharedHandRoom: number;
+  private readonly sharedSpread: number;
   private readonly arms: ArmSolver;
   /** Blinks, and where the eyes and face look. */
   readonly gaze: Gaze;
@@ -264,7 +286,9 @@ export class CreatureMotion {
     if (options.retargeted) {
       // Pools, gestures and the energetic talk all check these maps, so a
       // skipped clip is simply never chosen.
-      for (const name of RETARGET_SKIP) {
+      const stance = readStance(vrm);
+      this.sway = stance.sway;
+      for (const name of [...RETARGET_SKIP, ...stance.skipClips]) {
         this.base.delete(name);
         this.upper.delete(name);
       }
@@ -320,10 +344,16 @@ export class CreatureMotion {
     const pelvis = vrm.humanoid.getNormalizedBoneNode("hips");
     if (options.retargeted && pelvis) this.pelvisRest = [pelvis, pelvis.position.clone()];
     this.feet = legs.length === 2
-      ? new FootPlanter(vrm.humanoid.normalizedHumanBonesRoot, legs, options.retargeted && pelvis ? { pelvis, forward: this.forward } : null)
+      ? new FootPlanter(vrm.humanoid.normalizedHumanBonesRoot, legs, options.retargeted && pelvis ? { pelvis, forward: this.forward, square: 1 - this.sway } : null)
       : null;
     this.relaxed = !!options.retargeted;
     this.arms = new ArmSolver(vrm, this.bones, this.forward, this.pitchAxis, this.relaxed);
+    // Model-authored room for shared clips. A fitted private pack takes precedence.
+    const fit = this.relaxed ? vrm.scene?.userData?.bawthubArmFit : undefined;
+    const room: unknown = fit?.handRoom, spread: unknown = fit?.spread;
+    this.sharedHandRoom = typeof room === 'number' && room >= 0 && room <= HAND_ROOM_MAX ? room : 0;
+    this.sharedSpread = typeof spread === 'number' && spread >= 0 && spread <= 5 ? spread : 0;
+    this.arms.handRoom = this.sharedHandRoom;
     this.gaze = new Gaze(vrm, this.bones, this.forward, this.relaxed);
     this.boneRest.push(...this.arms.fingerRest);
     if (!this.relaxed) {
@@ -465,7 +495,7 @@ export class CreatureMotion {
   set privateIdles(value: import("./privateIdles").PrivateIdles | undefined) {
     if (value === this.privateIdlesValue) return;
     this.privateIdlesValue = value;
-    this.arms.handRoom = value?.handRoom ?? 0;
+    this.arms.handRoom = value?.handRoom ?? this.sharedHandRoom;
     if (value) {
       value.overrideOf = (id) => this.packOverrides.get(id);
       value.settles = !this.relaxed;
@@ -822,7 +852,8 @@ export class CreatureMotion {
       if (b.upperChest) b.upperChest.quaternion.premultiply(_q.setFromAxisAngle(X, -breath * 0.6));
       const arms: ArmFrame = {
         now, dt, talkShare: this.talkShare, gesturing: !!this.gesture, idle: this.state === "idle",
-        speaking: input.speaking, breath, liftL, liftR, armSpace: input.armSpace ?? 0,
+        speaking: input.speaking, breath, liftL, liftR,
+        armSpace: (input.armSpace ?? 0) + (this.privateIdlesValue ? 0 : this.sharedSpread),
       };
       this.arms.pose(arms);
 
@@ -1039,7 +1070,7 @@ export class CreatureMotion {
   private shiftWeight(now: number, dt: number): void {
     if (now >= this.nextWeightAt) {
       // Mostly to the other leg; sometimes back toward centre.
-      this.weightTarget = Math.random() < 0.25 ? 0 : (this.weightTarget > 0 ? -1 : 1) * (0.6 + Math.random() * 0.4);
+      this.weightTarget = Math.random() < 0.25 ? 0 : (this.weightTarget > 0 ? -1 : 1) * (0.6 + Math.random() * 0.4) * this.sway;
       this.nextWeightAt = now + WEIGHT_HOLD[0] + Math.random() * (WEIGHT_HOLD[1] - WEIGHT_HOLD[0]);
       if (!this.arms.fidget && this.state === "idle" && !this.gesture && this.talkShare < 0.02 && Math.abs(this.weightTarget - this.weight) > 0.35) {
         // The hold sweep reaches both arms far behind the back; over an
@@ -1054,10 +1085,35 @@ export class CreatureMotion {
     }
     this.weight += (this.weightTarget - this.weight) * (1 - Math.exp(-dt * 0.9));
     const b = this.bones;
+    if (this.sway < 1) this.steady(1 - this.sway);
     const w = this.weight;
     if (b.hips) b.hips.quaternion.premultiply(_q.setFromAxisAngle(this.forward, w * WEIGHT_SHIFT.hips));
     if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(this.forward, w * WEIGHT_SHIFT.spine));
     if (b.chest) b.chest.quaternion.premultiply(_q.setFromAxisAngle(this.forward, w * WEIGHT_SHIFT.chest));
+  }
+
+  /**
+   * Take out `share` of the pose's hip tilt and sideways lean. The head
+   * keeps its own direction, and the feet are planted after this.
+   */
+  private steady(share: number): void {
+    const { hips, neck } = this.bones;
+    const trunk = this.bones.spine ?? this.bones.chest;
+    if (!hips) return;
+    const f = this.forward.z;
+    /** Turn about the forward axis that stands `v` up again, by `share`. */
+    const upright = (v: THREE.Vector3) => _q.setFromAxisAngle(this.forward, Math.atan2(v.x * f, v.y) * share);
+    hips.quaternion.premultiply(upright(_v.set(0, 1, 0).applyQuaternion(hips.quaternion)));
+    if (!neck || !trunk) return;
+    // Hips to neck, as the bones between them stand now.
+    _v.set(0, 0, 0);
+    for (let n: THREE.Object3D | null = neck; n && n !== hips; n = n.parent) {
+      if (n !== neck) _v.applyQuaternion(n.quaternion);
+      _v.add(n.position);
+    }
+    _v.applyQuaternion(hips.quaternion);
+    trunk.quaternion.premultiply(upright(_v));
+    neck.quaternion.premultiply(_q.invert());
   }
 
   /** How far each arm of the private idle is reaching rather than hanging (0..1),

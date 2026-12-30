@@ -57,7 +57,7 @@ export default function VoiceCallHost() {
   const {
     callDuration, shouldConnect, isStartingCall, reconnecting, isPaused, setIsPaused, isMuted, setIsMuted,
     conversationPhase, transportReady, startCall, hangUp, silence, sendNow, sendText, sendAttachment,
-    cancelPending, startOver, stopTalking, micLevel,
+    cancelPending, startOver, stopTalking, switchBot, micLevel, setNarrator,
   } = engine;
   // TASK-2785: the bar's voice picker; changing it re-voices the live call.
   const voiceChoices = useMemo(
@@ -72,7 +72,7 @@ export default function VoiceCallHost() {
     })),
     [callVoice.voices],
   );
-  const setVoiceRef = useRef(callVoice.setOverrideVoiceId);
+  const setVoiceRef = useRef(callVoice.setVoice);
   const setSpeedRef = useRef(callVoice.setSpeed);
 
   const setCallControls = useVoiceCallControls((st) => st.setControls);
@@ -86,6 +86,7 @@ export default function VoiceCallHost() {
   const cancelPendingRef = useRef(cancelPending);
   const startOverRef = useRef(startOver);
   const stopTalkingRef = useRef(stopTalking);
+  const switchBotRef = useRef(switchBot);
   const micLevelRef = useRef(micLevel);
   useEffect(() => {
     startCallRef.current = startCall;
@@ -96,8 +97,9 @@ export default function VoiceCallHost() {
     cancelPendingRef.current = cancelPending;
     startOverRef.current = startOver;
     stopTalkingRef.current = stopTalking;
+    switchBotRef.current = switchBot;
     micLevelRef.current = micLevel;
-    setVoiceRef.current = callVoice.setOverrideVoiceId;
+    setVoiceRef.current = callVoice.setVoice;
     setSpeedRef.current = callVoice.setSpeed;
   });
   const callBotLabel = callBotRecord?.name || activeCallBot || "Voice";
@@ -123,14 +125,16 @@ export default function VoiceCallHost() {
       cancelPending: () => cancelPendingRef.current(),
       startOver: () => startOverRef.current(),
       stopTalking: () => stopTalkingRef.current(),
+      switchBot: (bot) => switchBotRef.current(bot),
       micLevel: () => micLevelRef.current(),
       voices: voiceChoices,
       voiceId: callVoice.effectiveVoiceId,
       setVoice: (voiceId) => setVoiceRef.current(voiceId),
       speed: callVoice.speed,
       setSpeed: (speed) => setSpeedRef.current(speed),
+      setNarrator,
     });
-  }, [setCallControls, silence, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId, callVoice.speed]);
+  }, [setCallControls, setNarrator, silence, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId, callVoice.speed]);
   useEffect(() => () => setCallControls(null), [setCallControls]);
   // TASK-2990: the caller's words go into the call bot's composer.
   useEffect(() => startCallComposer(), []);

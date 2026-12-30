@@ -109,23 +109,6 @@ test("a committed turn ending on a steer renders no shell", () => {
   assert.equal(shellCount(render({ interrupts: [steer], streaming: false, content: "" })), 0);
 });
 
-// TASK-2618: reply audio rides directly under the last text bubble, once.
-const audioProbe = React.createElement("div", { "data-audio-probe": "" });
-const bubbleBodies = (html: string) => html.split("data-assistant-bubble").slice(1);
-
-test("the bubble footer renders once, with the last text bubble", () => {
-  const html = render({ streaming: false, content: "Hello there", bubbleFooter: audioProbe, footer: "FOOT" });
-  assert.equal(html.split("data-audio-probe").length - 1, 1);
-  const bodies = bubbleBodies(html);
-  assert.ok(bodies.at(-1)!.indexOf("data-audio-probe") < bodies.at(-1)!.indexOf("FOOT"));
-});
-
-test("a turn without a text bubble keeps the bubble footer in its footer row", () => {
-  const html = render({ streaming: false, content: "", calls: [toolCall], bubbleFooter: audioProbe, footer: "FOOT" });
-  assert.equal(html.split("data-audio-probe").length - 1, 1);
-  assert.equal(html.includes("data-assistant-bubble"), false);
-});
-
 // TASK-3013: a saved turn whose reasoning has no offsets keeps the thought row
 // where it sat live (after the tool run, before the answer), not above the work.
 test("saved thought without offsets stays after the tool run, as it was live", () => {

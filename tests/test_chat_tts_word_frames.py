@@ -7,10 +7,10 @@ from typing import Protocol, cast
 from unittest.mock import AsyncMock
 
 import pytest
-import sphn
 
 from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from bawthub.tts.opus_output import OpusOutput
 
 
 class Turn(Protocol):
@@ -60,7 +60,7 @@ async def test_word_timings_reach_the_browser_with_audio_time() -> None:
         turn_id="t1",
         template=Template(),
         engine_voice="melina",
-        opus_writer=sphn.OpusStreamWriter(24000),
+        opus_writer=OpusOutput(),
         seq_box=[0],
         on_done=lambda _turn: drained.set(),
     )

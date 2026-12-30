@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { migratedVoiceOverrides, repairedSelection, serverSelectionPatch } from "./AppPreferencesSync";
+import { repairedSelection, serverSelectionPatch } from "./AppPreferencesSync";
 
 test("a stale server-saved user never re-selects after the gate (TASK-1337)", () => {
   const server: Record<string, unknown> = {
     "bawthub-selected-bot": "snark",
     "bawthub-selected-user": "stale-or-deleted-user",
-    "bawthub-selected-voice-id": "v1",
     "avatar-model-path": "/models/a.vrm",
   };
   const get = <T,>(key: string, fallback: T): T => (key in server ? (server[key] as T) : fallback);
 
   const patch = serverSelectionPatch(get);
-  assert.deepEqual(patch, { selectedBot: "snark", selectedVoiceId: "v1", selectedAvatarModel: "/models/a.vrm" });
+  assert.deepEqual(patch, { selectedBot: "snark", selectedAvatarModel: "/models/a.vrm" });
   assert.equal("selectedUser" in patch, false);
 });
 
@@ -53,12 +52,4 @@ test("an alias to an inactive bot keeps that bot, never an unrelated one", () =>
   assert.equal(repairedSelection("fixture_nap", listed, all), "fixture-asleep");
   assert.equal(repairedSelection("fixture-asleep", listed, all), null);
   assert.equal(repairedSelection("fixture_nap", listed, all.map((b) => ({ ...b, aliases: null }))), null);
-});
-
-test("the retired global voice moves once into the selected bot's override (TASK-2428)", () => {
-  assert.deepEqual(migratedVoiceOverrides({ other: "v9" }, "fixture-bot", "v1", "v2"), { other: "v9", "fixture-bot": "v1" });
-  assert.equal(migratedVoiceOverrides({ "fixture-bot": "v3" }, "fixture-bot", "v1", "v2"), null, "an existing per-bot pick wins");
-  assert.equal(migratedVoiceOverrides({}, "fixture-bot", "v2", "v2"), null, "the bot's own voice needs no override");
-  assert.equal(migratedVoiceOverrides({}, "", "v1", "v2"), null);
-  assert.equal(migratedVoiceOverrides({}, "fixture-bot", "", "v2"), null);
 });

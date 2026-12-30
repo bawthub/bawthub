@@ -210,6 +210,8 @@ export function commitServerOriginatedTurn(
     ...(author ? { author } : {}),
     timestamp: replyTimestampAfterSteers(state.messages, event.turn_id,
       userSeconds ?? event.ts ?? Date.now() / 1000),
+    // The row is placed as it goes in, and its place can depend on this.
+    ...(event.ts ? { completedAt: event.ts } : {}),
     ...(reasoning ? { reasoning } : {}),
   });
   // A failed or interrupted turn has no authoritative text: turn end reloads

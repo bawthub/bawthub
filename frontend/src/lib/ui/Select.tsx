@@ -26,6 +26,9 @@ export interface SelectOption<T extends string = string> {
   description?: string;
   icon?: ReactNode;
   disabled?: boolean;
+  /** The heading this option sits under in the open menu. List a group's
+   *  options together; options without one get no heading. */
+  group?: string;
 }
 
 export interface SelectProps<T extends string = string> {
@@ -94,6 +97,30 @@ const PANEL_BG =
 
 const PANEL_SHADOW =
   "inset 0 1px 0 rgba(255,255,255,0.06), inset 0 0 0 1px rgba(15,23,42,0.64), 0 12px 28px rgba(2,6,23,0.52)";
+
+/** Puts each run of rows that share a group under its heading, which stays in
+ *  view while its rows scroll. `rows[i]` belongs to `options[i]`. */
+function underHeadings(options: readonly SelectOption[], rows: ReactNode[], headingClass: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  for (let start = 0; start < rows.length;) {
+    const { group } = options[start];
+    if (!group) { out.push(rows[start++]); continue; }
+    let end = start + 1;
+    while (end < rows.length && options[end].group === group) end++;
+    out.push(
+      <div key={`group:${group}`} role="group" aria-label={group} className="[&_[role=option]]:scroll-mt-9">
+        {/* -top-1 covers the list's own padding, so no row shows above it. */}
+        <div aria-hidden="true" className={clsx("sticky -top-1 z-10 cursor-default select-none bg-slate-900 font-semibold !text-label text-white/65", headingClass)}
+          onMouseDown={(e) => e.preventDefault()}>
+          {group}
+        </div>
+        {rows.slice(start, end)}
+      </div>,
+    );
+    start = end;
+  }
+  return out;
+}
 
 /* ── Component ────────────────────────────────── */
 
@@ -449,13 +476,15 @@ export function Select<T extends string = string>({
       {query && options.length === 0 && (
         <p className={clsx("text-[var(--text-muted)]", s.option)}>No matches</p>
       )}
-      {options.map((opt, i) => {
+      {underHeadings(options, options.map((opt, i) => {
         const isSelected = opt.value === value;
         const isHighlighted = i === highlightIndex;
         const action = optionAction && !opt.disabled ? optionAction.render(opt) : null;
         const actionHint = action
           ? { "aria-keyshortcuts": "ArrowRight", "aria-description": `${optionAction!.label}: Right arrow` }
           : {};
+        // Not the whole row: a disabled option's description says why it is disabled.
+        const dim = opt.disabled && "opacity-40";
         const row = (
           <div
             key={opt.value}
@@ -469,7 +498,7 @@ export function Select<T extends string = string>({
               "flex cursor-pointer select-none items-center gap-2 rounded-[calc(var(--radius-md)-2px)] transition-colors",
               s.option,
               "touch-target",
-              opt.disabled && "cursor-not-allowed opacity-40",
+              opt.disabled && "cursor-not-allowed",
               isSelected && "border border-cyan-300/20 bg-cyan-400/10 text-white",
               !isSelected && "border border-transparent text-white/80",
               isHighlighted && !isSelected && "bg-white/[0.06]",
@@ -479,14 +508,14 @@ export function Select<T extends string = string>({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => { if (!opt.disabled) selectOption(opt); }}
           >
-            {opt.icon && <span className="shrink-0">{opt.icon}</span>}
+            {opt.icon && <span className={clsx("shrink-0", dim)}>{opt.icon}</span>}
             {opt.description ? (
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate" title={opt.label}>{opt.label}</span>
+                <span className={clsx("truncate", dim)} title={opt.label}>{opt.label}</span>
                 <span className="text-white/50 [overflow-wrap:anywhere]">{opt.description}</span>
               </span>
             ) : (
-              <span className="min-w-0 flex-1 truncate" title={opt.label}>{opt.label}</span>
+              <span className={clsx("min-w-0 flex-1 truncate", dim)} title={opt.label}>{opt.label}</span>
             )}
             {isSelected && (
               <Check className={clsx("shrink-0 text-cyan-300", s.check)} />
@@ -503,7 +532,7 @@ export function Select<T extends string = string>({
             <span aria-hidden="true" className="shrink-0">{action}</span>
           </div>
         );
-      })}
+      }), s.option)}
       </div>
     </div>
   ) : null;

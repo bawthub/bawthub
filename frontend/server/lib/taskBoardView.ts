@@ -28,6 +28,7 @@ export interface BoardSourceTask {
   status: TaskStatus;
   priority: TaskPriority;
   agentBotId: string | null;
+  coordinatorBotId: string | null;
   focusRank: number | null;
   focusedAt: Date | null;
   archivedAt: Date | null;
@@ -51,10 +52,14 @@ export interface BoardTaskRow {
   status: TaskStatus;
   priority: TaskPriority;
   agentBotId: string | null;
+  /** TASK-4685: the bot that checks its finished work; absent without one. */
+  coordinatorBotId?: string;
   focusRank: number | null;
   archivedAt: string | null;
   updatedAt: string;
   blockedReason: string | null;
+  /** Present only on REVIEW rows: when it entered REVIEW, which identifies that round. */
+  statusSince?: string | null;
   /** TASK-2115: present only on WAITING rows. */
   waitingOn?: string | null;
   waitingReason?: string | null;
@@ -200,6 +205,8 @@ function laneView(
       archivedAt: iso(t.archivedAt),
       updatedAt: t.updatedAt.toISOString(),
       blockedReason: t.blockedReason,
+      ...(t.coordinatorBotId && { coordinatorBotId: t.coordinatorBotId }),
+      ...(t.status === "REVIEW" && { statusSince: iso(t.statusSince) }),
       ...(t.status === "WAITING" && {
         waitingOn: t.waitingOn, waitingReason: t.waitingReason, waitingSince: iso(t.waitingSince),
       }),

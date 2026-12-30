@@ -3,7 +3,10 @@ import { ChevronDown, ChevronRight, Maximize2 } from "lucide-react";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { PROMPT_SNIPPETS, type PromptSnippet } from "@/app/botForm/promptSnippets";
+import { PromptWriterRow } from "@/app/botForm/PromptWriterRow";
 import { useGrowingTextarea } from "@/app/botForm/useGrowingTextarea";
+import { type SavedPrompt, usePromptWriter } from "@/app/botForm/usePromptWriter";
+import { ADMIN_ONLY_INSTRUCTIONS } from "@/lib/useIsAdmin";
 import type { BotEditorForm, PromptRevision } from "../_lib/types";
 
 const chip = "min-h-8 px-2 py-0.5 rounded text-caption bg-white/10 border border-white/15 text-white/70 hover:bg-white/15 hover:text-white/85";
@@ -11,7 +14,7 @@ const chip = "min-h-8 px-2 py-0.5 rounded text-caption bg-white/10 border border
 const PROMPT_MIN_PX = 112;
 const promptMaxPx = () => Math.max(PROMPT_MIN_PX, Math.round((typeof window === "undefined" ? 800 : window.innerHeight) * 0.7));
 
-function InsertMenu({ onInsert }: { onInsert: (snippet: PromptSnippet) => void }) {
+function InsertMenu({ onInsert, disabled }: { onInsert: (snippet: PromptSnippet) => void; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -23,8 +26,8 @@ function InsertMenu({ onInsert }: { onInsert: (snippet: PromptSnippet) => void }
   useOverlayEscape(open, () => setOpen(false));
   return (
     <div ref={ref} className="relative">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="selection-highlight-soft inline-flex min-h-8 items-center gap-1 px-2 py-0.5 rounded text-caption border hover:bg-cyan-500/25">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen((v) => !v)}
+        className="selection-highlight-soft inline-flex min-h-8 items-center gap-1 px-2 py-0.5 rounded text-caption border hover:bg-cyan-500/25 disabled:opacity-50">
         + Insert <ChevronDown className="h-3.5 w-3.5" />
       </button>
       {open && (
@@ -45,6 +48,7 @@ function InsertMenu({ onInsert }: { onInsert: (snippet: PromptSnippet) => void }
 export function SystemPromptSection({
   form,
   setForm,
+  saved,
   promptPreview,
   setPromptPreview,
   setPromptFullscreen,
@@ -58,10 +62,12 @@ export function SystemPromptSection({
   footer,
   readOnly = false,
 }: {
-  /** The prompt as text, for someone who isn't an admin. */
+  /** The server keeps the prompt from this person: the card says so instead. */
   readOnly?: boolean;
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
+  /** The prompt as the bot has it now, and how often the form was put back to it. */
+  saved: SavedPrompt | null;
   promptPreview: boolean;
   setPromptPreview: Dispatch<SetStateAction<boolean>>;
   setPromptFullscreen: Dispatch<SetStateAction<boolean>>;
@@ -76,6 +82,11 @@ export function SystemPromptSection({
   footer?: ReactNode;
 }) {
   const asText = readOnly || promptPreview;
+  const writer = usePromptWriter({
+    text: form.system_prompt, name: form.name, saved,
+    onText: (system_prompt) => setForm((prev) => prev && { ...prev, system_prompt }),
+  });
+  const busy = !!writer.busy;
   useGrowingTextarea(promptRef, form.system_prompt, { min: PROMPT_MIN_PX, max: promptMaxPx, shown: !asText });
 
   return (
@@ -101,9 +112,9 @@ export function SystemPromptSection({
               </button>
             </div>}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          {!readOnly && <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-caption text-white/35 tabular-nums">{form.system_prompt.length} chars</span>
-            {!asText && <InsertMenu onInsert={onInsertSnippet} />}
+            {!asText && <InsertMenu onInsert={onInsertSnippet} disabled={busy} />}
             {!asText && <button
               type="button"
               onClick={() => form && onSaveRevision("Manual snapshot", form.system_prompt)}
@@ -114,17 +125,18 @@ export function SystemPromptSection({
             <button
               type="button"
               onClick={() => setPromptFullscreen(true)}
-              className={`${chip} inline-flex items-center`}
+              disabled={busy}
+              className={`${chip} inline-flex items-center disabled:opacity-50`}
               title="Expand fullscreen"
               aria-label="Expand fullscreen"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </div>}
         </div>
         {asText ? (
           <div className="w-full min-h-28 max-h-[70vh] px-3 py-3 rounded-lg bg-black/50 border border-white/10 overflow-y-auto">
-            {form.system_prompt.trim()
+            {readOnly ? <p className="text-body text-white/60">{ADMIN_ONLY_INSTRUCTIONS}</p> : form.system_prompt.trim()
               ? <CoreMarkdown content={form.system_prompt} className="markdown-body chat-markdown text-label leading-relaxed text-cyan-50" />
               : <p className="text-body text-white/60">No system prompt yet.</p>}
           </div>
@@ -133,10 +145,14 @@ export function SystemPromptSection({
             ref={promptRef}
             aria-label="System prompt"
             value={form.system_prompt}
+            readOnly={busy}
+            aria-busy={busy || undefined}
             onChange={(event) => setForm({ ...form, system_prompt: event.target.value })}
-            className="w-full min-h-28 px-3 py-3 rounded-lg bg-black/50 border border-cyan-400/30 text-label leading-relaxed text-cyan-50 placeholder:text-white/30 focus:outline-none focus:border-cyan-300/60 resize-none"
+            className="w-full min-h-28 px-3 py-3 rounded-lg bg-black/50 border border-cyan-400/30 text-label leading-relaxed text-cyan-50 placeholder:text-white/30 focus:outline-none focus:border-cyan-300/60 resize-none read-only:opacity-60"
           />
         )}
+
+        {!readOnly && <div className="mt-2"><PromptWriterRow existing writer={writer} blank={!form.system_prompt.trim()} /></div>}
 
         {!readOnly && <div className="mt-2 border-t border-white/10 pt-1">
           <button

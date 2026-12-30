@@ -20,6 +20,8 @@ export type SpendRow = {
   /** Null for work that names no bot. */
   bot: string | null;
   source: "chat" | "background" | "deleted";
+  /** What a background call was for, in plain words. Null when it wasn't recorded, and for other work. */
+  job: string | null;
   /** Chat turns, or calls for background work. */
   turns: number;
   unpriced: number;
@@ -28,9 +30,11 @@ export type SpendRow = {
 
 export type AccessPathFacts = { kind: SpendKind; vendor: string | null; key_name: string | null; connected_at: string | null };
 type Charge = { path: string | null; earlier_key: boolean; model: string | null; bot_id?: string | null;
-  calls: number; unpriced: number; cost_usd: string | null };
+  job?: string | null; calls: number; unpriced: number; cost_usd: string | null };
 /** GET /v1/usage/charges. */
-export type UsageCharges = { paths: Record<string, AccessPathFacts>; background: Charge[]; deleted: Charge[] };
+export type UsageCharges = { paths: Record<string, AccessPathFacts>; background: Charge[]; deleted: Charge[];
+  /** Recorded bot IDs that aren't a bot today: one renamed since, by its current name, or a deleted one. */
+  bots: { renamed: Record<string, string>; deleted: string[] } };
 
 const BILLING: Record<string, PricedKind> = { metered: "api", subscription: "subscription" };
 export const billedKind = (billingMode: string): PricedKind | null => BILLING[billingMode] ?? null;
@@ -59,7 +63,7 @@ export function spendRows(
 ): SpendRow[] {
   const rows = new Map<string, SpendRow>();
   const add = (row: SpendRow) => {
-    const key = JSON.stringify([row.kind, row.path, row.earlierKey, row.model, row.bot, row.source]);
+    const key = JSON.stringify([row.kind, row.path, row.earlierKey, row.model, row.bot, row.source, row.job]);
     const seen = rows.get(key);
     if (!seen) { rows.set(key, { ...row }); return; }
     seen.turns += row.turns;
@@ -77,11 +81,11 @@ export function spendRows(
     const cost = amount(turn.cost_usd);
     add({ ...paid, kind: billedKind(turn.billing_mode) ?? paid.kind, vendor: paid.vendor ?? turn.vendor,
       earlierKey: !!since && Date.parse(turn.created_at) < Date.parse(since),
-      model: modelName(turn.model), bot: turn.bot_id, source: "chat", turns: 1, unpriced: cost === null ? 1 : 0, cost });
+      model: modelName(turn.model), bot: turn.bot_id, source: "chat", job: null, turns: 1, unpriced: cost === null ? 1 : 0, cost });
   }
   const charge = (row: Charge, source: "background" | "deleted") => add({
     ...account(row.path), earlierKey: row.earlier_key, model: modelName(row.model), bot: row.bot_id ?? null,
-    source, turns: row.calls, unpriced: row.unpriced, cost: amount(row.cost_usd) });
+    source, job: row.job ?? null, turns: row.calls, unpriced: row.unpriced, cost: amount(row.cost_usd) });
   for (const row of charges.background) if (row.bot_id ? matches(row.bot_id) : everyone) charge(row, "background");
   if (everyone) for (const row of charges.deleted) charge(row, "deleted");
   return [...rows.values()];

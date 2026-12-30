@@ -7,8 +7,9 @@ import { Select, type SelectOption } from "@/lib/ui/Select";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { BotRecord } from "@/lib/useBots";
 import { ClipFeedbackHistory } from "../AvatarToolbar";
-import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer, useAvatarHidden } from "@/lib/desktopMode";
+import { desktopCommand, desktopOpenChat, desktopServers, desktopSetServer, useAvatarHidden } from "@/lib/desktopMode";
 import { computerReady, openComputerSwitch, type ComputerReady } from "./computerUse";
+import { pickOverlayBot } from "./overlayBotPick";
 import { isMac } from "../spotlight/SpotlightContext";
 import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
@@ -207,7 +208,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
             key={String(hover)}
             bots={bots}
             value={activeBot}
-            onChange={desktopChooseBot}
+            onChange={(slug) => pickOverlayBot(slug)}
             placeholder={botName}
             ariaLabel={`Bot: ${botName}`}
             className="h-6 min-w-0 max-w-[180px] !border-transparent !bg-transparent !gap-0 !px-1 !py-0 hover:!bg-white/10"

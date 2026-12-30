@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ring screen on a short window: a phone on its side. Taller ones: values-h560dp. -->
+<resources>
+    <dimen name="ring_top">0dp</dimen>
+    <dimen name="ring_bottom">12dp</dimen>
+    <dimen name="ring_side">0dp</dimen>
+    <dimen name="ring_picture">72dp</dimen>
+    <dimen name="ring_name">26sp</dimen>
+    <dimen name="ring_button">60dp</dimen>
+    <dimen name="ring_button_pad">17dp</dimen>
+</resources>

@@ -80,6 +80,7 @@ export function buildProjectDetails(project: Omit<PlannedProject, "id" | "name">
         : t.status === "IN_PROGRESS" || t.status === "PLANNING" ? "[active]"
         : t.status === "REFINED" ? "[refined]"
         : t.status === "REVIEW" ? "[review]"
+        : t.status === "NEEDS_USER" ? "[needs user]"
         : t.status === "BLOCKED" ? "[blocked on the user]"
         : t.status === "WAITING" ? "[waiting]"
         : `[${(TASK_STATUS_INFO[t.status as TaskStatus]?.label ?? String(t.status)).toLowerCase()}]`;

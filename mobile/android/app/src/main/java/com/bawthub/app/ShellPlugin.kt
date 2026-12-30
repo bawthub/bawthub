@@ -1,16 +1,21 @@
 package com.bawthub.app
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.util.Base64
 import android.webkit.WebView
 import android.webkit.RenderProcessGoneDetail
 import android.widget.Toast
+import androidx.activity.result.ActivityResult
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -19,6 +24,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.WebViewListener
+import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
@@ -40,7 +46,7 @@ class ShellPlugin : Plugin() {
         const val SHELL_API = 1
         /** Uploaded files (chat images and attachments) on the server. */
         private const val UPLOADS_PATH = "/api/chat/uploads/"
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute", "push", "download", "ring")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute", "push", "pushSeen", "download", "ring", "updateApp")
         const val NOTIFICATIONS = "notifications"
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
@@ -81,6 +87,8 @@ class ShellPlugin : Plugin() {
         val hangUpWithPage = object : WebViewListener() {
             override fun onPageStarted(webView: WebView) {
                 if (CallController.isActive) CallController.end("page-reload")
+                // The new page says which chats it shows.
+                MessageNotification.showsChats(webView.context, emptySet())
             }
 
             // TASK-3461: when the page's renderer dies, its call has no owner
@@ -151,7 +159,7 @@ class ShellPlugin : Plugin() {
 
     /**
      * TASK-4260: this phone's notifications from the page's server:
-     * `{ permission: "granted" | "denied" | "prompt", endpoint?, keys? }`. Never asks.
+     * `{ permission: "granted" | "denied" | "prompt", endpoint?, keys?, ringScreenBlocked? }`. Never asks.
      */
     @PluginMethod
     fun pushState(call: PluginCall) {
@@ -186,6 +194,22 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
+    /** The bots whose chats the page shows now (`{ bots }`): their notifications go while the app is on screen. */
+    @PluginMethod
+    fun pushSeen(call: PluginCall) {
+        val bots = call.getArray("bots")?.toList<Any>()?.filterIsInstance<String>() ?: return call.reject("bots is required")
+        MessageNotification.showsChats(context, bots.toSet())
+        call.resolve()
+    }
+
+    /** An approval was decided (`{ approval }`): its notification goes. */
+    @PluginMethod
+    fun pushDecided(call: PluginCall) {
+        val id = call.getString("approval") ?: return call.reject("approval is required")
+        MessageNotification.approvalDecided(context, id)
+        call.resolve()
+    }
+
     private fun pushAnswer(device: Push.Device?): JSObject {
         val permission = when (Push.allowed(context)) {
             true -> "granted"
@@ -197,7 +221,29 @@ class ShellPlugin : Plugin() {
             out.put("endpoint", device.endpoint)
                 .put("keys", JSObject().put("p256dh", device.p256dh).put("auth", device.auth))
         }
+        if (ringScreenBlocked()) out.put("ringScreenBlocked", true)
         return out
+    }
+
+    /** Android 14 and later can keep an app's calls off the lock screen; they show as a notification then. */
+    private fun ringScreenBlocked(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    /** TASK-4242: opens Android's own switch for that; answers when the user is back. */
+    @PluginMethod
+    fun ringScreenSettings(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return call.resolve()
+        val page = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
+        try {
+            startActivityForResult(call, page, "ringScreenAnswer")
+        } catch (e: ActivityNotFoundException) {
+            call.reject("This phone has no setting for full-screen calls")
+        }
+    }
+
+    @ActivityCallback
+    private fun ringScreenAnswer(call: PluginCall?, @Suppress("UNUSED_PARAMETER") result: ActivityResult) {
+        call?.resolve()
     }
 
     private var focusRequest: AudioFocusRequest? = null
@@ -389,6 +435,14 @@ class ShellPlugin : Plugin() {
                 .put("capabilities", JSArray(CAPABILITIES))
                 .put("callSupported", CallController.isSupported()),
         )
+    }
+
+    /** TASK-4703: looks for a newer build of this app and opens its download page in the browser. */
+    @PluginMethod
+    fun updateApp(call: PluginCall) {
+        val m = main ?: return call.reject("Only the main app updates")
+        Updater.check(m)
+        call.resolve()
     }
 
     /** TASK-4262: `{ name, type?, url }` or `{ name, type?, data }` into the phone's Downloads. */

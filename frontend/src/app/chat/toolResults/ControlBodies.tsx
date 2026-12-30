@@ -7,6 +7,7 @@
  */
 
 import React from "react";
+import { dayAndTimeHere } from "@/lib/comingUp";
 import type { ToolResultBodyProps } from "./bodyProps";
 import { BAD, BotSlug, GOOD, LABEL, ParsedResultBody, PILL, TaskIdentity, TEXT, WAIT, When } from "./ResultBodyParts";
 import { humanize, plural } from "./parse";
@@ -14,6 +15,7 @@ import {
   deliveryTone, houseOutcome, houseTone, parseApprovals, parseDeliveryGet, parseDeliveryList, parseHouse, parseOperations, parseQuiesceAck, parseWakeup, quiesceTone, runLabel,
   type ApprovalRow, type DeliveryRow, type HouseRow, type OperationRow, type WakeupRow,
 } from "./controlResults";
+import { ForYouMark } from "./WakeupAudience";
 import { playgroundFacts } from "../playgroundCard";
 import { FieldPairs } from "./ReadableFields";
 import { useToolFullView } from "../toolFullView";
@@ -97,10 +99,12 @@ function WakeupLine({ row }: { row: WakeupRow }) {
     <li className={ROW} data-wakeup-id={row.id}>
       <div className={LINE}>
         {row.bot && <BotSlug slug={row.bot} />}
+        {row.forUser && <ForYouMark />}
+        {row.ring && <span className={`${PILL} ${WAIT}`}>Phone call</span>}
         {row.lifecycle && <StatusPill status={row.lifecycle} tone={tone} />}
         {row.taskId && <TaskIdentity shortId={row.taskId} />}
         {row.repeat && <span className="text-white/45">{row.repeat}</span>}
-        <span className="ml-auto"><When at={row.at} /></span>
+        <span className="ml-auto"><When at={row.at} text={row.at && dayAndTimeHere(row.at)} /></span>
       </div>
       <p className={`${TEXT} ${full ? "" : "line-clamp-2"}`}>{row.label}</p>
     </li>

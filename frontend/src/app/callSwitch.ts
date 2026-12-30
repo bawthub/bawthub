@@ -47,6 +47,6 @@ export function useCallSwitch(next: NextCallBot | null, send: (event: ClientVoic
 }
 
 /** Open the chat of the bot that has the call now (useChatFollowsCall). */
-export function showCallMoved(bot: string): void {
-  emitAppEvent("app:call-moved", { botId: bot });
+export function showCallMoved(bot: string, from: string | null): void {
+  emitAppEvent("app:call-moved", { botId: bot, from });
 }

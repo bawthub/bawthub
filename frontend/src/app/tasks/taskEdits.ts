@@ -27,7 +27,7 @@ const GRID_DERIVED = new Set(["description", "response", "steps"]);
 
 /** PATCH fields that land on the task as sent; the rest are instructions the server works out. */
 const PLAIN_FIELDS: ReadonlySet<string> = new Set([
-  "title", "description", "outcome", "priority", "response", "modelId", "projectId", "agentBotId", "imageUrls", "planned",
+  "title", "description", "outcome", "priority", "response", "modelId", "projectId", "agentBotId", "coordinatorBotId", "imageUrls", "planned",
   "blockedReason", "waitingOn", "waitingReason",
 ] satisfies (keyof TaskEdit)[]);
 

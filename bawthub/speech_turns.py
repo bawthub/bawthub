@@ -5,14 +5,17 @@ another. Two windows on one computer, such as the desktop avatar showing one
 bot and the browser showing another, each have their own queue, so they take
 turns here, over the connection they already share (call_windows.py).
 
-A window asks once a reply has sound to play and says when it has played out.
-A reply already being read finishes first, as in the page's own queue. Of those
-waiting, the avatar window goes first, then the longest waiting. Read-aloud is
-the user's own press: it stops what is playing and goes next.
+The unit is one bubble of a reply (TASK-4681). A window asks once a bubble has
+sound to play, saying how long it has waited, and either asks for its next one
+or says it has none when that has played out. A bubble already being read
+finishes first, as in the page's own queue. Of those waiting, the avatar window
+goes first, then the one that arrived first. Read-aloud is the user's own
+press: it stops what is playing and goes next.
 """
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -30,8 +33,11 @@ AWAY_S = 3.0
 @dataclass(eq=False)
 class SpeechTurn:
     page: "Page"
-    # The reply. Two avatar views showing one bot read it together (TASK-3573).
+    # The bubble of a reply. Two avatar views showing one bot read it together
+    # (TASK-3573).
     reply: str
+    # When it was ready to play, on this server's clock.
+    since: float
     read_aloud: bool = False
     speaking: bool = False
     stopping: bool = False
@@ -40,18 +46,25 @@ class SpeechTurn:
 
 class SpeechTurns:
     def __init__(self) -> None:
-        # Oldest first; at most one per page.
+        # At most one per page.
         self.turns: list[SpeechTurn] = []
 
     def _of(self, page: "Page") -> SpeechTurn | None:
         return next((turn for turn in self.turns if turn.page is page), None)
 
-    def ask(self, page: "Page", reply: str, read_aloud: bool = False) -> None:
+    def ask(
+        self,
+        page: "Page",
+        reply: str,
+        read_aloud: bool = False,
+        waited_s: float = 0.0,
+    ) -> None:
         turn = self._of(page)
         if turn is None or turn.reply != reply:
             if turn is not None:
                 self._remove(turn)
-            self.turns.append(SpeechTurn(page, reply, read_aloud))
+            since = time.monotonic() - waited_s
+            self.turns.append(SpeechTurn(page, reply, since, read_aloud))
         elif turn.speaking:
             page.send({"type": "speak", "reply": reply})
         self._next()
@@ -90,7 +103,7 @@ class SpeechTurns:
 
     def _next(self) -> None:
         waiting = [turn for turn in self.turns if not turn.speaking]
-        waiting.sort(key=lambda turn: (not turn.read_aloud, not turn.page.avatar))
+        waiting.sort(key=lambda t: (not t.read_aloud, not t.page.avatar, t.since))
         for turn in waiting:
             ahead = [
                 other

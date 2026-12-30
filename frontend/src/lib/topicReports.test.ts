@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { helloLine } from "@/app/start/hello";
 import {
-  clockLabel, fewLine, isFirstReportDue, missingLine, nextDailyLabel, noSourcesLine, reportHeading, reportLine, reportName, reportTimes, topicChoice,
+  clockLabel, fewLine, isFirstReportDue, missingLine, nextDailyLabel, noSourcesLine, offersPhone, reportHeading, reportLine, reportName, reportTimes, topicChoice,
   topicFindings, whenLabel, zoneLabel,
   type ReportStatus, type ReportWatch, type TopicReport,
 } from "./topicReports";
@@ -20,6 +20,32 @@ const report = (status: ReportStatus, extra: Partial<TopicReport> = {}): TopicRe
 const watch = (extra: Partial<ReportWatch> = {}): ReportWatch => ({
   bot_id: "bot", topic: "space", label: "Space", noun: "space", state: "on", cadence: "daily", local_time: "07:00", timezone: ZONE,
   next_at: "2026-12-25T12:00:00Z", phone_declined: false, weekly_offered: false, first: true, report: null, previous: null, ...extra,
+});
+
+const HEADLINE = [{ text: "Story", source: "a", url: "https://example.com/a" }];
+const offers = (status: ReportStatus, items = HEADLINE, extra: Partial<ReportWatch> = {}) =>
+  offersPhone(watch({ report: report(status, { items }), ...extra }));
+
+test("a written report offers the phone", () => assert.equal(offers("written"), true));
+
+test("a headlines-only report offers the phone too", () => {
+  assert.equal(offers("headlines"), true);
+  // The bot picked none of them, so the page shows the headlines it found.
+  assert.equal(offers("nothing_new"), true);
+});
+
+test("a failed report doesn't offer the phone", () => assert.equal(offers("no_sources"), false));
+
+test("an empty report, or none yet, doesn't offer the phone", () => {
+  assert.equal(offers("nothing_new", []), false);
+  assert.equal(offers("collecting", []), false);
+  assert.equal(offers("writing"), false);
+  assert.equal(offersPhone(watch()), false);
+  assert.equal(offersPhone(null), false);
+});
+
+test("No thanks keeps the phone offer away, whatever the next report is", () => {
+  for (const status of ["written", "headlines", "nothing_new"] as const) assert.equal(offers(status, HEADLINE, { phone_declined: true }), false);
 });
 
 test("times read as a person says them, in the report's own zone", () => {

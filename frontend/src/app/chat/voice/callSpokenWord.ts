@@ -3,6 +3,8 @@
  *  word from the call's TTS; the bubble shows the same reply rendered as
  *  markdown, so the two are aligned word by word rather than by offset. */
 import { useEffect, useRef, type RefObject } from "react";
+import { useVoiceCallControls } from "../../voiceCallControls";
+import { readWords, wordRange, type TextWord } from "../responseAudio/replyText";
 
 const HIGHLIGHT = "call-spoken-word";
 const LOOKAHEAD = 6;
@@ -34,14 +36,14 @@ type Alignment = { cursor: number; last: number; misses: number; prev: string; s
 const start = (): Alignment => ({ cursor: 0, last: -1, misses: 0, prev: "", spoken: false });
 
 /** Moves `a` on by one spoken word; whether the bubble has it. */
-function step(a: Alignment, w: string, b: string[]): boolean {
+function step(a: Alignment, w: string, b: string[], fits?: (at: number) => boolean): boolean {
   let hit = -1;
   for (let i = a.cursor; i < Math.min(b.length, a.cursor + LOOKAHEAD); i++) {
     if (b[i] === w) { hit = i; break; }
   }
   if (hit < 0 && ++a.misses >= 2 && a.prev) {
     for (let i = Math.max(a.cursor, 1); i < b.length; i++) {
-      if (b[i] === w && b[i - 1] === a.prev) { hit = i; break; }
+      if (b[i] === w && b[i - 1] === a.prev && (!fits || fits(i))) { hit = i; break; }
     }
   }
   if (hit >= 0) { a.last = hit; a.cursor = hit + 1; a.misses = 0; }
@@ -49,18 +51,24 @@ function step(a: Alignment, w: string, b: string[]): boolean {
   return hit >= 0;
 }
 
-type Word = { node: Text; start: number; end: number; text: string };
-
-function bubbleWords(root: Element): Word[] {
-  const words: Word[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const node = n as Text;
-    if (!node.parentElement?.closest(".markdown-body")) continue;
-    for (const m of node.data.matchAll(/\S+/g)) words.push({ node, start: m.index!, end: m.index! + m[0].length, text: m[0] });
-  }
-  return words;
+/** The word of `text` each word of `spoken` is, or -1, for speech that is
+ *  known well past the word being heard (TASK-4196). A jump ahead counts only
+ *  when the words after it fit there too, so a common pair can't skip a part. */
+export function alignWords(spoken: readonly string[], text: readonly string[]): number[] {
+  const b = text.map(norm);
+  const said = spoken.map(norm);
+  const a = start();
+  return said.map((w, n) => {
+    if (!w) return -1;
+    const next = said.slice(n + 1, n + 1 + CONFIRM * 2).filter(Boolean).slice(0, CONFIRM);
+    const fits = (i: number) => {
+      const near = b.slice(i + 1, i + 1 + LOOKAHEAD);
+      return next.filter((x) => near.includes(x)).length >= Math.min(2, b.length - 1 - i);
+    };
+    return step(a, w, b, fits) ? a.last : -1;
+  });
 }
+const CONFIRM = 3;
 
 const RECENT_BUBBLES = 4;
 /** A bubble's score stops here, so a long bubble that has been read to its end
@@ -71,7 +79,7 @@ const MAX_SCORE = 3;
  *  run through several bubbles (TASK-4105), so the speech is followed word by
  *  word: each bubble scores up on a match and down on a miss, and the light
  *  moves once another bubble fits the latest words better. A tie keeps the lit
- *  bubble; at the start that is `sticky` (the one already lit for this speech),
+ *  bubble until it has been read to its end; at the start that is `sticky` (the one already lit for this speech),
  *  so a newer reply with the same opening can't take the light. With no
  *  `sticky`, the newest wins. */
 export function pickSpokenBubble<T extends { text: string }>(spoken: string[], bubbles: T[][], sticky = -1): { index: number; words: T[]; at: number } | null {
@@ -80,6 +88,7 @@ export function pickSpokenBubble<T extends { text: string }>(spoken: string[], b
   spoken.forEach((raw, n) => {
     const w = norm(raw);
     if (!w) return;
+    const readOut = lit >= 0 && tracks[lit]!.align.last === tracks[lit]!.b.findLastIndex(Boolean);
     tracks.forEach((t, i) => {
       if (step(t.align, w, t.b)) {
         if (t.score === 0) t.from = n;
@@ -99,7 +108,13 @@ export function pickSpokenBubble<T extends { text: string }>(spoken: string[], b
       const top = best < 0 ? 0 : tracks[best]!.score;
       if (t.score > top || (lit < 0 && t.score > 0 && t.score === top && best !== sticky)) best = i;
     });
-    if (best === lit || (lit >= 0 && tracks[best]!.score < 2)) return;
+    // The lit bubble has been read to its end, so a later one that starts with
+    // this very word is where the speech goes on: its first word lights too.
+    const goesOn = readOut
+      ? tracks.findIndex((t, i) => i > lit && !t.align.spoken && t.score > 0 && t.from === n && t.align.last === t.b.findIndex(Boolean))
+      : -1;
+    if (goesOn >= 0) best = goesOn;
+    else if (best === lit || (lit >= 0 && tracks[best]!.score < 2)) return;
     const next = tracks[best]!;
     if (lit >= 0) {
       // The new bubble fitted all along, so the old one was only a shared opening.
@@ -116,27 +131,62 @@ type HighlightRegistry = { set(name: string, h: unknown): void; delete(name: str
 const registry = (): HighlightRegistry | null =>
   (globalThis.CSS as unknown as { highlights?: HighlightRegistry } | undefined)?.highlights ?? null;
 
+/** One word is lit at a time; whoever lit it last (a call, a reply being read) puts it out. */
+let litBy: unknown = null;
+
+export function lightWord(by: unknown, word: TextWord): void {
+  const Highlight = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+  const reg = registry();
+  if (!reg || !Highlight) return;
+  litBy = by;
+  reg.set(HIGHLIGHT, new Highlight(wordRange(word)));
+}
+
+export function clearWord(by: unknown): void {
+  if (litBy !== by) return;
+  litBy = null;
+  registry()?.delete(HIGHLIGHT);
+}
+
+/** The last word goes dark once the sound has been out this long. Longer than
+ *  the gaps inside running speech, so it doesn't flicker there. */
+export const SPOKEN_HOLD_MS = 800;
+
+/** Calls `done` once the call's voice has been quiet that long; returns the cancel. */
+export function whenCallQuiet(done: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const check = ({ botSpeaking }: { botSpeaking: boolean }) => {
+    if (botSpeaking) {
+      clearTimeout(timer);
+      timer = undefined;
+    } else timer ??= setTimeout(done, SPOKEN_HOLD_MS);
+  };
+  const stop = useVoiceCallControls.subscribe(check);
+  check(useVoiceCallControls.getState());
+  return () => { stop(); clearTimeout(timer); };
+}
+
 /** Lights the current spoken word in the newest reply bubble under `scope`. */
 export function useCallSpokenWordHighlight(scope: RefObject<HTMLElement | null>, spoken: string, active: boolean) {
   const lit = useRef<Element | null>(null);
+  /** The word that went dark in the quiet. Speech can start again before its
+   *  next word is found in the bubble; until then this one is not lit again. */
+  const said = useRef<number | null>(null);
   useEffect(() => {
-    const reg = registry();
-    const Highlight = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
-    if (!reg || !Highlight) return;
     const bubbles = active && spoken ? scope.current?.querySelectorAll("[data-assistant-bubble]") : undefined;
     // TASK-3473: a newer reply (another bot's delivery) can land below the
     // one being spoken; light the bubble the speech is from, not the newest.
     const recent = bubbles ? [...bubbles].slice(-RECENT_BUBBLES) : [];
     const sticky = lit.current ? recent.indexOf(lit.current) : -1;
-    const picked = recent.length ? pickSpokenBubble(spoken.split(/\s+/), recent.map(bubbleWords), sticky) : null;
-    lit.current = picked ? recent[picked.index]! : null;
-    if (!picked) { reg.delete(HIGHLIGHT); return; }
+    const picked = recent.length ? pickSpokenBubble(spoken.split(/\s+/), recent.map(readWords), sticky) : null;
+    const bubble = picked ? recent[picked.index]! : null;
+    if (bubble !== lit.current || picked?.at !== said.current) said.current = null;
+    lit.current = bubble;
+    if (!picked) { clearWord(scope); return; }
     const { words, at } = picked;
-    const w = words[at]!;
-    const range = document.createRange();
-    range.setStart(w.node, w.start);
-    range.setEnd(w.node, w.end);
-    reg.set(HIGHLIGHT, new Highlight(range));
+    if (said.current !== null) return;
+    lightWord(scope, words[at]!);
+    return whenCallQuiet(() => { said.current = at; clearWord(scope); });
   }, [scope, spoken, active]);
-  useEffect(() => () => registry()?.delete(HIGHLIGHT), []);
+  useEffect(() => () => clearWord(scope), [scope]);
 }

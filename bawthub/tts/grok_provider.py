@@ -852,7 +852,9 @@ class GrokTTSProvider(BaseTTSProvider):
                 break
             self._pending_words.popleft()
             self._next_word_start_s = est_stop
-            timing = TTSWordTiming(text=word, start_s=est_start, stop_s=est_stop)
+            timing = TTSWordTiming(
+                text=word, start_s=est_start, stop_s=est_stop, estimated=True
+            )
             # With its own audio, so a network stall can't part them (TASK-3870).
             self._output.put(timing, est_start)
 

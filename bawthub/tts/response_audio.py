@@ -29,11 +29,18 @@ import numpy as np
 from bawthub.connections import service_headers
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE
 from bawthub.llm_client import client
+from bawthub.tts.base_provider import TTSWordTiming, word_fields
 
 logger = logging.getLogger(__name__)
 
-#: Hard cap: 10 minutes of mono PCM16. Audio beyond it is dropped (partial).
-MAX_SAMPLES = 10 * 60 * SAMPLE_RATE
+#: Hard cap: 10 minutes of mono PCM16, less the room the word times take in
+#: the same upload. Audio beyond it is dropped (partial).
+MAX_SAMPLES = (10 * 60 - 2) * SAMPLE_RATE
+#: Those 2 seconds in bytes. 10 minutes of speech needs about a third of it.
+MAX_WORD_BYTES = 2 * SAMPLE_RATE * 2
+#: The WAV chunk naming when each word is said (TASK-4196). Players skip it;
+#: the chat reads it to start a saved reply at a tapped sentence.
+WORDS_CHUNK = b"bhwd"
 #: Concurrent spooled turns per process; extra turns are not recorded.
 MAX_CONCURRENT = 4
 UPLOAD_ATTEMPTS = 3
@@ -74,13 +81,25 @@ def spool_dir() -> Path:
     return root
 
 
-def wav_header(n_samples: int, rate: int = SAMPLE_RATE) -> bytes:
+def words_chunk(words: list[dict[str, Any]]) -> bytes:
+    """The word times as a WAV chunk, or nothing when there are none."""
+    if not words:
+        return b""
+    body = json.dumps(words, ensure_ascii=False, separators=(",", ":")).encode()
+    body += b" " * (len(body) % 2)
+    if len(body) > MAX_WORD_BYTES:
+        return b""
+    return WORDS_CHUNK + struct.pack("<I", len(body)) + body
+
+
+def wav_header(n_samples: int, rate: int = SAMPLE_RATE, extra: bytes = b"") -> bytes:
     data = n_samples * 2
     return (
         b"RIFF"
-        + struct.pack("<I", 36 + data)
+        + struct.pack("<I", 36 + len(extra) + data)
         + b"WAVEfmt "
         + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+        + extra
         + b"data"
         + struct.pack("<I", data)
     )
@@ -128,6 +147,7 @@ class ResponseRecorder:
         self._file = None
         self._path: Path | None = None
         self._samples = 0
+        self._words: list[dict[str, Any]] = []
         self.truncated = False
         self._slot = False
         self._closed = False
@@ -189,6 +209,11 @@ class ResponseRecorder:
         so live speech never runs past what is kept (10-minute limit)."""
         return max(0, MAX_SAMPLES - self._samples)
 
+    def word(self, word: TTSWordTiming) -> None:
+        """Keep when a word is said, on the recording's own clock."""
+        if not self._closed and not self.truncated:
+            self._words.append(word_fields(word))
+
     def append(self, pcm: Any) -> None:
         if self._closed or self.truncated:
             return
@@ -248,11 +273,17 @@ class ResponseRecorder:
                 "duration_ms": self._samples * 1000 // SAMPLE_RATE,
             }
             outcome = await _upload(
-                self._send, self._sleep, self.turn_id, self._path, self._samples, params
+                self._send,
+                self._sleep,
+                self.turn_id,
+                self._path,
+                self._samples,
+                params,
+                self._words,
             )
             if outcome == "retry":
                 # Storage is down: keep the bytes for a persistence-only retry.
-                _retain(self._path, self.turn_id, self._samples, params)
+                _retain(self._path, self.turn_id, self._samples, params, self._words)
                 self._path = None
                 await _prune_retained(self._send)
             elif outcome == "rejected":
@@ -309,10 +340,12 @@ async def _upload(
     path: Path,
     samples: int,
     params: dict[str, Any],
+    words: list[dict[str, Any]],
 ) -> str:
     """Upload a spooled turn: ``ok``, ``gone`` (reply deleted), ``rejected``
     (permanent 4xx) or ``retry`` (storage unavailable after all attempts)."""
-    body = wav_header(samples) + await asyncio.to_thread(path.read_bytes)
+    header = wav_header(samples, extra=words_chunk(words))
+    body = header + await asyncio.to_thread(path.read_bytes)
     for attempt in range(UPLOAD_ATTEMPTS):
         try:
             resp = await send(
@@ -343,8 +376,20 @@ async def _upload(
     return "retry"
 
 
-def _retain(path: Path, turn_id: str, samples: int, params: dict[str, Any]) -> None:
-    meta = {"turn_id": turn_id, "samples": samples, "params": params, "at": time.time()}
+def _retain(
+    path: Path,
+    turn_id: str,
+    samples: int,
+    params: dict[str, Any],
+    words: list[dict[str, Any]],
+) -> None:
+    meta = {
+        "turn_id": turn_id,
+        "samples": samples,
+        "params": params,
+        "words": words,
+        "at": time.time(),
+    }
     path.with_suffix(".json").write_text(json.dumps(meta))
 
 
@@ -413,7 +458,13 @@ async def retry_retained(
             params = meta["params"]
             turn_id = meta["turn_id"]
             outcome = await _upload(
-                send, sleep, turn_id, pcm, int(meta["samples"]), params
+                send,
+                sleep,
+                turn_id,
+                pcm,
+                int(meta["samples"]),
+                params,
+                meta.get("words") or [],
             )
             if outcome == "retry":
                 return  # still down; the rest stay within bounds for next time

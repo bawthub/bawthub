@@ -30,6 +30,10 @@ const ROUND = `${CALL_PRESS} relative after:absolute after:inset-x-0 after:-inse
 /** Wide enough for "End", "Ending" and "Ended", so Mute stays put when the word changes. */
 const END_WIDTH = "@[35rem]/composer:w-[calc(50px+1.85em)]";
 const LABEL = "hidden @[35rem]/composer:inline";
+/** Without its word, End is a wide red pill for a thumb (TASK-4543); the negative margin keeps the row as tall as it was.
+ *  It narrows only when a 320 px phone has no room left. */
+const END_SIZE = "h-[30px] min-w-[30px] shrink-0 @max-[35rem]/composer:-my-1 @max-[35rem]/composer:h-10 @max-[35rem]/composer:w-14 @max-[35rem]/composer:min-w-10 @max-[35rem]/composer:shrink @[35rem]/composer:h-8 @[35rem]/composer:min-w-8 @[40rem]/composer:h-9 @[40rem]/composer:min-w-9";
+const END_ICON = "h-4 w-4 @max-[35rem]/composer:h-[22px] @max-[35rem]/composer:w-[22px]";
 
 /** Mute glows with the mic level: at most ~15 writes a second, only on change. */
 function useMicGlow(ref: React.RefObject<HTMLElement | null>, level: () => number, muted: boolean) {
@@ -164,11 +168,11 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
         aria-label={ending ? (ending.over ? "Call ended" : "Ending the call") : hangUpFailed ? "End call. Hanging up failed and the mic is off" : "End call"}
         title={ending ? undefined : "Hang up"}
         data-testid="call-end"
-        className={`${CALL_PRESS} ${END_REACH} inline-flex h-[30px] min-w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:min-w-8 @[40rem]/composer:h-9 @[40rem]/composer:min-w-9 shrink-0 items-center justify-center ${ending ? "gap-1" : "gap-1.5"} rounded-full ${ending ? "bg-slate-600 opacity-100" : "bg-red-600 hover:bg-red-500 disabled:opacity-60"} ${END_WIDTH} px-0 text-label font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70`}
+        className={`${CALL_PRESS} ${END_REACH} inline-flex ${END_SIZE} items-center justify-center ${ending ? "gap-1" : "gap-1.5"} rounded-full ${ending ? "bg-slate-600 opacity-100" : "bg-red-600 hover:bg-red-500 disabled:opacity-60"} ${END_WIDTH} px-0 text-label font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70`}
       >
         {ending && !ending.over
-          ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-          : <PhoneOff aria-hidden="true" className="h-4 w-4" />}
+          ? <Loader2 aria-hidden="true" className={`${END_ICON} animate-spin motion-reduce:animate-none`} />
+          : <PhoneOff aria-hidden="true" className={END_ICON} />}
         <span className={LABEL}>{ending ? (ending.over ? "Ended" : "Ending") : "End"}</span>
       </button>
       {/* The pop-out window has no room to float it; the amber sign on the time says it there. */}

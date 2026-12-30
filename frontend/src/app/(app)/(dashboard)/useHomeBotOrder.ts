@@ -3,9 +3,9 @@ import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { usePreferences } from "@/lib/preferences";
 import { useBots } from "@/lib/useBots";
-import { HOME_PINNED_BOTS_KEY, pinnedFirst, readHomePins, sortBotsByRecentActivity, visibleHomeBots } from "./homeBotGroups";
+import { HOME_PINNED_BOTS_KEY, pinnedFirst, readHomePins, sortBotsByRecentActivity } from "./homeBotGroups";
 import { useHomeBotActivity } from "./useHomeBotActivity";
-import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
+import { useHiddenBots } from "@/lib/hiddenBots";
 
 /**
  * Home's bot order, shared with the phone app's share and launcher shortcuts:
@@ -16,8 +16,8 @@ import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 export function useHomeBotOrder({ enabled = true }: { enabled?: boolean } = {}) {
   const { bots, isLoading } = useBots();
   const prefs = usePreferences();
-  const hiddenBots = prefs.get<unknown>(ACCOUNT_PREF_KEYS.hiddenBots, []);
-  const visibleBots = useMemo(() => visibleHomeBots(bots, hiddenBots), [bots, hiddenBots]);
+  const { hiddenBots } = useHiddenBots(bots);
+  const visibleBots = useMemo(() => bots.filter((bot) => !hiddenBots.has(bot.slug)), [bots, hiddenBots]);
   const order = useBotOrder();
   const activity = useHomeBotActivity(enabled ? bots : []);
   const busyIds = useStreamingBotIds();

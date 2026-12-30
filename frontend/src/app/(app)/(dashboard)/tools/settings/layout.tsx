@@ -27,6 +27,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     pathname === "/settings/host-access" ||
     pathname === "/settings/context" ||
     pathname === "/settings/models" ||
+    pathname === "/settings/search" ||
     pathname === "/settings/navigation";
 
   return (

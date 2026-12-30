@@ -4,7 +4,7 @@ import dynamic from "@/lib/lazyImport";
 import { ChevronRight } from "lucide-react";
 import { isWritingArgs, type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
 import { asRecord, str } from "../toolMeta";
-import { unwrapToolResult } from "../toolResults/parse";
+import { errorText, unwrapToolResult } from "../toolResults/parse";
 import HighlightedCode from "../HighlightedCode";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { RawToggle, ToolBodyFooter, ToolNotes } from "../toolResults/ToolResultParts";
@@ -366,6 +366,11 @@ function StoredWebResult({ call, expanded = false, children }: NativeProps & { c
 
 const finished = (call: ToolActivityCall) => call.status === "completed" && !toolCallFailed(call);
 
+/** A web call's result as a sentence: why it failed, however that is wrapped, or its text. */
+const webSentence = (call: ToolActivityCall) => resultContent(call, {
+  text: (toolCallFailed(call) && errorText(call.result)) || undefined, plain: true, wrap: true,
+});
+
 /** TASK-3934: the answer or page reads as formatted text; failures stay plain. */
 export function WebFetchBody({ call, expanded = false }: NativeProps) {
   const url = str(asRecord(call.arguments)?.url) || undefined;
@@ -377,7 +382,7 @@ export function WebFetchBody({ call, expanded = false }: NativeProps) {
       fallback={stored
         ? <StoredWebResult call={call} expanded={expanded}><FetchedView view={stored} url={url} /></StoredWebResult>
         // Only a fetched JSON document is code; an error is a sentence.
-        : <NativeExchange call={call} expanded={expanded} response={resultContent(call, finished(call) ? {} : { plain: true, wrap: true })} />}>
+        : <NativeExchange call={call} expanded={expanded} response={finished(call) ? resultContent(call) : webSentence(call)} />}>
       {(view) => <FetchedView view={view} url={url} />}
     </ParsedResultBody>
   );
@@ -386,7 +391,7 @@ export function WebFetchBody({ call, expanded = false }: NativeProps) {
 /** Reached when a search is not in a shape the shared result rows can read. */
 export function WebSearchBody({ call, expanded = false }: NativeProps) {
   const text = finished(call) ? parseWebFetch(call.result)?.text : undefined;
-  if (!text) return <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true, wrap: true })} />;
+  if (!text) return <NativeExchange call={call} expanded={expanded} response={webSentence(call)} />;
   const cut = parseCutWebSearch(text);
   return (
     <StoredWebResult call={call} expanded={expanded}>

@@ -116,17 +116,23 @@ test("open cards are unassigned (worked ones requeued), closed cards keep the na
   await card("c-wait", "WAITING", ", 'RESTART', 'restart', now()");
   await card("c-rev", "REVIEW");
   await card("c-done", "COMPLETED");
+  await q(`INSERT INTO "AgentTask" (id, "shortId", title, "agentBotId", "coordinatorBotId", status, "updatedAt") VALUES ('k-open', 'TASK-k1', 'card', 'worker', 'ghost', 'REVIEW', now()), ('k-done', 'TASK-k2', 'card', 'worker', 'ghost', 'COMPLETED', now())`);
   await q(`INSERT INTO "BotReplyNotification" (id, "entityId", "botId", "turnId", title) VALUES ('n-ghost', 'u1', 'ghost', 'turn-ghost', 'hi')`);
   await new Promise((r) => setTimeout(r, 20));
   const before: Date = (await one(`SELECT clock_timestamp() AS t`)).t;
   const removed = await removeDeletedBotRows((await import("./prisma")).prisma, "ghost", before, { openCardsOnly: true });
-  assert.deepEqual(removed, { "AgentTask.agentBotId": 3 });
+  assert.deepEqual(removed, { "AgentTask.coordinatorBotId": 1, "AgentTask.agentBotId": 3 });
   const rows = (await q(`SELECT id, "agentBotId" AS bot, status, "waitingOn" AS w FROM "AgentTask" WHERE id LIKE 'c-%' ORDER BY id`)).rows;
   assert.deepEqual(rows, [
     { id: "c-done", bot: "ghost", status: "COMPLETED", w: null },
     { id: "c-rev", bot: null, status: "REVIEW", w: null },
     { id: "c-run", bot: null, status: "QUEUED", w: null },
     { id: "c-wait", bot: null, status: "QUEUED", w: null },
+  ]);
+  const kept = (await q(`SELECT id, "agentBotId" AS bot, "coordinatorBotId" AS coordinator, status FROM "AgentTask" WHERE id LIKE 'k-%' ORDER BY id`)).rows;
+  assert.deepEqual(kept, [
+    { id: "k-done", bot: "worker", coordinator: "ghost", status: "COMPLETED" },
+    { id: "k-open", bot: "worker", coordinator: null, status: "REVIEW" },
   ]);
   const audits = await one(`SELECT count(*)::int AS n FROM "AgentActivity" WHERE "actorId"='bot-delete' AND "taskId" LIKE 'c-%'`);
   assert.equal(audits.n, 5, "3 unassigns + 2 requeues");

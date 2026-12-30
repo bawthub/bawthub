@@ -31,7 +31,8 @@ export default function ContextSettingRow({
 }: {
   settingKey: string;
   kind: ContextControlKind;
-  source: SourceKind;
+  /** Left out when where it comes from isn't known. */
+  source?: SourceKind;
   botName?: string;
   label: string;
   /** A second line under the name. */
@@ -53,7 +54,7 @@ export default function ContextSettingRow({
       <span className="flex w-3 shrink-0 justify-center">
         {busy
           ? <Loader2 aria-label={`Saving ${label}`} className="h-3 w-3 animate-spin text-white/70" />
-          : <ProvenanceMark kind={source} botName={botName} />}
+          : source && <ProvenanceMark kind={source} botName={botName} />}
       </span>
       <div className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1">

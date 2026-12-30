@@ -23,7 +23,7 @@ import { activitySummary, initiativeSummary, toolCallsSummary } from "./traceRes
 import { monitorsSummary, notificationsSummary, notifySummary } from "./alertResults";
 import { compactSummary, forwardSummary, routeSummary } from "./relayResults";
 import { toolSearchSummary } from "./toolSearchResults";
-import { taskBoardSummary, taskListSummary, taskReadSummary } from "./taskResults";
+import { cutTaskReadSummary, taskBoardSummary, taskListSummary, taskReadSummary } from "./taskResults";
 import { isWorkingMemoryWriteName, workingMemorySummary, workingMemoryWriteSummary } from "./workingMemoryResults";
 import { stepWriteSummary, taskWriteSummary } from "./taskWriteResults";
 import { taskReviewSummary } from "./taskReviewResults";
@@ -44,6 +44,8 @@ export interface ToolResultSummaryEntry {
   matches(name: string): boolean;
   /** One line for the collapsed header; null keeps the default detail. */
   summarize?(call: ToolActivityCall): string | null;
+  /** The same line when only the start of the result is here. */
+  summarizeCut?(call: ToolActivityCall): string | null;
   /** A finished card's header leads with the outcome, not the arguments. */
   resultHeader?: boolean;
   /** The body is the point of the call: the card opens at every density. */
@@ -59,8 +61,8 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "working_memory_list", matches: mcpTool("working_memory_list"), summarize: workingMemorySummary },
   { id: "working_memory_write", matches: isWorkingMemoryWriteName, summarize: workingMemoryWriteSummary, resultHeader: true },
   { id: "tasks_list", matches: mcpTool("tasks_list", "tasks_search_semantic"), summarize: taskListSummary },
-  { id: "tasks_get", matches: mcpTool("tasks_get"), summarize: taskReadSummary },
-  { id: "tasks_get_context", matches: mcpTool("tasks_get_context"), summarize: taskReadSummary },
+  { id: "tasks_get", matches: mcpTool("tasks_get"), summarize: taskReadSummary, summarizeCut: cutTaskReadSummary },
+  { id: "tasks_get_context", matches: mcpTool("tasks_get_context"), summarize: taskReadSummary, summarizeCut: cutTaskReadSummary },
   { id: "messages_find", matches: mcpTool("messages_find"), summarize: messagesFindSummary },
   { id: "messages_context", matches: mcpTool("messages_context"), summarize: messagesContextSummary },
   { id: "messages_get_by_id", matches: mcpTool("messages_get_by_id"), summarize: messageByIdSummary },
@@ -125,10 +127,10 @@ export function findToolResultEntry(name: string): (typeof TOOL_RESULT_ENTRIES)[
 
 /** Header line from the tool's result, or null when no renderer applies or
  * the result is not readable yet (pending, wrong shape). A cut preview is
- * never summarized, even when it parses: the header keeps the default
- * argument detail. */
+ * never summarized as if it were whole, even when it parses: without a
+ * `summarizeCut` the header keeps the default argument detail. */
 export function toolResultSummary(call: ToolActivityCall): string | null {
-  if (toolResultNeedsInspector(call.resultMeta)) return null;
   const entry: ToolResultSummaryEntry | undefined = findToolResultEntry(call.name);
-  return entry?.summarize?.(call) ?? null;
+  const summarize = toolResultNeedsInspector(call.resultMeta) ? entry?.summarizeCut : entry?.summarize;
+  return summarize?.(call) ?? null;
 }

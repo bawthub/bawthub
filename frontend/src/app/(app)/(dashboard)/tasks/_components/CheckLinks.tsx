@@ -7,19 +7,22 @@
  */
 
 import type { ReactNode } from "react";
-import { ArrowRight, MapPin } from "lucide-react";
+import { ArrowRight, Eye, MapPin } from "lucide-react";
 import Link from "@/lib/AppLink";
+import type { TaskStatus } from "@/lib/taskStatuses";
 import { readCheckLinks } from "@/lib/taskCheckLinks";
 
 /** `raw` is the stored AgentTask.checkLinks JSON; malformed entries are dropped. */
-export function CheckLinksBlock({ raw, children }: { raw: unknown; children?: ReactNode }) {
+export function CheckLinksBlock({ raw, status, children }: { raw: unknown; status?: TaskStatus; children?: ReactNode }) {
+  const needsUser = status === "NEEDS_USER";
   const links = readCheckLinks(raw);
   if (links.length === 0 && !children) return null;
+  const HeadingIcon = needsUser ? Eye : MapPin;
   return (
-    <section aria-labelledby="check-links-heading" className="rounded-xl border border-sky-300/20 bg-sky-400/[0.06] p-3 sm:p-4">
+    <section aria-labelledby="check-links-heading" className={`rounded-xl border p-3 sm:p-4 ${needsUser ? "border-amber-300/25 bg-amber-400/[0.05]" : "border-sky-300/20 bg-sky-400/[0.06]"}`}>
       <h4 id="check-links-heading" className="mb-3 flex items-center gap-2 text-reading font-semibold text-white/95">
-        <MapPin className="h-4 w-4 shrink-0 text-sky-300" aria-hidden />
-        Where to look
+        <HeadingIcon className={`h-4 w-4 shrink-0 ${needsUser ? "text-amber-300" : "text-sky-300"}`} aria-hidden />
+        {needsUser ? "Needs you" : status === "REVIEW" ? "What to check" : "Where to look"}
       </h4>
       {links.length > 0 && <ol className="grid gap-3">
         {links.map((link, index) => (
@@ -34,7 +37,7 @@ export function CheckLinksBlock({ raw, children }: { raw: unknown; children?: Re
               </span>
               <ArrowRight className="h-5 w-5 shrink-0 text-sky-200" aria-hidden />
             </Link>
-            <ol className="mt-2 list-decimal space-y-1 pl-8 pr-1 text-reading leading-6 text-white/85 marker:text-white/50">
+            <ol className={`mt-2 list-decimal space-y-1 pl-8 pr-1 text-reading leading-6 marker:text-white/50 ${needsUser ? "font-medium text-amber-300" : "text-white/85"}`}>
               {link.steps.map((step, stepIndex) => <li key={stepIndex} className="break-words pl-1">{step}</li>)}
             </ol>
           </li>

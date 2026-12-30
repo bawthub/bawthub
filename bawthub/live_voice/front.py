@@ -1,9 +1,9 @@
-"""A call answered by a live speech model, with the bot doing the work (TASK-4246).
+"""A call Narrator speaks on: a live speech model, with the bot doing the work (TASK-4246).
 
-The live voice hears the caller and talks. What it can't answer it hands over,
-and the caller's words then go to the bot as an ordinary turn, which saves them
-and the bot's reply in the chat. What the voice handled itself is saved line by
-line. Its retelling of a bot's reply isn't: the reply is already there.
+Narrator hears the caller and talks. What the caller asks it hands over, and
+their words then go to the bot as an ordinary turn, which saves them and the
+bot's full reply in the chat. Narrator is given that reply as it is written and
+tells the caller the short version (TASK-4696). What it says is saved line by line.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import httpx
 import numpy as np
 
 import bawthub.openai_realtime_api_events as ora
+from bawthub.carried_attachments import CarriedAttachments
 from bawthub.connections import service_headers
 from bawthub.constants import SAMPLE_RATE
 from bawthub.live_voice.mic_gate import MicGate
@@ -30,6 +31,7 @@ from bawthub.live_voice.provider import (
     HeardText,
     LiveEvent,
     LiveVoice,
+    NotConnected,
     SpokenAudio,
     SpokenText,
     Usage,
@@ -41,12 +43,15 @@ from bawthub.llm.llm_utils import (
     ends_sentence,
     idle_marked,
     refused_before_admission,
+    speech_text,
     stream_with_retry,
 )
 from bawthub.llm.spoken_answer import answer_spoken, answer_stream
 from bawthub.llm_client import FAILURES, request_json
 from bawthub.reply import Reply
 from bawthub.tts.call_turns import note_chat_moved_on, release_from_call
+from bawthub.tts.held_turns import held_turn
+from bawthub.tts.registry import get_registry
 from bawthub.voice_sessions import voice_sessions
 
 if TYPE_CHECKING:
@@ -67,6 +72,10 @@ CUT_SEC = 2.5
 # The model writes down the caller's words this long after they are said, a second
 # apart at most while they talk, and never its own echo (TASK-4361).
 WORDS_BEHIND_SEC = 1.0
+# The first ones of a sentence, at most this long after it starts.
+FIRST_WORDS_BEHIND_SEC = 2.5
+# The end of the voice's own line can still be in the room this long.
+ECHO_SEC = 0.15
 # News waits this long at most for the caller to stop talking.
 CALLER_TALKS_SEC = 20.0
 # Its line is over after this much quiet.
@@ -85,19 +94,39 @@ ANSWER_STARTS_SEC = 2.0
 # News waits this long for a sentence it hasn't answered: the caller may only be
 # thinking, and what it is told in a pause it says over them or forgets (TASK-4615).
 NEWS_WAITS_SEC = 6.0
-# A bot that stops writing this long is working; say what it has so far.
+# A bot that stops writing this long is working; tell what it has so far.
 REPLY_IDLE_SEC = 0.7
-MAX_TOLD_CHARS = 6000
+# More of a reply is given once the voice has been quiet this long: the pause
+# between two sentences of one telling.
+NEXT_PART_SEC = 0.35
+# What it is given it starts to say within this.
+TOLD_STARTS_SEC = 1.6
+# Nothing said for this long while the bot works: say what it is doing, or only how
+# long it has been. Then again after each further silence, or the call seems dropped.
+PROGRESS_SEC = 20.0
+MORE_PROGRESS_SEC = 25.0
 # A line that couldn't be saved is tried once more after this.
 SAVE_AGAIN_SEC = 1.0
 # A session that ends sooner than this isn't opened again.
 MIN_SESSION_SEC = 60.0
 
-LOST = "The quick voice dropped out. This call goes on with the usual one."
+LOST = "OpenAI Narrator dropped out."
+GOES_ON = "This call goes on with the normal voice."
 REPLACED_NOTE = (
     "A newer request replaced this one before it was finished, and nobody is working "
-    "on it now. Don't say it's done. If the newer result doesn't cover it, say so and "
-    "offer to ask again."
+    "on it now. Don't say it's done. If the newer result doesn't cover it, say it "
+    "wasn't answered."
+)
+WHOLE_NOTE = "That was the whole reply."
+TAKES_OVER_NOTE = (
+    "Until now the bot talked to the user in its own voice on this call. From here on "
+    "you talk instead. Say nothing until the user speaks. What was said last is "
+    "finished, so don't repeat or answer it:"
+)
+PRONOUNS = {"female": "she", "male": "he"}
+PRONOUN_NOTE = (
+    'The bot\'s own voice was just changed. From now on the word for the bot is "{}", '
+    "not the one before. Say nothing about this."
 )
 _WORD = re.compile(r"\w")
 # "Mm-hmm", "uh-huh": listening along, not cutting in. Pieces of it come alone.
@@ -111,6 +140,8 @@ _SENTENCE_END = re.compile(r"[a-z0-9][.?!]$")  # not the first half of "U.S."
 _TRAILS_OFF = re.compile(
     r"(?:\.\.|…|[—–,-]|\b(?:u[hm]+|e[hr]+m?)\W*)[\"'”’)\s]*$", re.IGNORECASE
 )
+# The end of a sentence or a paragraph. "2." in a list is neither.
+_WHOLE = re.compile(r"(?:(?<!\d)\.|[!?])[*_\"'”’)\]]*(?=\s)|[。！？।؟]|\n\s*\n")
 closing: set[asyncio.Task[None]] = set()
 
 
@@ -120,10 +151,10 @@ class Line:
     start: float
     text: str = ""
     last: float = 0.0
-    # The voice is retelling what the bot wrote.
-    retelling: bool = False
     # The chat message this line follows.
     after: str = ""
+    # The chat message whose reply it tells; "" for words of its own.
+    tells: str = ""
     # Its message in the chat, and the live line's words it accounts for.
     id: str = field(default_factory=lambda: f"lv-{uuid.uuid4().hex}")
     items: list[str] = field(default_factory=list)
@@ -141,12 +172,29 @@ def tidy(text: str) -> str:
     return _STRAY_SPACE.sub("", " ".join(text.split()))
 
 
+def still_working(seconds: float) -> str:
+    """What is true of a wait with no news, to the nearest half minute."""
+    minutes, half = divmod(max(1, round(seconds / 30)), 2)
+    if not minutes:
+        spent = "half a minute"
+    elif half:
+        spent = (
+            f"{minutes} and a half minutes" if minutes > 1 else "a minute and a half"
+        )
+    else:
+        spent = f"{minutes} minutes" if minutes > 1 else "a minute"
+    return (
+        f"Still working on it, about {spent} in, with nothing new to report. "
+        "Word it differently from your last line."
+    )
+
+
 @dataclass(eq=False)
 class Cut:
     """What the voice was saying, for the page's next connection (TASK-4301)."""
 
     line: Line
-    # What it was given to say; "" when the words were its own.
+    # The bot's words it was telling; "" when the line was its own.
     told: str
     # Where each word the page was sent ends in the line; the page counts the same way.
     word_ends: list[int] = field(default_factory=list)
@@ -174,10 +222,34 @@ class Work:
     unsent: str = ""
     items: list[str] = field(default_factory=list)
     ref: str = ""
-    # Its reply's place in the chat, and what the voice was already told of it.
+    # The chat message its reply answers.
+    prompt: str = ""
+    # Its reply's place in the chat, what the voice was already told of it, and
+    # what is written after that.
     position: float = 0.0
     told: str = ""
+    written: str = ""
+    # The bot stopped writing, for now or for good.
+    paused: bool = False
+    ended: bool = False
+    # What the bot is doing, until something is said about it.
+    doing: str = ""
+    # The caller cut in: what is left of this stretch isn't said, only noted.
+    hushed: bool = False
+    unsaid: str = ""
     task: asyncio.Task[None] | None = field(default=None, repr=False)
+
+    def whole(self) -> int:
+        """How much of what is written can be told: whole sentences, not half a code block."""
+        text = self.written
+        end = 0
+        if self.ended or (self.paused and ends_sentence(text)):
+            end = len(text)
+            if self.ended or text.count("```") % 2 == 0:
+                return end if text.strip() else 0
+        ends = (m.end() for m in _WHOLE.finditer(text))
+        whole = [e for e in ends if text[:e].count("```") % 2 == 0 and text[:e].strip()]
+        return whole[-1] if whole else 0
 
 
 def _loud(pcm: np.ndarray) -> bool:
@@ -187,13 +259,17 @@ def _loud(pcm: np.ndarray) -> bool:
 def start_voice(info: dict[str, Any]) -> LiveVoice:
     """The live voice llm-bawt's ``start`` answer describes."""
     return OpenAILive(
-        model=info["model"], instructions=info["instructions"], history=info["history"]
+        model=info["model"],
+        voice=info["voice"],
+        instructions=info["instructions"],
+        history=info["history"],
     )
 
 
 class LiveFront:
-    def __init__(self, call: BawtHubHandler) -> None:
+    def __init__(self, call: BawtHubHandler, *, asked: bool = False) -> None:
         self._call = call
+        self._asked_for = asked  # by the caller, whatever the bot's setting
         self.key = (call.bot_id, call.user_id, call.session_id)
         self._gate = MicGate(
             call.voice_filter,
@@ -204,6 +280,7 @@ class LiveFront:
         self._voice: LiveVoice | None = None
         self._reply = Reply(call.output_queue, over=True)
         self._model = ""
+        self._pronoun = "they"
         self._id = uuid.uuid4().hex
         self._opened_at = 0.0
         # The session's length so far, and how much of it is recorded.
@@ -237,7 +314,9 @@ class LiveFront:
         self._caller_talked = 0.0
         self._in_order = asyncio.Lock()  # what was kept plays before what follows
         self._told = False
+        self._told_at = 0.0
         self._telling = ""
+        self._tells = ""  # the message whose reply that was
         self._cut: Cut | None = None
         self._resuming: Cut | None = None
         self._opened = asyncio.Event()
@@ -258,10 +337,12 @@ class LiveFront:
             end_sec, np.zeros_like(samples) if self._call.paused else samples
         )
 
-    async def typed(self, text: str) -> None:
-        """The caller typed to the bot; the voice says the answer."""
-        await self._note(f"The user typed to you: {text}\nIt is being worked on.")
-        self._begin_work([], text, None)
+    async def typed(self, text: str, attachments: bool = True) -> None:
+        """The caller typed to the bot; the voice tells the answer."""
+        await self._note(
+            f"The user typed this in the chat: {text}\nThe bot has it and is working on it."
+        )
+        self._begin_work([], text, None, attachments=attachments)
 
     def opening(self) -> None:
         """The call was just moved to this bot, which speaks first."""
@@ -269,18 +350,60 @@ class LiveFront:
 
     def news(self, text: str, started_at: float, turn_id: str) -> None:
         """Another turn of the bot ended during the call (TASK-3473)."""
-        work = Work(began=started_at, ref=turn_id)
+        user_id, bot_id = self._call.user_id or "", self._call.bot_id or ""
+        held = held_turn(user_id, bot_id, turn_id)
+        prompt = held.start.get("trigger_message_id") if held is not None else None
+        work = Work(began=started_at, ref=turn_id, prompt=prompt or "")
         self._start(work, self._tell_news(work, text))
 
     def carry_on(self, cut: Cut, heard: str) -> None:
         """Say the rest of a line the last connection dropped in."""
         self._start(Work(began=time.time()), self._tell_rest(cut, heard))
 
+    async def takes_over(self, said: list[dict[str, str]]) -> None:
+        """The bot spoke for itself so far; ``said`` is the end of that (TASK-4742)."""
+        lines = [
+            f"{'The user' if line['role'] == 'user' else 'The bot'}: {text}"
+            for line in said
+            if (text := tidy(line["content"]))
+        ]
+        await self._note("\n".join([TAKES_OVER_NOTE, *lines]))
+
+    def done_from(self) -> float | None:
+        """Where the bot's own voice can listen from, once there is nothing to finish.
+
+        From the end of the last line on, what the caller says is for that voice, even
+        words that came already.
+        """
+        now = time.time()
+        quiet_at = max(self._last_loud, self._told_at)
+        ends_at = max(self._last_loud + LINE_ENDS_SEC, self._told_at + TOLD_STARTS_SEC)
+        if (
+            self._work
+            or self._silenced_at
+            or not self._opened.is_set()
+            or now < ends_at + CUT_GAP_SEC
+            or (self._heard and self._heard[0].start < quiet_at + LINE_ENDS_SEC)
+        ):
+            return None
+        dealt_with = quiet_at + ECHO_SEC
+        first = self._heard[0].start if self._heard else now
+        if not self._heard:
+            dealt_with = max(dealt_with, self._last_heard)
+        start = max(dealt_with, first - FIRST_WORDS_BEHIND_SEC)
+        return self._call.audio_received_sec() - max(0.0, now - start)
+
+    def let_go_of_words(self) -> bool:
+        """Forget what the caller just said: the bot's own voice hears it again."""
+        heard, self._heard = self._heard, []
+        return bool(heard)
+
     async def stop(self) -> None:
         """The caller pressed Stop talking."""
         self._stopped = True
         self._silenced_at, self._next = 0.0, None
         self._cleared()
+        self._hush()
         self._moved_on()
         await self._out(ora.BawtHubInterruptedByVAD())
         await self._note("The user pressed Stop. Stop talking and wait for them.")
@@ -289,10 +412,10 @@ class LiveFront:
         """End the session and settle its last lines and cost."""
         self._closing = True
         self._settle_up()
-        if self._run_task is None:
-            return
         if self._voice is not None:
             await self._voice.close()
+        if self._run_task is None:
+            return
         try:
             await asyncio.wait_for(asyncio.shield(self._run_task), 10)
         except TimeoutError:
@@ -345,23 +468,49 @@ class LiveFront:
 
     async def _run(self) -> None:
         saver = asyncio.create_task(self._save_all())
+        why = LOST
         try:
             await self._converse()
+        except NotConnected as exc:
+            why = str(exc)
+            logger.warning("Live voice can't start (bot=%s): %s", self.key[0], why)
         except Exception:
             logger.exception("Live voice failed (bot=%s)", self.key[0])
         if not self._closing:
-            await self._give_back()
+            await self._give_back(why)
         if self._charging is not None:
             await self._charging
             await self._charge()  # once more, if the last report failed
         await saver
 
-    async def _converse(self) -> None:
-        info = await self._post("start", self._scope())
+    async def open(self) -> None:
+        """Connect the voice; :meth:`start` then gives it the call."""
+        asked = {"narrator": True} if self._asked_for else {}
+        self._pronoun = self._bots_pronoun()
+        info = await self._post(
+            "start", {**self._scope(), **asked, "pronoun": self._pronoun}
+        )
         self._model = info["model"]
         voice = start_voice(info)
         await voice.open()
         self._voice, self._opened_at = voice, time.time()
+
+    def _bots_pronoun(self) -> str:
+        """By the voice the bot itself speaks with, never by Narrator's."""
+        gender = get_registry().voice_gender(self._call.tts_voice)
+        return PRONOUNS.get(gender or "", "they")
+
+    async def bot_voice_changed(self) -> None:
+        pronoun = self._bots_pronoun()
+        if pronoun != self._pronoun:
+            self._pronoun = pronoun
+            await self._note(PRONOUN_NOTE.format(pronoun))
+
+    async def _converse(self) -> None:
+        if self._voice is None:
+            await self.open()
+        voice = self._voice
+        assert voice is not None
         if self._closing:
             await voice.close()
             return
@@ -387,7 +536,7 @@ class LiveFront:
             if not self._closing:
                 await voice.close()
 
-    async def _give_back(self) -> None:
+    async def _give_back(self, why: str) -> None:
         """The session ended by itself: open another, or go on without one."""
         call = self._call
         again = self._voice is not None and (
@@ -397,16 +546,17 @@ class LiveFront:
         if call.front is not self or call.ended:
             return
         if again:
-            call.front = LiveFront(call)
+            call.front = LiveFront(call, asked=self._asked_for)
             call.front.start()
             return
         if not call.stt_link.started:
             await call.stt_link.start_up()
-        call.live_voice = False
-        call.front = None
+        call.narrator, call.front = False, None
+        call.who_speaks.cancel()
+        await call.who_speaks.tell(changed=True)
         call.waiting_for_user_start_time = call.audio_received_sec()
         await call.set_phase("listening")
-        await self._out(ora.BawtHubVoiceNotice(text=LOST))
+        await self._out(ora.BawtHubVoiceNotice(text=f"{why} {GOES_ON}"))
 
     async def _read(self, voice: LiveVoice) -> None:
         async for event in voice.events():
@@ -442,7 +592,31 @@ class LiveFront:
         else:
             self._hand_over(event.work_id)
 
+    def _goes_on_to_them(self, event: SpokenAudio | SpokenText) -> bool:
+        """The voice told a reply, and after a pause answers what they said since."""
+        line, now = self._spoken, time.time()
+        return (
+            line is not None
+            and bool(line.tells)
+            and not self._told
+            and ends_sentence(line.text)
+            and now - max(line.last, self._last_loud) >= GAP_SEC
+            and any(
+                heard.start - line.start > LATE_WORDS_SEC
+                and not _HUM.fullmatch(heard.text)
+                for heard in self._heard
+            )
+            and (
+                _loud(event.pcm)
+                if isinstance(event, SpokenAudio)
+                else _WORD.search(event.text) is not None
+            )
+        )
+
     async def _say(self, event: SpokenAudio | SpokenText) -> None:
+        if self._spoken is not None and self._goes_on_to_them(event):
+            self._save_heard(before=self._spoken.start)
+            self._finish_spoken()
         if isinstance(event, SpokenAudio):
             await self._on_audio(event.pcm)
         else:
@@ -459,13 +633,50 @@ class LiveFront:
         if self._voice is not None:
             await self._voice.note(text, work_id)
 
-    async def _tell(self, text: str, work_id: str | None = None) -> None:
-        if self._voice is not None:
-            # Another line starts here, and it retells this.
+    async def _tell_reply(self, work: Work, text: str, work_id: str | None) -> None:
+        """Have it tell the next part of a reply, in short."""
+        goes_on = bool(work.told)
+        work.told += text
+        if await speech_text(text):
+            await self._tell(
+                text,
+                work_id,
+                "reply",
+                telling=work.told,
+                goes_on=goes_on,
+                prompt=work.prompt,
+            )
+        else:
+            await self._note("Code, which the user sees in the chat.", work_id)
+
+    async def _tell(
+        self,
+        text: str,
+        work_id: str | None = None,
+        kind: Literal["reply", "progress", "own words"] = "progress",
+        *,
+        telling: str = "",
+        goes_on: bool = False,
+        prompt: str = "",
+    ) -> None:
+        """Have it say something: ``telling`` is the reply it is about, so far, and
+        ``prompt`` the chat message that answers."""
+        if self._voice is None:
+            return
+        if self._spoken is None or not goes_on or self._spoken.tells != prompt:
+            # Another line starts here, and it is this.
             if self._spoken is not None:
                 self._save_heard(before=self._spoken.start)
             self._finish_spoken()
-            self._told, self._telling = True, text
+        elif self._cut is not None:
+            self._cut.told = telling
+        self._told, self._told_at, self._telling = True, time.time(), telling
+        self._tells = prompt
+        if kind == "reply":
+            await self._voice.tell_reply(text, work_id)
+        elif kind == "progress":
+            await self._voice.tell_progress(text, work_id)
+        else:
             await self._voice.tell(text, work_id)
 
     async def _charge(self) -> None:
@@ -552,8 +763,14 @@ class LiveFront:
         ):
             return  # it may be answering the words they are just finishing
         logger.info("Live voice: talked over, silenced")
+        self._hush()
         await self._out(ora.BawtHubInterruptedByVAD())
         await self._silence()
+
+    def _hush(self) -> None:
+        """The caller cut in: a reply being told isn't taken up again."""
+        for work in self._work:
+            work.hushed = work.hushed or bool(work.told)
 
     def _cleared(self) -> None:
         """The page dropped what it had left to play."""
@@ -724,10 +941,12 @@ class LiveFront:
     async def _open_spoken(self) -> Line:
         now = time.time()
         if self._spoken is None:
+            self._spoken = Line(
+                "assistant", now, last=now, tells=self._tells if self._told else ""
+            )
             # With a question of the caller's still open, it answers that too.
-            retelling = self._told and not self._heard
-            self._spoken = Line("assistant", now, last=now, retelling=retelling)
-            self._cut = Cut(self._spoken, self._telling if retelling else "")
+            told = self._told and not self._heard
+            self._cut = Cut(self._spoken, self._telling if told else "")
             if self._resuming is not None:
                 self._resuming.over = True  # this line has what was left of it
                 self._resuming = None
@@ -760,7 +979,14 @@ class LiveFront:
             self._cut.word_ends += [said + w.end() for w in re.finditer(r"\S+", text)]
         line.text += text
         await self._out(
-            ora.ResponseTextDelta(delta=text, at=0.0, end=WORD_SEC, spaced=True)
+            ora.ResponseTextDelta(
+                delta=text,
+                at=0.0,
+                end=WORD_SEC,
+                spaced=True,
+                line_id=line.id,
+                tells=line.tells,
+            )
         )
 
     def _on_heard(self, text: str) -> str:
@@ -859,9 +1085,7 @@ class LiveFront:
         """Write the lines in order, each before the page hears of it."""
         while (line := await self._saves.get()) is not None:
             content = tidy(line.text)
-            saved = (
-                not content or line.retelling or await self._save_line(line, content)
-            )
+            saved = not content or await self._save_line(line, content)
             await self._out(
                 ora.ResponseAudioDone()
                 if line.role == "assistant"
@@ -879,6 +1103,7 @@ class LiveFront:
             "content": content,
             "timestamp": line.start,
             **({"after": line.after} if line.after else {}),
+            **({"tells": line.tells} if line.tells else {}),
         }
         for wait in (SAVE_AGAIN_SEC, None):
             try:
@@ -908,11 +1133,12 @@ class LiveFront:
         text: str,
         work_id: str | None,
         opening: bool = False,
+        attachments: bool = True,
     ) -> None:
         # What the voice says from their first word on follows the request.
         began = lines[0].start if lines else time.time()
         work = Work(began=began, lines=lines, unsent=text)
-        self._start(work, self._do_work(work, work_id, opening))
+        self._start(work, self._do_work(work, work_id, opening, attachments))
 
     def _start(self, work: Work, doing: Any) -> None:
         self._work.add(work)
@@ -931,30 +1157,45 @@ class LiveFront:
         if self._heard:
             return  # they went on to something else
         logger.info("Carrying on a line cut off by a dropped connection")
+        if cut.told:
+            await self._note(
+                "You were telling the user the short version of this, which the bot "
+                f"wrote: {cut.told}"
+            )
+        said = tidy(cut.line.text)
         await self._tell(
             "The connection dropped while you were talking, and is back. "
-            f"You were telling the user: {cut.told or tidy(cut.line.text)}\n"
+            f"You were telling the user: {said}\n"
             f"They heard you say: {heard or '(nothing)'}\n"
             "Go on with what they didn't hear. Don't repeat what they heard, and "
-            "don't mention the connection."
+            "don't mention the connection.",
+            kind="own words",
+            telling=cut.told,
+            prompt=cut.line.tells,
         )
-        self._telling, self._resuming = cut.told or cut.line.text, cut
+        self._resuming = cut
 
     async def _tell_news(self, work: Work, text: str) -> None:
         await self._opened.wait()
         await self._quiet()
         note_chat_moved_on(self._call.user_id, self._call.bot_id, work.began)
-        await self._tell(f"News: {text[:MAX_TOLD_CHARS]}")
+        await self._tell_reply(work, text, None)
+        await self._note(WHOLE_NOTE)
 
-    async def _quiet(self) -> None:
+    async def _quiet(self, gap: float | None = None) -> None:
         """Wait until nobody is talking and the caller's last question is answered.
 
-        Told something earlier, the voice runs it into that answer, and the
-        whole line is saved although the chat already has half of it.
+        Told something earlier, the voice runs it into that answer.
         """
         until = time.time() + CALLER_TALKS_SEC
         while (
-            self._speaking(GAP_SEC)
+            self._speaking(GAP_SEC if gap is None else gap)
+            # What it was told last hasn't started to sound.
+            or (
+                self._last_loud < self._told_at
+                and time.time() - self._told_at < TOLD_STARTS_SEC
+                and not self._silenced_at
+            )
             or time.time() - self._last_heard
             < (NEWS_WAITS_SEC if self._heard else GAP_SEC)
             # Their words arrive a second or more behind their voice.
@@ -968,6 +1209,45 @@ class LiveFront:
             )
         ):
             await asyncio.sleep(0.05)
+
+    async def _tell_as_written(self, work: Work, work_id: str | None) -> None:
+        """Pass the bot's reply on while it is being written, a part at a time."""
+        wait, since = PROGRESS_SEC, time.time()
+        while not work.ended or work.unsaid or work.written.strip():
+            await asyncio.sleep(0.05)
+            if work.hushed and (end := work.whole()):
+                work.unsaid += work.written[:end]
+                work.written = work.written[end:]
+            if unsaid := work.unsaid:
+                work.told, work.unsaid = work.told + unsaid, ""
+                await self._note(
+                    "The user cut in, so this part of the bot's reply isn't to be "
+                    f"said: {unsaid}",
+                    work_id,
+                )
+            elif work.whole():
+                await self._quiet(NEXT_PART_SEC if work.told else None)
+                if self._reply.handed_off.is_set():
+                    return  # the call goes on with another bot; the rest is in the chat
+                if work.hushed or not (end := work.whole()):
+                    continue
+                part, work.written = work.written[:end], work.written[end:]
+                work.doing = ""
+                await self._tell_reply(work, part, work_id)
+            elif not work.hushed and self._silent_for(since) >= wait:
+                await self._quiet()
+                if not (work.hushed or work.ended or work.written.strip()):
+                    doing, work.doing, wait = work.doing, "", MORE_PROGRESS_SEC
+                    await self._tell(
+                        doing or still_working(time.time() - work.began),
+                        work_id,
+                        prompt=work.prompt,
+                    )
+
+    def _silent_for(self, since: float) -> float:
+        """How long nobody has said anything, from ``since`` on."""
+        latest = max(self._last_loud, self._last_heard, self._told_at, since)
+        return time.time() - latest
 
     async def _settled(self, work: Work) -> str:
         """The request, once the caller's last words are in.
@@ -987,6 +1267,7 @@ class LiveFront:
         work: Work,
         work_id: str | None,
         opening: bool,
+        attachments: bool,
     ) -> None:
         call = self._call
         request = "" if opening else work.unsent or await self._settled(work)
@@ -1005,7 +1286,7 @@ class LiveFront:
             await self._out(ora.BawtHubVoiceNotice(text=notice, failed=llm.failed))
 
         llm = StatelessLLMStream(
-            tts_mode=True,
+            narrated=True,
             include_summaries=call.include_summaries,
             animations=call.animations,
             avatar_visible=call.avatar_visible,
@@ -1015,7 +1296,12 @@ class LiveFront:
             session_id=call.session_id,
         )
 
+        carried = CarriedAttachments(
+            call.attachments, llm, request, lambda e: call.output_queue.put_nowait(e)
+        )
+
         def accepted() -> None:
+            carried.settle()
             work.position = time.time()
             note_chat_moved_on(call.user_id, call.bot_id, work.position)
 
@@ -1030,17 +1316,31 @@ class LiveFront:
                 )
                 work.items = []
 
+        def stepped(doing: str) -> None:
+            work.doing = doing
+            if work.hushed:  # what it writes from here on isn't what they cut into
+                work.unsaid, work.written = work.unsaid + work.written, ""
+                work.hushed = False
+
+        llm.on_step = stepped
         llm.on_accepted = accepted
         llm.on_sent = sent
         ticket = llm.call_handover_ticket = call.switch.ticket
         messages = [{"role": "user", "content": request}]
+        if attachments and not opening:
+            await carried.take()
         question, self._question_id = self._question_id, None
-        spoken = await answer_spoken(
-            bot=call.bot_id,
-            user_id=call.user_id or "default",
-            text=request,
-            question_id=question,
-            on_sent=sent,
+        # As with a typed message, one that carries attachments answers no form.
+        spoken = (
+            None
+            if carried
+            else await answer_spoken(
+                bot=call.bot_id,
+                user_id=call.user_id or "default",
+                text=request,
+                question_id=question,
+                on_sent=sent,
+            )
         )
         new_turn = True
         open_stream: Callable[[], AsyncIterator[str]]
@@ -1052,35 +1352,31 @@ class LiveFront:
         else:
             open_stream, new_turn = answer_stream(spoken, llm, messages)
         if new_turn:
-            work.ref = llm.user_message_id
+            work.ref = work.prompt = llm.user_message_id
             if not opening:
                 self._asked = (work.began, llm.user_message_id)
                 call.switch.words_sent(llm.user_message_id)
+        else:
+            carried.settle()  # The words answered a form; no message goes.
         stream = call.switch.until_handed_off(
             self._reply, stream_with_retry(open_stream, [0], lambda: self._closing)
         )
-        said = ""
-        rest = ""
+        telling = asyncio.create_task(self._tell_as_written(work, work_id))
         try:
             async for delta in idle_marked(stream, REPLY_IDLE_SEC):
-                if delta is not None:
-                    rest += delta
-                elif rest.strip() and ends_sentence(rest):
-                    await self._quiet()
-                    said, rest = said + rest, ""
-                    work.told = said
-                    await self._tell(
-                        f"Update: {said[-MAX_TOLD_CHARS:].strip()}", work_id
-                    )
+                work.written += delta or ""
+                work.paused = delta is None
                 self._question_id = llm.spoken_question_id or self._question_id
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Live voice work got no reply: %r", exc)
+            carried.settle(exc)
             if spoken is None and (
                 not llm.request_sent or refused_before_admission(exc)
             ):
                 work.unsent = ""  # the page has them now
                 if self._asked[1] == llm.user_message_id:
                     self._asked = (0.0, "")  # the chat never gets that message
+                work.prompt = ""
                 problems.append(NOT_SENT_NOTICE)
                 await self._out(
                     ora.BawtHubVoiceNotice(
@@ -1095,27 +1391,32 @@ class LiveFront:
                 await self._out(
                     ora.BawtHubVoiceNotice(text=LOST_REPLY_NOTICE, failed=True)
                 )
+        except BaseException as exc:
+            carried.settle(exc)
+            telling.cancel()
+            raise
         finally:
             if ticket is not None and llm.request_sent:
                 call.switch.ticket_used(ticket)
-        if not self._reply.handed_off.is_set():
+        if llm.replaced:
+            telling.cancel()
+        work.ended = True
+        await asyncio.gather(telling, return_exceptions=llm.replaced)
+        if not self._reply.handed_off.is_set() and (problems or not work.told):
             await self._quiet()
         if self._reply.handed_off.is_set():
             return  # the call goes on with another bot; the rest is in the chat
         work.ref = ""  # from here on this call has it
         if llm.replaced:
             await self._note(REPLACED_NOTE, work_id)
-        elif rest.strip():
-            more = "" if len(rest) <= MAX_TOLD_CHARS else "\n(The rest is in the chat.)"
-            await self._tell(f"Result: {rest[:MAX_TOLD_CHARS].strip()}{more}", work_id)
         elif problems:
-            await self._tell(f"Problem: {problems[-1]}", work_id)
-        elif said:
-            await self._note("Done. The last update was the whole result.", work_id)
+            await self._tell(problems[-1], work_id, prompt=work.prompt)
+        elif work.told:
+            await self._note(WHOLE_NOTE, work_id)
         elif llm.settled:
             await self._note(
                 "This joined work already running; its result covers it.", work_id
             )
         else:
             await self._out(ora.BawtHubVoiceNotice(text=LOST_REPLY_NOTICE, failed=True))
-            await self._tell(f"Problem: {LOST_REPLY_NOTICE}", work_id)
+            await self._tell(LOST_REPLY_NOTICE, work_id, prompt=work.prompt)

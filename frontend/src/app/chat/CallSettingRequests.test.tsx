@@ -93,6 +93,24 @@ test("another voice is one no other bot uses, or a shared one when all are taken
   assert.equal((await ask("voice", "next")).value, "Amber Light · moshi", "a free starred one before the rest");
 });
 
+test("who speaks: Narrator, the bot itself, and why it can't be", async () => {
+  useVoiceCallControls.setState({ narrator: false });
+  let refusal = "";
+  call = { ...call, setNarrator: async (on: boolean) => {
+    if (refusal) throw new Error(refusal);
+    useVoiceCallControls.setState({ narrator: on });
+  } };
+  assert.deepEqual(await ask("voice_mode", "narrator").then((r) => [r.value, r.was, r.changed]), ["OpenAI Narrator", "Ada's own voice", true]);
+  for (const own of ["own", "your own voice", "back"]) {
+    assert.equal((await ask("voice_mode", own)).value, "Ada's own voice", own);
+    assert.equal((await ask("narrator", "on")).value, "OpenAI Narrator");
+  }
+  refusal = "OpenAI Narrator can't start right now.";
+  useVoiceCallControls.setState({ narrator: false });
+  assert.match(String((await ask("voice_mode", "narrator")).error), /wasn't changed: OpenAI Narrator can't start/);
+  assert.equal(store().narrator, false);
+});
+
 test("speed is this bot's own, and starts from its voice's", async () => {
   assert.equal((await ask("speech_speed")).value, "Voice default (Normal)");
   assert.equal((await ask("speed", "down")).value, "0.9×");
@@ -161,7 +179,7 @@ async function mounted(accept: boolean, run: (posts: Post[], send: (event: objec
   ));
   let n = 0;
   const send = (event: object) => act(async () => {
-    emitAppEvent("app:call-setting", { request_id: `r${++n}`, bot_id: "ada", ts: Date.now() / 1000, expires_in: 30, ...event });
+    emitAppEvent("action" in event ? "app:call-action" : "app:call-setting", { request_id: `r${++n}`, bot_id: "ada", ts: Date.now() / 1000, expires_in: 30, ...event });
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   try {
@@ -198,4 +216,20 @@ test("a window without this bot's call, or whose claim is refused, changes nothi
     assert.deepEqual(posts.map((p) => p.claimed), [true]);
   });
   assert.equal(store().volume, 1);
+});
+
+test("TASK-4660: an action runs only when the user asked in this turn, or in a private conversation, which keeps no messages", async () => {
+  await mounted(true, async (posts, send) => {
+    useVoiceCallControls.setState({ localControls: call, callThread: null });
+    const said = () => String(posts.at(-1)?.answer?.done ?? posts.at(-1)?.answer?.error);
+    await send({ action: "stop_playback", user_wrote: false });
+    assert.match(said(), /did not ask/);
+    await send({ action: "stop_playback", user_wrote: true });
+    assert.match(said(), /was stopped/);
+    useVoiceCallControls.setState({ callThread: "private-1" });
+    await send({ action: "stop_playback", user_wrote: false });
+    assert.match(said(), /was stopped/);
+    assert.deepEqual(posts.map((p) => p.claimed ?? "answer"), [true, "answer", true, "answer", true, "answer"]);
+    useVoiceCallControls.setState({ callThread: null });
+  });
 });

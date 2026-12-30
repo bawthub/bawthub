@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from bawthub.bot_profile import call_bot_profile, is_private
+from bawthub.page_place import Place
 
 if TYPE_CHECKING:
     from bawthub.call_switch import CallSwitch
@@ -71,6 +72,8 @@ class _Connection:
     end_reason: str | None = None
     # TASK-3794: the page running it, as that page names itself.
     page_id: str = ""
+    # TASK-4731: the computer it runs on; unknown for a call from outside a page.
+    place: Place = Place()
     # TASK-3473: speaks a reply the call didn't start (a bot delivery) after
     # whatever the call is saying now.
     speak: Callable[..., None] | None = None
@@ -128,11 +131,15 @@ class VoiceSessions:
 
         return _unsubscribe
 
-    def connect(self, task: asyncio.Task, page_id: str = "") -> str:
+    def connect(
+        self, task: asyncio.Task, page_id: str = "", place: Place | None = None
+    ) -> str:
         if self._park is not None:
             raise AdmissionDenied("Voice admission is closed")
         connection_id = uuid.uuid4().hex
-        self._connections[connection_id] = _Connection(task=task, page_id=page_id)
+        self._connections[connection_id] = _Connection(
+            task=task, page_id=page_id, place=place or Place()
+        )
         return connection_id
 
     def replace_page_calls(self, page_id: str) -> bool:
@@ -501,6 +508,15 @@ class VoiceSessions:
         """
         return bool(user_id) and any(
             connection.user_id == user_id and connection.bot_id is not None
+            for connection in self._connections.values()
+        )
+
+    def call_open_at(self, user_id: str, place: Place) -> bool:
+        """Whether one of this user's live calls runs on ``place``'s computer."""
+        return any(
+            connection.user_id == user_id
+            and connection.bot_id is not None
+            and connection.place.same_computer(place)
             for connection in self._connections.values()
         )
 

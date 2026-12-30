@@ -14,7 +14,30 @@ export type SecretRequest = {
   purpose: string;
   expiry: ExpiryChoice;
   alreadyStored: boolean;
+  /** Set when the form connects a provider's API key instead of storing a secret for the bot (TASK-4695). */
+  providerKey: ProviderKeyRequest | null;
 };
+
+export type ProviderKeyRequest = {
+  providerId: string;
+  /** "Anthropic API" */
+  provider: string;
+  keyName: string;
+  /** The key saving replaces, as it was when the bot asked. */
+  replaces: { last4: string | null; since: string } | null;
+};
+
+function providerKeyRequest(row: Record<string, unknown>): ProviderKeyRequest | null {
+  const providerId = str(row.provider_id);
+  const provider = str(row.provider);
+  if (!providerId || !provider) return null;
+  const since = str(row.replaces_since);
+  return {
+    providerId, provider,
+    keyName: str(row.key_name) ?? provider,
+    replaces: since ? { last4: str(row.replaces_last4) ?? null, since } : null,
+  };
+}
 
 /** The form a completed, accepted request asks for; null otherwise. */
 export function secretRequest(call: ToolActivityCall): SecretRequest | null {
@@ -29,6 +52,7 @@ export function secretRequest(call: ToolActivityCall): SecretRequest | null {
       purpose: str(args.purpose) ?? "",
       expiry: expiryChoice(args.expires),
       alreadyStored: row.already_stored === true,
+      providerKey: providerKeyRequest(row),
     };
   }));
 }
@@ -36,4 +60,25 @@ export function secretRequest(call: ToolActivityCall): SecretRequest | null {
 /** The chat message that tells the bot the secret is ready. Never a value. */
 export function savedSecretMessage(name: string): string {
   return `Saved secret \`${name}\`.`;
+}
+
+/** `Anthropic API key "Account 1"`, or `Tavily key` for a provider with only one. */
+export function keyTitle({ provider, keyName }: ProviderKeyRequest): string {
+  return keyName === provider ? `${provider} key` : `${provider} key "${keyName}"`;
+}
+
+/** In backticks, so nothing a name or a provider's error says reads as the user's own request. */
+const quoted = (text: string) => `\`${text.replace(/[`\s]+/g, " ").trim()}\``;
+
+const quotedTitle = ({ provider, keyName }: ProviderKeyRequest) =>
+  keyName === provider ? `${provider} key` : `${provider} key ${quoted(keyName)}`;
+
+/** Tells the bot the key works. Never the key. */
+export function keySavedMessage(request: ProviderKeyRequest, last4: string | null): string {
+  return `The ${quotedTitle(request)} is connected${last4 ? `. It ends in ${last4}` : ""}.`;
+}
+
+/** Tells the bot why it doesn't. */
+export function keyRefusedMessage(request: ProviderKeyRequest, why: string): string {
+  return `The ${quotedTitle(request)} is not connected: ${quoted(why)}`;
 }

@@ -163,8 +163,11 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
       && animation.timeline === document.timeline && Number.isFinite(Number(animation.effect?.getComputedTiming().endTime)));
     await atMost(3_000, Promise.all(moving.map((animation) => animation.finished.catch(() => null))));
 
-    // Pictures below the fold may not have loaded yet.
     const images = Array.from(page.querySelectorAll("img"));
+    // The viewer sends a page the user's uploads after it loads (withMediaBridge), and may refuse one.
+    const unsent = () => images.filter((image) => image.hasAttribute("data-pg-src") && !image.src);
+    for (const until = Date.now() + 5_000; unsent().length && Date.now() < until;) await atMost(50, new Promise(() => {}));
+    // Pictures below the fold may not have loaded yet.
     for (const image of images) if (image.loading === "lazy") image.loading = "eager";
     await atMost(10_000, Promise.all([document.fonts?.ready, ...images.map((image) => image.decode?.().catch(() => null))]));
 
@@ -248,7 +251,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
       const initial = getComputedStyle(probe);
       const names = Array.from(initial).filter((name) => !name.startsWith("--")
         && !/(^|-)(inline|block)(-|$)/.test(name)
-        && !/^(transition|animation|scroll|overscroll|view-|timeline|container|contain|content-visibility|will-change|cursor|pointer-events|user-|-webkit-user|touch-action|caret|aspect-ratio|interactivity|page|break-|orphans|widows|speak|-webkit-locale|-webkit-tap|(x|y|r|d|cx|cy|rx|ry|zoom)$)/.test(name));
+        && !/^(transition|animation|scroll|overscroll|view-|timeline|container|contain|content-visibility|will-change|cursor|pointer-events|user-|-webkit-user|touch-action|caret|aspect-ratio|interactivity|page$|speak|-webkit-locale|-webkit-tap|(x|y|r|d|cx|cy|rx|ry|zoom)$)/.test(name));
       const defaults = names.map((name) => initial.getPropertyValue(name));
       const styleText = (style: CSSStyleDeclaration) => {
         let text = "";
@@ -376,7 +379,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
           // A very narrow drawing can round to 0 one way.
           const loaded = el.naturalWidth > 0 || el.naturalHeight > 0;
           copy = picture(src && loaded ? token(src) : null);
-          if (src && !loaded) missing++;
+          if (!loaded && (src || el.hasAttribute("data-pg-src"))) missing++;
         } else if (el instanceof HTMLVideoElement || el instanceof HTMLCanvasElement) {
           const poster = el instanceof HTMLVideoElement && el.poster ? token(el.poster) : null;
           const shown = pixels(el) || poster;

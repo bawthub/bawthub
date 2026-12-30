@@ -17,8 +17,8 @@ def anyio_backend():
     return "asyncio"
 
 
-PC = Place("Windows", "10.0.0.1", "16")
-PHONE = Place("Android", "10.0.0.1", "8")
+PC = Place("pc-browser")
+PHONE = Place("phone-browser")
 
 
 class Window(cw.Page):
@@ -43,8 +43,15 @@ def _open(*windows: Window) -> cw.CallWindows:
     return hub
 
 
-def _ask(hub: cw.CallWindows, window: Window, reply: str, read_aloud: bool = False):
-    hub.receive(window, {"type": "speak", "reply": reply, "read_aloud": read_aloud})
+def _ask(
+    hub: cw.CallWindows,
+    window: Window,
+    reply: str,
+    read_aloud: bool = False,
+    waited_ms: Any = 0,
+):
+    ask = {"type": "speak", "reply": reply, "read_aloud": read_aloud}
+    hub.receive(window, {**ask, "waited_ms": waited_ms})
 
 
 def _done(hub: cw.CallWindows, window: Window):
@@ -77,6 +84,31 @@ async def test_the_avatar_goes_before_a_browser_that_waited_longer():
     assert browser.may_speak("b1") and not tab.may_speak("t2")
     _done(hub, browser)
     assert tab.may_speak("t2")
+
+
+async def test_bubbles_play_in_the_order_they_arrived_across_windows():
+    """TASK-4681: b2 was ready long before a2, but its window asks later."""
+    one, two = Window("1"), Window("2")
+    hub = _open(one, two)
+    _ask(hub, one, "a|t#1")
+    _ask(hub, two, "b|t#1")
+    _ask(hub, one, "a|t#2")
+    assert two.may_speak("b|t#1") and not one.may_speak("a|t#2")
+    _ask(hub, two, "b|t#2", waited_ms=10_000)
+    assert two.may_speak("b|t#2") and not one.may_speak("a|t#2")
+    _done(hub, two)
+    assert one.may_speak("a|t#2")
+
+
+@pytest.mark.parametrize("waited", [None, "9", -1, float("nan"), float("inf")])
+async def test_a_wait_that_makes_no_sense_counts_as_none(waited: Any):
+    one, two, three = Window("1"), Window("2"), Window("3")
+    hub = _open(one, two, three)
+    _ask(hub, one, "a1")
+    _ask(hub, two, "b1")
+    _ask(hub, three, "c1", waited_ms=waited)
+    _done(hub, one)
+    assert two.may_speak("b1") and not three.may_speak("c1")
 
 
 async def test_another_computer_is_not_held_up():

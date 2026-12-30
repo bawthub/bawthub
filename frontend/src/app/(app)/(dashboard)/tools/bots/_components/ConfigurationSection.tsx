@@ -1,6 +1,5 @@
 import { type Dispatch, type SetStateAction, useState } from "react";
 import { Select, Notice } from "@/lib/ui";
-import type { SelectOption } from "@/lib/ui";
 import { AddModelDialog } from "@/app/models/AddModelDialog";
 import { ModelSelect } from "@/app/models/ModelSelect";
 import { runtimeLabel } from "@/app/models/endpointOptions";
@@ -15,7 +14,6 @@ import type { BotEditorForm } from "../_lib/types";
 import { useBotRuntime } from "../_lib/useBotRuntime";
 import { useCompactSize } from "../_lib/compactSize";
 import { useInheritedTimeout } from "../_lib/useInheritedTimeout";
-import { BotVoiceSelect } from "./BotVoiceSelect";
 import {
   PROMPT_CACHE_TTLS,
   TTL_INHERIT,
@@ -33,7 +31,6 @@ export function ConfigurationSection({
   onVisibleEndpointsChange,
   subagentModels,
   routeEndpoints,
-  voiceSelectOptions,
   globalPromptCacheTtl,
   saved = null,
   lastUsed,
@@ -44,7 +41,6 @@ export function ConfigurationSection({
   onVisibleEndpointsChange: (endpoints: ModelEndpoint[]) => void;
   subagentModels: ModelRecord[];
   routeEndpoints: ModelEndpoint[];
-  voiceSelectOptions: SelectOption[];
   /** Global prompt_cache_ttl, shown as what Inherit resolves to. */
   globalPromptCacheTtl: StoredSettingRow;
   /** The form as last loaded or saved. */
@@ -139,11 +135,6 @@ export function ConfigurationSection({
             </p>
           </div>
         )}
-        <label className="block">
-          <span className="text-caption text-white/50">Default Voice</span>
-          <BotVoiceSelect value={form.default_voice} onChange={(v) => setForm({ ...form, default_voice: v })}
-            options={voiceSelectOptions} size="sm" className="mt-0.5" />
-        </label>
         {form.agent_backend !== "default" && (
           <>
             {form.agent_backend === "claude-code" && (

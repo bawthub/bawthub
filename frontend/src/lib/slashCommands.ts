@@ -1,5 +1,6 @@
 import {
   Forward,
+  Gauge,
   History,
   Plus,
   Sparkles,
@@ -48,6 +49,7 @@ export const ICONS: Record<string, LucideIcon> = {
   Bookmark,
   Terminal,
   Users,
+  Gauge,
 };
 
 /** Ordered icon names for the editor's icon picker. */
@@ -155,12 +157,17 @@ const EMPTY: SlashParseResult = {
  * Once the user types a space after the trigger they've committed to a command,
  * so matches narrow to that single exact command (showing its arg hints) rather
  * than the prefix list.
+ *
+ * `browsing` is for a "/" the slash button put before a message already there:
+ * the words after it (line breaks too) are that message, not a commitment, so
+ * matches stay the prefix list.
  */
 export function parseSlash(
   value: string,
   commands: SlashCommand[] = DEFAULT_SLASH_COMMANDS,
+  browsing = false,
 ): SlashParseResult {
-  if (!value.startsWith("/") || value.includes("\n")) return EMPTY;
+  if (!value.startsWith("/") || (!browsing && value.includes("\n"))) return EMPTY;
 
   const body = value.slice(1);
   const spaceIdx = body.search(/\s/);
@@ -189,7 +196,7 @@ export function parseSlash(
     if (title.includes(lowerQ)) return 3;
     return 99;
   };
-  const matches = committed
+  const matches = committed && !browsing
     ? exact
       ? [exact]
       : []
@@ -250,7 +257,8 @@ export function remainingArgHint(cmd: SlashCommand, argsText: string): string {
 
 /** What picking a slash command does to the composer draft. */
 export type SlashOutcome =
-  | { kind: "action"; actionId: AppActionId; text: string }
+  /** `draft` is what stays in the bar: words the action has no use for. */
+  | { kind: "action"; actionId: AppActionId; text: string; draft: string }
   | { kind: "insert"; text: string }
   | { kind: "send"; text: string };
 
@@ -262,8 +270,11 @@ export type SlashOutcome =
  * the trigger as its text (`/all fix your tree` → "fix your tree").
  */
 export function resolveSlashOutcome(cmd: SlashCommand, draft: string, mode: "insert" | "run"): SlashOutcome {
-  const { argsText } = parseSlash(draft);
-  if (cmd.actionId) return { kind: "action", actionId: cmd.actionId, text: argsText.trim() };
+  const { argsText } = parseSlash(draft, undefined, true);
+  if (cmd.actionId) {
+    const takesText = findAppAction(cmd.actionId)?.acceptsText;
+    return { kind: "action", actionId: cmd.actionId, text: argsText.trim(), draft: takesText ? "" : argsText };
+  }
   const text = argsText
     ? cmd.template.endsWith(" ") ? cmd.template + argsText : `${cmd.template} ${argsText}`
     : cmd.template;

@@ -7,8 +7,8 @@
  * list and are written straight into the cache. A reminder opens its bot's chat,
  * a report opens the report page. The X cancels a reminder, or dismisses one that
  * didn't go off, and leaves Undo in its place for a few seconds. A new install
- * also gets things to try, until the first reminder. Nothing renders when there
- * is nothing to show.
+ * also gets things to try, until the first reminder. With nothing to show, a wide
+ * Home gets one line and other widths nothing.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,6 +28,7 @@ import { useRouter } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
+import { HomeIdleLine } from "./HomeIdleLine";
 import { scheduleMutation, scheduleRequest } from "./tools/schedules/api";
 
 const UNDO_MS = 6000;
@@ -97,12 +98,15 @@ export interface HomeComingUpPanelProps {
   /** Null once the person has had a reminder or hid them. */
   examples: { onTry: (text: string) => void; onHide: () => void } | null;
   error: string | null;
+  /** What to say on a wide Home with nothing to show: undefined for no line at all, null while it isn't known. */
+  idle?: string | null;
 }
 
-/** The panel itself; renders nothing when there is nothing to show. */
-export function HomeComingUpPanel({ items, removed, restored, botOf, timeZone, now, onRemove, onUndo, examples, error }: HomeComingUpPanelProps) {
+/** The panel itself; with nothing to show, one quiet line on a wide Home and nothing elsewhere. */
+export function HomeComingUpPanel({ items, removed, restored, botOf, timeZone, now, onRemove, onUndo, examples, error, idle }: HomeComingUpPanelProps) {
   const [expanded, setExpanded] = useState(false);
-  if (items.length === 0 && !examples && !error) return null;
+  if (items.length === 0 && !examples && !error) return idle === undefined ? null
+    : <HomeIdleLine icon={CalendarClock} title="Coming up" text={idle} />;
   const more = items.length - COMING_UP_SHOWN;
   return (
     <section aria-labelledby="home-coming-up-title"
@@ -230,13 +234,13 @@ export function useComingUp(user: string) {
   const items = useMemo(() => sortComingUp([
     ...(query.data?.items ?? []).filter((item) => !removed.has(item.id)), ...removed.values(),
   ]), [query.data, removed]);
-  return { data: query.data, items, removed: useMemo(() => new Set(removed.keys()), [removed]), restored, error,
+  return { data: query.data, failed: query.isError && !query.data, items, removed: useMemo(() => new Set(removed.keys()), [removed]), restored, error,
     remove: (item: ComingUpItem) => save(item, true), undo: (item: ComingUpItem) => save(item, false) };
 }
 
-export default function HomeComingUp() {
+export default function HomeComingUp({ wide = false }: { wide?: boolean }) {
   const user = useAppStore((state) => state.selectedUser);
-  const { data, items, removed, restored, error, remove, undo } = useComingUp(user);
+  const { data, failed, items, removed, restored, error, remove, undo } = useComingUp(user);
   const now = useMinuteNow();
   const { bots } = useBots();
   const colors = useBotColors();
@@ -262,5 +266,6 @@ export default function HomeComingUp() {
 
   return <HomeComingUpPanel items={items} removed={removed} restored={restored} botOf={botOf} timeZone={viewerTimeZone()} now={now}
     onRemove={remove} onUndo={undo} error={error}
+    idle={!wide ? undefined : failed ? "Couldn’t load" : data ? "Nothing scheduled" : null}
     examples={offering ? { onTry, onHide: () => prefs.set(ACCOUNT_PREF_KEYS.comingUpExamplesHidden, true) } : null} />;
 }

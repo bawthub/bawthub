@@ -279,10 +279,10 @@ def test_the_turn_stays_open_while_the_callers_voice_is_heard() -> None:
 @pytest.mark.parametrize(
     ("last_word", "silence_sec", "prepares"),
     [
-        ("lights.", 0.2, False),
-        ("lights.", 0.4, True),
+        # TASK-4671: preparing takes most of the shortest pause.
+        ("lights.", 0.1, True),
         # An unfinished sentence waits longer, so it is prepared later.
-        ("lights", 0.4, False),
+        ("lights", 1.0, False),
         ("lights", 1.6, True),
     ],
 )
@@ -296,6 +296,27 @@ def test_the_turn_is_prepared_shortly_before_the_pause_ends_it(
     handler.review.prepare = lambda: asked.append(True)  # type: ignore[method-assign]
     stt = handler.stt_link.stt
     assert stt is not None
+    handler._prepare_near_pause(stt)  # pyright: ignore[reportPrivateUsage]
+    assert bool(asked) is prepares
+    assert handler.determine_pause() is False
+
+
+@pytest.mark.parametrize(
+    ("quiet", "punctuates", "prepares"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+)
+def test_quiet_prepares_a_turn_whose_last_word_is_not_written_yet(
+    quiet: bool, punctuates: bool, prepares: bool
+) -> None:
+    """TASK-4671: "a crow and a" looks unfinished until "raven?" is written."""
+    handler = _make_handler(replace(_GOOD, silence_sec=0.3, word_count=5))
+    handler.user_turn_last_word = "a"
+    handler.stt_link.punctuates = punctuates
+    handler.review.quiet_since = lambda _start: quiet  # type: ignore[method-assign]
+    asked: list[bool] = []
+    handler.review.prepare = lambda: asked.append(True)  # type: ignore[method-assign]
+    stt = cast(Any, handler.stt_link.stt)
+    stt.pause_prediction.value = 0.0
     handler._prepare_near_pause(stt)  # pyright: ignore[reportPrivateUsage]
     assert bool(asked) is prepares
     assert handler.determine_pause() is False

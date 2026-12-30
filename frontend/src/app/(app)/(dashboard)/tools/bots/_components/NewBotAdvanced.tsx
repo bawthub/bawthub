@@ -31,7 +31,7 @@ export interface AdvancedIds { slug: string; compact: string; timeout: string; r
 function summaryOf(draft: BotEditorForm, runtime: string, voice: string | null): string[] {
   const agent = draft.agent_backend !== "default";
   const memory = !draft.requires_memory ? "memory off" : !agent && draft.uses_tools ? "memory and tools on" : "memory on";
-  return [runtimeLabel(runtime), memory, voice ? `voice ${voice}` : "no voice"];
+  return [runtimeLabel(runtime), memory, voice ? `voice ${voice}` : "app default voice"];
 }
 
 /** The settings a new bot can start without touching. */

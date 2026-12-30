@@ -478,19 +478,6 @@ async def test_delivered_replies_wait_for_the_call_and_keep_order(
     assert spoken == ["first", "second"]
 
 
-@pytest.mark.asyncio
-async def test_delivered_goodbye_does_not_end_the_call(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # TASK-3473 review: a delivery ending in "bye!" must not hang up.
-    handler = BawtHubHandler()
-    handler.chatbot.chat_history = [{"role": "assistant", "content": "See you, bye!"}]
-    await handler.check_for_bot_goodbye(start_reply(handler, "See you, bye!"))
-    assert handler.output_queue.empty()
-    await handler.check_for_bot_goodbye(start_reply(handler))
-    assert not handler.output_queue.empty()
-
-
 def _call_with_deliveries(
     monkeypatch: pytest.MonkeyPatch, tts: FakeTTS, chunks: list[str], user: str
 ) -> BawtHubHandler:

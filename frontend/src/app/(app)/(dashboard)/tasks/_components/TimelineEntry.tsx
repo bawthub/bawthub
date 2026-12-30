@@ -75,9 +75,9 @@ const KIND_CONFIG: Record<
     label: "Awaiting answer",
     icon: Zap,
   },
-  review: {
+  "needs-you": {
     rgb: "250 204 21",
-    label: "Awaiting review",
+    label: "Needs you",
     icon: Eye,
   },
   blocked: {
@@ -503,7 +503,7 @@ function TimelineEntryContent({
   // ══════════════════════════════════════════════
 
   const taskKind =
-    entry.kind === "review" || entry.kind === "blocked" || entry.kind === "failed" || entry.kind === "queued" || entry.kind === "unassigned";
+    entry.kind === "needs-you" || entry.kind === "blocked" || entry.kind === "failed" || entry.kind === "queued" || entry.kind === "unassigned";
   const steps = entry.task?.steps ?? [];
   const dispatchable = entry.kind === "queued" && !!entry.task?.agentBotId;
 
@@ -600,14 +600,14 @@ function TimelineEntryContent({
         </div>
       )}
 
-      {/* Task footer: metadata plus status-specific controls. Review cards reuse
+      {/* Task footer: metadata plus status-specific controls. Needs-you cards reuse
           the full review workflow instead of exposing an approve-only shortcut. */}
       {/* Gated on real content, so an empty footer leaves no bare divider. */}
       {taskKind &&
         entry.task &&
         (hasTaskCardMeta(entry.task.priority, entry.task.project) ||
           dispatchable ||
-          entry.kind === "review") && (
+          entry.kind === "needs-you") && (
           <div className="border-t border-white/[0.06]">
             <TaskCardMeta priority={entry.task.priority} project={entry.task.project}>
               {dispatchable && (
@@ -628,7 +628,7 @@ function TimelineEntryContent({
                 </button>
               )}
             </TaskCardMeta>
-            {entry.kind === "review" && (
+            {entry.kind === "needs-you" && (
               <div className="px-4 pb-4 pt-3">
                 <ReviewPanel
                   task={entry.task}

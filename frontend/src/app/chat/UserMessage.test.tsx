@@ -8,6 +8,7 @@ import { derivePalette } from "./botColors";
 import { normalizeMessageAuthor, type MessageAuthor } from "./messageAuthor";
 import type { Message } from "./useChatStore";
 import { UserMessage } from "./UserMessage";
+import { useQueuedFolds } from "./turns/queuedRuns";
 
 // TASK-1647/1699: a message shows the ops-approver mark once, on the avatar. A
 // bot can author a user-side bubble (an inter-bot message); its big avatar
@@ -82,4 +83,25 @@ test("a person's bubble carries no grant mark", () => {
     color: null, avatar: null, avatarRender: null, presentationResolved: true,
   } as unknown as MessageAuthor);
   assert.doesNotMatch(html, /grant-gold/);
+});
+
+test("an opened system notice shows its original text, with no Markdown, emoji or clean-up (TASK-4733)", () => {
+  const system = { entity_type: "system", entity_id: "system", display_name: "System", status: "canonical" };
+  const content = '[Finished work: give them the **whole** answer :) <invoke name="x">]\n{"answer": "# Done\\n- `one` :thumbsup:", "done_by": "bot_a", "title": "Import"}';
+  const notice = { ...message, id: "raw-notice", content, author: normalizeMessageAuthor(system) } as Message;
+  const folded = render(normalizeMessageAuthor(system), notice);
+  assert.match(folded, /Bot A finished: Import/);
+  assert.doesNotMatch(folded, /whole/);
+  // Static markup reads the store's first state, so open it there.
+  const initial = useQueuedFolds.getInitialState();
+  const { open } = initial;
+  initial.open = { "raw-notice": true };
+  try {
+    const html = render(normalizeMessageAuthor(system), notice);
+    assert.ok(html.includes(renderToStaticMarkup(<>{content}</>)));
+    assert.doesNotMatch(html, /<strong|<code|<h1|chat-markdown/);
+    assert.match(html, /whitespace-pre-wrap/);
+  } finally {
+    initial.open = open;
+  }
 });

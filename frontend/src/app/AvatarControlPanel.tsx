@@ -268,7 +268,7 @@ function SceneTab({
       <div>
         <p className="text-caption font-semibold text-white/50 mb-2">Rim Light</p>
         <div className="flex flex-col gap-1.5">
-          <SliderRow label="Intensity" value={settings.rimLightIntensity} min={0} max={3} step={0.05} onChange={(v) => onChange({ rimLightIntensity: v })} />
+          <SliderRow label="Intensity" value={settings.rimLightIntensity} min={0} max={50} step={0.05} onChange={(v) => onChange({ rimLightIntensity: v })} />
           <div className="flex items-center gap-2">
             <span className="text-caption text-white/50 w-20 shrink-0">Color</span>
             <ColorSwatchInput value={settings.rimLightColor} onChange={(hex) => onChange({ rimLightColor: hex })} title="Light color" />

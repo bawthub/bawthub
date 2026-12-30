@@ -295,7 +295,7 @@ export default function RelayPage() {
   const actionEntries = useMemo(() => data.entries.filter((e) => e.kind !== "turn"), [data.entries]);
 
   const urgentActions = useMemo(
-    () => actionEntries.filter((e) => e.kind === "question" || e.kind === "review" || e.kind === "blocked" || e.kind === "failed"),
+    () => actionEntries.filter((e) => e.kind === "question" || e.kind === "needs-you" || e.kind === "blocked" || e.kind === "failed"),
     [actionEntries],
   );
   const queuedActions = useMemo(() => actionEntries.filter((e) => e.kind === "queued"), [actionEntries]);

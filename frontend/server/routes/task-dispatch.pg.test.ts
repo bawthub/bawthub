@@ -111,7 +111,7 @@ test("each mode claims its status and sends its own prompt with the note, once",
 
 test("starting a card that was asking about its design spec approves it", { skip }, async () => {
   const pg = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
-  const id = await card("REVIEW", "the last result");
+  const id = await card("NEEDS_USER", "the last result");
   await db!.raw.query(`UPDATE "AgentTask" SET "specArtifacts"=$2::jsonb, "checkLinks"=$3::jsonb WHERE id=$1`, [
     id, JSON.stringify([{ id: pg, revision: 2 }]), JSON.stringify([{ label: "Mockup", path: `/bots/playground?open=${pg}`, steps: ["Look"] }])]);
   assert.equal((await dispatch(id, { mode: "review", note: "go ahead" })).status, 200);

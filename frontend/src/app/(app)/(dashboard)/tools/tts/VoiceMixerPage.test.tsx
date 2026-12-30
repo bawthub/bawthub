@@ -117,7 +117,7 @@ test("the picker renames, stars and deletes without changing the open mix", asyn
   await m.press(m.label("Delete Second", m.sheet()));
   assert.match(m.sheet().textContent ?? "", /Choose a different voice for this mix before deleting Second\./);
   await m.press(m.label("Delete Voice 4", m.sheet()));
-  assert.match(m.sheet().textContent ?? "", /This is a default voice/);
+  assert.match(m.sheet().textContent ?? "", /This voice is in use/);
 
   await m.press(m.label("Close", m.sheet()));
   await m.press(m.label("Change Voice 1"));

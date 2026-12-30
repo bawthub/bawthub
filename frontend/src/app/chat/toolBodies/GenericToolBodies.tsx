@@ -1,5 +1,5 @@
 "use client";
-import { type ToolActivityCall } from "../activity/agentActivity";
+import { toolCallFailed, type ToolActivityCall } from "../activity/agentActivity";
 import { useSensedToolResult } from "../toolResults/useSensedToolResult";
 import { omitRedundantPrompt } from "../toolResultValue";
 import GenericToolResultBody from "../GenericToolResultBody";
@@ -8,6 +8,8 @@ import { ToolBodyFooter } from "../toolResults/ToolResultParts";
 import { BLOCK_BG } from "./ToolBodyLayout";
 import { ReadableFieldsResult } from "../toolResults/ReadableFields";
 import { isMcpStyleToolName } from "../toolPresentation";
+import { errorText } from "../toolResults/parse";
+import { TEXT } from "../toolResults/ResultBodyParts";
 
 export function GenericClaudeBody({ call, expanded = false }: { call: ToolActivityCall; expanded?: boolean }) {
   const sensedResult = useSensedToolResult(call);
@@ -21,13 +23,15 @@ export function GenericClaudeBody({ call, expanded = false }: { call: ToolActivi
   // JSON stays under Raw. A tool without its own renderer never opens raw.
   const readable = sensedResult.kind === "json"
     && responseValue !== null && typeof responseValue === "object";
+  const reason = !readable && toolCallFailed(call) ? errorText(call.result) : null;
   // TASK-2057: the response owns the full width at every breakpoint. The raw
   // Request follows it (visual and DOM/focus order) in the shared footer.
   return (
     <div className="min-w-0 space-y-0.5">
       <div className={`min-w-0 rounded-md border border-white/[0.06] ${BLOCK_BG} px-1 py-0.5`}>
         <ToolResponse call={call}>
-          {hasResult && readable ? <ReadableFieldsResult value={responseValue} expanded={expanded} />
+          {reason ? <p className={TEXT}>{reason}</p>
+            : hasResult && readable ? <ReadableFieldsResult value={responseValue} expanded={expanded} />
             : hasResult ? <GenericToolResultBody value={responseValue} text={result}
             structured={sensedResult.kind === "json"} expanded={expanded} wide={false} /> : undefined}
         </ToolResponse>

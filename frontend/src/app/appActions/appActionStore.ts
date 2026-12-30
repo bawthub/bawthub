@@ -22,6 +22,9 @@ interface AppActionState {
   /** Open Feedback dialog; null when closed. */
   feedback: OpenSurface | null;
   closeFeedback: () => void;
+  /** Whether the Limits popup is open. */
+  limitsOpen: boolean;
+  closeLimits: () => void;
 }
 
 /** Which app-level action surfaces are open. Rendered by `AppActionHost`. */
@@ -30,6 +33,8 @@ export const useAppActionStore = create<AppActionState>((set) => ({
   closeMessageBots: () => set({ messageBots: null }),
   feedback: null,
   closeFeedback: () => set({ feedback: null }),
+  limitsOpen: false,
+  closeLimits: () => set({ limitsOpen: false }),
 }));
 
 // Unique across closes too: the Feedback dialog stays mounted and applies a
@@ -43,9 +48,11 @@ function reopen(text: string | undefined): OpenSurface {
 const RUNNERS: Record<AppActionId, (context: AppActionContext) => void> = {
   "message-bots": ({ text }) => useAppActionStore.setState({ messageBots: reopen(text) }),
   feedback: ({ text }) => useAppActionStore.setState({ feedback: reopen(text) }),
-  "next-active-bot": () => cycleActiveBot(1),
-  "previous-active-bot": () => cycleActiveBot(-1),
-  "stop-playback": stopAllPlayback,
+  "next-active-bot": () => void cycleActiveBot(1),
+  "previous-active-bot": () => void cycleActiveBot(-1),
+  "stop-playback": () => stopAllPlayback(),
+  // The same key closes it again.
+  limits: () => useAppActionStore.setState((state) => ({ limitsOpen: !state.limitsOpen })),
 };
 
 /** The one entry point for every binding (button, shortcut, slash command). */

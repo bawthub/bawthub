@@ -46,12 +46,13 @@ import { notify } from "@/lib/notifications/notify";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useChatVoiceControls } from "./useChatVoiceControls";
 import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
-import type { ManualGrant } from "./voice/outputArbiter";
+import type { ManualGrant } from "./voice/outputArbiterTypes";
 import { botSpeedQuery } from "./voice/speakerClaims";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
-import { cutLiveCapture, endBubbleSpeech, pauseResponseAudio, callActive, startBubbleSpeech } from "./responseAudio/responseAudioStore";
+import type { SpokenFrom } from "./responseAudio/capturedWav";
+import { cutLiveCapture, endBubbleSpeech, readRefusedForCall, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
 // the speaking icon clears only once audio is actually finished (mirrors the
@@ -59,16 +60,10 @@ import { cutLiveCapture, endBubbleSpeech, pauseResponseAudio, callActive, startB
 const DRAIN_POLL_MS = 150;
 const DRAIN_EMPTY_SECONDS = 0.06;
 
-/** During a call nothing is read aloud over it: says so and returns true. */
-export function readRefusedForCall(): boolean {
-  if (!callActive) return false;
-  notify.info("Read aloud is paused during a call.", { dedupeKey: "read-during-call" });
-  return true;
-}
-
 export interface ManualSpeak {
-  /** Play (or, if already active for this id, stop) a message's text aloud. */
-  speak: (messageId: string, text: string) => void;
+  /** Play (or, if already active for this id, stop) a message's text aloud.
+   *  `from`: where in the message that text begins, when it isn't all of it. */
+  speak: (messageId: string, text: string, from?: SpokenFrom) => void;
   /** Stop any current manual playback immediately. */
   stop: () => void;
   /** Message id whose audio is currently playing, or null. */
@@ -191,9 +186,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   const stop = useCallback(() => {
     readSeqRef.current++;
     if (currentIdRef.current) {
-      cutLiveCapture(); // the bar keeps the part that was heard (TASK-3786)
+      cutLiveCapture(); // also when a seek moved this read onto replay
       endBubbleSpeech(currentIdRef.current);
-      pauseResponseAudio(); // a seek may have moved this read onto replay
     }
     flushLocalAudio();
     teardown(true);
@@ -219,7 +213,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   }, [volume, applyGain]);
 
   const speak = useCallback(
-    (messageId: string, text: string) => {
+    (messageId: string, text: string, from?: SpokenFrom) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
@@ -272,8 +266,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
       setSpeakingId(null);
       currentIdRef.current = messageId;
       doneRef.current = false;
-      // TASK-3050: captured like a streamed reply, so its row gets the seek bar.
-      startBubbleSpeech(messageId);
+      // TASK-3050: captured like a streamed reply, so it can be paused and moved.
+      const speech = startBubbleSpeech(messageId, from);
 
       // The click is a user gesture — build/resume the AudioContext inside it so
       // autoplay policy never blocks the first audio.
@@ -316,6 +310,9 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           gain?: number;
           message?: string;
           fatal?: boolean;
+          text?: string;
+          at?: number;
+          estimated?: boolean;
         };
         try {
           msg = JSON.parse(event.data);
@@ -347,9 +344,15 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
             setSpeakingId((prev) => (prev === messageId ? prev : messageId));
             break;
           }
+          case "word": {
+            if (typeof msg.text !== "string" || typeof msg.at !== "number") break;
+            speech.words.push({ text: msg.text, at: msg.at, estimated: msg.estimated });
+            break;
+          }
           case "done": {
             // Synthesis finished; keep the icon lit until the worklet drains.
             doneRef.current = true;
+            speech.done = true;
             break;
           }
           case "error": {

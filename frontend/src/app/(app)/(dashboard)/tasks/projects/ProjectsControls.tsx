@@ -2,7 +2,7 @@
 
 // Projects options in the Tasks section bar, after the Tasks tabs (TASK-2010):
 // the agent bot strip, Open / Closed / All, search, Grid / Cards, Manual /
-// Recent, the pending-review count, Refresh and New project.
+// Recent, the needs-you count, Refresh and New project.
 
 import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
 import { Clock, Eye, GripVertical, LayoutGrid, Plus, RefreshCw, Table2 } from "lucide-react";
@@ -65,7 +65,7 @@ const SORT_OPTIONS: Option<TaskSortMode>[] = [
 
 type ReviewItem = ProjectTask & { projectName: string | null; projectColor: string | null };
 
-/** Tasks waiting in REVIEW; picking one shows all statuses and opens it. */
+/** Tasks waiting on the user (NEEDS_USER); picking one shows all statuses and opens it. */
 function ReviewMenu({ items }: { items: ReviewItem[] }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -81,17 +81,17 @@ function ReviewMenu({ items }: { items: ReviewItem[] }) {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`${items.length} pending review`}
-        title="Pending review"
+        aria-label={`${items.length} need you`}
+        title="Needs you"
         className="touch-hit inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 text-caption font-medium text-amber-300 transition hover:bg-amber-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
       >
         <Eye className="h-3.5 w-3.5" aria-hidden />
         <span className="tabular-nums">{items.length}</span>
       </button>
       <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface w-72 overflow-hidden rounded-xl border sm:w-80">
-        <div role="dialog" aria-label="Pending review">
+        <div role="dialog" aria-label="Needs you">
           <div className="border-b border-white/8 px-3 py-2 text-caption font-semibold uppercase tracking-wider text-amber-300/70">
-            Pending review ({items.length})
+            Needs you ({items.length})
           </div>
           <div className="max-h-64 overflow-y-auto">
             {items.map((task) => (
@@ -139,11 +139,11 @@ export default function ProjectsControls() {
     const items: ReviewItem[] = [];
     for (const p of projects) {
       for (const t of p.tasks) {
-        if (t.status === "REVIEW") items.push({ ...t, projectName: p.name, projectColor: p.color });
+        if (t.status === "NEEDS_USER") items.push({ ...t, projectName: p.name, projectColor: p.color });
       }
     }
     for (const t of unassigned.slice(0, UNASSIGNED_LIMIT)) {
-      if (t.status === "REVIEW") items.push({ ...t, projectName: null, projectColor: null });
+      if (t.status === "NEEDS_USER") items.push({ ...t, projectName: null, projectColor: null });
     }
     return items;
   }, [projects, unassigned]);

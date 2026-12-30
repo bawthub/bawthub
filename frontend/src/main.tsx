@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { claimEntryMount } from "@/lib/devEntryGuard";
 import { BrowserRouter, useRoutes } from "react-router-dom";
@@ -62,6 +63,9 @@ const queryClient = new QueryClient({
   },
 });
 
+/** Draws one Playground item for a bot; needs no user, so it stands outside the sign-in. */
+const PlaygroundPicture = lazy(() => import("./app/(app)/(dashboard)/playground/PlaygroundPicture"));
+
 function App() {
   // Auto-reload when a new build is deployed (installed-PWA stale-cache fix).
   useVersionGate();
@@ -91,7 +95,7 @@ if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], 
     <QueryClientProvider client={queryClient}>
       {/* No route (and so no data fetch) mounts until a user is known:
           signed in when sessions are on, then UserGate's identity. */}
-      <SignInGate>
+      {window.location.pathname === "/playground-picture" ? <Suspense><PlaygroundPicture /></Suspense> : <SignInGate>
         <UserGate>
           <BrowserRouter>
             <NavigationGuards>
@@ -99,7 +103,7 @@ if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], 
             </NavigationGuards>
           </BrowserRouter>
         </UserGate>
-      </SignInGate>
+      </SignInGate>}
       {/* Answers confirmAction() from every page, setup and sign-in included. */}
       <ConfirmHost />
     </QueryClientProvider>

@@ -20,7 +20,7 @@ from bawthub.handler import BawtHubHandler
 from bawthub.stream_types import audio_to_float32
 from bawthub.stt.speech_to_text import STTWordMessage
 from bawthub.stt_link import REPLAY_LEAD_SEC, REPLAY_MAX_SEC
-from tests.call_harness import voice_call
+from tests.call_harness import FRAMES_PER_WORD, voice_call
 
 HEARD = "find the site that"
 MISSED = " ".join(f"word{i}" for i in range(24)) + " please."  # 10 s
@@ -40,6 +40,60 @@ async def test_words_said_while_the_recognizer_is_silent_reach_the_same_turn(
         await call.event("response.audio.done")
         assert call.bots.heard == [f"{HEARD} {MISSED}"]
         assert call.recognizer.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("silent_pause", [1.0, 0.0])
+async def test_the_words_on_screen_go_on_soon_after_the_recognizer_goes_silent(
+    monkeypatch: pytest.MonkeyPatch, silent_pause: float
+) -> None:
+    """TASK-4758: they stood still for six seconds while the caller talked."""
+    async with voice_call(monkeypatch) as call:
+        call.recognizer.silent_pause = silent_pause
+        call.say(HEARD)
+        await call.until(lambda: call.transcript() == HEARD, "the first words")
+        call.recognizer.go_silent()
+        call.say(MISSED)
+        frames = len(MISSED.split()) * FRAMES_PER_WORD
+        await call.until(lambda: call.recognizer.calls == 2, "a fresh recognizer")
+        said = (frames - call.unsaid_frames()) * FRAME_TIME_SEC
+        assert said < 2.0
+        await call.event("response.audio.done")
+        assert call.bots.heard == [f"{HEARD} {MISSED}"]
+        assert call.recognizer.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("score", "confirmed", "swaps"),
+    [(0.6, True, 1), (0.1, True, 0), (0.1, False, 1), (None, False, 1)],
+    ids=["the caller", "another voice", "maybe another mic", "no voice stored"],
+)
+@pytest.mark.parametrize("heard", ["find the", ""], ids=["mid-turn", "just cut in"])
+async def test_while_they_talk_only_the_callers_voice_gets_a_fresh_recognizer(
+    monkeypatch: pytest.MonkeyPatch,
+    score: float | None,
+    confirmed: bool,
+    swaps: int,
+    heard: str,
+) -> None:
+    """A voice that cuts a reply off leaves a turn with no words in it yet."""
+    handler = BawtHubHandler()
+    async with handler.quest_manager:
+        await connect(monkeypatch, handler, *(Recognizer() for _ in range(5)))
+        del handler.stt_link.watch_deafness  # the real one, which counts the sound
+        handler.chatbot.chat_history = [{"role": "user", "content": heard}]
+        handler.voice_filter.confirmed = confirmed
+        judge = AsyncMock(return_value=score)
+        monkeypatch.setattr(handler.voice_filter, "score_over_playback", judge)
+        for number in range(60):  # 4.8 s, under what watch_deafness waits for
+            await talk(handler, number, 1)
+            await asyncio.sleep(0)
+            if handler.stt_link.reconnect_task is not None:
+                await asyncio.wait({handler.stt_link.reconnect_task})
+        assert connections() == swaps + 1
+        assert judge.await_count <= 4  # once a second
+        await handler.cleanup()
 
 
 @pytest.mark.asyncio
@@ -116,6 +170,8 @@ async def test_junk_heard_after_a_long_quiet_is_replaced_by_what_was_said(
 ) -> None:
     if case == "no long quiet":  # call time outruns the clock here
         monkeypatch.setattr(utterance_review, "LONG_QUIET_SEC", 1e6)
+    # A fresh connection here is this check's doing, not the mid-turn one's.
+    monkeypatch.setattr(stt_link.SttLink, "watch_stall", lambda *_: None)
     async with voice_call(monkeypatch) as call:
         call.recognizer.slots = 1 if case == "no slot is free" else 2
         call.recognizer.junk = junk
@@ -350,7 +406,8 @@ async def test_a_silent_stretch_nobody_can_read_still_ends_the_turn(
         del call.recognizer.words[len(HEARD.split()) :]  # it was music
         await call.event("response.audio.done")
         assert call.bots.heard == [HEARD]
-        assert call.recognizer.calls == 2
+        # One try mid-turn, and one by the deaf watch after six more seconds.
+        assert call.recognizer.calls == 3
 
 
 class Recognizer:
@@ -522,6 +579,27 @@ async def test_the_last_word_read_again_is_not_said_twice(
         fresh.sent.set()
         await asyncio.sleep(0.05)
         assert handler.chatbot.chat_history[-1]["content"] == turn
+        await handler.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_lost_early_in_its_replay_does_not_repeat_the_last_word(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4758: it had only given the end of the word before that one."""
+    handler, old, brief = BawtHubHandler(), Recognizer(), Recognizer()
+    fresh = Recognizer([("this", 0.5), ("morning", 0.9)])
+    async with handler.quest_manager:
+        await connect(monkeypatch, handler, old, brief, fresh)
+        await talk(handler, 0, 100)
+        old.last_word = word("this", 50 * FRAME_TIME_SEC + REPLAY_LEAD_SEC)
+        await reconnect(handler)
+        brief.last_word = word("st", 0.0)
+        await reconnect(handler)
+        assert numbers(fresh) == list(range(50, 100))
+        fresh.sent.set()
+        await asyncio.sleep(0.05)
+        assert handler.chatbot.chat_history[-1]["content"] == "morning"
         await handler.cleanup()
 
 

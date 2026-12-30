@@ -26,8 +26,10 @@ import { BOT_EDITOR_VIEWS_ID, BotEditorTabPanel, botEditorViewOptions } from "./
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
 import { SaveBarScope, useSaveSection, useUnsavedChanges } from "@/lib/ui/SaveBar";
 import { ConfigurationSection } from "./_components/ConfigurationSection";
+import { liveVoiceAccount } from "./_lib/liveVoice";
 import { ConfigurationValues } from "./_components/ConfigurationValues";
-import { CHAT_TOOL_NAMES, ChatToolFlags, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
+import { CHAT_TOOL_NAMES, ChatToolFlags } from "./_components/FeatureFlagsSection";
+import { VoiceOutputSection } from "./_components/VoiceOutputSection";
 import { ContextIncludedRows } from "./_components/ContextIncludedRows";
 import { parseBotEditorTab, searchWithTab, type BotEditorTab } from "./_lib/editorTabs";
 import { SystemPromptSection } from "./_components/SystemPromptSection";
@@ -44,7 +46,7 @@ import { InactiveBotBanner } from "./_components/InactiveBotBanner";
 import DesktopColumns from "../_components/DesktopColumns";
 import { BEHAVIOR_TAG, hasBotTag } from "@/lib/botTags";
 import type { BotEditorForm } from "./_lib/types";
-import { buildVoiceSelectOptions } from "./_lib/voiceOptions";
+import { useProviders } from "@/app/providers/useProviders";
 import RetryButton from "../../tasks/_components/RetryButton";
 import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 
@@ -80,14 +82,16 @@ function ToolsBotsPageInner() {
   const setActiveTab = (tab: BotEditorTab) => router.replace(`${pathname}${searchWithTab(searchParams, tab)}`);
   const setSelectedBot = useSetSelectedBot();
   const { selectedUser } = useToolsContext();
-  const readOnly = !useIsAdmin();
+  const isAdmin = useIsAdmin();
   const editor = useBotEditor();
   const {
-    selectedSlug, setSelectedSlug, activeProfile, form, setForm, baselineForm, onTagRenamed, hasChanges, error, loadFailed, reload,
+    selectedSlug, setSelectedSlug, activeProfile, form, setForm, baselineForm, settled, onTagRenamed, hasChanges, error, loadFailed, reload,
     revisions, setRevisions, onSaveRevision, globalPromptCacheTtl,
     saving, onSave, reactivating, onReactivate,
     deleting, confirmDelete, setConfirmDelete, onDelete, onPurged,
   } = editor;
+  // Withheld instructions mean "not an admin" too, for when the admin check itself fails.
+  const readOnly = !isAdmin || activeProfile?.system_prompt === null;
   const draft = useNewBotDraft({
     selectedUser: selectedUser || "",
     onCreated: (created, runtimeSettings) => {
@@ -117,16 +121,16 @@ function ToolsBotsPageInner() {
 
   const setPrompt = (system_prompt: string) => setForm((prev) => prev && { ...prev, system_prompt });
 
-  const formDefaultVoice = form?.default_voice;
-  const voiceSelectOptions = useMemo(
-    () => buildVoiceSelectOptions(voices, formDefaultVoice),
-    [voices, formDefaultVoice],
-  );
   const settingRows = useMemo(() => settingsGroups(activeProfile?.settings), [activeProfile?.settings]);
+
+  const accounts = useProviders();
+  const liveVoice = liveVoiceAccount(accounts.providers);
+  // Only switching to live calls needs the connection; a bot already on them saves without it.
+  const needsConnection = !!form?.live_voice_model && !baselineForm?.live_voice_model && !!liveVoice && !liveVoice.connection.connected;
 
   // The bot form (prompt, context, model views) is one section of the page's save bar.
   useSaveSection({
-    dirty: hasChanges, save: onSave, discard: editor.discard,
+    dirty: hasChanges, save: onSave, discard: editor.discard, blocked: needsConnection && "Connect before saving.",
     leavesOn: (params) => { const bot = params.get("bot"); return !!bot && bot !== selectedSlug; },
   });
   const unsaved = useUnsavedChanges();
@@ -261,8 +265,10 @@ function ToolsBotsPageInner() {
             {readOnly && <p className="mb-3 text-body text-white/60">{ADMIN_ONLY_NOTE}</p>}
             <ProfileEditor target={{ type: "bot", id: selectedSlug }} aside={
               <SystemPromptSection
+                key={selectedSlug}
                 form={form}
                 setForm={setForm}
+                saved={baselineForm && { prompt: baselineForm.system_prompt, settled }}
                 promptPreview={promptPreview}
                 setPromptPreview={setPromptPreview}
                 setPromptFullscreen={setPromptFullscreen}
@@ -274,7 +280,9 @@ function ToolsBotsPageInner() {
                 revisionsOpen={revisionsOpen}
                 setRevisionsOpen={setRevisionsOpen}
                 readOnly={readOnly}
-                footer={<BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} row readOnly={readOnly} />}
+                footer={readOnly
+                  ? <p className="mt-2 border-t border-white/10 px-1 pb-1 pt-3 text-caption text-white/55">Prompt overrides — only an admin can see these</p>
+                  : <BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} row />}
               />
             } />
           </BotEditorTabPanel>
@@ -300,14 +308,13 @@ function ToolsBotsPageInner() {
               {readOnly && <p className="mb-3 text-body text-white/60">{ADMIN_ONLY_NOTE}</p>}
               <DesktopColumns>
               {readOnly ? (
-                <ConfigurationValues form={form} voiceSelectOptions={voiceSelectOptions} globalPromptCacheTtl={globalPromptCacheTtl} />
+                <ConfigurationValues form={form} />
               ) : <ConfigurationSection
                 form={form}
                 setForm={setForm}
                 onVisibleEndpointsChange={setRouteEndpoints}
                 subagentModels={subagentModels}
                 routeEndpoints={routeEndpoints}
-                voiceSelectOptions={voiceSelectOptions}
                 globalPromptCacheTtl={globalPromptCacheTtl}
                 saved={baselineForm}
                 lastUsed={activeProfile?.last_choice_by_runtime}
@@ -316,7 +323,7 @@ function ToolsBotsPageInner() {
                   config values, so the column carries weight beside the form. */}
               <div className="flex min-w-0 flex-col gap-4">
                 <EditorCard title="Voice output">
-                  <VoiceOutputFlags form={form} onToggle={onToggle} readOnly={readOnly} />
+                  <VoiceOutputSection key={selectedSlug} slug={selectedSlug} form={form} setForm={setForm} saved={baselineForm} voices={voices} accounts={accounts} onToggle={onToggle} readOnly={readOnly} />
                 </EditorCard>
                 {settingRows.length > 0 && (
                   <EditorCard title="Bot settings">
@@ -349,15 +356,15 @@ function ToolsBotsPageInner() {
       )}
 
       {/* Fullscreen system prompt modal */}
-      {!newBotOpen && promptFullscreen && form && (
+      {!newBotOpen && !readOnly && promptFullscreen && form && (
         <PromptFullscreenModal
           name={form.name}
           text={form.system_prompt}
-          onText={readOnly ? undefined : setPrompt}
+          onText={setPrompt}
           preview={promptPreview}
           onPreview={setPromptPreview}
           onClose={() => setPromptFullscreen(false)}
-          save={readOnly ? undefined : { onSave, hasChanges, saving }}
+          save={{ onSave, hasChanges, saving }}
         />
       )}
     </ToolsPageShell>

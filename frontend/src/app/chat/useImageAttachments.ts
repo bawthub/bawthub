@@ -9,6 +9,7 @@ import {
   type ChatUploadOptions,
   type UploadResult,
 } from "../../lib/uploads";
+import { TALL_MAX_BYTES, TALL_MAX_EDGE, isTallPicture } from "../../lib/tallPicture";
 import { UNREADABLE_IMAGE_MESSAGE, readImageFile } from "../../lib/readImageFile";
 import { notify } from "@/lib/notifications/notify";
 import { useChatImages } from "./useChatUiStore";
@@ -171,7 +172,8 @@ function canvasToBlob(
 
 /**
  * Downscale/re-encode an image File so it fits under RESIZE_TARGET_BYTES and
- * MAX_DIMENSION. Returns the ORIGINAL file untouched when it's already small
+ * MAX_DIMENSION, or the larger limits of a tall picture (a whole page), whose
+ * text a smaller copy would lose. Returns the ORIGINAL file untouched when it's already small
  * enough, when the type isn't safely resizable, or if decoding/encoding fails
  * (fail-open — a slightly-too-big attachment beats a dropped one).
  */
@@ -182,11 +184,14 @@ async function downscaleImageFile(file: File): Promise<File> {
   try {
     const img = await loadImageElement(url);
     const longEdge = Math.max(img.naturalWidth, img.naturalHeight);
-    if (file.size <= RESIZE_TARGET_BYTES && longEdge <= MAX_DIMENSION) {
+    const tall = isTallPicture(img.naturalWidth, img.naturalHeight, file.type);
+    const maxEdge = tall ? TALL_MAX_EDGE : MAX_DIMENSION;
+    const maxBytes = tall ? TALL_MAX_BYTES : RESIZE_TARGET_BYTES;
+    if (file.size <= maxBytes && longEdge <= maxEdge) {
       return file; // already fine — keep exact original bytes/type
     }
 
-    let scale = Math.min(1, MAX_DIMENSION / longEdge);
+    let scale = Math.min(1, maxEdge / longEdge);
     for (let attempt = 0; attempt < 5; attempt++) {
       const w = Math.max(1, Math.round(img.naturalWidth * scale));
       const h = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -207,7 +212,7 @@ async function downscaleImageFile(file: File): Promise<File> {
       }
       if (!blob) return file;
 
-      if (blob.size <= RESIZE_TARGET_BYTES || scale <= 0.25) {
+      if (blob.size <= maxBytes || scale <= 0.25) {
         const ext = outType === "image/webp" ? "webp" : "jpg";
         const base = file.name.replace(/\.[^.]+$/, "");
         console.info(

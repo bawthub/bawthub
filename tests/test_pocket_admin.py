@@ -9,7 +9,7 @@ from fastapi import FastAPI
 
 from bawthub.tts import pocket_admin
 from bawthub.tts.settings.admin_routes import router
-from bawthub.tts.settings.models import TtsVoice
+from bawthub.tts.settings.models import TtsVoice, VoiceUpsert
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
 
 REFERENCE = b"RIFFfake-reference-WAVE"
@@ -214,3 +214,31 @@ async def test_failed_recording_delete_keeps_the_voice(
     assert response.status_code == 503
     assert "the voice was kept" in response.json()["detail"]
     assert len(store.snapshot(fresh=True).voices_for("pocket")) == 1
+
+
+@pytest.mark.anyio
+async def test_a_refreshed_receipt_keeps_the_gender_the_voice_was_given(
+    client: tuple[httpx.AsyncClient, TtsSettingsStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-4742: the worker doesn't know it."""
+    _, store = client
+    config = {k: v for k, v in RECEIPT.items() if k != "available"}
+    store.put_voice(
+        "pocket",
+        "pocket:melina",
+        VoiceUpsert(name="Melina", enabled=True, config=config | {"gender": "female"}),
+    )
+    worker(
+        monkeypatch,
+        lambda _: httpx.Response(
+            200, json={"voices": [RECEIPT | {"model_revision": "newer"}]}
+        ),
+    )
+    async with pocket_admin.pocket_client() as api:
+        assert (await pocket_admin.refresh_receipts(api))["updated"]
+    voice = store.voice("pocket", "pocket:melina")
+    assert voice is not None
+    assert (voice.config["model_revision"], voice.config["gender"]) == (
+        "newer",
+        "female",
+    )

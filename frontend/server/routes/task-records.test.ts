@@ -3,7 +3,7 @@ import test, { before, beforeEach, mock } from "node:test";
 import type { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 
-const TASK_STATUSES = ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED", "FAILED", "BUG", "CANCELLED", "DELETED", "BLOCKED"];
+const TASK_STATUSES = ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED", "FAILED", "BUG", "CANCELLED", "DELETED", "BLOCKED", "WAITING", "NEEDS_USER"];
 const STEP_STATUSES = ["PENDING", "RUNNING", "COMPLETED", "FAILED", "SKIPPED"];
 const invalidStatuses = [null, "", " ", "DONE", "TODO", "BACKLOG", 1, false, [], {}, "revıew", "ſkipped", " queued", "QUEUED,REVIEW"];
 const writes: Array<{ operation: string; data: Record<string, unknown> }> = [];
@@ -21,6 +21,7 @@ const CHECK_LINKS = [{ label: "Task board", path: "/tasks/board", steps: ["Open 
 let app: Hono<AppEnv>;
 
 before(async () => {
+  mock.module("../lib/monitorWakes", { namedExports: { fetchHolders: async () => ["fixture", "lead"].map((slug) => ({ slug })) } });
   const realStore = await import("../lib/taskStore");
   // The real error classes; the write itself is a fake ctx recording what the
   // route handed it. What the write does with it (audits, invariants, locks)
@@ -36,11 +37,11 @@ before(async () => {
   };
   const ctx = {
     createTask: async (data: Record<string, unknown>) => save("createTask", data),
-    patchTask: async ({ fields, focus, ownerFallback }: { fields: Record<string, unknown>; focus?: unknown; ownerFallback?: unknown }) => {
+    patchTask: async ({ fields, focus, ownerFallback, coordinator }: { fields: Record<string, unknown>; focus?: unknown; ownerFallback?: unknown; coordinator?: unknown }) => {
       bugLock(fields.status);
       if (patchConflict) throw new TaskWriteConflictError(patchConflict);
       if (focusConflict) throw new FocusConflictError("focus.anchorId is not a focused task", focusConflict);
-      return { task: save("patchTask", { ...fields, focus, ownerFallback }), fromStatus: current.status, fromProjectId: current.projectId, fromAgentBotId: current.agentBotId ?? null };
+      return { task: save("patchTask", { ...fields, focus, ownerFallback, coordinator }), fromStatus: current.status, fromProjectId: current.projectId, fromAgentBotId: current.agentBotId ?? null };
     },
     softDeleteTask: async (id: string) => { bugLock("DELETED"); save("softDelete", { id }); return true; },
     createSteps: async (_id: string, steps: unknown[]) => { save("createSteps", { steps }); return steps; },
@@ -146,6 +147,23 @@ test("TASK-2898: assignment asks for a handoff, hold parks it, and a non-boolean
   }
 });
 
+test("TASK-4685: an assignment carries its coordinator to the write; a bot that can't coordinate is refused", async () => {
+  assert.equal((await request("POST", "", { title: "New", agentBotId: "coder" })).status, 201);
+  assert.deepEqual(writes.at(-1)?.data.coordinator, { assigner: "fixture" });
+  assert.equal((await request("PATCH", "/TASK-1", { agentBotId: "coder" })).status, 200);
+  assert.deepEqual(writes.at(-1)?.data.coordinator, { assigner: "fixture" });
+  assert.equal((await request("PATCH", "/TASK-1", { title: "Renamed" })).status, 200);
+  assert.deepEqual(writes.at(-1)?.data.coordinator, {});
+  assert.equal((await request("PATCH", "/TASK-1", { coordinatorBotId: "lead" })).status, 200);
+  assert.deepEqual(writes.at(-1)?.data.coordinator, { named: "lead" });
+  await assertBadRequest(await request("PATCH", "/TASK-1", { coordinatorBotId: "coder" }), /can coordinate: fixture, lead/);
+});
+
+test("REVIEW needs no check links from a bot", async () => {
+  assert.equal((await request("PATCH", "/TASK-1", { status: "REVIEW" })).status, 200);
+  assert.equal(writes.at(-1)?.data.status, "REVIEW");
+});
+
 test("task list refuses invalid limit and offset before reaching storage", async () => {
   for (const query of ["limit=abc", "limit=-1", "limit=1.5", "offset=abc", "offset=-1"]) {
     const response = await request("GET", `?${query}`);
@@ -162,11 +180,11 @@ async function assertStatusError(response: Response, field: string, allowed: str
   return body.error;
 }
 
-const STARTED = ["PLANNING", "IN_PROGRESS", "WAITING", "REVIEW"];
+const STARTED = ["PLANNING", "IN_PROGRESS", "WAITING", "REVIEW", "NEEDS_USER"];
 const entering = (status: string) => ({
   status,
   ...(status === "WAITING" && { waitingOn: "EXTERNAL", waitingReason: "The parcel arrives" }),
-  ...(status === "REVIEW" && { checkLinks: CHECK_LINKS }),
+  ...(status === "NEEDS_USER" && { checkLinks: CHECK_LINKS }),
   ...(status === "BLOCKED" && { blockedReason: "Approve the migration" }),
 });
 
@@ -252,9 +270,7 @@ for (const method of ["POST", "PATCH"]) {
   test(`${method} task normalizes all enums before persistence`, async () => {
     for (const status of TASK_STATUSES) {
       const response = await request(method, path, {
-        title: "Fixture", status: status.toLowerCase(), agentBotId: "fixture",
-        ...(status === "BLOCKED" && { blockedReason: "Approve the migration" }),
-        ...(status === "REVIEW" && { checkLinks: CHECK_LINKS }),
+        title: "Fixture", agentBotId: "fixture", ...entering(status), status: status.toLowerCase(),
       });
       assert.equal(response.status, method === "POST" ? 201 : 200);
       assert.equal(writes.at(-1)?.data.status, status);
@@ -601,18 +617,18 @@ test("single-object append and replace also normalize", async () => {
   }
 });
 
-// ── REVIEW check links (TASK-1422) ─────────────────────────────────────────
+// ── NEEDS_USER check links (TASK-1422) ─────────────────────────────────────────
 
-const LINKS_REQUIRED = /checkLinks is required for REVIEW/;
+const LINKS_REQUIRED = /checkLinks is required for NEEDS_USER/;
 
-test("a bot cannot enter REVIEW without check links (POST and PATCH, fast 400, no write)", async () => {
+test("a bot cannot enter NEEDS_USER without check links (POST and PATCH, fast 400, no write)", async () => {
   for (const actor of ["bot", "cron"]) {
     actorType = actor;
-    await assertBadRequest(await request("POST", "", { title: "Fixture", status: "REVIEW", agentBotId: "fixture" }), LINKS_REQUIRED);
-    await assertBadRequest(await request("POST", "", { title: "Fixture", status: "REVIEW", agentBotId: "fixture", checkLinks: [] }), LINKS_REQUIRED);
+    await assertBadRequest(await request("POST", "", { title: "Fixture", status: "NEEDS_USER", agentBotId: "fixture" }), LINKS_REQUIRED);
+    await assertBadRequest(await request("POST", "", { title: "Fixture", status: "NEEDS_USER", agentBotId: "fixture", checkLinks: [] }), LINKS_REQUIRED);
     current.status = "IN_PROGRESS";
-    await assertBadRequest(await request("PATCH", "/TASK-1", { status: "REVIEW" }), LINKS_REQUIRED);
-    await assertBadRequest(await request("PATCH", "/TASK-1", { status: "REVIEW", checkLinks: [] }), LINKS_REQUIRED);
+    await assertBadRequest(await request("PATCH", "/TASK-1", { status: "NEEDS_USER" }), LINKS_REQUIRED);
+    await assertBadRequest(await request("PATCH", "/TASK-1", { status: "NEEDS_USER", checkLinks: [] }), LINKS_REQUIRED);
   }
   assertNoWrites();
 });
@@ -622,7 +638,7 @@ test("a check link path with a scheme or host is 400 for any writer", async () =
   for (actorType of ["bot", "user"]) {
     for (const path of ["https://example.com/tasks", "//example.com/tasks", "/\\example.com", "tasks/board", "javascript:alert(1)", "/ok path"]) {
       const checkLinks = [{ label: "Board", path, steps: ["Look"] }];
-      await assertBadRequest(await request("PATCH", "/TASK-1", { status: "REVIEW", checkLinks }), /app-relative path/);
+      await assertBadRequest(await request("PATCH", "/TASK-1", { status: "NEEDS_USER", checkLinks }), /app-relative path/);
       await assertBadRequest(await request("POST", "", { title: "Fixture", checkLinks }), /app-relative path/);
     }
   }
@@ -632,20 +648,20 @@ test("a check link path with a scheme or host is 400 for any writer", async () =
   assertNoWrites();
 });
 
-test("REVIEW with links passes them to the write; stored links satisfy a later move", async () => {
+test("NEEDS_USER with links passes them to the write; stored links satisfy a later move", async () => {
   current.status = "IN_PROGRESS";
-  assert.equal((await request("PATCH", "/TASK-1", { status: "REVIEW", checkLinks: CHECK_LINKS })).status, 200);
+  assert.equal((await request("PATCH", "/TASK-1", { status: "NEEDS_USER", checkLinks: CHECK_LINKS })).status, 200);
   assert.deepEqual(writes.at(-1)?.data.checkLinks, CHECK_LINKS);
   current.checkLinks = CHECK_LINKS;
-  assert.equal((await request("PATCH", "/TASK-1", { status: "REVIEW" })).status, 200);
-  current.status = "REVIEW";
+  assert.equal((await request("PATCH", "/TASK-1", { status: "NEEDS_USER" })).status, 200);
+  current.status = "NEEDS_USER";
   await assertBadRequest(await request("PATCH", "/TASK-1", { checkLinks: [] }), LINKS_REQUIRED);
   assert.equal((await request("PATCH", "/TASK-1", { status: "COMPLETED" })).status, 200);
 });
 
-test("a person moving a card into REVIEW is not held to check links", async () => {
+test("a person moving a card into NEEDS_USER is not held to check links", async () => {
   actorType = "user";
   current.status = "IN_PROGRESS";
-  assert.equal((await request("PATCH", "/TASK-1", { status: "REVIEW" })).status, 200);
-  assert.equal(writes.at(-1)?.data.status, "REVIEW");
+  assert.equal((await request("PATCH", "/TASK-1", { status: "NEEDS_USER" })).status, 200);
+  assert.equal(writes.at(-1)?.data.status, "NEEDS_USER");
 });

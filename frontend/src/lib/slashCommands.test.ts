@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DEFAULT_SLASH_COMMANDS,
+  parseSlash,
   promptLabel,
   resolveSlashOutcome,
   toSlashCommand,
@@ -18,9 +19,24 @@ test("an action command runs its action with the trailing words as prefill", () 
   assert.equal(cmd.actionId, "message-bots");
   assert.equal(promptLabel(cmd), "Runs: Message bots");
   assert.deepEqual(resolveSlashOutcome(cmd, "/all fix your tree", "run"),
-    { kind: "action", actionId: "message-bots", text: "fix your tree" });
+    { kind: "action", actionId: "message-bots", text: "fix your tree", draft: "" });
   assert.deepEqual(resolveSlashOutcome(cmd, "/all", "insert"),
-    { kind: "action", actionId: "message-bots", text: "" });
+    { kind: "action", actionId: "message-bots", text: "", draft: "" });
+});
+
+test("an action that takes no text leaves the message in the bar", () => {
+  const cmd = toSlashCommand(record({ trigger: "limits", actionId: "limits" }));
+  assert.deepEqual(resolveSlashOutcome(cmd, "/lim half typed\nsecond line", "run"),
+    { kind: "action", actionId: "limits", text: "half typed\nsecond line", draft: "half typed\nsecond line" });
+});
+
+test("the slash button lists every command over a half-typed message, and typing narrows it", () => {
+  const cmds = DEFAULT_SLASH_COMMANDS;
+  assert.equal(parseSlash("/ half typed\nsecond line", cmds, true).matches.length, cmds.length);
+  assert.equal(parseSlash("/lim half typed", cmds, true).matches[0].trigger, "limits");
+  // Typed by hand, words after a slash are still a committed command.
+  assert.deepEqual(parseSlash("/lim half typed", cmds).matches, []);
+  assert.equal(parseSlash("/ half\ntyped", cmds).active, false);
 });
 
 test("an unknown stored action id degrades to a prompt command", () => {

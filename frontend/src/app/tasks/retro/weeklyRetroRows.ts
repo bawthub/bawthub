@@ -1,6 +1,6 @@
 // TASK-3960: turns the weekly retro's groups into sortable table rows.
 // Null stays "not reported" throughout: it shows a dash, has no bar, and sorts last.
-import { addAmounts, largerOf, type PricedKind } from "@/lib/usageSpend";
+import { addAmounts, largerOf, type PricedKind, type Spend } from "@/lib/usageSpend";
 import { RETRO_METRICS, type RetroMetric, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
 
 export type SortMetric = "cost" | "tokens" | "turns" | "requests";
@@ -86,27 +86,37 @@ export function roleRows(roles: WeeklyRetro["byRole"]): RetroRow[] {
 export const taskRow = (t: WeeklyRetro["tasks"][number]): RetroRow =>
   ({ key: t.shortId, label: t.title, totals: t.totals, task: t.shortId });
 
-export type CostSlice = { label: string; cost: number; share: number; color: string;
-  /** Where the slice starts and ends around the ring, 0-100. */
-  from: number; to: number };
-const SLICE_COLORS = ["#40bff4", "#aa94ff", "#50dbbf", "#8496b8", "#ffb97b"];
-/** Each kind of cost by role, for its own ring. A role has one color and place in both; past five, the
- *  smallest are grouped as "Other". A kind no role has a cost in is an empty list. */
-export function costSlices(roles: RetroRow[]): Record<PricedKind, CostSlice[]> {
-  const ranked = sortRows(roles, { metric: "cost", descending: true }).filter((r) => (metricOf(r.totals, "cost") ?? 0) > 0);
-  const max = SLICE_COLORS.length;
-  const own = ranked.length <= max ? ranked : ranked.slice(0, max - 1);
+/** One line of a table, as its cost graph sees it. */
+export type CostItem = { key: string; label: string; spend: Spend };
+/** `share` is of each kind's own total, and null where it has no amount of that kind. */
+export type CostSlice = { key: string | null; label: string; color: string; share: Spend };
+const SLICE_COLORS = ["#40bff4", "#aa94ff", "#50dbbf", "#ffb97b"];
+const REST_COLOR = "#8496b8";
+/** A table's rows for its two rings, each row one color and place in both, the largest share of either
+ *  first. Past five, the smallest are "Other", which has no key. */
+export function costSlices(items: readonly CostItem[]): CostSlice[] {
+  const total = (own: readonly CostItem[]): Spend => own.reduce<Spend>((sum, { spend }) =>
+    ({ api: addAmounts(sum.api, spend.api), subscription: addAmounts(sum.subscription, spend.subscription) }), { api: null, subscription: null });
+  const whole = total(items);
+  const shares = (spend: Spend): Spend =>
+    ({ api: shareOf(spend.api, whole.api), subscription: shareOf(spend.subscription, whole.subscription) });
+  const ranked = items.map((item) => ({ item, share: shares(item.spend) }))
+    .filter(({ share }) => (largerOf(share) ?? 0) > 0)
+    .sort((a, b) => largerOf(b.share)! - largerOf(a.share)!);
+  const own = ranked.length > SLICE_COLORS.length + 1 ? ranked.slice(0, SLICE_COLORS.length) : ranked;
   const rest = ranked.slice(own.length);
-  const ring = (kind: PricedKind): CostSlice[] => {
-    const costs = own.map((r) => ({ label: r.label, cost: r.totals.spend[kind] ?? 0 }));
-    if (rest.length) costs.push({ label: "Other", cost: rest.reduce((sum, r) => sum + (r.totals.spend[kind] ?? 0), 0) });
-    const whole = costs.reduce((sum, r) => sum + r.cost, 0);
-    if (!whole) return [];
-    const upTo = (n: number) => 100 * costs.slice(0, n).reduce((sum, r) => sum + r.cost, 0) / whole;
-    return costs.map((r, i) => ({ ...r, share: 100 * r.cost / whole, color: SLICE_COLORS[i], from: upTo(i), to: upTo(i + 1) }));
-  };
-  return { api: ring("api"), subscription: ring("subscription") };
+  return [
+    ...own.map(({ item, share }, i) => ({ key: item.key, label: item.label, color: SLICE_COLORS[i] ?? REST_COLOR, share })),
+    ...(rest.length ? [{ key: null, label: "Other", color: REST_COLOR, share: shares(total(rest.map(({ item }) => item))) }] : []),
+  ];
 }
+/** The ring itself, as a CSS gradient. */
+export function ringOf(slices: readonly CostSlice[], kind: PricedKind): string {
+  let at = 0;
+  const parts = slices.map(({ color, share }) => `${color} ${at}% ${at += share[kind] ?? 0}%`);
+  return at ? `conic-gradient(${parts.join(",")})` : "#324568";
+}
+export const costItem = (row: RetroRow): CostItem => ({ key: row.key, label: row.label, spend: row.totals.spend });
 
 export const MISSING = "—";
 export const count = (n: number | null) =>

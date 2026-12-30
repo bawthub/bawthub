@@ -93,6 +93,9 @@ import { Notice } from "@/lib/ui/Notice";
 const BOARD_HEIGHT_ESTIMATE =
   "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-strip-offset, 0px) - var(--event-row-offset, 0px) - 2.5rem)";
 
+/** Whose lane it is, at the end of its header (TASK-4685). */
+const LANE_NOTES: Partial<Record<string, string>> = { "needs-you": "In Look at", review: "Coordinators" };
+
 /** Notices above the page: they come and go while the board is open. */
 const NOTICE_VARS = ["--ops-strip-offset", "--event-row-offset"];
 
@@ -251,7 +254,7 @@ export default function TasksBoardPage() {
   const tabCounts = useMemo(() => new Map(layout.columns.map((c) => [c.lane.id, columnCards(c).count])), [layout]);
 
   // Phone pager: the tab picks the column, and swiping the strip moves the tab.
-  // It opens on Review when something needs the operator, else on the lane
+  // It opens on Needs you when something needs the operator, else on the lane
   // holding in-progress work.
   const [picked, setPicked] = useState<string | null>(null);
   // TASK-3015: with nothing in progress, open on the first lane holding work
@@ -259,7 +262,7 @@ export default function TasksBoardPage() {
   const doingId = laneOf(allLanes, { status: "IN_PROGRESS", focusRank: null })?.id;
   const holdsWork = (id: string) =>
     countOf(id) > 0 || (layout.columns.find((c) => c.lane.id === id)?.drawers.some((d) => d.lane.focus === "unfocused" && d.items.length > 0) ?? false);
-  const opening = countOf("review") > 0 ? "review"
+  const opening = countOf("needs-you") > 0 ? "needs-you"
     : doingId && countOf(doingId) > 0 ? doingId
     : lanes.find((l) => l.id !== "done" && holdsWork(l.id))?.id ?? doingId;
   const active = [picked, opening].find((id) => lanes.some((l) => l.id === id)) ?? lanes[0]?.id ?? "";
@@ -396,7 +399,7 @@ export default function TasksBoardPage() {
       slotIn={lane.focus === "focused" ? lane : undefined}
       hint={hint?.anchorId === task.id ? hint.placement : null}
     >
-      {inbox && (lane.id === "review" || lane.id === "waiting")
+      {inbox && lane.id === "waiting"
         ? <InboxTaskRow task={task} onOpen={openTask} />
         : card(task, lane)}
     </BoardDraggable>
@@ -492,7 +495,8 @@ export default function TasksBoardPage() {
               lane={lane}
               lit={litLane === lane.id}
               items={laneItems}
-              caption={promoted && items.length === 0 ? "Not in focus yet · drag to set the order" : lane.id === "review" ? "Needs you · oldest first" : lane.id === "doing" ? "Work in progress" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
+              caption={promoted && items.length === 0 ? "Not in focus yet · drag to set the order" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
+              note={LANE_NOTES[lane.id]}
               groupedItems={lane.id === "waiting" ? <WaitingGroups items={items} renderItem={(task) => draggable(task, lane)} /> : undefined}
               itemId={(task) => task.id}
               older={older}

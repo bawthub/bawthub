@@ -127,10 +127,11 @@ export function TaskResultFallback({ call, children }: { call: ToolActivityCall;
   );
 }
 
-export function When({ at }: { at?: string }) {
+/** `text` replaces the short stamp, for a time still to come. */
+export function When({ at, text }: { at?: string; text?: string }) {
   const stamp = formatMessageTimestamp(at);
   if (!at || !stamp) return null;
-  return <time dateTime={at} title={stamp.full} className="shrink-0 tabular-nums text-white/45">{stamp.short}</time>;
+  return <time dateTime={at} title={stamp.full} className="shrink-0 tabular-nums text-white/45">{text ?? stamp.short}</time>;
 }
 
 /** One message: who, where, when, the text and a way to open it. */

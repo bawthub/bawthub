@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from bawthub.tts import response_audio as ra
+from bawthub.tts.base_provider import TTSWordTiming
 
 pytestmark = pytest.mark.asyncio
 
@@ -102,6 +103,45 @@ async def test_audio_before_reservation_is_kept_and_uploaded_as_wav(spool: Path)
     assert list(spool.iterdir()) == [], "spool removed after upload"
 
 
+def _chunks(body: bytes) -> dict[bytes, bytes]:
+    at, out = 12, dict[bytes, bytes]()
+    while at < len(body):
+        size = int.from_bytes(body[at + 4 : at + 8], "little")
+        out[body[at : at + 4]] = body[at + 8 : at + 8 + size]
+        at += 8 + size + size % 2
+    return out
+
+
+async def test_the_saved_file_says_when_each_word_is_said():
+    """TASK-4196: also after a storage outage, and it is still a valid WAV."""
+    llm = FakeLlm(put_statuses=[503] * ra.UPLOAD_ATTEMPTS)
+    llm.reserved.set()
+    rec = _recorder(llm)
+    rec.begin()
+    rec.word(TTSWordTiming(text="Héllo ", start_s=0, stop_s=0.4))
+    rec.append([0.5] * 480)
+    rec.word(TTSWordTiming(text="you", start_s=0.41234, stop_s=0.6, estimated=True))
+    rec.finish(complete=True)
+    await _drain()
+    first = llm.calls[-1][2]["content"]
+    await ra.retry_retained(llm.send, _no_sleep)
+    again = llm.calls[-1][2]["content"]
+    assert first == again
+    assert int.from_bytes(first[4:8], "little") == len(first) - 8
+    chunks = _chunks(first)
+    assert len(chunks[b"data"]) == 960
+    assert json.loads(chunks[b"bhwd"]) == [
+        {"text": "Héllo ", "at": 0.0},
+        {"text": "you", "at": 0.412, "estimated": True},
+    ]
+
+
+async def test_the_longest_recording_fits_the_upload_limit():
+    limit = 10 * 60 * ra.SAMPLE_RATE * 2 + 1024
+    assert 100 + ra.MAX_SAMPLES * 2 + ra.MAX_WORD_BYTES <= limit
+    assert ra.words_chunk([{"text": "x" * ra.MAX_WORD_BYTES, "at": 0}]) == b""
+
+
 async def test_stop_mid_turn_saves_partial():
     llm = FakeLlm()
     llm.reserved.set()
@@ -161,7 +201,7 @@ async def test_startup_sweep_retries_and_expires_retained(
     }
     for name, age in (("turn-a", 10.0), ("turn-b", ra.RETAIN_MAX_AGE_S + 5)):
         (spool / f"{name}.pcm").write_bytes(b"\0\0" * 4)
-        retain(spool / f"{name}.pcm", name, 4, old)
+        retain(spool / f"{name}.pcm", name, 4, old, [])
         meta = json.loads((spool / f"{name}.json").read_text())
         meta["at"] -= age
         (spool / f"{name}.json").write_text(json.dumps(meta))

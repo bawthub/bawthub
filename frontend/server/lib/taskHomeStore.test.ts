@@ -15,7 +15,7 @@ function database(recent: ReturnType<typeof row>[], focus: ReturnType<typeof row
       return query.where.focusRank ? focus : recent;
     },
     groupBy: async ({ where }: { where: { status: { in: string[] } } }) =>
-      ["IN_PROGRESS", "WAITING", "BUG", "REVIEW", "BLOCKED"].map((status, i) => ({
+      ["IN_PROGRESS", "WAITING", "BUG", "NEEDS_USER", "BLOCKED", "REVIEW"].map((status, i) => ({
         status, _count: { _all: i + 1 },
       })).filter(({ status }) => where.status.in.includes(status)),
   } };
@@ -27,8 +27,8 @@ test("digest reads bounded current tasks, merges focus once and preserves lane c
   const { db, queries } = database([row("2"), focused, row("3"), row("4")], [focused]);
   const result = await readTaskHome(4, db);
   // Home links to the board lanes: Doing is active-only, bugs join Blocked,
-  // and the separate Waiting lane isn't one of the three summary links.
-  assert.deepEqual(result.counts, { doing: 1, review: 4, blocked: 8 });
+  // and neither Waiting nor Review, which its coordinator checks, needs the user.
+  assert.deepEqual(result.counts, { doing: 1, "needs-you": 4, blocked: 8 });
   assert.deepEqual(result.tasks.map((task) => task.id), ["1", "2", "3", "4"]);
   assert.equal(result.tasks[0].focused, true);
   assert.equal(result.tasks[1].focused, false);

@@ -2,37 +2,36 @@ import * as THREE from "three";
 import type { VRM } from "@pixiv/three-vrm";
 
 /**
- * Planted-foot levelling. A foot shape made for heels (or an idle pose that
- * points the toes) leaves a bare foot standing on its ball with the heel up.
- * Once per look change the viewer measures each drawn foot's heel and ball
- * separately and works out the pitch that brings both to the same height;
- * every frame that pitch is added to the raw foot bone, faded out as the foot
- * lifts, so a stepping or lifted foot moves as animated. A heeled shoe whose
- * heel tip and ball already stand level measures ~0 and is left alone.
+ * Planted-foot levelling. Two separate things leave a foot standing on its
+ * ball with the heel up: a foot shape made for heels, and an animation that
+ * points the toes or rolls the foot. The viewer measures the shape once per
+ * look change, in the foot bone's own space, so the reading is the same
+ * whatever the animation was doing at that moment. Every frame it then stands
+ * each raw foot flat, faded out as the foot lifts, so a stepping or lifted foot
+ * moves as animated. A heeled shoe whose heel tip and ball already stand level
+ * measures ~0 and keeps its stance.
  */
 
 const SIDES = ["left", "right"] as const;
 type Side = (typeof SIDES)[number];
 
-interface FootState {
-  /** Pitch added at the ankle, radians; + lifts the toes / lowers the heel. */
-  pitch: Record<Side, number>;
-  /** Not yet measured since the last look change (lifted through the window). */
-  stale: Record<Side, boolean>;
+/** One foot. The directions are the model's rest-pose ones, held in the foot bone's own space. */
+interface FootShape {
+  fwd: THREE.Vector3;
+  up: THREE.Vector3;
+  lat: THREE.Vector3;
+  /** How much higher the drawn heel is than the ball in the rest pose, radians; null until measured. */
+  pitch: number | null;
 }
 
-const states = new WeakMap<VRM, FootState>();
-/** A model's state; feet start unmeasured (stale) so a foot lifted through
- *  the first measurement is measured when it lands. */
-function stateOf(vrm: VRM): FootState {
-  let st = states.get(vrm);
-  if (!st) { st = { pitch: { left: 0, right: 0 }, stale: { left: true, right: true } }; states.set(vrm, st); }
-  return st;
-}
+const states = new WeakMap<VRM, Partial<Record<Side, FootShape>>>();
 const MAX_PITCH = 0.6; // ~34°
 /** Height above the lower foot where the correction starts / ends fading (m). */
 const PLANT_FULL = 0.02;
 const PLANT_NONE = 0.07;
+/** An animated tilt this deep is meant (tiptoe, kneeling), so levelling it fades out (radians). */
+const TILT_FULL = 0.35;
+const TILT_NONE = 0.7;
 
 const _v = new THREE.Vector3();
 const _a = new THREE.Vector3();
@@ -41,28 +40,42 @@ const _q = new THREE.Quaternion();
 const _pq = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 
-function rawFeet(vrm: VRM): Record<Side, THREE.Object3D | null> {
-  return { left: vrm.humanoid.getRawBoneNode("leftFoot"), right: vrm.humanoid.getRawBoneNode("rightFoot") };
+/** Each foot with its rest-pose directions, read once per model from the rest pose. */
+function shapesOf(vrm: VRM): Partial<Record<Side, FootShape>> {
+  const known = states.get(vrm);
+  if (known) return known;
+  const out: Partial<Record<Side, FootShape>> = {};
+  states.set(vrm, out);
+  const h = vrm.humanoid;
+  const l = h.getRawBoneNode("leftUpperLeg"), r = h.getRawBoneNode("rightUpperLeg");
+  if (!l || !r) return out;
+  // Stand the raw skeleton at rest just long enough to read it.
+  const posed = Object.values(h.humanBones).map(({ node }) => [node, node.position.clone(), node.quaternion.clone()] as const);
+  h.resetRawPose();
+  const lat = l.getWorldPosition(_a).sub(r.getWorldPosition(_b)).setY(0).clone();
+  if (lat.lengthSq() > 1e-8) {
+    lat.normalize(); // toward the model's left
+    const fwd = lat.clone().cross(_up).normalize();
+    for (const s of SIDES) {
+      const f = h.getRawBoneNode(`${s}Foot`);
+      if (!f) continue;
+      const inv = f.getWorldQuaternion(_q).invert();
+      const local = (d: THREE.Vector3) => d.clone().applyQuaternion(inv);
+      out[s] = { fwd: local(fwd), up: local(_up), lat: local(lat), pitch: null };
+    }
+  }
+  for (const [node, p, q] of posed) { node.position.copy(p); node.quaternion.copy(q); }
+  vrm.scene.updateMatrixWorld(true);
+  return out;
 }
 
-/** Model's horizontal forward and lateral axes from the hips (orientation-free). */
-function frame(vrm: VRM): { fwd: THREE.Vector3; lat: THREE.Vector3 } | null {
-  const l = vrm.humanoid.getRawBoneNode("leftUpperLeg"), r = vrm.humanoid.getRawBoneNode("rightUpperLeg");
-  if (!l || !r) return null;
-  l.getWorldPosition(_a); r.getWorldPosition(_b);
-  const lat = _a.clone().sub(_b).setY(0);
-  if (lat.lengthSq() < 1e-8) return null;
-  lat.normalize(); // toward the model's left
-  const fwd = lat.clone().cross(_up).normalize();
-  return { fwd, lat };
-}
-
+/** A point on the foot, from the ankle: s forward, y up (m). */
 export interface FootSample { s: number; y: number }
 
-/** Pitch error of one foot from its drawn sole: positive when the heel stands
- *  higher than the ball. Heel = lowest point in the rear quarter, ball =
- *  lowest point at 60–80% of the length (toe tips curl, so they're skipped). */
-export function heelBallPitch(samples: FootSample[]): { pitch: number; heel: number; ball: number } | null {
+/** How far one drawn sole is from level: positive when the heel stands higher
+ *  than the ball. Heel = lowest point in the rear quarter, ball = lowest point
+ *  at 60–80% of the length (toe tips curl, so they're skipped). */
+export function heelBallPitch(samples: FootSample[]): number | null {
   if (samples.length < 12) return null;
   let lo = Infinity, hi = -Infinity;
   for (const p of samples) { if (p.s < lo) lo = p.s; if (p.s > hi) hi = p.s; }
@@ -75,131 +88,119 @@ export function heelBallPitch(samples: FootSample[]): { pitch: number; heel: num
     else if (u >= 0.6 && u <= 0.8 && (!ball || p.y < ball.y)) ball = p;
   }
   if (!heel || !ball || ball.s - heel.s < 0.04) return null;
-  return { pitch: Math.atan2(heel.y - ball.y, ball.s - heel.s), heel: heel.y, ball: ball.y };
+  return Math.atan2(heel.y - ball.y, ball.s - heel.s);
+}
+
+const turn = (p: FootSample, pitch: number): FootSample => {
+  const c = Math.cos(pitch), n = Math.sin(pitch);
+  return { s: p.s * c - p.y * n, y: p.s * n + p.y * c };
+};
+
+/** The turn that levels a sole, and how far it then is below the ankle. Which
+ *  points are lowest changes as it turns, so repeat until it settles. */
+function levelSole(points: FootSample[]): { pitch: number; depth: number } | null {
+  let out: { pitch: number; depth: number } | null = null;
+  for (let pass = 0; pass < 5; pass++) {
+    const pitch: number = out?.pitch ?? 0;
+    const sole = points.map((p) => turn(p, pitch)).filter((p) => p.y <= 0 && p.s > -0.15 && p.s < 0.3);
+    const step = heelBallPitch(sole);
+    if (step === null) break;
+    let low = 0;
+    for (const p of sole) if (p.y < low) low = p.y;
+    out = { pitch, depth: -low };
+    if (Math.abs(step) < 0.005) break;
+    out.pitch = THREE.MathUtils.clamp(pitch + step, -MAX_PITCH, MAX_PITCH);
+  }
+  return out;
 }
 
 export interface DrawnFeet {
   /** Lowest drawn vertex (world Y). */
   minY: number;
-  /** Measured heel/ball heights per foot (world Y) and the pitch that was applied while measuring. */
-  heelBall: Partial<Record<Side, { heel: number; ball: number; pitch: number }>>;
+  /** Height of the lowest foot or toe bone above the floor when a foot stands level on its sole; null if no foot could be read. */
+  boneHeight: number | null;
 }
 
 /**
- * One walk over the drawn vertices: the lowest one (for grounding) and, for a
- * VRM, each foot's heel/ball pitch, folded into the stored correction. Returns
- * whether the correction moved enough that the soles should be re-measured.
- * `low` makes measuring again cheap: the first walk fills it with the vertices
- * near the floor, and a walk given it filled visits only those. Valid while
- * the look and the pose stay as they were, give or take the levelling.
+ * One walk over the drawn vertices: the lowest one and, for a VRM, the shape
+ * of each foot, lifted or not. Both the levelling and the standing height come
+ * from the shape alone, never from the pose the model happens to be in.
  */
-export function measureDrawnFeet(scene: THREE.Object3D, vrm: VRM | undefined, low?: Map<THREE.Mesh, number[]>): DrawnFeet & { changed: boolean } {
+export function measureDrawnFeet(scene: THREE.Object3D, vrm: VRM | undefined): DrawnFeet {
   scene.updateMatrixWorld(true);
-  const feet = vrm ? rawFeet(vrm) : null;
-  const fr = vrm ? frame(vrm) : null;
-  const anchors: Partial<Record<Side, THREE.Vector3>> = {};
-  if (feet && fr) for (const s of SIDES) { const f = feet[s]; if (f) anchors[s] = f.getWorldPosition(new THREE.Vector3()); }
-  const samples: Record<Side, FootSample[]> = { left: [], right: [] };
-  const top = Math.max(anchors.left?.y ?? -Infinity, anchors.right?.y ?? -Infinity);
+  const shapes = vrm ? shapesOf(vrm) : {};
+  const feet = SIDES.flatMap((s) => {
+    const node = vrm?.humanoid.getRawBoneNode(`${s}Foot`), shape = shapes[s];
+    if (!node || !shape) return [];
+    const at = node.getWorldPosition(new THREE.Vector3());
+    const inv = node.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const own = (v: THREE.Vector3) => v.sub(at).applyQuaternion(inv);
+    return [{ shape, at, own, toes: vrm?.humanoid.getRawBoneNode(`${s}Toes`), points: [] as FootSample[] }];
+  });
 
   let minY = Infinity;
-  const repeat = !!low?.size;
   scene.traverseVisible((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || !m.geometry?.attributes.position) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     if (!mats.some((x) => x && x.visible !== false)) return;
     const pos = m.geometry.attributes.position;
-    const only = repeat ? low!.get(m) ?? [] : null;
-    const near: number[] = [];
-    for (let n = 0, end = only ? only.length : pos.count; n < end; n++) {
-      const i = only ? only[n] : n;
+    for (let i = 0; i < pos.count; i++) {
       m.getVertexPosition(i, _v);
       _v.applyMatrix4(m.matrixWorld);
-      if (low && !repeat && _v.y <= top + 0.1) near.push(i);
       if (_v.y < minY) minY = _v.y;
-      if (!fr || _v.y > top) continue;
-      for (const s of SIDES) {
-        const a = anchors[s];
-        if (!a || _v.y > a.y) continue;
-        const dx = _v.x - a.x, dz = _v.z - a.z;
-        const along = dx * fr.fwd.x + dz * fr.fwd.z;
-        const across = dx * fr.lat.x + dz * fr.lat.z;
-        if (Math.abs(across) < 0.06 && along > -0.15 && along < 0.3) samples[s].push({ s: along, y: _v.y });
+      for (const f of feet) {
+        if (_v.distanceToSquared(f.at) > 0.1225) continue; // 35 cm
+        const p = f.own(_a.copy(_v));
+        if (Math.abs(p.dot(f.shape.lat)) < 0.06) f.points.push({ s: p.dot(f.shape.fwd), y: p.dot(f.shape.up) });
       }
     }
-    if (near.length) low!.set(m, near);
   });
 
-  const out: DrawnFeet & { changed: boolean } = { minY, heelBall: {}, changed: false };
-  if (!vrm || !fr) return out;
-  const st = stateOf(vrm);
-  const footY = (s: Side) => anchors[s]?.y ?? Infinity;
-  const lower = Math.min(footY("left"), footY("right"));
-  for (const s of SIDES) {
-    if (footY(s) - lower > PLANT_FULL) {
-      // A lifted foot can't be measured; if the look changed, its old pitch
-      // belongs to the previous shoes, so drop it and measure on landing.
-      if (st.stale[s]) st.pitch[s] = 0;
-      continue;
-    }
-    st.stale[s] = false;
-    const hb = heelBallPitch(samples[s]);
-    if (hb === null) continue;
-    out.heelBall[s] = { heel: hb.heel, ball: hb.ball, pitch: st.pitch[s] };
-    const next = THREE.MathUtils.clamp(st.pitch[s] + hb.pitch, -MAX_PITCH, MAX_PITCH);
-    if (Math.abs(next - st.pitch[s]) > 0.01) out.changed = true;
-    st.pitch[s] = next;
+  let boneHeight: number | null = null;
+  for (const { shape, own, toes, points } of feet) {
+    const sole = levelSole(points);
+    if (!sole) continue;
+    shape.pitch = sole.pitch;
+    const t = toes && own(toes.getWorldPosition(_a));
+    const toeY = t ? turn({ s: t.dot(shape.fwd), y: t.dot(shape.up) }, sole.pitch).y : 0;
+    boneHeight = Math.max(boneHeight ?? -Infinity, sole.depth + Math.min(0, toeY));
   }
-  return out;
+  return { minY, boneHeight };
 }
 
 /**
- * Per frame, after vrm.update() has written the raw skeleton: tilt each raw
- * foot by its stored pitch about the model's lateral axis, faded by how far
- * that foot is above the lower one. Raw bones are rewritten from the
- * normalized pose every update, so this never accumulates.
+ * Per frame, after vrm.update() has written the raw skeleton: stand each
+ * measured foot flat, faded by how far it is above the lower one. Raw bones
+ * are rewritten from the normalized pose every update, so this never
+ * accumulates.
  */
 export function applyFootLevel(vrm: VRM): void {
-  const st = states.get(vrm);
-  if (!st || (!st.pitch.left && !st.pitch.right)) return;
-  const fr = frame(vrm);
-  const feet = rawFeet(vrm);
-  if (!fr) return;
-  const y: Record<Side, number> = { left: Infinity, right: Infinity };
-  for (const s of SIDES) { const f = feet[s]; if (f) { f.updateWorldMatrix(true, false); y[s] = _v.setFromMatrixPosition(f.matrixWorld).y; } }
-  const lower = Math.min(y.left, y.right);
-  // Axis fwd × up = -lat: a positive angle about it turns the toes up.
-  const axis = fr.fwd.clone().cross(_up).normalize();
-  for (const s of SIDES) {
-    const f = feet[s];
-    if (!f || !st.pitch[s] || !f.parent) continue;
-    const w = 1 - THREE.MathUtils.smoothstep(y[s] - lower, PLANT_FULL, PLANT_NONE);
-    if (w <= 0) continue;
-    f.parent.getWorldQuaternion(_pq);
-    _q.setFromAxisAngle(axis, st.pitch[s] * w);
+  const shapes = states.get(vrm);
+  if (!shapes) return;
+  const feet = SIDES.flatMap((s) => {
+    const node = vrm.humanoid.getRawBoneNode(`${s}Foot`);
+    if (!node) return [];
+    node.updateWorldMatrix(true, false);
+    return [{ node, shape: shapes[s], y: _v.setFromMatrixPosition(node.matrixWorld).y }];
+  });
+  const lower = Math.min(...feet.map((f) => f.y));
+  for (const { node, shape, y } of feet) {
+    if (!node.parent || !shape || shape.pitch === null) continue;
+    const planted = 1 - THREE.MathUtils.smoothstep(y - lower, PLANT_FULL, PLANT_NONE);
+    if (planted <= 0) continue;
+    // The animation's tilt: what stands the foot's own up direction upright.
+    node.getWorldQuaternion(_q);
+    _a.copy(shape.up).applyQuaternion(_q);
+    _v.copy(shape.fwd).applyQuaternion(_q);
+    const tilt = _a.angleTo(_up);
+    const kept = THREE.MathUtils.smoothstep(tilt, TILT_FULL, TILT_NONE);
+    _q.identity().slerp(_pq.setFromUnitVectors(_a, _up), planted * (1 - kept));
+    // Then the shape's: a positive angle about forward × up turns the toes up.
+    _v.applyQuaternion(_q).setY(0).normalize().cross(_up);
+    _q.premultiply(_pq.setFromAxisAngle(_v, shape.pitch * planted));
     // local' = parent⁻¹ · R · parent · local
-    f.quaternion.premultiply(_pq.clone().invert().multiply(_q).multiply(_pq));
+    node.parent.getWorldQuaternion(_pq);
+    node.quaternion.premultiply(_pq.clone().invert().multiply(_q).multiply(_pq));
   }
-}
-
-/** Stored per-foot correction (tests / dev inspection). */
-export function footLevelState(vrm: VRM): Readonly<FootState> | undefined {
-  return states.get(vrm);
-}
-
-/** The look changed: every foot must be measured again before its pitch is trusted. */
-export function invalidateFootLevel(vrm: VRM | undefined): void {
-  if (vrm) stateOf(vrm).stale = { left: true, right: true };
-}
-
-/** A foot skipped while lifted has now landed and needs measuring. Cheap (two bone reads). */
-export function footLevelPending(vrm: VRM | undefined): boolean {
-  const st = vrm && states.get(vrm);
-  if (!vrm || !st || (!st.stale.left && !st.stale.right)) return false;
-  const feet = rawFeet(vrm);
-  const y: Record<Side, number> = { left: Infinity, right: Infinity };
-  for (const s of SIDES) { const f = feet[s]; if (f) y[s] = f.getWorldPosition(_v).y; }
-  const lower = Math.min(y.left, y.right);
-  return SIDES.some((s) => st.stale[s] && y[s] - lower <= PLANT_FULL);
 }

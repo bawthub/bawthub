@@ -1,20 +1,12 @@
 import { endpointName, endpointScopeFor, isSelectable, routeDescriptor, runtimeForAgentBackend, runtimeLabel } from "@/app/models/endpointOptions";
 import { useFallbackEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
-import { Notice, type SelectOption } from "@/lib/ui";
+import { Notice } from "@/lib/ui";
+import { ADMIN_ONLY_VALUE } from "@/lib/useIsAdmin";
 import { supportsQuotaFallback } from "../_lib/modelRule";
-import { describeEffectivePromptCacheTtl, resolvePromptCacheTtl, type StoredSettingRow } from "../_lib/promptCacheTtl";
 import type { BotEditorForm } from "../_lib/types";
-import { useCompactSize } from "../_lib/compactSize";
-import { useInheritedTimeout } from "../_lib/useInheritedTimeout";
 
-/** What ConfigurationSection edits, as plain values for someone who isn't an admin. */
-export function ConfigurationValues({ form, voiceSelectOptions, globalPromptCacheTtl }: {
-  form: BotEditorForm;
-  voiceSelectOptions: SelectOption[];
-  globalPromptCacheTtl: StoredSettingRow;
-}) {
-  const inheritedTimeout = useInheritedTimeout();
-  const compactSize = useCompactSize(form).shown;
+/** What ConfigurationSection edits, as plain values for someone who isn't an admin; the server withholds the backend ones. */
+export function ConfigurationValues({ form }: { form: BotEditorForm }) {
   const withFallback = supportsQuotaFallback(form.harness);
   const endpoints = useModelEndpoints(endpointScopeFor(form.agent_backend)).data;
   const fallbacks = useFallbackEndpoints(withFallback);
@@ -27,7 +19,6 @@ export function ConfigurationValues({ form, voiceSelectOptions, globalPromptCach
   const refusal = selected && !isSelectable(selected) ? selected.eligibility?.reason : null;
   const claudeCode = form.agent_backend === "claude-code";
   const agent = form.agent_backend !== "default";
-  const timeout = form.agent_timeout || inheritedTimeout;
 
   const rows: Array<[label: string, value: string, note?: string]> = [
     ["Runtime", runtimeLabel(runtimeForAgentBackend(form.agent_backend))],
@@ -37,16 +28,14 @@ export function ConfigurationValues({ form, voiceSelectOptions, globalPromptCach
       fallbackName,
       "Used for the rest of a turn when the main model hits a limit",
     ] as [string, string, string]] : []),
-    ["Default voice", voiceSelectOptions.find((option) => option.value === form.default_voice)?.label || form.default_voice || "None"],
     ...(claudeCode ? [
-      ["Effort", form.agent_effort || "SDK default (high)"],
-      ["Max turns", form.agent_max_turns || "SDK default"],
-      ["Prompt cache", describeEffectivePromptCacheTtl(resolvePromptCacheTtl(form.agent_prompt_cache_ttl, globalPromptCacheTtl))],
-      ["Subagent and background model", form.agent_subagent_model || "Same as the main model"],
+      ["Effort", ADMIN_ONLY_VALUE],
+      ["Max turns", ADMIN_ONLY_VALUE],
+      ["Prompt cache", ADMIN_ONLY_VALUE],
+      ["Subagent and background model", ADMIN_ONLY_VALUE],
     ] as Array<[string, string]> : []),
-    ...(agent && !claudeCode ? [["Session key", form.agent_session_key || "main"] as [string, string]] : []),
-    ...(agent ? [["Compact size", compactSize] as [string, string]] : []),
-    ...(agent ? [["Timeout", timeout ? `${timeout} seconds` : "Default"] as [string, string]] : []),
+    ...(agent && !claudeCode ? [["Session key", ADMIN_ONLY_VALUE] as [string, string]] : []),
+    ...(agent ? [["Compact size", ADMIN_ONLY_VALUE], ["Timeout", ADMIN_ONLY_VALUE]] as Array<[string, string]> : []),
   ];
 
   return (

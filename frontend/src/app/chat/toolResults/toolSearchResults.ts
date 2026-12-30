@@ -4,7 +4,7 @@
  */
 
 import { displayToolName, toolNamespaceDescriptor } from "../toolPresentation";
-import { asRecord, humanize, plural, str, unwrapToolResult } from "./parse";
+import { asRecord, humanize, str, unwrapToolResult } from "./parse";
 
 export interface ToolSearchMatch {
   /** Fully qualified identifier, e.g. mcp__server__media_add. */
@@ -58,7 +58,7 @@ export function toolSearchSummary(call: { arguments: unknown; result: unknown })
   if (!parsed) return null;
   const { tools } = parsed;
   if (tools.length === 0) return "No matching tools";
-  const loaded = tools.length === 1 ? `Loaded ${tools[0].label}` : `Loaded ${plural(tools.length, "tool")}`;
+  const loaded = `Loaded ${tools.map((tool) => tool.label).join(", ")}`;
   const query = keywordQuery(call.arguments);
   return query ? `${loaded} for “${query}”` : loaded;
 }

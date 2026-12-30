@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   avatarStyle,
   bubbleStyle,
+  DEFAULT_COLOR,
   derivePalette,
   getBubbleShapeClass,
   type BotColorRecord,
@@ -35,7 +36,7 @@ function optionForValue(options: BotColorRecord[], value: string | null | undefi
 
 function initialHex(options: BotColorRecord[], value: string | null | undefined): string {
   if (value && /^#[0-9a-f]{6}$/i.test(value.trim())) return value.trim().toLowerCase();
-  return optionForValue(options, value)?.hex.toLowerCase() || "#64748b";
+  return optionForValue(options, value)?.hex.toLowerCase() || DEFAULT_COLOR;
 }
 
 export default function IdentityColorPicker({
@@ -129,7 +130,7 @@ export default function IdentityColorPicker({
         <div className="mt-3 grid grid-cols-[44px_minmax(0,1fr)] gap-2">
           <span
             className="h-11 w-11 rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
-            style={{ backgroundColor: validHex ? pickerHex : "#64748b" }}
+            style={{ backgroundColor: validHex ? pickerHex : DEFAULT_COLOR }}
             aria-hidden="true"
           />
           <label className="min-w-0">
@@ -138,7 +139,7 @@ export default function IdentityColorPicker({
               type="text"
               value={pickerHex}
               onChange={(event) => updateHex(event.target.value)}
-              placeholder="#64748b"
+              placeholder={DEFAULT_COLOR}
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}

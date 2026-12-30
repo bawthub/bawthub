@@ -21,7 +21,8 @@ export const RETRO_ROLE_OPTIONS = [
   ...RETRO_ROLES.map((r) => ({ value: r, label: r[0].toUpperCase() + r.slice(1) })),
 ];
 
-export type RetroView = { from: string; to: string; bots: string[]; roles: string[] };
+/** `custom`: the user picked "Custom range", which stays picked while its dates match a preset. */
+export type RetroView = { from: string; to: string; custom?: true; bots: string[]; roles: string[] };
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const shift = (iso: string, days: number) => day(new Date(Date.parse(`${iso}T00:00:00Z`) + days * DAY));
@@ -39,12 +40,18 @@ export function presetRange(preset: Exclude<RetroPreset, "custom">, now = new Da
   if (preset === "week") { const from = mondayOf(now); return { from, to: shift(from, 6) }; }
   return { from: shift(today, preset === "7d" ? -6 : -29), to: today };
 }
-export function presetOf(view: { from: string; to: string }, now = new Date()): RetroPreset {
+export function presetOf(view: Pick<RetroView, "from" | "to" | "custom">, now = new Date()): RetroPreset {
+  if (view.custom) return "custom";
   for (const p of ["week", "7d", "30d"] as const) {
     const r = presetRange(p, now);
     if (r.from === view.from && r.to === view.to) return p;
   }
   return "custom";
+}
+/** The view after picking `preset`. "Custom range" starts from the dates on screen. */
+export function withPreset(view: RetroView, preset: RetroPreset, now = new Date()): RetroView {
+  if (preset === "custom") return { ...view, custom: true };
+  return { ...presetRange(preset, now), bots: view.bots, roles: view.roles };
 }
 const list = (v: string | null) => [...new Set((v ?? "").split(",").map((s) => s.trim()).filter(Boolean))];
 
@@ -53,7 +60,9 @@ export function parseRetroView(params: URLSearchParams, now = new Date()): Retro
   const bots = list(params.get("bots"));
   const roles = list(params.get("roles")).filter((r) => (RETRO_ROLES as readonly string[]).includes(r));
   const from = params.get("from"); const to = params.get("to"); const week = params.get("week");
-  if (valid(from) && valid(to) && from <= to && spanDays(from, to) <= RETRO_MAX_DAYS) return { from, to, bots, roles };
+  if (valid(from) && valid(to) && from <= to && spanDays(from, to) <= RETRO_MAX_DAYS) {
+    return { from, to, ...(params.get("range") === "custom" ? { custom: true as const } : {}), bots, roles };
+  }
   if (valid(week) && new Date(`${week}T00:00:00Z`).getUTCDay() === 1) return { from: week, to: shift(week, 6), bots, roles };
   return { ...presetRange("week", now), bots, roles };
 }
@@ -62,6 +71,15 @@ export function retroQueryString(view: RetroView): string {
   if (view.bots.length) p.set("bots", view.bots.join(","));
   if (view.roles.length) p.set("roles", view.roles.join(","));
   return p.toString();
+}
+/** `params` showing `view`, with everything that isn't ours (the task modal) kept. A picked "Custom range"
+ *  is only in the address: the figures don't depend on it, so `retroQueryString` leaves it out. */
+export function withRetroView(params: URLSearchParams, view: RetroView): URLSearchParams {
+  const out = new URLSearchParams(params);
+  for (const k of ["week", "from", "to", "range", "bots", "roles"]) out.delete(k);
+  for (const [k, v] of new URLSearchParams(retroQueryString(view))) out.set(k, v);
+  if (view.custom) out.set("range", "custom");
+  return out;
 }
 /** Move the range back or forward by its own length, never past today. */
 export function stepRange(view: RetroView, dir: -1 | 1): RetroView {
@@ -74,13 +92,29 @@ export function useRetroView() {
   const [params, setParams] = useSearchParams();
   const view = useMemo(() => parseRetroView(params), [params]);
   const setView = useCallback((next: RetroView) => {
-    // Keep unrelated params (the task modal) and replace ours.
-    setParams((prev) => {
-      const out = new URLSearchParams(prev);
-      for (const k of ["week", "from", "to", "bots", "roles"]) out.delete(k);
-      for (const [k, v] of new URLSearchParams(retroQueryString(next))) out.set(k, v);
-      return out;
-    });
+    setParams((prev) => withRetroView(prev, next));
   }, [setParams]);
   return { view, setView };
+}
+
+/** TASK-4556: what the page breaks usage down by. Kept in the URL (`by`) like the filters, but it
+ *  replaces history: it changes the view of the same figures. */
+export const USAGE_VIEWS = [
+  { key: "overview", label: "Overview" },
+  { key: "models", label: "Models" },
+  { key: "accounts", label: "Accounts" },
+  { key: "bots", label: "Bots" },
+] as const;
+export type UsageView = typeof USAGE_VIEWS[number]["key"];
+export function useUsageView() {
+  const [params, setParams] = useSearchParams();
+  const by = USAGE_VIEWS.find((v) => v.key === params.get("by"))?.key ?? "overview";
+  const setBy = useCallback((next: UsageView) => {
+    setParams((prev) => {
+      const out = new URLSearchParams(prev);
+      if (next === "overview") out.delete("by"); else out.set("by", next);
+      return out;
+    }, { replace: true });
+  }, [setParams]);
+  return { by, setBy };
 }

@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android" android:paddingMode="stack">
+    <item>
+        <shape android:shape="oval"><solid android:color="#4016233F" /></shape>
+    </item>
+    <item android:left="12dp" android:top="12dp" android:right="12dp" android:bottom="12dp">
+        <shape android:shape="oval"><solid android:color="#8016233F" /></shape>
+    </item>
+</layer-list>

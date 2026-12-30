@@ -15,13 +15,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 
-class CloseStream:
-    """Emitted by a handler to ask the transport to close the stream."""
-
-    def __init__(self, msg: str = "Stream closed") -> None:
-        self.msg = msg
-
-
 def audio_to_float32(audio: NDArray[np.int16 | np.float32]) -> NDArray[np.float32]:
     """Convert int16 PCM to float32 in [-1.0, 1.0); float32 passes through."""
     if audio.dtype == np.int16:

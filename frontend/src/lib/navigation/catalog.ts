@@ -130,6 +130,7 @@ export const NAVIGATION_CATALOG = [
   { ...destination("settings.navigation", "/settings/navigation", "Navigation", "Home menu and site navigation", "Compass", "🧭", "teal", "repos", ["home", "menu", "favorites", "shortcuts"], undefined, [alias("/tools/settings/navigation")], true), sections: NAVIGATION_SETTINGS_SECTIONS },
   destination("settings.models", "/settings/models", "Models", "Model definitions and defaults", "Cpu", "🧠", "violet", "tasks", ["llm"], undefined, [alias("/tools/settings/models"), alias("/tools/models")]),
   destination("settings.integrations", "/settings/integrations", "Integrations", "Connected services", "Plug", "🔌", "orange", "docker", ["connections"], undefined, [alias("/tools/settings/integrations")]),
+  destination("settings.search", "/settings/search", "Search", "How bots search the web", "Search", "🔎", "cyan", "docker", ["web search", "brave", "duckduckgo", "tavily", "reddit", "news"]),
   destination("settings.mcp-servers", "/settings/mcp-servers", "MCP servers", "Give bots tools from any MCP server", "Server", "🧩", "teal", "docker", ["mcp", "tools", "oauth", "connectors"]),
   destination("settings.host-access", "/settings/host-access", "Host access", "Hosts the bots may SSH into", "KeyRound", "🔑", "emerald", "docker", ["ssh", "keys", "hosts", "authorized_keys"]),
   destination("settings.secrets", "/settings/secrets", "Bot secrets", "Passwords and keys you gave bots", "LockKeyhole", "🔒", "emerald", "docker", ["secrets", "passwords", "api keys", "tokens", "vault"]),
@@ -233,11 +234,17 @@ function pathPatternScore(pattern: string): number {
 /**
  * Where a retired URL now lives. An alias target's own query comes first and
  * the visitor's query is added on top (theirs wins on a clash); the hash is
- * kept. Unknown /tools paths fall back to Ops rather than a blank page.
+ * kept. Any other /tools path is retried without that prefix, because the
+ * pages' source folders still sit under tools/ (`/tools/settings/phone-app`);
+ * the router then shows that page or "not found". Null: not a retired URL.
  */
-export function legacyRedirectTarget(pathname: string, search = "", hash = ""): string {
+export function legacyRedirectTarget(pathname: string, search = "", hash = ""): string | null {
   const match = findNavigationDestination(pathname, NAVIGATION_CATALOG, true);
-  const target = new URL(match?.aliasTo ?? match?.path ?? "/ops", "https://site.invalid");
+  if (!match) {
+    const rest = pathname.replace(/^\/tools\/+(?=[^/])/i, "/");
+    return rest === pathname ? null : `${rest}${search}${hash}`;
+  }
+  const target = new URL(match.aliasTo ?? match.path, "https://site.invalid");
   for (const [name, value] of new URLSearchParams(search)) target.searchParams.set(name, value);
   return `${target.pathname}${target.search}${hash || target.hash}`;
 }

@@ -3,7 +3,12 @@
  *  the audio received so far (`t` on each audio frame); what is still
  *  buffered has not been heard yet. */
 
-export type SpokenWord = { text: string; at: number };
+export type SpokenWord = {
+  text: string;
+  at: number;
+  /** Spread by length because the voice gives no times: right to a sentence, not to a word. */
+  estimated?: boolean;
+};
 
 /** Words whose start the played audio has reached. `audioEnd` is the turn
  *  audio received so far and `buffered` what is still waiting to play. */

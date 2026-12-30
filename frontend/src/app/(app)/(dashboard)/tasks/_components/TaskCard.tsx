@@ -406,27 +406,31 @@ export function TaskCardMeta({
   priority,
   project,
   status,
+  owner,
   children,
 }: {
   priority?: string | null;
   project?: { name: string; color: string } | null;
   /** TASK-2115: the status chip, shown after priority. */
   status?: ReactNode;
+  /** TASK-4685: who checks the work, after the status; the row may wrap to fit it. */
+  owner?: ReactNode;
   children?: ReactNode;
 }) {
   const showPriority = showsPriority(priority);
   if (!hasTaskCardMeta(priority, project) && !children && !status) return null;
   return (
-    <div className="flex min-w-0 items-center gap-2 px-4 py-2">
+    <div className={`flex min-w-0 items-center gap-2 px-4 py-2 ${owner ? "flex-wrap" : ""}`}>
       {showPriority && (
         <span className="shrink-0 rounded border border-white/15 px-1.5 py-0.5 font-mono uppercase tracking-wider text-caption text-white/65">
           {priority}
         </span>
       )}
       {status}
+      {owner}
       {project && (
         <span
-          className="min-w-0 truncate rounded-full border px-2 py-0.5 text-caption"
+          className="min-w-0 max-w-full truncate rounded-full border px-2 py-0.5 text-caption"
           style={{
             borderColor: `${project.color}40`,
             color: project.color,

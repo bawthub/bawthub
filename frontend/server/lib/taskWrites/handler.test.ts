@@ -350,12 +350,12 @@ test("createTask stores a BLOCKED reason trimmed, and null without one", async (
   assert.equal(created[1].blockedReason, null);
 });
 
-test("TASK-1422: under the row lock a bot needs check links to enter REVIEW; they reach the row", async () => {
+test("TASK-1422: under the row lock a bot needs check links to enter NEEDS_USER; they reach the row", async () => {
   const BOT = { actorType: "bot", actorId: "b1" } as const;
   const links = [{ label: "Board", path: "/tasks/board", steps: ["Open a task"] }];
   await assert.rejects(
-    handler.TaskUpdateHandler.run(BOT, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "REVIEW", agentBotId: "b1" } })),
-    (err: Error) => err instanceof handler.TaskWriteConflictError && /checkLinks is required for REVIEW/.test(err.message),
+    handler.TaskUpdateHandler.run(BOT, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "NEEDS_USER", agentBotId: "b1" } })),
+    (err: Error) => err instanceof handler.TaskWriteConflictError && /checkLinks is required for NEEDS_USER/.test(err.message),
   );
   const updates: Array<Record<string, unknown>> = [];
   prismaFake.$transaction = wrapTx((t) => {
@@ -364,14 +364,14 @@ test("TASK-1422: under the row lock a bot needs check links to enter REVIEW; the
     return t;
   });
   try {
-    await handler.TaskUpdateHandler.run(BOT, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "REVIEW", agentBotId: "b1", checkLinks: links } }));
+    await handler.TaskUpdateHandler.run(BOT, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "NEEDS_USER", agentBotId: "b1", checkLinks: links } }));
     // A person moving the card is not held to it.
-    await handler.TaskUpdateHandler.run(USER, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "REVIEW", agentBotId: "b1" } }));
+    await handler.TaskUpdateHandler.run(USER, (ctx) => ctx.patchTask({ taskId: "t1", fields: { status: "NEEDS_USER", agentBotId: "b1" } }));
   } finally {
     prismaFake.$transaction = baseTransaction;
   }
   assert.deepEqual(updates[0].checkLinks, links);
-  assert.equal(updates[0].status, "REVIEW");
+  assert.equal(updates[0].status, "NEEDS_USER");
   assert.equal("checkLinks" in updates[1], false);
 });
 

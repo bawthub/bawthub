@@ -13,7 +13,7 @@ import BudgetBreakdown from "./BudgetBreakdown";
 import ContextSettingsList from "./ContextSettingsList";
 import { buildResolvedFromBot, type ResolvedSetting } from "../_lib/contextModel";
 import { loadContextSeed } from "../_lib/contextSeed";
-import { useIsAdmin } from "@/lib/useIsAdmin";
+import { useAdminCheck } from "@/lib/useIsAdmin";
 import { copyToClipboard } from "@/lib/clipboard";
 
 interface SchemaEntry {
@@ -67,14 +67,14 @@ export default function SeedPreviewModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const isAdmin = useIsAdmin();
+  const { isAdmin, checked } = useAdminCheck();
   const { data: preview, isPending: loading, error, refetch } = useQuery({
-    queryKey: ["context-seed-preview", slug],
-    enabled: open && Boolean(slug),
+    queryKey: ["context-seed-preview", slug, isAdmin],
+    enabled: checked && open && Boolean(slug),
     queryFn: async () => {
       const [schemaRes, eff, { seed: data, seedError }] = await Promise.all([
         toolsApi.getConfigSchema(),
-        toolsApi.getEffectiveConfig(slug),
+        isAdmin ? toolsApi.getEffectiveConfig(slug) : null,
         loadContextSeed(() => toolsApi.getContextSeed(slug)),
       ]);
       return {

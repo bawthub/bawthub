@@ -265,3 +265,20 @@ async def test_last_word_is_scored_on_its_sound_not_the_silence_after() -> None:
     assert await handler.barge_in.heard_is_caller("word", 2.5)
     assert await handler.barge_in.heard_is_caller("word", 1.0)
     assert ends == [pytest.approx(2.0, abs=0.1), None]
+
+
+@pytest.mark.asyncio
+async def test_a_bystanders_word_is_dropped_without_logging_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """TASK-4758: the transcript leaves their words out, so the log must too."""
+    caplog.set_level("DEBUG")
+    handler = BawtHubHandler()
+
+    async def accept_word(_word_sec: float, sound_end: float | None = None) -> bool:
+        return False
+
+    handler.voice_filter.accept_word = accept_word  # type: ignore[method-assign]
+    assert not await handler.barge_in.heard_is_caller("banana", 2.5)
+    assert "Word dropped as another voice" in caplog.text
+    assert "banana" not in caplog.text

@@ -2,7 +2,7 @@
 <!-- Direct Share: the per-bot dynamic shortcuts (Share.kt) appear in the share sheet. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- "Switch to <server>" is a dynamic shortcut (Servers.switchShortcut) so it can name its target. -->
-    <!-- Long-press the app icon: install the current server's newer app build, if it has one. -->
+    <!-- Long-press the app icon: open the download of the server's newer app build, if it has one. -->
     <shortcut
         android:shortcutId="update_app"
         android:enabled="true"

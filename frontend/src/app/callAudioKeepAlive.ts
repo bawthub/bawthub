@@ -75,17 +75,25 @@ export function restartStuckAudio(ctx: AudioContext, onRestart: (stuckMs: number
 /** How often a silent loop that iOS stopped is started again. */
 const LOOP_RETRY_MS = 1_000;
 
-/** One second of silence as a WAV file. */
+/**
+ * TASK-4664: iOS takes a page that plays a sound longer than 0.95 s for the phone's music player,
+ * so after the call the play button went to this silence instead of the caller's music. That stays
+ * so once the sound is gone; a shorter one never counts (WebKit: "audio too short for NowPlaying").
+ */
+const SILENCE_SECONDS = 0.5;
+
+/** The silence as a WAV file. */
 function silentWav(): Blob {
   const rate = 8_000;
-  const view = new DataView(new ArrayBuffer(44 + rate * 2));
+  const bytes = rate * SILENCE_SECONDS * 2;
+  const view = new DataView(new ArrayBuffer(44 + bytes));
   const text = (at: number, value: string) => [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-  text(0, "RIFF"); view.setUint32(4, 36 + rate * 2, true);
+  text(0, "RIFF"); view.setUint32(4, 36 + bytes, true);
   text(8, "WAVEfmt "); view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); view.setUint16(22, 1, true); // PCM, mono
   view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
   view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36, "data"); view.setUint32(40, rate * 2, true);
+  text(36, "data"); view.setUint32(40, bytes, true);
   return new Blob([view.buffer as ArrayBuffer], { type: "audio/wav" });
 }
 
@@ -114,7 +122,7 @@ export function silentLoop(): { play: () => void; stop: () => void } {
     stop: () => {
       stopped = true;
       loop.pause();
-      // Only paused, it stays on the iPhone's lock screen as a player that does nothing.
+      // Let go, not only paused, so nothing is left that a play button could start.
       loop.removeAttribute("src");
       loop.load();
       URL.revokeObjectURL(url);

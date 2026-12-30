@@ -6,7 +6,7 @@
  * end a playing one (ARRIVAL_GAP_MS, GRANT_TIMEOUT_MS), or once one has waited
  * a while with nothing playing ahead of it. The user can skip either.
  */
-import type { ArbiterState, ArbiterTurnDetail, SkipReason } from "./outputArbiter";
+import type { ArbiterState, ArbiterTurnDetail, SkipReason } from "./outputArbiterTypes";
 
 export const STUCK_GRANT_MS = 5_000;
 export const STUCK_WAIT_MS = 60_000;

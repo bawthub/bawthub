@@ -22,8 +22,6 @@ interface NewAttributeInput {
 interface ProfileAttributesPanelProps {
   attributes: ProfileAttribute[];
   saving: boolean;
-  /** Just the attributes: no Add, Edit or Delete. */
-  readOnly?: boolean;
   onAdd: (input: NewAttributeInput) => void | Promise<void>;
   onUpdate: (id: number, value: unknown) => void | Promise<void>;
   onDelete: (id: number) => void | Promise<void>;
@@ -48,7 +46,6 @@ export default function ProfileAttributesPanel({
   bots,
   attributes,
   saving,
-  readOnly = false,
   onAdd,
   onUpdate,
   onDelete,
@@ -156,14 +153,14 @@ export default function ProfileAttributesPanel({
               </select>
               <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" />
             </label>
-            {!readOnly && <button
+            <button
               type="button"
               onClick={() => setAddOpen((current) => !current)}
               className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-violet-300/25 bg-violet-400/12 px-3 text-body font-semibold text-violet-100 hover:bg-violet-400/20 focus:outline-none focus:ring-2 focus:ring-violet-300/60"
             >
               {addOpen ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
               {addOpen ? "Cancel" : "Add attribute"}
-            </button>}
+            </button>
           </div>
         </div>
       </div>
@@ -213,7 +210,7 @@ export default function ProfileAttributesPanel({
                   <span className="inline-flex rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-caption font-semibold uppercase tracking-wide text-white/50">{attribute.category}</span>
                   <AttributeHeading className="mt-2 break-words text-reading font-semibold text-white/88">{attribute.key}</AttributeHeading>
                 </div>
-                {typeof id === "number" && !editing && !readOnly && (
+                {typeof id === "number" && !editing && (
                   <div className="flex shrink-0 gap-2">
                     <button type="button" onClick={() => { setEditingId(id); setEditValue(stringifyValue(attribute.value)); setConfirmDeleteId(null); }} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/50 hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-300/60" aria-label={`Edit ${attribute.key}`}><Pencil className="h-4 w-4" /></button>
                     <button type="button" onClick={(event) => busyClick(event, () => { setConfirmDeleteId(confirming ? null : id); return confirming && runAttributeDelete(onDelete, id, setFormError); })} className={`flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-body font-medium focus:outline-none focus:ring-2 focus:ring-red-300/60 ${confirming ? "border-red-300/40 bg-red-500/20 text-red-100" : "border-white/10 text-white/50 hover:bg-red-500/12 hover:text-red-200"}`} aria-label={confirming ? `Confirm delete ${attribute.key}` : `Delete ${attribute.key}`}>

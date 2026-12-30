@@ -23,13 +23,15 @@ import {
   type ValidatedStepInput,
 } from "../lib/taskStepValidation";
 import type { AppEnv } from "../lib/env";
-import { parseTaskFields } from "../lib/taskFields";
+import { parseExpectedTask, parseTaskFields } from "../lib/taskFields";
+import { requestedCoordinator } from "../lib/taskCoordinator";
 import { normalizeTaskStatus, resolveStatusEntry, startingBot } from "../lib/taskStatusValidation";
 import { parseFocusInput, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError, parseArchivedInput } from "@/lib/taskArchive";
 import { publicErrorText } from "../lib/publicError";
 import { BugLockedError, FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type PatchTaskResult } from "../lib/taskWrites/handler";
 import { requestUser } from "../lib/identity/requestUser";
+import { botTurnUser } from "../lib/identity/serviceCaller";
 import { recordSpecApprovals } from "../lib/playgroundTasks";
 import {
   handoffAfterAssignment, markAssignment, markClaimedByAssignee, parseHold, type HandoffResult,
@@ -178,17 +180,18 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       validatedSteps = validation.steps;
     }
 
-    // REVIEW requires an assigned bot at creation too (TASK-465). Creating a task
-    // directly with status:"REVIEW" and no agentBotId would bypass the PATCH-time
-    // guard below and still produce an orphaned "UNASSIGNED / AWAITING REVIEW"
-    // card. Reuse the same predicate with the birth state (QUEUED, unassigned) as
+    // REVIEW and NEEDS_USER require an assigned bot at creation too (TASK-465).
+    // Reuse the same predicate with the birth state (QUEUED, unassigned) as
     // `current` so the rule has one source of truth.
     if (taskStore.reviewTransitionMissingBot({ status: "QUEUED", agentBotId: null }, { status, agentBotId })) {
       return c.json(
-        { error: "Cannot create a task in REVIEW without an assigned bot. Assign a bot first." },
+        { error: `Cannot create a task in ${status} without an assigned bot. Assign a bot first.` },
         400,
       );
     }
+
+    const coordinator = await requestedCoordinator(createActor, fields.value.coordinatorBotId, agentBotId, null);
+    if (!coordinator.ok) return c.json({ error: coordinator.error }, coordinator.status);
 
     let position = 0;
     if (projectId) {
@@ -215,13 +218,14 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         priority: priority ?? "MEDIUM",
         projectId: projectId ?? null,
         agentBotId: agentBotId ?? null,
+        coordinator: coordinator.request,
         position,
         steps: validatedSteps,
       });
       ctx.touchProjects(created.projectId);
       const mark = await markAssignment(ctx, {
         taskId: created.id, projectId: created.projectId, fromBotId: null, toBotId: created.agentBotId, status: created.status,
-      }, holdInput.hold, requestUser(c));
+      }, holdInput.hold, requestUser(c) ?? botTurnUser(c));
       return { created, mark };
     });
     const handoff = await handoffAfterAssignment(mark, task.id);
@@ -245,7 +249,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // A dead delivery may have just released the dispatch claim.
     const current = dispatchDelivery?.status === "failed" || dispatchDelivery?.status === "cancelled"
       ? (await taskStore.getTaskFull(task.id)) ?? task : task;
-    return c.json({ ...current, url: `/tasks/tasks/${current.shortId}`, dispatchDelivery });
+    return c.json({ ...current, statusSince: await taskStore.getStatusSince(current.id), url: `/tasks/tasks/${current.shortId}`, dispatchDelivery });
   });
 
   // GET /api/tasks/tasks/:id/revisions: text a write replaced on the
@@ -269,6 +273,8 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const body = await c.req.json();
     const fields = parseTaskFields(body, "edit");
     if (!fields.ok) return c.json({ error: fields.error }, 400);
+    const expected = parseExpectedTask(body.expected);
+    if (!expected.ok) return c.json({ error: expected.error }, 400);
     const { modelId, projectId, agentBotId } = fields.value;
     const {
       status: rawStatus, dependsOnIds, position,
@@ -339,7 +345,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     }
 
     // What a status requires on entry (TASK-1368: BLOCKED's reason saying
-    // what the operator must do or decide; TASK-1422: REVIEW's check links for a
+    // what the operator must do or decide; TASK-1422: NEEDS_USER's check links for a
     // bot). Checked here for a fast 400 and again under the row lock in the
     // patch write (409).
     const entry = resolveStatusEntry(String(current.status), status, {
@@ -348,15 +354,12 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     });
     if (!entry.ok) return c.json({ error: entry.error }, 400);
 
-    // REVIEW requires an assigned bot. REVIEW means "a bot finished work and a
-    // human should approve it," so an unassigned REVIEW is logically invalid
-    // (orphaned "UNASSIGNED / AWAITING REVIEW" cards in Relay). The bot must
-    // already be set on the task, or be provided in this same PATCH. Only REVIEW
-    // is gated here — FAILED and every other transition are unaffected.
+    // REVIEW and NEEDS_USER require an assigned bot, already on the task or
+    // provided in this same PATCH (reviewTransitionMissingBot).
     const previewOwner = agentBotId !== undefined ? agentBotId : (current.agentBotId || starter);
     if (taskStore.reviewTransitionMissingBot(current, { status, agentBotId: previewOwner })) {
       return c.json(
-        { error: "Cannot move task to REVIEW without an assigned bot. Assign a bot first." },
+        { error: `Cannot move task to ${status} without an assigned bot. Assign a bot first.` },
         400,
       );
     }
@@ -394,6 +397,11 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         : null;
     }
 
+    const coordinator = await requestedCoordinator(
+      patchActor, fields.value.coordinatorBotId, agentBotId !== current.agentBotId ? agentBotId : undefined, current.coordinatorBotId,
+    );
+    if (!coordinator.ok) return c.json({ error: coordinator.error }, coordinator.status);
+
     // Resolve the candidate model outside the transaction, but apply it only
     // if the fallback actually claims the locked row. Never borrow the pre-read owner.
     const ownerFallback = starter
@@ -414,8 +422,10 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
             waitingReason: rawWaitingReason,
             checkLinks: rawCheckLinks,
           },
+          expected: expected.value,
           autoModelId,
           ownerFallback,
+          coordinator: coordinator.request,
           dependsOnIds: normalizedDependsOnIds,
           position,
           focus,
@@ -431,7 +441,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         const mark = await markAssignment(ctx, {
           taskId, projectId: result.task.projectId, fromBotId: result.fromAgentBotId,
           toBotId: result.task.agentBotId, status: result.task.status, fromStatus: result.fromStatus,
-        }, holdInput.hold, requestUser(c));
+        }, holdInput.hold, requestUser(c) ?? botTurnUser(c));
         if (!mark) await markClaimedByAssignee(ctx, taskId, result.task.agentBotId);
         return { ...result, mark };
       });

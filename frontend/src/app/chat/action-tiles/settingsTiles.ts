@@ -13,7 +13,7 @@ export interface SettingsTileState {
   shown: boolean;
   selectedBot: string | null | undefined;
   isAgentBot: boolean;
-  hasActivePersona: boolean;
+  hasActivePersona?: boolean;
   toolWrap: boolean;
   setToolWrap: (next: boolean) => void;
   chatDebugOn: boolean;

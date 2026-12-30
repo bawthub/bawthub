@@ -26,6 +26,7 @@ HOUSE_DIR = Path(__file__).with_name("house_voices")
 class HouseVoice:
     voice_id: str
     name: str
+    gender: str
 
     @property
     def catalog_id(self) -> str:
@@ -36,9 +37,13 @@ class HouseVoice:
 
 
 HOUSE_VOICES = (
-    HouseVoice("bawthub-female", "BawtHub Female"),
-    HouseVoice("bawthub-male", "BawtHub Male"),
+    HouseVoice("bawthub-female", "BawtHub Female", "female"),
+    HouseVoice("bawthub-male", "BawtHub Male", "male"),
 )
+
+# Gender by voice ID, for the voice menus' Female and Male headings: the male
+# mix blends in an untagged and a female recording, so its sources can't say.
+HOUSE_GENDERS = {v.voice_id: v.gender for v in HOUSE_VOICES}
 
 # The voice bots speak with when the owner never picks one in Setup.
 FALLBACK_DEFAULT = "pocket:bawthub-female"

@@ -48,7 +48,8 @@ import { shouldDismissOnScroll } from "./botCardDismiss";
 import { QuickBotChat } from "../chat/quickReply/QuickBotChat";
 import { botActionsReceiver, type BotActionsRequest } from "./botActionsRequest";
 import { BotActionTaskRows } from "./BotActionTaskRows";
-import { ACCOUNT_PREF_KEYS, DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { useHiddenBots } from "@/lib/hiddenBots";
+import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { readDevicePreference, switchFormat, writeDevicePreference } from "@/lib/devicePreference";
 import { onAppEvent } from "@/lib/appEvents";
 import { readVisibleViewport } from "@/lib/ui/visibleViewport";
@@ -246,8 +247,8 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   }, [railRendered, actionsOnly, visible]);
 
   // Preferences: hidden bots + bot order
-  const hiddenBotsRaw = prefs.get<string[]>(ACCOUNT_PREF_KEYS.hiddenBots, []);
-  const hiddenBots = useMemo(() => new Set(Array.isArray(hiddenBotsRaw) ? hiddenBotsRaw : []), [hiddenBotsRaw]);
+  const { hiddenBots, toggleHideBot } = useHiddenBots(bots);
+  const hiddenCount = hiddenBots.size;
   const botOrder = useBotOrder();
 
   // Ordered + filtered bots (shared botbar order)
@@ -258,15 +259,6 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     () => (headlessRequestListener || showHidden ? orderedBots : orderedBots.filter((b) => !hiddenBots.has(b.slug))),
     [orderedBots, hiddenBots, showHidden, headlessRequestListener],
   );
-
-  const hiddenCount = useMemo(() => bots.filter((b) => hiddenBots.has(b.slug)).length, [bots, hiddenBots]);
-
-  const toggleHideBot = useCallback((slug: string) => {
-    const next = new Set(hiddenBots);
-    if (next.has(slug)) next.delete(slug);
-    else next.add(slug);
-    prefs.set(ACCOUNT_PREF_KEYS.hiddenBots, Array.from(next));
-  }, [hiddenBots, prefs]);
 
   const saveBotOrder = useCallback((slugs: string[]) => {
     prefs.set(BOT_ORDER_KEY, slugs);
@@ -403,6 +395,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
         direction,
       );
       if (next) navigateToBot(next);
+      return next;
     });
   }, [actionsOnly, visibleBots, streamingBotIds, unreadBots, routeBotSlug, navigateToBot]);
 

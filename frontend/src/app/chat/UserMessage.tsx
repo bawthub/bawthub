@@ -34,8 +34,10 @@ import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliverySta
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { QueuedMessageFold } from "./QueuedMessageFold";
 import { QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns";
+import { isSystemNotice } from "./turns/systemNotice";
 import type { MessageStreamState } from "./useMessageStreamState";
 import type { MessageAuthor } from "./messageAuthor";
+import { isLiveVoiceLine, NarratorOnlyContext } from "./narrator/narratorLine";
 import { isCallLiveHandoff } from "./callLiveHandoff";
 
 interface UserMessageProps {
@@ -85,10 +87,11 @@ export function UserMessage({
   const queuedSteerState = useQueuedSteers((store) => message.id ? store.messages[message.id]?.state : undefined);
   const ordinaryQueued = useOrdinaryQueuedDeliveries((store) => message.id ? store.messages[message.id] : undefined);
   // TASK-4268: a waiting message from a bot or the system folds to one line, and
-  // stays as it is once its turn starts.
+  // stays as it is once its turn starts. A notice from BawtHub always starts folded.
   const run = useContext(QueuedRunsContext).get(message.id ?? "");
   const waiting = run !== undefined;
-  const folds = useQueuedFolds((store) => !!message.id && message.id in store.open) || waiting;
+  const notice = isSystemNotice(message);
+  const folds = useQueuedFolds((store) => !!message.id && message.id in store.open) || waiting || notice;
   useLayoutEffect(() => { if (waiting && message.id) useQueuedFolds.getState().waited(message.id); }, [waiting, message.id]);
   const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState))
     || (!!ordinaryQueued && ordinaryQueued.state !== "failed");
@@ -222,7 +225,10 @@ export function UserMessage({
                   ))}
                 </div>
               ) : null}
-                {hasMarkdown ? (
+                {notice ? (
+                  // The original, letter for letter: a notice carries JSON and instructions meant for the bot.
+                  <div className={plainContentClass}>{message.content}</div>
+                ) : hasMarkdown ? (
                   <CoreMarkdown content={contentWithEmoji} className={markdownContentClass} />
                 ) : (
                   <div className={plainContentClass}>
@@ -232,10 +238,12 @@ export function UserMessage({
   </>);
 
   return (
+    <NarratorOnlyContext.Provider value={isLiveVoiceLine(message.id)}>
     <UserBubbleFrame author={author} palette={palette} isOutgoing={isOutgoing} hasWideContent={hasWideContent} animation={animation} below={below}>
       {folds ? <QueuedMessageFold messageId={message.id!} text={contentWithEmoji}
-        senderBotId={author.entityType === "bot" ? author.entityId : null}>{body}</QueuedMessageFold> : body}
+        senderBotId={author.entityType === "bot" ? author.entityId : null} notice={notice ? message.content : null}>{body}</QueuedMessageFold> : body}
     </UserBubbleFrame>
+    </NarratorOnlyContext.Provider>
   );
 }
 

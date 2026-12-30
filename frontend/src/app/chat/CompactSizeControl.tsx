@@ -12,7 +12,7 @@ import { clearRuntimeSetting, saveRuntimeSetting, useRuntimeSettings, type Setti
 import { notify } from "@/lib/notifications/notify";
 import { notifyActionFailure } from "@/lib/notifications/notifyRequestFailure";
 import { useBotBySlug } from "@/lib/useBots";
-import { useIsAdmin } from "@/lib/useIsAdmin";
+import { ADMIN_ONLY_SHORT, useIsAdmin } from "@/lib/useIsAdmin";
 import { useHoldMenuLayout } from "./AnchoredChatActionsPanel";
 
 const FAILED = "Couldn't save the compact size";
@@ -25,7 +25,7 @@ function CompactSizeControl({ botSlug }: { botSlug: string }): React.ReactElemen
   const id = useId();
   const agent = endpointScopeFor(bot?.agent_backend).kind === "agent";
   const scope: SettingsScope = { type: "bot", slug: botSlug };
-  const settings = useRuntimeSettings(scope, { enabled: agent });
+  const settings = useRuntimeSettings(scope, { enabled: agent && isAdmin });
   const saved = compactSizeField(settings.data?.settings);
   /** What is typed but not saved yet; null shows the saved size. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -98,7 +98,7 @@ function CompactSizeControl({ botSlug }: { botSlug: string }): React.ReactElemen
         <p id={`${id}-hint`} className={`col-span-2 col-start-2 leading-snug ${settings.isError || compact.issue ? "text-amber-200" : "text-white/45"}`}>{hint}</p>
       </> : <>
         <span className="text-white/85">Compact size</span>
-        <span className="text-white/55">{loaded ? compact.shown : settings.isError ? "Couldn't be loaded" : "…"}</span>
+        <span className="text-white/55">{ADMIN_ONLY_SHORT}</span>
       </>}
     </div>
   );

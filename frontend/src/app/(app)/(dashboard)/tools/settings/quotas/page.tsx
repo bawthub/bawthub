@@ -11,7 +11,8 @@ import { reportName, type ProviderUsage } from "@/app/chat/useUsage";
 import { mergeProviderBalance, mergePushedReport, mergeRecentBalanceUpdates, pushedReport, type ProviderUsagePush } from "@/app/chat/usage/balanceEvents";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { Select } from "@/lib/ui/Select";
-import { AccountDetails, accountId, accountIssue, AccountLists, canEditBalance, type Account } from "./accounts";
+import { AccountDetails, accountId, canEditBalance, timeAgo, type Account } from "./accounts";
+import { accountTone, AccountTiles } from "./AccountTiles";
 import { byAccount } from "../../_components/quotaCards";
 import { ToolWastePanel, toolRangeText } from "./ToolWastePanel";
 import { helperRangeText, UtilityUsagePanel } from "./UtilityUsagePanel";
@@ -19,6 +20,7 @@ import { DetailDialog, dialogAccentButton, dialogButton } from "./usageParts";
 import { Notice } from "@/lib/ui/Notice";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 import { useIsAdmin } from "@/lib/useIsAdmin";
+import { useMinuteNow } from "@/lib/useMinuteNow";
 import { asSentence } from "@/lib/asSentence";
 import { busyClick } from "@/lib/pressFeedback";
 
@@ -99,6 +101,7 @@ function QuotasPage() {
   const [opened, setOpened] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const isAdmin = useIsAdmin();
+  const now = useMinuteNow();
   const { inactive, error: inactiveError, setInactive } = useInactiveUsageProviders();
 
   const updateVisibility = async (provider: string, value: boolean) => {
@@ -202,10 +205,10 @@ function QuotasPage() {
     return { provider, health: health?.find((h) => h.id === adapter), descriptor: descriptors?.find((d) => d.id === adapter) };
   });
   const hiddenAccounts = accounts.filter((account) => inactive.has(account.provider.provider));
-  const rank = (account: Account) => ({ error: 0, warning: 1, none: 2 })[accountIssue(account)?.tone ?? "none"];
+  const rank = (account: Account) => ({ error: 0, warning: 1, none: 2 })[accountTone(account, now) ?? "none"];
   const visible = accounts.filter((account) => !inactive.has(account.provider.provider))
     .sort((a, b) => rank(a) - rank(b) || byAccount(a.provider, b.provider));
-  const issues = visible.filter((account) => accountIssue(account)).length;
+  const issues = visible.filter((account) => accountTone(account, now)).length;
   const cached = visible.filter((account) => account.provider.cached).length;
   // A link to a balance nobody can enter shows the account instead.
   const linkedAccount = accounts.find((account) => account.provider.provider === linked);
@@ -232,7 +235,7 @@ function QuotasPage() {
             <p className="flex items-center gap-1.5 text-caption text-white/70">
               <span aria-hidden="true" className={clsx("h-2 w-2 rounded-full", issues || error ? "bg-amber-400" : "bg-emerald-400")} />
               {[`${visible.length} account${visible.length === 1 ? "" : "s"}`, cached && `${cached} cached`,
-                issues && `${issues} need${issues === 1 ? "s" : ""} attention`].filter(Boolean).join(" · ")}
+                issues && `${issues} need${issues === 1 ? "s" : ""} attention`, `updated ${timeAgo(data.fetched_at, now)}`].filter(Boolean).join(" · ")}
             </p>
           )}
         </div>
@@ -272,7 +275,7 @@ function QuotasPage() {
 
       {data && (accounts.length === 0
         ? <p className="rounded-xl border border-white/10 px-4 py-6 text-center text-body text-white/65">No accounts connected</p>
-        : <AccountLists accounts={visible} readOnly={!isAdmin} onDetails={setOpened} onReconnected={handleReconnected}
+        : <AccountTiles accounts={visible} readOnly={!isAdmin} onDetails={setOpened} onReconnected={handleReconnected}
             onRenamed={async () => { await Promise.all([load(true), refreshProviders()]); }}
             linked={linkedForm && !opened ? linked : null} onLinkedClosed={closeLinked} />)}
 

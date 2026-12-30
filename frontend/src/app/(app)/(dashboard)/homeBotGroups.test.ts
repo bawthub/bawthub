@@ -1,26 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { BotRecord } from "@/lib/useBots";
-import { pinnedFirst, readHomePins, sortBotsByRecentActivity, toggleHomePin, visibleHomeBots } from "./homeBotGroups";
+import { pinnedFirst, readHomePins, sortBotsByRecentActivity, toggleHomePin } from "./homeBotGroups";
 
 const bot = (slug: string, agent_backend?: string): BotRecord => ({ slug, agent_backend }) as BotRecord;
-
-test("Home excludes hidden bots even when recently active, preserving roster and order", () => {
-  const bots = [bot("al"), bot("snark"), bot("caid")];
-  const visible = visibleHomeBots(bots, ["snark", "deleted-bot"]);
-  const sorted = sortBotsByRecentActivity(visible, new Map([["snark", "2026-10-14T12:00:00Z"]]));
-  assert.deepEqual(sorted.map((entry) => entry.slug), ["al", "caid"]);
-  assert.deepEqual(bots.map((entry) => entry.slug), ["al", "snark", "caid"]);
-  assert.deepEqual(visibleHomeBots(bots, ["al", "snark", "caid"]), []);
-  assert.deepEqual(visibleHomeBots(bots, []), bots);
-});
-
-test("Home tolerates missing or malformed hidden-bot preferences", () => {
-  const bots = [bot("snark")];
-  for (const preference of [undefined, null, "snark", {}, 42]) {
-    assert.deepEqual(visibleHomeBots(bots, preference), bots);
-  }
-});
 
 test("Home sorts by latest activity without mutating saved-order fallbacks", () => {
   const saved = [bot("al"), bot("snark", "claude-code"), bot("caid"), bot("unseen")];

@@ -5,7 +5,8 @@
  * bot's audio is playing (streaming turn voice, bubble read-aloud, or in a call
  * the bot's spoken reply). It only stops audio; it never aborts the turn.
  * TASK-3562: a play icon while a reply plays; hover or keyboard focus swaps it
- * for a stop square. Touch screens have no hover, so they show stop throughout.
+ * for a stop square. Touch screens have no hover, so they show stop throughout,
+ * and so does a paused reply: play is what its own button offers (TASK-4196).
  */
 
 import { useEffect, useRef } from "react";
@@ -15,6 +16,8 @@ import { onAppResync } from "@/lib/appResync";
 import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voicePlaybackStore";
 import { useSpeakerMuteStore, useSpeakerMuted } from "@/lib/speakerMute";
 import { useChatVoicePrefs } from "./useChatVoicePrefs";
+import { engagedReply, replyPhase } from "../responseAudio/responseAudioInfo";
+import { useResponseAudio } from "../responseAudio/responseAudioStore";
 
 /**
  * TASK-3169 fix: Stop audio appears mid-turn and slides into the red Stop's
@@ -78,6 +81,7 @@ function SettledVoiceStop({ onStop, layoutKey, shortcut }: { onStop: () => void;
       window.removeEventListener("resize", unsettle);
     };
   }, []);
+  const paused = useResponseAudio((s) => replyPhase(s, engagedReply(s)) === "paused");
   return (
     <button
       type="button"
@@ -89,8 +93,8 @@ function SettledVoiceStop({ onStop, layoutKey, shortcut }: { onStop: () => void;
       aria-label="Stop audio"
       className="group touch-manipulation h-7 w-7 flex-shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 flex items-center justify-center transition-colors hover:bg-cyan-500/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
     >
-      <Play aria-hidden="true" className="hidden h-4 w-4 fill-current pointer-fine:block pointer-fine:group-hover:hidden pointer-fine:group-focus-visible:hidden" strokeWidth={1.75} />
-      <Square aria-hidden="true" className="h-3.5 w-3.5 fill-current pointer-fine:hidden pointer-fine:group-hover:block pointer-fine:group-focus-visible:block" strokeWidth={1.5} />
+      {!paused && <Play aria-hidden="true" className="hidden h-4 w-4 fill-current pointer-fine:block pointer-fine:group-hover:hidden pointer-fine:group-focus-visible:hidden" strokeWidth={1.75} />}
+      <Square aria-hidden="true" className={`h-3.5 w-3.5 fill-current ${paused ? "" : "pointer-fine:hidden pointer-fine:group-hover:block pointer-fine:group-focus-visible:block"}`} strokeWidth={1.5} />
     </button>
   );
 }

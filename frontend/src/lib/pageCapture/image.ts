@@ -215,13 +215,13 @@ export async function drawWhole(sheet: HTMLImageElement, { width, height, pictur
   return waiting.length;
 }
 
-async function draw(src: string, sheet: Sheet): Promise<{ blob: Blob; scale: number; missing: number }> {
+async function draw(src: string, sheet: Sheet, density: number): Promise<{ blob: Blob; scale: number; missing: number }> {
   const { width, height, pictures, cell } = sheet;
   const total = height + testStrip(pictures.length, width, cell).height;
   const image = new Image();
   image.src = src;
   await image.decode();
-  for (let scale = imageScale(width, height, window.devicePixelRatio); scale > 0.05; scale *= 0.7) {
+  for (let scale = imageScale(width, height, density); scale > 0.05; scale *= 0.7) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
@@ -241,8 +241,11 @@ async function draw(src: string, sheet: Sheet): Promise<{ blob: Blob; scale: num
   throw new Error("the browser couldn't make the image");
 }
 
-/** The page in a sandboxed frame, or one element of this page on `background`. */
-export async function pageImage(target: HTMLIFrameElement | HTMLElement, background = ""): Promise<PageImage> {
+/**
+ * The page in a sandboxed frame, or one element of this page on `background`.
+ * Twice its size on every screen, so its text stays sharp wherever it's pasted.
+ */
+export async function pageImage(target: HTMLIFrameElement | HTMLElement, background = "", density = 2): Promise<PageImage> {
   const copied = target instanceof HTMLIFrameElement
     ? await snapshotFrame(target)
     : (await capturePage({ prefix: "p-", root: target }))!;
@@ -259,9 +262,9 @@ export async function pageImage(target: HTMLIFrameElement | HTMLElement, backgro
     else if (picture !== "clear") pictures.push(picture);
   }
   // Big enough to read back when a long page is scaled down.
-  const cell = Math.ceil(16 / Math.min(1, imageScale(width, height, window.devicePixelRatio)));
+  const cell = Math.ceil(16 / Math.min(1, imageScale(width, height, density)));
   const svg = snapshotSvg(snapshot, pictures, cell);
-  const { blob, scale, missing } = await draw(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, { width, height, pictures, cell });
+  const { blob, scale, missing } = await draw(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, { width, height, pictures, cell }, density);
   return { blob, reduced: scale < 1, missing: snapshot.missing + broken + missing };
 }
 

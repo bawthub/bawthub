@@ -82,6 +82,23 @@ test("an already committed prefix is repaired; other mismatches are repaired but
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), true);
 });
 
+test("a live reply lands below what the call voice said before it finished, whichever arrives first (TASK-4669)", () => {
+  const at = Date.parse("2026-12-03T20:00:00.000Z") / 1000;
+  const lines = [
+    { id: "lv-check", role: "assistant" as const, content: "Let me check.", timestamp: at + 0.001 },
+    { id: "lv-chat", role: "user" as const, content: "Nice weather.", timestamp: at + 5 },
+    { id: "lv-after", role: "assistant" as const, content: "Anything else?", timestamp: at + 20 },
+  ];
+  const say = () => lines.forEach((line) => useChatStore.getState().upsertMessage(BOT, line));
+  const commit = () => commitServerOriginatedTurn(completion({ ts: at + 10 }), "u1");
+  for (const steps of [[say, commit], [commit, say]]) {
+    seed("");
+    steps.forEach((step) => step());
+    assert.deepEqual(useChatStore.getState().getBotState(BOT).messages.map((m) => m.id),
+      ["u1", "lv-check", "lv-chat", ASSISTANT, "lv-after"]);
+  }
+});
+
 test("a turn for another thread commits nothing and proves nothing", async () => {
   const { setCurrentDisplayedThread } = await import("../threads/currentDisplayedThread");
   seed("x");

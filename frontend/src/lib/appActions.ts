@@ -19,6 +19,8 @@ export interface AppActionDefinition {
   slashIcon: string;
   /** True when the action takes free text (a slash command's trailing words). */
   acceptsText: boolean;
+  /** Other words Search finds it by. */
+  keywords?: readonly string[];
   /** Path prefixes where its shortcut is live; omitted = everywhere. Keeps a
    *  chat-only chord free for a page that uses the same keys (TASK-2928). */
   routePrefixes?: readonly string[];
@@ -66,6 +68,15 @@ export const APP_ACTIONS = [
     icon: "lucide:VolumeX",
     slashIcon: "VolumeX",
     acceptsText: false,
+  },
+  {
+    id: "limits",
+    label: "Limits",
+    description: "Show balances and subscription limits over the page you're on",
+    icon: "lucide:Gauge",
+    slashIcon: "Gauge",
+    acceptsText: false,
+    keywords: ["credit", "quota", "usage"],
   },
 ] as const satisfies readonly AppActionDefinition[];
 

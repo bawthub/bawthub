@@ -158,7 +158,8 @@ function NavIcon({
         data-nav-label={labelFromXl && !phoneSlot ? "" : undefined}
         className={`${
           phoneSlot
-            ? "block max-w-full truncate text-caption leading-none tracking-normal normal-case"
+            // The padding (cancelled by the margin) keeps truncate from cutting off a "g".
+            ? "-mb-0.5 block max-w-full truncate pb-0.5 text-caption leading-none tracking-normal normal-case"
             : labelFromXl
               // TASK-3121: one row at every width above phone; the label
               // shows from 1024 px, the link's title/aria-label carry it below.
@@ -167,8 +168,7 @@ function NavIcon({
         } font-semibold`}
         style={{
           color: labelColor,
-          textShadow: isActive ? `0 0 10px ${toneColors.active}55` : "none",
-          transition: "color 0.2s ease, text-shadow 0.2s ease",
+          transition: "color 0.2s ease",
         }}
       >
         {label}

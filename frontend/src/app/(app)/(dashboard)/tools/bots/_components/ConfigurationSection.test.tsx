@@ -80,6 +80,7 @@ async function mount(
   }
   let current!: BotEditorForm;
   let discard!: () => void;
+  let edit!: (changes: Partial<BotEditorForm>) => void;
   function Editor() {
     const [saved] = useState<BotEditorForm>({
       ...blankBotDraft(), name: "fixture-bot", system_prompt: "Fixture prompt",
@@ -91,10 +92,10 @@ async function mount(
     const [form, setForm] = useState<BotEditorForm | null>(saved);
     assert.ok(form);
     discard = () => setForm(saved);
+    edit = (changes) => setForm((prev) => prev && { ...prev, ...changes });
     current = form;
     return <ConfigurationSection form={form} setForm={setForm}
       onVisibleEndpointsChange={ignoreVisibleEndpoints} subagentModels={[]} routeEndpoints={[]}
-      voiceSelectOptions={[{ value: "", label: "None" }, { value: "fixture-voice", label: "Fixture voice" }]}
       globalPromptCacheTtl={null} saved={saved} lastUsed={options.lastUsed} />;
   }
   const { createRoot } = await import("react-dom/client");
@@ -106,6 +107,8 @@ async function mount(
     host, query, requests,
     get form() { return current; },
     discard: () => act(async () => discard()),
+    /** A change made in another section of the same form. */
+    edit: (changes: Partial<BotEditorForm>) => act(async () => edit(changes)),
     async cleanup() {
       await act(async () => root.unmount());
       query.clear();
@@ -208,7 +211,7 @@ test("TASK-1769: failed compatibility lookup leaves a visible error and cannot s
     await act(async () => pending.reject(new Error("Fixture catalog unavailable")));
     assertCannotSave(ui.form);
     assert.match(status(ui.host), /Couldn't load the models. Choose one before saving/);
-    await choose(ui.host, "Default Voice", "Fixture voice");
+    await ui.edit({ default_voice: "fixture-voice" });
     assert.match(status(ui.host), /Couldn't load the models/);
     assertCannotSave(ui.form);
   } finally { await ui.cleanup(); }
@@ -241,7 +244,7 @@ test("TASK-4152: an unrelated edit during the lookup keeps both the edit and the
   const ui = await mount(t, async () => pending.promise);
   try {
     await choose(ui.host, "Runtime", "Claude Code");
-    await choose(ui.host, "Default Voice", "Fixture voice");
+    await ui.edit({ default_voice: "fixture-voice" });
     await act(async () => pending.resolve({ endpoints: [proxyEndpoint] }));
     assert.equal(ui.form.default_voice, "fixture-voice");
     assert.equal(ui.form.endpoint_id, proxyEndpoint.id);

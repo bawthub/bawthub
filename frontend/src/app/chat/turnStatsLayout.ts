@@ -44,8 +44,8 @@ export const STATS_PROVIDER_ROW = "ml-auto w-auto shrink justify-end text-right 
 
 /** What a narrow row shows instead of a STATS_CONTEXT_PCT_INLINE text. */
 export const STATS_NARROW_ONLY = "@min-[25.5rem]/stats:hidden";
-/** The room a narrow row keeps for a balance before it shows the tokens. */
-export const STATS_BALANCE_ROOM = "$000.00";
+/** The room a narrow row keeps for a balance before it shows the tokens: the widest under $100, an estimate. */
+export const STATS_BALANCE_ROOM = "≈ $00.00 left";
 
 /** The balance or quota text. On a narrow row words that don't fit end in an
  *  ellipsis (full text in the title and panel) instead of sliding under the time;

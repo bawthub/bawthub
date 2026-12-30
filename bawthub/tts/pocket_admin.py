@@ -86,6 +86,7 @@ async def refresh_receipts(client: httpx.AsyncClient) -> dict[str, list[str]]:
         try:
             config = PocketVoiceConfig.model_validate(
                 {key: receipt.get(key) for key in PocketVoiceConfig.model_fields}
+                | {"gender": current.get("gender")}
             ).model_dump(mode="json", exclude_none=True)
         except ValidationError:
             result["unavailable"].append(voice.voice_id)

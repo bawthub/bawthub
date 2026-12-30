@@ -6,7 +6,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
 import { chimesEnabled, onChimesChange, setChimesEnabled } from "../nativeShell/earcons";
 import { pickCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
-import { botSpeedOptions, QUIET_CHECK_OPTIONS, REVIEW_OPTIONS, settingLabel } from "./callSettingList";
+import { botSpeedOptions, QUIET_CHECK_OPTIONS, REVIEW_OPTIONS, settingLabel, speakerOptions } from "./callSettingList";
+import { notify } from "@/lib/notifications/notify";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { voiceOwnSpeed } from "./voice/useRenameVoice";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
@@ -125,6 +126,28 @@ export function SpeechSpeedChoices({ controls }: { controls: VoiceCallControls }
   );
 }
 
+/** TASK-4742: Narrator or the bot itself, for this call. The pick shows at once, and goes back if it can't be. */
+export function WhoSpeaksRow({ controls: { botLabel, setNarrator } }: { controls: VoiceCallControls }) {
+  const narrator = useVoiceCallControls((s) => s.narrator === true);
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const pick = async (on: boolean) => {
+    setPicked(on);
+    try {
+      await setNarrator(on);
+    } catch (error) {
+      notify.warning((error as Error).message, { source: "voice" });
+    }
+    setPicked(null);
+  };
+  return (
+    <SettingRow label={settingLabel("voice_mode")} caption="This call" hint={`OpenAI Narrator is a separate voice that tells you the short version of what ${botLabel} writes. A change applies once ${botLabel} or OpenAI Narrator stops talking, and lasts for this call.`}>
+      <select aria-label="Who speaks on this call" value={String(picked ?? narrator)} disabled={picked !== null} onChange={(e) => void pick(e.target.value === "true")} className={ROW_SELECT}>
+        {speakerOptions(botLabel).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+      </select>
+    </SettingRow>
+  );
+}
+
 /** TASK-4094: a pause sends, or only the phrase does. The phrase also finishes an edit to a queued message. */
 function SendKeywordRows({ botLabel }: { botLabel: string }) {
   const on = useVoiceCallControls((s) => s.sendOnKeyword);
@@ -190,6 +213,7 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
           {QUIET_CHECK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </SettingRow>
+      <WhoSpeaksRow controls={controls} />
       <SpeechSpeedChoices controls={controls} />
       <MicChoiceRow />
       <CallSoundRows botLabel={botLabel} />

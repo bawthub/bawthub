@@ -246,6 +246,11 @@ export function errorEnvelope(value: unknown): string | null {
   });
 }
 
+/** The reason a failed call gives, however its result is wrapped. */
+export function errorText(value: unknown): string | null {
+  return unwrapToolResult(value, (candidate) => str(asRecord(candidate)?.error)?.trim() ?? null);
+}
+
 /** Matcher for MCP tools by their bare name, on any server prefix. */
 export function mcpTool(...names: string[]): (name: string) => boolean {
   const wanted = new Set(names);

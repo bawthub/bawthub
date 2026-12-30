@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 import clsx from "clsx";
 import Link from "@/lib/AppLink";
 import { onAppResync } from "@/lib/appResync";
@@ -9,16 +9,31 @@ import { useCallback, useEffect, useState } from "react";
 import { mergeProviderBalance, mergeRecentBalanceUpdates } from "@/app/chat/usage/balanceEvents";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
-import { AccountLists } from "../settings/quotas/accounts";
+import { useMinuteNow } from "@/lib/useMinuteNow";
+import { timeAgo } from "../settings/quotas/accounts";
+import { AccountTiles } from "../settings/quotas/AccountTiles";
 import { quotaProviders } from "./quotaCards";
-import { readCachedUsage, writeCachedUsage, type AllUsage } from "./quotaSnapshotCache";
+import { lastKnownUsage, readCachedUsage, rememberUsage, writeCachedUsage, type AllUsage } from "./quotaSnapshotCache";
 import { onAppEvent } from "@/lib/appEvents";
 
-/** API credit and subscription limits at a glance: one row per key and per limit. */
-export default function QuotaSummary({ className }: { className?: string }) {
+/** API credit and subscription limits, one tile per account, on Home and in the Limits popup. */
+export default function QuotaSummary({ className, onClose }: {
+  className?: string;
+  /**
+   * Set in the Limits popup: the header gets a close button and stays in view,
+   * the last known numbers show while new ones load, and there is always
+   * something to see.
+   */
+  onClose?: () => void;
+}) {
   const { inactive } = useInactiveUsageProviders();
   const isAdmin = useIsAdmin();
-  const [data, setData] = useState<AllUsage | null>(() => readCachedUsage()?.data ?? null);
+  const now = useMinuteNow();
+  const [data, setData] = useState<AllUsage | null>(() => {
+    if (!onClose) return readCachedUsage()?.data ?? null;
+    const last = lastKnownUsage();
+    return last && { ...last, providers: last.providers.map(mergeRecentBalanceUpdates) };
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,6 +47,7 @@ export default function QuotaSummary({ className }: { className?: string }) {
       const json = (await res.json()) as AllUsage;
       setData({ ...json, providers: json.providers.map(mergeRecentBalanceUpdates) });
       writeCachedUsage(json);
+      rememberUsage(json);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to fetch usage");
     } finally {
@@ -61,23 +77,30 @@ export default function QuotaSummary({ className }: { className?: string }) {
 
   const shown = quotaProviders(data?.providers ?? [], inactive);
 
-  if (!error && shown.length === 0) return null;
+  if (!onClose && !error && shown.length === 0) return null;
 
   return (
-    <section className={clsx("@container", className)}>
-      <header className="mb-1.5 flex min-h-9 items-center justify-between">
+    <section className={className}>
+      <header className={clsx("flex items-center gap-1", onClose ? "sticky top-0 z-10 min-h-12 bg-slate-900" : "mb-1.5 min-h-9")}>
         <h2 className="text-caption font-semibold uppercase tracking-[0.14em] text-white/55">
-          <Link href="/ops/limits" className="rounded-sm transition-colors hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300" title="All limits and account settings">Limits</Link>
+          <Link href="/ops/limits" onClick={onClose} className="rounded-sm transition-colors hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300" title="All limits and account settings">Limits</Link>
         </h2>
+        {data && <span className="ml-auto text-caption text-white/60">Updated {timeAgo(data.fetched_at, now)}</span>}
         <button
           type="button"
           onClick={() => void load(true)}
           disabled={loading}
-          className="min-h-9 px-1 text-caption font-medium text-white/65 transition-colors hover:text-white disabled:opacity-40"
+          className={clsx("min-h-9 px-2 text-caption font-medium text-[#a5e9f5] transition-colors hover:text-white disabled:opacity-60", !data && "ml-auto", onClose ? "pointer-coarse:min-h-11" : "-mr-2")}
           title="Refresh limits"
         >
-          {loading ? "…" : "refresh"}
+          {loading ? "Refreshing…" : "Refresh"}
         </button>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Close"
+            className="flex min-h-9 min-w-9 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 pointer-coarse:min-h-11 pointer-coarse:min-w-11">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </header>
 
       {error && (
@@ -87,8 +110,14 @@ export default function QuotaSummary({ className }: { className?: string }) {
         </div>
       )}
 
+      {onClose && !error && shown.length === 0 && (
+        <p role="status" className="flex min-h-72 items-center justify-center text-body text-white/65">
+          {data ? "No accounts report a balance or limit yet." : "Loading limits…"}
+        </p>
+      )}
+
       {shown.length > 0 && (
-        <AccountLists accounts={shown.map((provider) => ({ provider }))} readOnly={!isAdmin}
+        <AccountTiles accounts={shown.map((provider) => ({ provider }))} readOnly={!isAdmin} onLeave={onClose}
           onReconnected={() => void load(true)} onRenamed={() => load(true)} />
       )}
     </section>

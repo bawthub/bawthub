@@ -46,7 +46,11 @@
     "20261225_data_change",
     "20261225_drop_task_embedding_indexes",
     "20261225_push_rings",
-    "20261225_release_picked_at"
+    "20261225_release_picked_at",
+    "20261228_task_coordinator",
+    "20261228_task_review_to_needs_user",
+    "20261229_iphone_ring",
+    "20261229_light_defaults"
   ],
   "tables": {
     "AgentActivity": {
@@ -1318,6 +1322,16 @@
           "type": "jsonb",
           "notNull": true,
           "default": "'[]'::jsonb",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "coordinatorBotId",
+          "type": "text",
+          "notNull": false,
+          "default": null,
           "identity": "",
           "generated": "",
           "enumType": null,
@@ -9069,6 +9083,16 @@
           "generated": "",
           "enumType": null,
           "isArray": false
+        },
+        {
+          "name": "ringEndpoint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
         }
       ],
       "uniqueKeys": [
@@ -9264,7 +9288,8 @@
       "CANCELLED",
       "DELETED",
       "BLOCKED",
-      "WAITING"
+      "WAITING",
+      "NEEDS_USER"
     ],
     "TaskWaitingOn": [
       "RESTART",

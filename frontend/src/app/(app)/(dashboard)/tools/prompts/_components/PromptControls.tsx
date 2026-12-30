@@ -39,7 +39,7 @@ export function Btn({
   );
 }
 
-export function VersionCard({ version, onRestore }: { version: PromptVersion; onRestore?: () => void }) {
+export function VersionCard({ version, onRestore }: { version: PromptVersion; onRestore: () => void }) {
   return (
     <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.025] px-3 py-2.5">
       <div className="min-w-0">
@@ -49,13 +49,13 @@ export function VersionCard({ version, onRestore }: { version: PromptVersion; on
           {version.change_note ? ` — ${version.change_note}` : ""}
         </div>
       </div>
-      {onRestore && <button
+      <button
         type="button"
         onClick={onRestore}
         className="min-h-11 shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-caption text-white/60 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 sm:min-h-9"
       >
         Load
-      </button>}
+      </button>
     </div>
   );
 }

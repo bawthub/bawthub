@@ -166,6 +166,15 @@ export const X_SEARCH = JSON.stringify([{ type: "text", text: JSON.stringify({ q
   results: [{ id: "1", text: "Day 23/ Today is a reset &amp; more soon.", url: "https://x.com/i/status/1", created_at: "2026-10-28T02:42:53.000Z",
     author_id: "2", likes: 10, reposts: 1, replies: 2, quotes: 0, source: "x" }] }) }]);
 
+/** One source searched by the tool every source shares. */
+export const REDDIT_POSTS = JSON.stringify([{ type: "text", text: JSON.stringify({ query: "widget", providers: ["reddit"], count: 1,
+  results: [{ title: "Which widget?", url: "https://www.reddit.com/r/widgets/comments/1", snippet: "Mine squeaks.", source: "reddit",
+    author: "u/sample", published: "2026-10-28T02:42+00:00", popularity: "34 upvotes" }] }) }]);
+export const SEARCH_REFUSED = JSON.stringify([{ type: "text", text: JSON.stringify({ query: "widget", count: 0, results: [],
+  error: "'x' can't be searched here. Available: web, news." }) }]);
+export const POST_COUNTS = JSON.stringify([{ type: "text", text: JSON.stringify({ query: "widget", source: "x", total: 12,
+  buckets: [{ start: "2026-10-28T00:00:00Z", count: 12 }] }) }]);
+
 export const NAVIGATE_EVENTS = pw("browser_navigate",
   "### Ran Playwright code\n```js\nawait page.goto('https://app.example.com/');\n```\n### Page\n- Page URL: https://app.example.com/\n- Page Title: Example App\n### Events\n- New console entries: ../../../tmp/.playwright-mcp/console-2026-11-25T01-21-21-183Z.log#L1");
 export const RUN_CODE_MIXED = pw("browser_run_code_unsafe",

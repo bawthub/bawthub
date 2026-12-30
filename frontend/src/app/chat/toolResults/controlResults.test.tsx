@@ -7,7 +7,11 @@
 import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { dayAndTimeHere } from "@/lib/comingUp";
+import { ChatPaneBotContext } from "../chatPaneBot";
+import { ToolCardHeaderSummary } from "../ToolCardHeaderInfo";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./registry";
+import { readableResultRequest } from "./readableResultRequest";
 import { toolResultSummary } from "./summaries";
 import { call, markup } from "./testRender";
 
@@ -70,7 +74,7 @@ test("TASK-2620 control tools summarize the collapsed headers", () => {
   assert.equal(toolResultSummary(call("bots_deliveries_list", DELIVERIES)), "2 deliveries · 1 in flight");
   assert.equal(toolResultSummary(call("bots_deliveries_list", text({ deliveries: [], total: 0 }))), "No deliveries");
   assert.equal(toolResultSummary(call("bots_delivery_get", DELIVERY)), "author-bot → gate-bot · Delivered · TASK-105");
-  assert.equal(toolResultSummary(call("schedule_wakeup", WAKEUP, { action: "create" })), "Active · Check CI result · TASK-75");
+  assert.equal(toolResultSummary(call("schedule_wakeup", WAKEUP, { action: "create" })), `${dayAndTimeHere("2026-11-25T00:54:08.834852+00:00")} · Check CI result · TASK-75`);
   assert.equal(toolResultSummary(call("schedule_wakeup", wrapped({ wakeups: [] }), { action: "list" })), "No wake-ups");
   assert.equal(toolResultSummary(call("ops_list_operations", OPERATION)), "llm-bawt.restart-app · medium risk");
   assert.equal(toolResultSummary(call("ops_list_operations", OPERATIONS)), "2 operations");
@@ -104,6 +108,86 @@ test("TASK-2620 control tools render rows of the actual things, not a JSON tree"
   assert.match(html(call("schedule_wakeup", WAKEUP, { action: "create" })), /Check CI result/);
   assert.match(html(call("self_house", wrapped({ bot: "backup-bot", house: "h1", changed: true }))), /Moved/);
   assert.match(html(call("self_house", wrapped({ bot: "backup-bot", house: "h1", changed: false, pinned: false, pin_changed: true }))), /Unpinned/);
+});
+
+const wakeup = (extra: object) => ({
+  id: "w-1", bot_id: "author-bot", name: "wakeup:author-bot:0b03ccf8db1dbaec:Water the plants", description: "", lifecycle: "active",
+  next_run_at: "2026-11-25T15:00:00+00:00", timing: { kind: "once", timezone: "UTC", once_at: "2026-11-25T15:00:00Z" }, ...extra,
+});
+
+const header = (extra: object | null, args: object, bot = "author-bot") => markup(
+  <ChatPaneBotContext.Provider value={bot}>
+    <ToolCardHeaderSummary call={extra ? call("schedule_wakeup", wrapped(wakeup(extra)), args) : call("schedule_wakeup", undefined, args, "pending")} />
+  </ChatPaneBotContext.Provider>);
+
+test("a wake-up for the user is marked straight after the tool's name; a bot's own has no mark", () => {
+  const mine = header({ for_user: true }, { action: "create", for_user: true });
+  assert.match(mine, /^<span data-wakeup-audience[^>]*><span data-for-you/);
+  assert.match(mine, /for you<\/span>/);
+  assert.match(header(null, { action: "create", for_user: true }), /data-for-you/, "already while it runs");
+  assert.match(header({ for_user: true, lifecycle: "cancelled" }, { action: "cancel" }), /data-for-you[\s\S]*Cancelled · Water/);
+  // A result saved before the tool said: the request did.
+  assert.match(header({}, { action: "create", for_user: true }), /data-for-you/);
+  const own = header({ for_user: false }, { action: "create", for_user: false });
+  assert.doesNotMatch(own, /data-for-you|for Author|via/);
+  assert.doesNotMatch(header({ for_user: true }, { action: "list" }), /data-for-you/);
+});
+
+test("a wake-up aimed at another bot names it", () => {
+  assert.match(header({ for_user: false }, { action: "create" }, "gate-bot"), />for [^<]*author/i);
+  assert.match(header(null, { action: "create", for_user: false, target_bot_id: "byte" }), />for [^<]*byte/i);
+  assert.match(header({ for_user: true }, { action: "create" }, "gate-bot"), /data-for-you[\s\S]*>via [^<]*author/i);
+});
+
+test("a wake-up's header says when it fires, then what it's about", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 24, 12) });
+  const next_run_at = new Date(2026, 10, 25, 10).toISOString();
+  const summary = (extra: object, args: object = { action: "create" }) =>
+    toolResultSummary(call("schedule_wakeup", wrapped(wakeup({ next_run_at, ...extra })), args));
+  assert.equal(summary({ for_user: true }), "Tomorrow at 10:00 AM · Water the plants");
+  assert.equal(summary({ for_user: true, ring: true }), "Tomorrow at 10:00 AM · Phone call · Water the plants");
+  assert.equal(summary({ timing: { kind: "cron", cron_expression: "0 9 * * 1" } }), "Every Monday at 9:00 AM · Water the plants");
+  assert.equal(summary({ lifecycle: "cancelled" }, { action: "cancel" }), "Cancelled · Water the plants");
+  assert.equal(summary({ for_user: true, ring: true, lifecycle: "cancelled" }, { action: "cancel" }), "Cancelled · Phone call · Water the plants", "an ended call never reads as one still to come");
+  const narrow = (extra: object) => /data-narrow-outcome[^>]*>([^<]*)</.exec(header({ next_run_at, ...extra }, { action: "create" }))?.[1];
+  assert.equal(narrow({}), "10am · Tomorrow · Water the plants");
+  assert.equal(narrow({ next_run_at: new Date(2026, 10, 24, 19, 17).toISOString() }), "7:17pm · Water the plants");
+  assert.equal(narrow({ timing: { kind: "cron", cron_expression: "0 9 * * 1" } }), "9am · Every Monday · Water the plants");
+  assert.equal(narrow({ ring: true, lifecycle: "cancelled" }), "Cancelled · Phone call · Water the plants");
+  const list = (...rows: object[]) => toolResultSummary(call("schedule_wakeup", wrapped({ wakeups: rows.map((row) => wakeup(row)) }), { action: "list" }));
+  assert.equal(list({ for_user: true }, { for_user: false }), "2 wake-ups · 1 for you");
+  assert.equal(list({}, {}), "2 wake-ups");
+  const body = html(call("schedule_wakeup", wrapped(wakeup({ for_user: true })), { action: "create", for_user: true }));
+  assert.match(body, /data-for-you[\s\S]*>Active</);
+});
+
+test("a wake-up's times are in words", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 24, 12) });
+  const at = new Date(2026, 10, 25, 10);
+  const body = html(call("schedule_wakeup", wrapped(wakeup({ for_user: true, next_run_at: at.toISOString() })),
+    { action: "create", for_user: true, at: "2026-11-25T10:00" }));
+  assert.match(body, /<time[^>]*>Tomorrow at 10:00 AM</);
+  const fields = (args: object) => readableResultRequest({ name: "mcp__bawthub__schedule_wakeup", arguments: args })?.fields;
+  assert.deepEqual(fields({ at: "2026-11-25T10:00" }), [{ label: "At", value: "Tomorrow at 10:00 AM" }]);
+  assert.deepEqual(fields({ at: "next week" }), [{ label: "At", value: "next week" }]);
+  assert.deepEqual(fields({ cron: "0 9 * * 1", timezone: "Europe/Paris" }),
+    [{ label: "Time zone", value: "Europe/Paris" }, { label: "Repeat", value: "Every Monday at 9:00 AM" }]);
+});
+
+test("a requested time is read in its own time zone, not the browser's", (t) => {
+  const browser = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  t.after(() => { if (browser === undefined) delete process.env.TZ; else process.env.TZ = browser; });
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-03-13T23:00:00Z") });
+  const at = (args: object) => readableResultRequest({ name: "mcp__bawthub__schedule_wakeup", arguments: args })
+    ?.fields.find((field) => field.label === "At")?.value;
+  // New York's clocks skip 2:30 AM that night; UTC's don't.
+  assert.equal(at({ at: "2027-03-14T02:30", timezone: "Etc/UTC" }), "Tomorrow at 2:30 AM");
+  // It is already the 14th in Tokyo, and still the 13th in New York.
+  assert.equal(at({ at: "2027-03-14T21:00", timezone: "Asia/Tokyo" }), "Today at 9:00 PM");
+  assert.equal(at({ at: "2027-03-14T21:00" }), "Tomorrow at 9:00 PM");
+  assert.equal(at({ at: "2027-03-14T12:00:00Z", timezone: "Asia/Tokyo" }), "Today at 9:00 PM");
+  assert.equal(at({ at: "2027-03-14T21:00", timezone: "Nowhere/Land" }), "2027-03-14T21:00");
 });
 
 test("TASK-2620 control tools fall back to the generic body for a cut or unexpected result", () => {

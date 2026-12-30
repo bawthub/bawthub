@@ -21,13 +21,13 @@ test("a plan holds the card in PLANNING; feedback also takes back a card in revi
   assert.equal(dispatchClaim("t1", "bot", null, { mode: "plan" }).data.status, "PLANNING");
   const review = dispatchClaim("t1", "bot", null, { mode: "review" });
   assert.equal(review.data.status, "IN_PROGRESS");
-  assert.ok(sources(review.guard).includes("REVIEW"));
+  for (const status of ["REVIEW", "NEEDS_USER"]) assert.ok(sources(review.guard).includes(status), status);
   assert.ok(!sources(review.guard).includes("COMPLETED"));
 });
 
 test("only an explicit reopen takes finished work back, and never a deleted card", () => {
   const from = sources(dispatchClaim("t1", "bot", null, { reopen: true }).guard);
-  for (const closed of ["REVIEW", "COMPLETED", "CANCELLED"]) assert.ok(from.includes(closed), closed);
+  for (const closed of ["REVIEW", "NEEDS_USER", "COMPLETED", "CANCELLED"]) assert.ok(from.includes(closed), closed);
   assert.ok(!from.includes("DELETED") && !from.includes("BUG"));
 });
 

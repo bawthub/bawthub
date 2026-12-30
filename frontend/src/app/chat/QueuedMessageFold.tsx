@@ -1,7 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
+import { useBots } from "@/lib/useBots";
+import { canonicalMessageAuthor } from "./messageAuthor";
 import { foldedLine, useQueuedFolds } from "./turns/queuedRuns";
+import { noticeLine } from "./turns/systemNotice";
 
 /** The arrow, its gap and its inset: what the text gains when there is no arrow. */
 const ARROW_SPACE_PX = 28;
@@ -30,13 +33,26 @@ function useFitsLine(line: RefObject<HTMLElement | null>, folded: boolean, oneLi
   return oneLine && fits;
 }
 
+/** What the folded line reads. `whole` when it is the message itself, so a line
+ *  with room for it has nothing more to open. */
+function useFoldedLine(text: string, senderBotId: string | null, notice: string | null): { line: string; whole: boolean } {
+  const { bots } = useBots({ includeInactive: true });
+  return useMemo(() => {
+    if (notice === null) return { line: foldedLine(text, senderBotId), whole: !text.trim().includes("\n") };
+    const line = noticeLine(text, (id) => bots.find((bot) => bot.slug === id)?.name || canonicalMessageAuthor("bot", id).displayName);
+    // Opening shows the original, so a line that differs from it by even one mark can open.
+    return { line, whole: line === notice.trim() };
+  }, [text, senderBotId, notice, bots]);
+}
+
 /**
- * TASK-4268: the inside of a bubble that waits, or waited, for its turn. One
+ * TASK-4268: the inside of a bubble that waits, or waited, for its turn, and of
+ * every notice from BawtHub itself (`notice`, its original text, TASK-4733). One
  * line until the reader opens it; the arrow stays where it was, so the same tap
  * folds it again. The scroll owner holds the tapped arrow still (useChatScrollLock).
  */
-export function QueuedMessageFold({ messageId, text, senderBotId, children }: {
-  messageId: string; text: string; senderBotId: string | null; children: ReactNode;
+export function QueuedMessageFold({ messageId, text, senderBotId, notice = null, children }: {
+  messageId: string; text: string; senderBotId: string | null; notice?: string | null; children: ReactNode;
 }) {
   const open = useQueuedFolds((store) => !!store.open[messageId]);
   const setOpen = useQueuedFolds((store) => store.setOpen);
@@ -44,7 +60,8 @@ export function QueuedMessageFold({ messageId, text, senderBotId, children }: {
   const line = useRef<HTMLElement | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const tapped = useRef(false);
-  const fits = useFitsLine(line, !open, !text.trim().includes("\n"), text);
+  const folded = useFoldedLine(text, senderBotId, notice);
+  const fits = useFitsLine(line, !open, folded.whole, text);
 
   // The two states are different buttons; the keyboard stays on the arrow.
   useLayoutEffect(() => {
@@ -75,7 +92,7 @@ export function QueuedMessageFold({ messageId, text, senderBotId, children }: {
     <button {...control} className={`flex min-h-11 w-full min-w-0 items-center gap-2 text-left ${foldLine} ${FOCUS}`}>
       <span ref={(el) => { line.current = el; }}
         className={`min-w-0 flex-1 truncate ${userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)] [font-family:var(--font-ui)]`}>
-        {foldedLine(text, senderBotId) || "Message"}
+        {folded.line || "Message"}
       </span>
       <ChevronDown size={16} aria-hidden="true" className="mr-1 shrink-0 text-white/65" />
     </button>

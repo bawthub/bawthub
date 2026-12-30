@@ -24,17 +24,26 @@ without a new app build. The shell adds what a browser tab can't do:
   message carries only paths; the app loads the pictures with its own sign-in
   and shows the text alone when it can't. A tap opens that message.
 - **Incoming calls (Android).** A push with `ringUntil` rings the phone with
-  Android's own call notification: the bot's name and portrait, Answer and
-  Decline, the phone's ringtone and Do Not Disturb rules, on the lock screen
-  too. Answer opens the app in a call with the bot; a locked phone asks to
-  unlock first. Declined, unanswered, too late or during another call, it
-  leaves a missed call that opens the chat. Nothing sends one yet.
+  Android's own call notification: the bot's name and picture, Answer and
+  Decline, the phone's ringtone and Do Not Disturb rules. In use, the phone
+  shows it as a banner; locked, it fills the screen (`RingActivity.kt`), unless
+  Android's switch for full-screen notifications is off for BawtHub; the bell's
+  "This device" then offers to open it. Only
+  Answer answers: it opens the app in a call with the bot, and a locked phone
+  asks to unlock first. Declined, unanswered, too late or during another call,
+  it leaves a missed call that opens the chat. Bots ring with
+  `notify_user(ring=true)`.
 - **Call sounds.** Short tones mark a call's progress for someone who can't
   look at the screen.
 - **Music around speech.** Spoken replies outside a call pause other apps' music
   and let it resume afterwards.
 - **Downloads.** A tapped download goes to the phone's Downloads, with Android's
   own notice to open it.
+- **Updates (Android).** "Update app" (long-press the icon, or Settings › Phone
+  app) opens the server's download page in the browser, which installs the new
+  version. The app has no install permission of its own: it is the suspected
+  reason Google Play Protect blocked 1.0.57 as harmful. Not yet confirmed on a
+  phone with Play Protect on.
 - **Sign-in.** Identity providers refuse WebView sign-in, so a sign-in redirect
   opens the server's handoff page in Chrome's Auth Tab (RFC 8252). The person
   confirms there; Chrome returns the one-time code only to this app (checked
@@ -62,8 +71,7 @@ Releases are immutable, so publish each version as a new `android-app-<version>`
 release (not marked latest) carrying both files, built with the general-app
 keystore and a higher `BAWTHUB_APP_VERSION_CODE`.
 
-The same structure can host an iOS shell later (`npx cap add ios`); the web side
-only depends on the bridge contract below.
+The iPhone app has the same general build ([ios/README.md](ios/README.md)).
 
 ## Bridge contract
 
@@ -88,13 +96,16 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `soundMode()` | `{ ringer: "normal" \| "vibrate" \| "silent", privateOutput }` (capability `soundMode`) |
 | `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
 | `callStatus({ status, muted, label? })` | the ongoing-call notification's one-word state (`Listening`, `Talking`, `Muted`) and its Mute/Unmute button; `label` is the bot now on the call, shown when the call goes to another one (capability `callStatus`) |
-| `pushState()` / `pushEnable()` | `{ permission: "granted" \| "denied" \| "prompt", endpoint?, topic? }`: Apple's address for this phone and the app's ID, once notifications are allowed; only `pushEnable` asks (capability `push`, iPhone). On Android the call is `pushEnable({ vapid })` with the server's web push key, and the answer is an ordinary web push device, `{ permission, endpoint?, keys?: { p256dh, auth } }`, one per server; Google carries the encrypted message, and the app needs no Google project |
+| `pushState()` / `pushEnable()` | `{ permission: "granted" \| "denied" \| "prompt", endpoint?, topic?, ring? }`: Apple's address for this phone and the app's ID, once notifications are allowed, and its address for calls from bots (`ring`); only `pushEnable` asks (capability `push`, iPhone). On Android the call is `pushEnable({ vapid })` with the server's web push key, and the answer is an ordinary web push device, `{ permission, endpoint?, keys?: { p256dh, auth } }`, one per server; Google carries the encrypted message, and the app needs no Google project |
 | `pushDisable()` | stops this server's notifications to this phone (capability `push`) |
-| capability `ring` | no method: a push with `ringUntil` rings this phone as an incoming call until then. The web app tells the server, which sends that to no other device |
+| `pushSeen({ bots })` / `pushDecided({ approval })` | the bots whose chats the page shows now, on every change: while the app is on screen their notifications leave the shade, a new one after its banner, so the number on the app icon counts only what wasn't seen. `pushDecided` removes the notification of an approval that was decided (capability `pushSeen`, Android; the iPhone app shows no number) |
+| capability `ring` | Android: a push with `ringUntil` rings this phone as an incoming call until then. The web app tells the server, which sends that to no other device. When Android keeps calls off the lock screen, `pushState()` adds `ringScreenBlocked: true` |
+| `ringScreenSettings()` | opens Android's switch for that and answers when the user is back (Android 14 and later) |
 | `speechFrame({ pcm, stream })` | `{ left }`: seconds until all of it is heard. Plays a piece of a spoken reply over other apps' music, which iOS turns down meanwhile; `pcm` is base64 int16 mono at 24 kHz, sent as it should play; `stream` is `live` or `saved` (capability `speechOut`, iPhone) |
 | `speechHold({ on, stream })` / `speechClear({ stream })` | pauses or goes on with what hasn't been heard, or drops it (capability `speechOut`) |
 | `setFullscreen({ on })` / `fullscreen()` | `{ on }`: hides or shows the status and navigation bars, the app's full screen (WebView has no page full screen) (capability `fullscreen`) |
 | `download({ name, type?, url })` / `download({ name, type?, data })` | saves a file to the phone's Downloads: one from this server, fetched with the page's sign-in, or base64 `data` the page made. Resolves when it is saved (capability `download`, Android; the iPhone uses its share sheet) |
+| `updateApp()` | checks for a newer build and opens its download page in the browser (capability `updateApp`, Android) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
 `muteRequested { muted, source }` (the notification's Mute button; the web call

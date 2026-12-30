@@ -10,6 +10,11 @@ const MessageBotsDialog = dynamic(() => import("../(app)/(dashboard)/tasks/_comp
   loading: ({ onClose }) => <LoadingPopup label="message bots" onClose={onClose} />,
 });
 
+const LimitsPopup = dynamic(() => import("./LimitsPopup"), {
+  preload: true,
+  loading: ({ onClose }) => <LoadingPopup label="limits" onClose={onClose} />,
+});
+
 function LoadingFeedback() {
   const open = useAppActionStore((state) => state.feedback !== null);
   const close = useAppActionStore((state) => state.closeFeedback);
@@ -22,6 +27,8 @@ export default function AppActionHost() {
   const messageBots = useAppActionStore((state) => state.messageBots);
   const closeMessageBots = useAppActionStore((state) => state.closeMessageBots);
   const feedbackOpen = useAppActionStore((state) => state.feedback !== null);
+  const limitsOpen = useAppActionStore((state) => state.limitsOpen);
+  const closeLimits = useAppActionStore((state) => state.closeLimits);
   const [feedbackUsed, setFeedbackUsed] = useState(false);
   if (feedbackOpen && !feedbackUsed) setFeedbackUsed(true);
   return (
@@ -29,6 +36,7 @@ export default function AppActionHost() {
       {messageBots && (
         <MessageBotsDialog key={messageBots.openId} initialMessage={messageBots.prefill} onClose={closeMessageBots} />
       )}
+      {limitsOpen && <LimitsPopup onClose={closeLimits} />}
       {/* Stays mounted once opened: renders nothing while closed and keeps an unsent draft. */}
       {feedbackUsed && <FeedbackDialog />}
     </>

@@ -43,6 +43,14 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     this.initialBufferSamples = initialBufferMs
       ? asSamples(initialBufferMs)
       : 3 * frameSize;
+    // TASK-4083: speech that starts after a quiet (a reply, or a reply going on
+    // after the bot worked) can come as one scrap or word, then nothing for up
+    // to a second. Played alone it is a blip, then silence. So a call lets an
+    // opening shorter than openingSamples wait this long for what follows it.
+    this.firstWaitSamples = asSamples(
+      (options && options.processorOptions && options.processorOptions.firstWaitMs) || 0
+    );
+    this.openingSamples = Math.max(asSamples(800), this.initialBufferSamples);
     // once we have enough samples, we further wait that long before starting to play.
     // This allows to have buffer lengths that are not a multiple of frameSize.
     this.partialBufferSamples = asSamples(40);
@@ -70,10 +78,17 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
         this.initState();
         return;
       }
+      if (event.data.type == "complete") {
+        // The reply is all here: nothing more to wait for.
+        if (this.frames.length > 0) this.complete = true;
+        if (!this.started && this.currentSamples() >= this.initialBufferSamples) this.start();
+        return;
+      }
       let frame = event.data.frame;
       this.frames.push(frame);
       this.receivedSamples += frame.length;
-      if (this.currentSamples() >= this.initialBufferSamples && !this.started) {
+      const enough = this.opening() ? this.openingSamples : this.initialBufferSamples;
+      if (this.currentSamples() >= enough && !this.started) {
         this.start();
       }
       if (this.pidx < 20) {
@@ -141,6 +156,8 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     this.pidx = 0;
     // Samples since the audio ran out while the voice was sounding; -1 when it didn't.
     this.drySamples = -1;
+    // Samples with nothing queued since audio last played.
+    this.idleSamples = Infinity;
 
     // For now let's reset the buffer params.
     this.partialBufferSamples = asSamples(40);
@@ -170,6 +187,12 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
   resetStart() {
     this.started = false;
     this.bufferWaitSamples = 0;
+    this.complete = false;
+  }
+
+  /** What is queued starts speech after a quiet, and more of it is to come. */
+  opening() {
+    return this.firstWaitSamples > 0 && !this.complete && this.idleSamples >= sampleRate;
   }
 
   start() {
@@ -215,9 +238,11 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     // A short reply/tail may never reach the normal 240ms prebuffer. Give it
     // the same bounded wait, counted only while audio is queued (not while
     // idle), then drain it rather than stranding it until the next reply.
-    if (!this.started && this.frames.length > 0) {
+    if (this.frames.length === 0) this.idleSamples += output.length;
+    else if (!this.started) {
       this.bufferWaitSamples += output.length;
-      if (this.bufferWaitSamples >= this.initialBufferSamples) this.start();
+      const wait = this.opening() ? Math.max(this.firstWaitSamples, this.initialBufferSamples) : this.initialBufferSamples;
+      if (this.bufferWaitSamples >= wait) this.start();
     }
     if (!this.canPlay()) {
       if (this.actualAudioPlayed > 0) {
@@ -239,6 +264,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
       if (this.drySamples < 5 * sampleRate) this.port.postMessage({ gapMs: Math.round((this.drySamples * 1000) / sampleRate) });
       this.drySamples = -1;
     }
+    this.idleSamples = 0;
     let out_idx = 0;
     let anyAudio = false;
     while (out_idx < output.length && this.frames.length) {

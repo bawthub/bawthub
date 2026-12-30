@@ -19,6 +19,7 @@ import { hasCapability, inNativeShell, shellCall, shellInfo, type ShellInfo } fr
 import { assistantBot } from "@/app/nativeShell/NativeShellBridge";
 import { writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
+import { busyClick } from "@/lib/pressFeedback";
 import { requestApi } from "@/lib/opsApi";
 import { formatBytes } from "@/lib/format";
 
@@ -73,6 +74,8 @@ function PhoneAddressNeeded() {
   );
 }
 
+const downloadButton = "inline-flex min-h-[44px] w-fit items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body font-medium text-white hover:bg-violet-500";
+
 /** `address` is the one a phone can open; without it there is nothing to tell the phone yet. */
 export function DownloadCard({ build, shell, address }: {
   build: AppBuild | undefined; shell: ShellInfo | null; address?: string | null;
@@ -103,24 +106,27 @@ export function DownloadCard({ build, shell, address }: {
         <p className={current ? "text-caption text-emerald-300" : "text-caption text-amber-300"}>
           {versus === 0
             ? "You're on this version."
-            : `This phone has version ${shell.appVersion}${current ? ", which is newer." : ". Download to update."}`}
+            : `This phone has version ${shell.appVersion}${current ? ", which is newer." : hasCapability(shell, "updateApp") ? ". In your browser, tap Download for Android, then open the file." : ". Download to update."}`}
         </p>
       )}
-      {!current && (
-        <a
-          href="/api/shell/app/download"
-          download
-          className="inline-flex min-h-[44px] w-fit items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body font-medium text-white hover:bg-violet-500"
-        >
+      {/* The app can't install its own update (Play Protect, TASK-4703); it opens this page in the browser. */}
+      {!current && (hasCapability(shell, "updateApp") ? (
+        <button type="button" className={downloadButton} onClick={(event) => busyClick(event, () => shellCall("updateApp").catch(() => notify.error("Couldn't open the update. Try again.")))}>
+          <Download className="h-4 w-4" /> Update in browser
+        </button>
+      ) : (
+        <a href="/api/shell/app/download" download className={downloadButton}>
           <Download className="h-4 w-4" /> Download for Android
         </a>
-      )}
+      ))}
       {!shell && address && (
         <p className="text-caption text-white/55">
           On the same Wi-Fi, open <span className="font-mono text-white/80 [overflow-wrap:anywhere]">{address}</span> in your
           phone&apos;s browser and sign in. That&apos;s all an iPhone needs. On Android, go to Settings › Phone app in BawtHub
-          and tap Download for Android. Android asks once to allow installs from your browser; then open the downloaded
-          file. Updates install the same way over the old version. If the app asks for a server address, enter the same one.
+          and tap Download for Android. If Chrome says “File might be harmful”, tap “Download anyway” only if you trust this
+          site and the file name matches BawtHub and the version above. Otherwise, tap “Cancel”. Open the downloaded file.
+          Android may ask you to allow installs from your browser. Updates install the same way over the old version. If
+          the app asks for a server address, enter the same one.
         </p>
       )}
     </div>

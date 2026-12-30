@@ -22,6 +22,9 @@ export type AuditionSource =
   | { kind: "pocket-file"; file: File }
   /** TASK-2616: a listed voice (picker id); blank text means the server's fixed preview line. */
   | { kind: "listed"; voice: string }
+  /** An OpenAI live call voice, recorded once and shipped with the app, so hearing it costs
+   *  nothing. Recorder: scripts/record_live_voices.py. */
+  | { kind: "call"; voice: string }
   /** A saved voice with unsaved tuning, or a mix; blank text means the server's
    *  preview line. `keep` when the body says everything the clip depends on. */
   | { kind: "preview"; key: string; body: PreviewBody; keep?: boolean }
@@ -41,7 +44,7 @@ export function auditionKey(source: AuditionSource): string {
     if (!key) { key = `pocket-file:${++nextFileKey}`; fileKeys.set(source.file, key); }
     return key;
   }
-  if (source.kind === "listed") return `listed:${source.voice}`;
+  if (source.kind === "listed" || source.kind === "call") return `${source.kind}:${source.voice}`;
   if (source.kind === "preview") return source.key;
   if (source.kind === "alba") return "alba";
   return source.kind === "pocket"
@@ -64,6 +67,11 @@ export async function fetchAudition(
   fetchFn: typeof fetch = fetch,
 ): Promise<Blob> {
   if (source.kind === "alba") return fetchAlbaPreview(signal, fetchFn);
+  if (source.kind === "call") {
+    const clip = await fetchFn(`/voice-samples/openai-live/${encodeURIComponent(source.voice)}.mp3`, backgroundRequest({ signal }));
+    if (!clip.ok) throw new Error("This voice has no sample.");
+    return clip.blob();
+  }
   if (!backendServerUrl) throw new Error("The voice service isn't ready yet. Try again in a moment.");
   // The voice's own row says why it couldn't play, so the app-wide notice stays quiet.
   const post = (path: string, init: RequestInit) =>

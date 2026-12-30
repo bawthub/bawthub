@@ -222,7 +222,7 @@ test("picker find filters by provider and by name, id or description, keeping ca
 });
 
 const savedOnly = (id: string): VoiceManagement => ({
-  savedId: (voice) => (voice.id === id ? id : null), isDefault: () => false, deleteBlocked: () => null, rename: async () => {}, remove: async () => {}, speed: () => 1, setSpeed: async () => {}, speaking: () => null,
+  savedId: (voice) => (voice.id === id ? id : null), inUse: () => false, deleteBlocked: () => null, rename: async () => {}, remove: async () => {}, speed: () => 1, setSpeed: async () => {}, speaking: () => null,
 });
 
 test("voice popup offers Add voice, close, find, provider chips, and Rename and Delete only on saved voices", () => {

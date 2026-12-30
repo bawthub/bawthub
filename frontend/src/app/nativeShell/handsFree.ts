@@ -15,6 +15,7 @@ import { hasCapability, onShellEvent, shellCall, type ShellInfo, shellInfo } fro
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { appAnswer, type PlacedCall, stopInApp } from "./phoneCall";
+import { addAudioWorklet } from "../audioWorklet";
 
 /** What was picked on this device, or this phone's default. */
 export function phoneMicOn(info: Pick<ShellInfo, "platform"> | null): boolean {
@@ -310,7 +311,7 @@ export function startNativeMicSource(
 
   return {
     connect: async () => {
-      await audioContext.audioWorklet.addModule("/native-mic-processor.js");
+      await addAudioWorklet(audioContext, "native-mic-processor");
       if (stopped) return heard.then(() => { throw new CallGivenUp(); });
       node = new AudioWorkletNode(audioContext, "native-mic-processor", { numberOfInputs: 0, outputChannelCount: [1] });
       for (const frame of early) node.port.postMessage(frame, [frame.buffer]);

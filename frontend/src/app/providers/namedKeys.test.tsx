@@ -44,7 +44,7 @@ test("an expiry turns yellow at 7 days and red at 1, only while more than $10 of
 test("an expiry reads in the viewer's own time zone", () => {
   const at = Date.UTC(2030, 0, 22, 1, 45) / 1000;
   const read = (zone: string) => creditExpiry(credit(50, at), (at - 26 * DAY) * 1000, zone);
-  assert.deepEqual(read("America/Chicago"), { date: "Jan 21", span: "26 days", full: "Jan 21, 2030 · 7:45 PM CST", tone: null });
+  assert.deepEqual(read("America/Chicago"), { date: "Jan 21", span: "26 days", at: "Jan 21, 7:45 PM", full: "Jan 21, 2030 · 7:45 PM CST", tone: null });
   assert.equal(read("UTC").date, "Jan 22");
   assert.equal(creditExpiry(credit(50, null)).date, "No date");
   assert.equal(creditExpiry(credit(50, now), now * 1000).span, "Expired");
@@ -206,6 +206,7 @@ test("a provider's keys share one list; adding one goes to the same provider and
     [report(1, "Account 1", [credit(30, now + DAY)]), report(2, "Second", null)]);
   assert.match(host.textContent!, /Sample API.*2 connected.*Account 1.*\$30\.00.*Second.*Not set/s);
   await press("Add a key to Sample API");
+  assert.equal(host.querySelector<HTMLInputElement>("form input")!.value, "Account 2", "the first free number, not one past the count");
   await submit(host);
   assert.match(host.querySelector('[role="alert"]')!.textContent!, /Enter the API key/);
   await fill(host, "Name", "Third");

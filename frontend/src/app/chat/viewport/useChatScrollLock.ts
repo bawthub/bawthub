@@ -9,6 +9,7 @@ import { setLockedReader } from "./lockedReaders";
 import { landingScrollTop } from "./backgroundJobsPane";
 import { shareGestureEnd } from "./whenAboveView";
 import { FollowRoomSettlement } from "./followRoomSettlement";
+import { useOlderRowsHold } from "./olderRowsHold";
 import { pageScrollTarget } from "./pageNavigation";
 import { useBackgroundScrollKeys } from "./useBackgroundScrollKeys";
 import { useDisclosureTaps, type Refolded } from "./useDisclosureTaps";
@@ -549,8 +550,6 @@ export function useChatScrollLock({
       updateFromGeometry("following");
     };
 
-    const finish = () => updateFromGeometry();
-
     pin(options.force);
     const remainingFrames = options.settle ? 4 : 1;
     let frames = 0;
@@ -560,7 +559,7 @@ export function useChatScrollLock({
       if (frames < remainingFrames) {
         rafIdsRef.current.push(window.requestAnimationFrame(settle));
       } else {
-        rafIdsRef.current.push(window.requestAnimationFrame(finish));
+        rafIdsRef.current.push(window.requestAnimationFrame(() => updateFromGeometry()));
       }
     };
     rafIdsRef.current.push(window.requestAnimationFrame(settle));
@@ -640,7 +639,7 @@ export function useChatScrollLock({
   // useLayoutEffect right after the virtualizer repositions rows (before
   // paint). This is what actually holds position now; the ResizeObserver below
   // is only a backstop.
-  const restoreLockedAnchor = applyScrollCorrection;
+  const restoreLockedAnchor = useOlderRowsHold(scrollContainerRef, { anchorRef, heldScrollTopRef, gestureUntilRef, suspendedRef, snapshotRef, writeScrollTop }, applyScrollCorrection);
 
   // Backstop position-holding engine. The PRIMARY correction is now
   // restoreLockedAnchor, driven synchronously from MessageList's layout effect

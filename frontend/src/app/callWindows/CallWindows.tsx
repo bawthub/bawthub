@@ -6,7 +6,6 @@
  */
 import { useEffect } from "react";
 import { DESKTOP_AVATAR, desktopChooseBot } from "@/lib/desktopMode";
-import { computerQuery } from "../chat/voice/speakerClaims";
 import { stopPlaybackForCall } from "../chat/voice/stopPlaybackForCall";
 import { inNativeShell } from "@/lib/nativeShell";
 import { notify } from "@/lib/notifications/notify";
@@ -17,7 +16,8 @@ import { useVoiceCallControls } from "../voiceCallControls";
 import { showCallMoved } from "../callSwitch";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { reportBotInUse } from "./botInUse";
-import { PAGE_ID } from "./pageId";
+import { createMouseTrail } from "./mouseTrail";
+import { browserQuery, PAGE_ID } from "./pageId";
 import { CLIENT_SILENCE_MS, createCallWindowLink, type Frame } from "./callWindowLink";
 import { openSpeechTurn } from "./speechTurn";
 
@@ -41,6 +41,7 @@ function connect(url: string): () => void {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
   };
   const speech = openSpeechTurn(send);
+  const mouse = createMouseTrail(send);
   const link = createCallWindowLink({
     avatar: DESKTOP_AVATAR,
     send,
@@ -57,6 +58,7 @@ function connect(url: string): () => void {
     ws.close();
     link.disconnected();
     speech.offline();
+    mouse.stop();
     if (closed) return;
     retry = setTimeout(open, retryMs);
     retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
@@ -79,7 +81,7 @@ function connect(url: string): () => void {
       heard();
       const msg = JSON.parse(String(event.data)) as Frame;
       if (msg.type === "ping") ws.send('{"type":"pong"}');
-      else if (!speech.receive(msg)) link.receive(msg);
+      else if (!speech.receive(msg) && !mouse.receive(msg)) link.receive(msg);
     };
     ws.onclose = () => lost(ws);
   }
@@ -109,6 +111,7 @@ function connect(url: string): () => void {
     cancelCappedFrame(frame);
     link.dispose();
     speech.close();
+    mouse.stop();
     socket?.close();
     socket = null;
   };
@@ -122,7 +125,7 @@ export default function CallWindows() {
     if (!userId || !backendServerUrl || !voice || onAPhone()) return;
     return connect(
       `${toWsUrl(backendServerUrl)}/v1/calls/windows?user_id=${encodeURIComponent(userId)}` +
-        (DESKTOP_AVATAR ? "&stage=1" : "") + computerQuery() + `&page=${PAGE_ID}`,
+        (DESKTOP_AVATAR ? "&stage=1" : "") + browserQuery() + `&page=${PAGE_ID}`,
     );
   }, [userId, backendServerUrl, voice]);
   return null;

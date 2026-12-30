@@ -84,8 +84,10 @@ test("a human avatar's pack still turns the head with the body", (t) => {
 });
 
 /** A creature with arms and legs: its own idle hangs the arms, the pack throws them out and steps one leg to the side. */
-function limbRig(retargeted = false, withPack = true) {
+function limbRig(retargeted = false, withPack = true, fit?: unknown, ownStance?: unknown) {
   const scene = new THREE.Group();
+  if (fit !== undefined) scene.userData.bawthubArmFit = fit;
+  if (ownStance !== undefined) scene.userData.bawthubStance = ownStance;
   const nodes = new Map<string, THREE.Object3D>();
   const add = (name: string, parent: string | null, x: number, y: number, z = 0) => {
     const node = new THREE.Object3D();
@@ -262,6 +264,59 @@ test("a human avatar's pack still fades out and back in to the same frame", (t) 
   assert.equal(r.idles.clock!.id, left.id);
   assert.ok(r.idles.clock!.t > left.t);
   r.motion.dispose();
+});
+
+/** The room the resting hands are kept at, and how far apart they settle. */
+function armFit(fit: unknown, { retargeted = true, pack = "none" as "none" | "on" | "removed" } = {}) {
+  const r = limbRig(retargeted, pack !== "none", fit);
+  if (pack === "removed") r.motion.privateIdles = undefined;
+  for (let i = 0; i < 90; i++) r.step();
+  const out = { room: (r.motion as unknown as { arms: { handRoom: number } }).arms.handRoom, apart: r.at("leftHand").distanceTo(r.at("rightHand")) };
+  r.motion.dispose();
+  return out;
+}
+
+test("a model's own arm fit gives its arms room on the shared clips (TASK-4608)", (t) => {
+  t.mock.method(Math, "random", () => 0.5);
+  const plain = armFit(undefined), fitted = armFit({ handRoom: 0.49, spread: 3 });
+  assert.equal(plain.room, 0);
+  assert.equal(fitted.room, 0.49);
+  assert.ok(fitted.apart > plain.apart + 0.005, `hands ${fitted.apart} m apart, ${plain.apart} m without the fit`);
+  // A creature on its own clips doesn't use it.
+  assert.deepEqual(armFit({ handRoom: 0.49, spread: 3 }, { retargeted: false }), armFit(undefined, { retargeted: false }));
+});
+
+test("an arm fit that isn't valid is ignored", (t) => {
+  t.mock.method(Math, "random", () => 0.5);
+  const plain = armFit(undefined);
+  for (const bad of [null, "wide", {}, { handRoom: -0.1, spread: -1 }, { handRoom: 0.51, spread: 5.1 }, { handRoom: "0.4", spread: "3" }, { handRoom: NaN, spread: Infinity }])
+    assert.deepEqual(armFit(bad), plain, JSON.stringify(bad));
+});
+
+test("a model's own stance quiets its sway and leaves out the clips it names (TASK-4608)", (t) => {
+  t.mock.method(Math, "random", () => 0.5);
+  const sway = (stance?: unknown) => {
+    const r = limbRig(true, false, undefined, stance);
+    const x: number[] = [];
+    for (let i = 0; i < 30 * 30; i++) { r.step(); x.push(r.world("chest").x); }
+    const names = r.motion.clipNames;
+    r.motion.dispose();
+    return { width: Math.max(...x) - Math.min(...x), names };
+  };
+  const full = sway(), calm = sway({ sway: 0.3, skipClips: ["Listening_Gesture"] });
+  assert.ok(calm.width < full.width * 0.6, `sways ${calm.width} m against ${full.width} m`);
+  assert.ok(full.names.includes("Listening_Gesture"));
+  assert.ok(!calm.names.includes("Listening_Gesture"));
+  for (const bad of [null, "calm", { sway: 4, skipClips: "Idle_4" }, { sway: "0" }]) assert.deepEqual(sway(bad), full);
+});
+
+test("a private pack overrides the model's arm fit until it is removed", (t) => {
+  t.mock.method(Math, "random", () => 0.5);
+  const fit = { handRoom: 0.49, spread: 3 };
+  assert.deepEqual(armFit(fit, { pack: "on" }), armFit(undefined, { pack: "on" }));
+  const back = armFit(fit, { pack: "removed" });
+  assert.equal(back.room, 0.49);
+  assert.ok(back.apart > armFit(undefined, { pack: "removed" }).apart + 0.005);
 });
 
 test("a hand the clip carries across the body passes in front of it, without a snap (TASK-4052)", () => {

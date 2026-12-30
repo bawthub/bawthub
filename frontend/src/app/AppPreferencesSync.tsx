@@ -5,7 +5,7 @@
  * server-side PreferencesContext into the Zustand AppStore.
  *
  * Load order:
- *  1. Zustand persist hydrates selectedBot/User/Voice from localStorage
+ *  1. Zustand persist hydrates selectedBot/User from localStorage
  *     synchronously, so the UI has values immediately on every page load.
  *  2. This component waits for the async server-prefs fetch to finish, then
  *     lets server values win (a user's server-saved selection beats a stale
@@ -31,18 +31,10 @@ import { useAppStore } from "@/lib/useAppStore";
 import { botAliasTarget, type RoutableBot } from "./(app)/(fullscreen)/_botShell/botRouteState";
 import { followRenamedBots, showCurrentBots } from "./followRenamedBots";
 import { useSetSelectedBot } from "./useSetSelectedBot";
-import { VOICE_OVERRIDE_PREF_KEY } from "./chat/useChatVoiceControls";
-import { botVoice } from "./chat/voice/botVoice";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
-
-// Legacy localStorage keys used before the Zustand store was introduced.
-// Read once on first migration so existing users don't see a flash of
-// "no bot selected" before the async server-prefs finish loading.
-const LEGACY_VOICE_KEY = ACCOUNT_PREF_KEYS.selectedVoice;
 
 export interface ServerSelectionPatch {
   selectedBot?: string;
-  selectedVoiceId?: string;
   selectedAvatarModel?: string;
 }
 
@@ -50,10 +42,8 @@ export interface ServerSelectionPatch {
 export function serverSelectionPatch(get: <T>(key: string, fallback: T) => T): ServerSelectionPatch {
   const patch: ServerSelectionPatch = {};
   const bot = get<string>(ACCOUNT_PREF_KEYS.selectedBot, "");
-  const voice = get<string>(LEGACY_VOICE_KEY, "");
   const avatarModel = get<string>(ACCOUNT_PREF_KEYS.avatarModel, "");
   if (bot) patch.selectedBot = bot;
-  if (voice) patch.selectedVoiceId = voice;
   if (avatarModel) patch.selectedAvatarModel = avatarModel;
   return patch;
 }
@@ -82,22 +72,6 @@ export function repairedSelection(
   return (bots.find((b) => b.capabilities?.includes("coordinate")) ?? bots[0]).slug;
 }
 
-/**
- * TASK-2428: voices are per bot. The retired global voice pick moves once into
- * the per-bot override map for the bot that was selected, unless that bot
- * already has an override or the pick equals its own voice. Returns the next
- * map, or null when nothing changes.
- */
-export function migratedVoiceOverrides(
-  overrides: Record<string, string>,
-  bot: string,
-  legacyVoiceId: string,
-  botDefaultVoice: string | null,
-): Record<string, string> | null {
-  if (!bot || !legacyVoiceId || overrides[bot] || legacyVoiceId === botDefaultVoice) return null;
-  return { ...overrides, [bot]: legacyVoiceId };
-}
-
 export default function AppPreferencesSync() {
   const prefs = usePreferences();
   const [minimumTextSize] = useMinimumTextSize();
@@ -113,7 +87,6 @@ export default function AppPreferencesSync() {
   const { bots: allBots } = useBots({ includeInactive: true });
   const setSelectedBot = useAppStore((s) => s.setSelectedBot);
   const selectBot = useSetSelectedBot();
-  const setSelectedVoiceId = useAppStore((s) => s.setSelectedVoiceId);
   const setSelectedAvatarModel = useAppStore((s) => s.setSelectedAvatarModel);
 
   // ── 1. One-time migration from legacy localStorage keys ──────────────────
@@ -130,10 +103,6 @@ export default function AppPreferencesSync() {
       const legacy = localStorage.getItem(ACCOUNT_PREF_KEYS.selectedBot)?.trim() ?? "";
       if (legacy) setSelectedBot(legacy);
     }
-    if (!current.selectedVoiceId) {
-      const legacy = localStorage.getItem(LEGACY_VOICE_KEY)?.trim() ?? "";
-      if (legacy) setSelectedVoiceId(legacy);
-    }
   });
   useEffect(() => {
     migrateLegacy();
@@ -147,7 +116,6 @@ export default function AppPreferencesSync() {
 
     const patch = serverSelectionPatch((key, fallback) => prefs.get(key, fallback));
     if (patch.selectedBot) setSelectedBot(patch.selectedBot);
-    if (patch.selectedVoiceId) setSelectedVoiceId(patch.selectedVoiceId);
     if (patch.selectedAvatarModel) setSelectedAvatarModel(patch.selectedAvatarModel);
   });
   useEffect(() => {
@@ -168,31 +136,6 @@ export default function AppPreferencesSync() {
     followRenamedBots(allBots);
     showCurrentBots(allBots);
   }, [allBots]);
-
-  // ── 4. Retire the global voice pick into the per-bot map (TASK-2428) ──────
-  const legacyVoiceId = useAppStore((s) => s.selectedVoiceId);
-  const selectedBot = useAppStore((s) => s.selectedBot);
-  useEffect(() => {
-    if (!legacyVoiceId || prefs.loading || !serverSyncedRef.current) return;
-    // Read the live store, not this render's values: server hydration may have
-    // replaced both in an earlier effect of the same commit.
-    const live = useAppStore.getState();
-    if (!live.selectedVoiceId) return;
-    const bot = allBots.find((b) => b.slug === live.selectedBot);
-    if (!bot) return;
-    const next = migratedVoiceOverrides(
-      prefs.get<Record<string, string>>(VOICE_OVERRIDE_PREF_KEY, {}),
-      live.selectedBot,
-      live.selectedVoiceId,
-      botVoice(bot).voice,
-    );
-    if (next) prefs.set(VOICE_OVERRIDE_PREF_KEY, next);
-    prefs.remove(LEGACY_VOICE_KEY);
-    // The mount-time import reads raw localStorage too; retire it so a later
-    // cleared override is never resurrected.
-    localStorage.removeItem(LEGACY_VOICE_KEY);
-    setSelectedVoiceId("");
-  }, [legacyVoiceId, selectedBot, allBots, prefs, setSelectedVoiceId]);
 
   return null;
 }

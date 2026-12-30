@@ -7,13 +7,14 @@ export const SHORTCUT_SEQUENCE_TIMEOUT_MS = 1_000;
 export const MAX_NAV_SHORTCUTS = 100;
 
 /**
- * Built-in action shortcuts (TASK-2928), shown as "Default" rows. A user row on
- * the same chord, or any row bound to the same action, replaces the default.
+ * Built-in action shortcuts (TASK-2928), shown as "Default" rows. A user row whose
+ * keys clash on either platform, or any row bound to the same action, replaces the default.
  */
 export const DEFAULT_ACTION_SHORTCUTS: readonly NavigationShortcut[] = [
   { id: "default:next-active-bot", chord: "alt+ArrowDown", target: { kind: "ACTION", actionId: "next-active-bot" }, enabled: true, source: "GLOBAL" },
   { id: "default:previous-active-bot", chord: "alt+ArrowUp", target: { kind: "ACTION", actionId: "previous-active-bot" }, enabled: true, source: "GLOBAL" },
   { id: "default:stop-playback", chord: "mod+Period", target: { kind: "ACTION", actionId: "stop-playback" }, enabled: true, source: "GLOBAL" },
+  { id: "default:limits", chord: "alt+KeyL", target: { kind: "ACTION", actionId: "limits" }, enabled: true, source: "GLOBAL" },
 ];
 
 /** True for a built-in default row (editable: saving makes the user's own row). */
@@ -23,10 +24,9 @@ export function isBuiltInDefault(shortcut: Pick<NavigationShortcut, "id" | "sour
 
 /** Stored shortcuts plus each built-in default nothing has replaced. */
 export function withDefaultActionShortcuts(shortcuts: readonly NavigationShortcut[]): NavigationShortcut[] {
-  const chords = new Set(shortcuts.map((shortcut) => shortcut.chord));
   const actions = new Set(shortcuts.flatMap((shortcut) => shortcut.target.kind === "ACTION" ? [shortcut.target.actionId] : []));
   const defaults = DEFAULT_ACTION_SHORTCUTS.filter((shortcut) =>
-    !chords.has(shortcut.chord) && !(shortcut.target.kind === "ACTION" && actions.has(shortcut.target.actionId)));
+    !shortcuts.some((saved) => shortcutConflict(saved.chord, shortcut.chord)) && !(shortcut.target.kind === "ACTION" && actions.has(shortcut.target.actionId)));
   return [...shortcuts, ...defaults].sort((left, right) => left.chord.localeCompare(right.chord));
 }
 

@@ -31,12 +31,13 @@ interface GridSqlRow {
   waitingOn: TaskWaitingOn | null;
   waitingReason: string | null;
   waitingSince: Date | null;
-  /** "Where to look" links; only a REVIEW card shows them, so [] elsewhere. */
+  /** "Where to look" links; only a NEEDS_USER card shows them, so [] elsewhere. */
   checkLinks: Prisma.JsonValue;
   modelId: string | null;
   planned: boolean;
   projectId: string | null;
   agentBotId: string | null;
+  coordinatorBotId: string | null;
   createdAt: Date;
   updatedAt: Date;
   position: number;
@@ -124,8 +125,8 @@ const gridSelect = ({ time, project }: GridForm, { ids, includeDeleted = false }
       ${excerpt(Prisma.sql`t."response"`)} AS "response",
       t."status"::text AS "status", t."priority"::text AS "priority",
       t."blockedReason", t."waitingOn"::text AS "waitingOn", t."waitingReason", ${time(Prisma.sql`t."waitingSince"`)} AS "waitingSince",
-      CASE WHEN t."status" = 'REVIEW' THEN t."checkLinks" ELSE '[]'::jsonb END AS "checkLinks",
-      t."modelId", t."planned", t."projectId", t."agentBotId", ${time(Prisma.sql`t."createdAt"`)} AS "createdAt", ${time(Prisma.sql`t."updatedAt"`)} AS "updatedAt",
+      CASE WHEN t."status" = 'NEEDS_USER' THEN t."checkLinks" ELSE '[]'::jsonb END AS "checkLinks",
+      t."modelId", t."planned", t."projectId", t."agentBotId", t."coordinatorBotId", ${time(Prisma.sql`t."createdAt"`)} AS "createdAt", ${time(Prisma.sql`t."updatedAt"`)} AS "updatedAt",
       t."position", t."focusRank", ${time(Prisma.sql`t."focusedAt"`)} AS "focusedAt", ${time(Prisma.sql`t."archivedAt"`)} AS "archivedAt",
       ${time(STATUS_SINCE)} AS "statusSince",
       (SELECT count(*)::int FROM "AgentStep" s WHERE s."taskId" = t."id") AS "stepsTotal",

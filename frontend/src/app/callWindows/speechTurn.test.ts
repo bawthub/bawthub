@@ -35,11 +35,11 @@ test("a reply is held until this window's turn comes, then plays from its start"
   w.arbiter.audio("A", "t1", w.page(2));
   w.arbiter.tick();
   await w.settle();
-  assert.deepEqual(w.sent, [{ type: "speak", reply: "bot-a|t1", read_aloud: false }]);
+  assert.deepEqual(w.sent, [{ type: "speak", reply: "bot-a|t1#1", read_aloud: false, waited_ms: 0 }]);
   assert.equal(w.arbiter.getState().speaking, null);
   assert.equal(w.arbiter.phaseOf("A", "t1"), "waiting:other_window");
   assert.deepEqual(w.log.decoded, []);
-  w.link.receive({ type: "speak", reply: "bot-a|t1" });
+  w.link.receive({ type: "speak", reply: "bot-a|t1#1" });
   await w.settle();
   assert.ok(w.playing(1) && w.playing(2));
   assert.deepEqual(w.arbiter.getState().skipped, []);
@@ -52,15 +52,15 @@ test("each reply asks for its own turn", async () => {
   const w = windowRig();
   w.link.receive({ type: "speech" });
   w.reply("t1", 1);
-  w.link.receive({ type: "speak", reply: "bot-a|t1" });
+  w.link.receive({ type: "speak", reply: "bot-a|t1#1" });
   await w.settle();
   w.arbiter.turnStart("B", "bot-b", "t2");
   w.arbiter.audio("B", "t2", w.page(2));
   w.arbiter.done("A", "t1");
   await w.settle();
-  assert.equal(w.sent.at(-1)?.reply, "bot-b|t2");
+  assert.equal(w.sent.at(-1)?.reply, "bot-b|t2#1");
   assert.equal(w.playing(2), false);
-  w.link.receive({ type: "speak", reply: "bot-a|t1" });
+  w.link.receive({ type: "speak", reply: "bot-a|t1#1" });
   await w.settle();
   assert.equal(w.playing(2), false, "a turn for the last reply is not one for this");
 });
@@ -113,7 +113,7 @@ test("read-aloud in another window stops this one, reading or replying", async (
   const w = windowRig();
   w.link.receive({ type: "speech" });
   w.reply("t1", 1);
-  w.link.receive({ type: "speak", reply: "bot-a|t1" });
+  w.link.receive({ type: "speak", reply: "bot-a|t1#1" });
   await w.settle();
   w.link.receive({ type: "hush" });
   assert.equal(w.arbiter.getState().skipped[0].reason, "read_aloud");
@@ -128,4 +128,44 @@ test("read-aloud in another window stops this one, reading or replying", async (
   assert.equal(lost, 1);
   assert.equal(w.arbiter.getState().manual, false);
   assert.deepEqual(w.sent.at(-1), { type: "spoken" });
+});
+
+test("TASK-4681: each bubble takes its own turn, so another window's goes in between", async () => {
+  const w = windowRig();
+  w.link.receive({ type: "speech" });
+  w.reply("t1", 1);
+  w.link.receive({ type: "speak", reply: "bot-a|t1#1" });
+  await w.settle();
+  w.arbiter.bubbleEnd("A", "t1");
+  await w.settle();
+  assert.deepEqual(w.sent.at(-1), { type: "spoken" }, "its bot works on, the other window may speak");
+  w.arbiter.audio("A", "t1", w.page(2));
+  w.arbiter.bubbleEnd("A", "t1");
+  w.advance(400);
+  w.arbiter.audio("A", "t1", w.page(3));
+  await w.settle();
+  w.link.receive({ type: "speak", reply: "bot-a|t1#1" });
+  await w.settle();
+  assert.equal(w.playing(2), false, "a turn for the last bubble is not one for this");
+  w.advance(5_000);
+  const before = w.sent.length;
+  w.link.receive({ type: "speak", reply: "bot-a|t1#2" });
+  await w.settle();
+  assert.deepEqual([w.playing(2), w.playing(3)], [true, false], "the one after waits again");
+  // One step, and in line since it arrived: giving the turn up first would let
+  // a bubble that came later go ahead of it.
+  assert.deepEqual(w.sent.slice(before), [{ type: "speak", reply: "bot-a|t1#3", read_aloud: false, waited_ms: 5_000 }]);
+  w.link.receive({ type: "speak", reply: "bot-a|t1#3" });
+  await w.settle();
+  assert.equal(w.playing(3), true);
+});
+
+test("TASK-4681: asking again after a drop says how long it has waited by then", async () => {
+  const w = windowRig();
+  w.link.receive({ type: "speech" });
+  w.reply("t1", 1);
+  w.link.offline();
+  w.advance(3_000);
+  w.link.receive({ type: "speech" });
+  assert.equal(w.sent.at(-1)?.waited_ms, 3_000);
 });

@@ -35,6 +35,9 @@ export interface VoiceSessionConfig {
   /** Set when a dropped call reconnects, with the words not sent yet and the last reply the page knows of.
    *  `heard_words` of that reply were heard; null if it was cut off, so its rest stays unsaid. */
   resumed?: { unsent_text?: string; last_response?: string | null; heard_words?: number | null } | null;
+  /** Narrator speaks on this call, or the bot itself, whatever the bot's own setting; unset follows that.
+   *  Answered by `bawthub.narrator`. Sent again on a reconnect. */
+  narrator?: boolean | null;
 }
 
 /** Server to caller. */
@@ -42,8 +45,10 @@ export type ServerVoiceEvent =
   | { type: "error"; error: { type: string; code?: string | null; message: string; param?: string | null; details?: unknown } }
   | { type: "session.updated"; session: VoiceSessionConfig; audio_format: "opus" | "pcm16" }
   | { type: "bawthub.call_resumed"; last_response: string | null; words_sent: boolean }
+  /** Who speaks from the next line on; `error`: why what was asked for can't be. */
+  | { type: "bawthub.narrator"; on: boolean; error: string }
   | { type: "response.created"; event_id: string; response: { object: "realtime.response"; status: string; voice: string } }
-  | { type: "response.text.delta"; delta: string; at: number | null; end: number | null; spaced: boolean }
+  | { type: "response.text.delta"; delta: string; at: number | null; end: number | null; spaced: boolean; line_id: string; tells: string }
   | { type: "response.audio.delta"; delta: string }
   | { type: "response.audio.done" }
   | { type: "conversation.item.input_audio_transcription.delta"; delta: string; start_time: number; item_id: string; spaced: boolean }
@@ -59,7 +64,8 @@ export type ServerVoiceEvent =
   | { type: "bawthub.attachments_claimed"; keys: string[] }
   | { type: "bawthub.attachments_sent"; keys: string[]; unsent: string[]; rejected: string[]; user_message_id: string; text: string }
   | { type: "bawthub.call_switch_prepare"; switch_id: string; bot_id: string }
-  | { type: "bawthub.call_switched"; switch_id: string; bot_id: string };
+  | { type: "bawthub.call_switched"; switch_id: string; bot_id: string }
+  | { type: "bawthub.call_switch_refused"; bot_id: string; reason: string };
 
 /** Caller to server. */
 export type ClientVoiceEvent =
@@ -71,4 +77,5 @@ export type ClientVoiceEvent =
   | { type: "bawthub.cancel_pending" }
   | { type: "bawthub.start_over" }
   | { type: "bawthub.interrupt" }
+  | { type: "bawthub.call_switch_request"; bot_id: string }
   | { type: "bawthub.call_switch_ready"; switch_id: string; voice?: string | null; bot_speed?: number | null; session_id?: string | null };

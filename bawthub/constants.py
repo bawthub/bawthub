@@ -84,9 +84,13 @@ MIN_SILENCE_INCOMPLETE_SEC = 2.0
 MIN_SILENCE_UNFINISHED_SEC = 5.0
 # TASK-4250: the finished words are re-read and cleaned up from this long before
 # the silence is long enough to end the turn, so the caller doesn't wait for it.
-PREPARE_BEFORE_PAUSE_SEC = 0.5
+# Both take about 0.7 s.
+PREPARE_BEFORE_PAUSE_SEC = 0.8
 # One 80 ms step of silence lifts the pause score past this.
 PREPARE_PAUSE_SCORE = 0.1
+# TASK-4671: the recognizer writes the last word only as the turn ends, and until
+# then the sentence looks unfinished. So this much real quiet prepares it too.
+PREPARE_AFTER_QUIET_SEC = 0.25
 # TASK-4142: while the mic still hears the caller's voice the turn stays open,
 # even if the recognizer has written nothing, for at most this much longer.
 VOICE_WITHOUT_WORDS_MAX_SEC = 4.0

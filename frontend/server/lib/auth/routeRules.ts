@@ -364,6 +364,7 @@ export const HUB_RULES = new RuleTable()
     "GET /api/notifications",
     "POST /api/notifications",
     "POST /api/notifications/mark-read",
+    "GET /api/notifications/bot-picture",
     "GET /api/notifications/web-push/public-key",
     "POST /api/notifications/web-push/subscriptions",
     "POST /api/notifications/web-push/subscriptions/status",
@@ -680,6 +681,9 @@ export const LLM_RULES = new RuleTable()
     "DELETE /v1/bots/:slug/profile",
     "POST /v1/bots/:slug/purge-data",
     "POST /v1/bots/cleanup-orphans",
+    // Web search settings (TASK-4679); a test is one real search.
+    "PUT /v1/search/settings",
+    "POST /v1/search/providers/:id/test",
     "POST /v1/skills/sources",
     "POST /v1/skills/sources/:id/check",
     "POST /v1/skills/sources/:id/update",

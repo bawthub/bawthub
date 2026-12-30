@@ -20,6 +20,7 @@ export interface CameraPreset {
 
 export interface SceneSettings {
   environmentPreset: string;
+  toneMapping: keyof typeof TONE_CURVES;
   fov: number;
   /** User-saved custom camera angles (optional; procedural presets are computed). */
   cameraPresets?: CameraPreset[];
@@ -36,8 +37,9 @@ export interface SceneSettings {
   faceLightIntensity: number;
   faceLightPosition: [number, number, number];
   faceLightColor: string;
-  /** Uplight in front, angled up from below the floor — dramatic footlight look.
-   *  Directional (MToon barely responds to point lights); keep Pos Y negative. */
+  /** Uplight in front, angled up from below the floor. Keep it low: strong, it
+   *  erases the shading under the brow, nose and jaw. Directional (MToon barely
+   *  responds to point lights); keep Pos Y negative. */
   floorLightIntensity: number;
   floorLightPosition: [number, number, number];
   floorLightColor: string;
@@ -47,27 +49,37 @@ export interface SceneSettings {
   rimLightDistance: number;
 }
 
+/** The renderer's tone curve for each saved name. "film" bleaches bright skin;
+ *  "neutral" keeps colours as the model's textures have them. */
+export const TONE_CURVES = {
+  neutral: THREE.NeutralToneMapping,
+  film: THREE.ACESFilmicToneMapping,
+} as const;
+
+/** One warm key from the side, a cooler and weaker fill, a rim from behind.
+ *  Changing a value here changes every avatar whose owner never set it. */
 export const DEFAULT_SCENE_SETTINGS: SceneSettings = {
   environmentPreset: "city",
+  toneMapping: "neutral",
   fov: 44,
-  ambientIntensity: 0.5,
-  keyLightIntensity: 1.4,
-  keyLightPosition: [3, 6, 3],
-  keyLightColor: "#ffffff",
+  ambientIntensity: 0.1,
+  keyLightIntensity: 2.3,
+  keyLightPosition: [3, 4.5, 5],
+  keyLightColor: "#fffaf5",
   keyLightShadow: true,
   keyLightShadowMapSize: 2048,
-  fillLightIntensity: 0.5,
-  fillLightPosition: [-2, 4, -1],
-  fillLightColor: "#a0c4ff",
-  faceLightIntensity: 1.1,
+  fillLightIntensity: 1.6,
+  fillLightPosition: [-3, 0.3, 4],
+  fillLightColor: "#f4f6ff",
+  faceLightIntensity: 0.4,
   faceLightPosition: [0, 2.4, 5],
-  faceLightColor: "#fff6ec",
-  floorLightIntensity: 2.4,
+  faceLightColor: "#ffffff",
+  floorLightIntensity: 0.5,
   floorLightPosition: [0, -4, 1.2],
   floorLightColor: "#ffffff",
-  rimLightIntensity: 0.7,
-  rimLightPosition: [0, 1.3, 2],
-  rimLightColor: "#7fe8ff",
+  rimLightIntensity: 45,
+  rimLightPosition: [-1.6, 1.6, -1.8],
+  rimLightColor: "#bfe0ff",
   rimLightDistance: 8,
 };
 

@@ -43,11 +43,20 @@ export function edgeFadeMask(left: boolean, right: boolean): string | undefined 
   return `linear-gradient(to right, ${start}, ${end})`;
 }
 
-/** scrollLeft that brings [start, end) fully into a box of `width`, else the current one. */
+/** scrollLeft that brings [start, end) fully into a box of `width`, else the current one. Too wide to fit: its start. */
 export function scrollToReveal(scrollLeft: number, width: number, start: number, end: number): number {
   if (start - FADE_PX < scrollLeft) return Math.max(0, start - FADE_PX);
-  if (end + FADE_PX > scrollLeft + width) return end + FADE_PX - width;
+  if (end + FADE_PX > scrollLeft + width) return Math.min(start - FADE_PX, end + FADE_PX - width);
   return scrollLeft;
+}
+
+/** Bring `el` into view in the page header row (SecondaryNavRows) around it, sideways only, never moving the page. */
+export function revealInHeaderRow(el: HTMLElement | null | undefined) {
+  const row = el?.closest<HTMLElement>("[data-page-header-row]");
+  if (!row || !el) return;
+  const rect = el.getBoundingClientRect();
+  const start = rect.left - row.getBoundingClientRect().left + row.scrollLeft;
+  row.scrollLeft = scrollToReveal(row.scrollLeft, row.clientWidth, start, start + rect.width);
 }
 
 export function ViewTabs<K extends string>({ label, idBase, items, value, onChange, panel = true, wrapTab }: {
@@ -129,11 +138,7 @@ export function ViewTabs<K extends string>({ label, idBase, items, value, onChan
     reveal(tab);
     // In the page header row the views keep their natural width and the whole
     // row scrolls (SecondaryNavRows), so bring the picked view into that box.
-    const row = tab?.closest<HTMLElement>("[data-page-header-row]");
-    if (!row || !tab) return;
-    const rect = tab.getBoundingClientRect();
-    const start = rect.left - row.getBoundingClientRect().left + row.scrollLeft;
-    row.scrollLeft = scrollToReveal(row.scrollLeft, row.clientWidth, start, start + rect.width);
+    revealInHeaderRow(tab);
   }, [value, reveal]);
 
   const focusAt = (index: number) => {

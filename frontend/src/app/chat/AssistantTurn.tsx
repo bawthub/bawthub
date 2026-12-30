@@ -26,6 +26,8 @@ import { getBubbleShapeClass, bubbleStyle, typingStyle, type BotColorPalette } f
 import { InterruptedHere } from "./heard/InterruptedHere";
 import { sliceHeard, type HeardSegment } from "./heard/heardReply";
 import type { MessageAuthor } from "./messageAuthor";
+import type { Message } from "./messageTypes";
+import { NarratorBubble } from "./narrator/NarratorBubble";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { GroupedToolCards } from "./GroupedToolCards";
 import { ReplyFoldContext, ReplyFoldPreview, type ReplyFoldState } from "./ReplyFold";
@@ -34,6 +36,7 @@ import { AgentReportOwnsResponseContext, ChildToolCallsContext } from "./toolMet
 import { ReasoningLane } from "./ReasoningLane";
 import { useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
 import { reasoningSegmentsFromCalls, type ReasoningSegment } from "./interleave";
+import { FinalAnswerContext, finalAnswer } from "./responseAudio/finalAnswer";
 import { buildTurnModel, needsTrailingShell, type TurnRenderItem } from "./turnModel";
 import { QuestionRecord } from "./InlineQuestion";
 import { ResponseBoundary } from "./ResponseDivider";
@@ -89,28 +92,28 @@ function Bubble({
   isSelf,
   wide,
   bubblePadding,
-  trailer,
+  last,
   children,
 }: {
   palette: BotColorPalette | null;
   isSelf: boolean;
   wide?: boolean;
   bubblePadding: string;
-  /** Row directly under the bubble, exactly as wide as it (reply audio, TASK-2618). */
-  trailer?: React.ReactNode;
+  /** The reply's last bubble sits flush on the row below it. */
+  last?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div className={`relative ${isSelf ? "self-end" : "self-start"} ${wide ? "w-full" : "inline-block max-w-full"}`}>
       <div
         data-assistant-bubble
-        // With a trailer the bubble fills the wrapper, so bubble and trailer share one width.
-        className={`relative ${wide || trailer ? "w-full" : "inline-block max-w-full"} overflow-hidden ${bubblePadding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isSelf)}` : ""}`}
+        className={`relative ${wide || last ? "w-full" : "inline-block max-w-full"} overflow-hidden ${bubblePadding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isSelf)}` : ""}`}
         style={palette ? bubbleStyle(palette, false) : undefined}
       >
+        {/* Marks of a reply being read aloud, drawn behind its text (ReplyReader). */}
+        <div data-read-mark aria-hidden="true" className="pointer-events-none absolute inset-0" />
         <div className="relative z-10 min-w-0">{children}</div>
       </div>
-      {trailer}
     </div>
   );
 }
@@ -144,9 +147,6 @@ export interface AssistantTurnProps {
   /** Footer slot (timestamp/copy/tokens for committed, elapsed for streaming). */
   footer?: React.ReactNode;
   replyFold?: ReplyFoldState;
-  /** Rendered directly under the last text bubble at its width (reply audio).
-   *  Falls back to the footer row when the turn has no text bubble. */
-  bubbleFooter?: React.ReactNode;
   /** Server-known image attachments the bot produced this turn (e.g. Playwright
    *  screenshots persisted to the media store). Committed/reload path only —
    *  the streaming caller leaves this undefined. */
@@ -159,6 +159,8 @@ export interface AssistantTurnProps {
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
   /** A spoken reply the user talked over: pieces that join into `content` (TASK-3893). */
   heard?: { messageId: string; segments: HeardSegment[] };
+  /** What Narrator said of this reply on a call, below it (TASK-4696). */
+  narration?: readonly Message[];
   /** Compactions during this turn, each drawn where it happened. */
   compactions?: readonly CompactionMarker[];
 }
@@ -178,19 +180,24 @@ function AssistantTurnImpl({
   palette,
   footer,
   replyFold,
-  bubbleFooter,
   attachments,
   onOpenLightbox,
   interrupts = [],
   renderInterrupt,
   compactions,
   heard,
+  narration,
 }: AssistantTurnProps) {
   const bubbleSize = useChatBubbleSizeClasses();
   // One shared turn model powers full chat and compact timeline cards. This is
   // the only normalization point for text/tool ordering and sub-agent nesting.
   const { items: renderItems, childrenByParent, responseScope } =
     buildTurnModel({ content, calls, streaming, botId, interrupts, compactions });
+
+  // Read at a tap on the speaker, so a growing reply doesn't render it again.
+  const itemsRef = React.useRef(renderItems);
+  React.useEffect(() => { itemsRef.current = renderItems; });
+  const getAnswer = React.useCallback(() => finalAnswer(itemsRef.current), []);
 
   // Global tool-card density (composer popup → "Tool cards: Min / Med / Full").
   // The interleaved cards lost their per-group segmented control, so this single
@@ -233,9 +240,7 @@ function AssistantTurnImpl({
   }
   const blankLiveTurn = streaming && calls.length === 0 &&
     renderItems.every((item) => item.kind === "text" && !item.text.trim());
-  // A turn with no rendered text bubble keeps the bubble footer in its footer row.
-  const placedBubbleFooter = lastTextIndex !== -1 && !blankLiveTurn;
-  const fold = replyFold && placedBubbleFooter && content.trim() ? replyFold : null;
+  const fold = replyFold && lastTextIndex !== -1 && !blankLiveTurn && content.trim() ? replyFold : null;
   const renderItem = (item: TurnRenderItem, i: number, followed = false): React.ReactNode => {
     const isLast = i === renderItems.length - 1;
     if (item.kind === "text") {
@@ -243,7 +248,7 @@ function AssistantTurnImpl({
       const wide = hasPotentiallyWideMarkdown(text);
       return (
         <Bubble key={`seg-${item.start}`} palette={palette} isSelf={isSelf} wide={wide} bubblePadding={bubbleSize.bubblePadding}
-          trailer={i === lastTextIndex ? bubbleFooter : undefined}>
+          last={i === lastTextIndex}>
           {fold?.collapsed ? i === lastTextIndex && (
             <div className={bubbleSize.assistantBody} data-scroll-anchor={scrollKey && `${scrollKey}:reply-preview`} data-scroll-anchor-alias={scrollAlias && `${scrollAlias}:reply-preview`}>
               <ReplyFoldPreview text={emojiizeText(sanitizeMessageContent(content))} expand={fold.toggle} />
@@ -491,7 +496,7 @@ function AssistantTurnImpl({
     if (row.rail && prev?.rail) prev.rows.push(row);
     else blocks.push({ key: row.key, rail: !!row.rail, standalone: !!row.standalone, rows: [row] });
   }
-  const hasHead = columnRows.length > 0 || !!attachments?.length || !!footer;
+  const hasHead = columnRows.length > 0 || !!attachments?.length || !!narration || !!footer;
 
   return (
     <ChildToolCallsContext.Provider value={childrenByParent}>
@@ -558,17 +563,21 @@ function AssistantTurnImpl({
             </div>
           </GutterRow>
         )}
-        {(footer || (bubbleFooter && !placedBubbleFooter)) && (
+        {narration && (
+          <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
+            <NarratorBubble lines={narration} />
+          </GutterRow>
+        )}
+        {footer && (
           <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
             {/* Same full content column as the tool cards; stats stay inside it. */}
             <div className="w-full min-w-0">
-              {!placedBubbleFooter && bubbleFooter}
               <ReplyFoldContext.Provider value={fold && {
                 ...fold,
                 scrollKey: scrollKey && `${scrollKey}:reply-fold`,
                 scrollAlias: scrollAlias && `${scrollAlias}:reply-fold`,
               }}>
-                {footer}
+                <FinalAnswerContext.Provider value={getAnswer}>{footer}</FinalAnswerContext.Provider>
               </ReplyFoldContext.Provider>
             </div>
           </GutterRow>

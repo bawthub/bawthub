@@ -13,10 +13,10 @@ from typing import Protocol, cast
 from unittest.mock import AsyncMock
 
 import pytest
-import sphn
 
-from bawthub.tts import chat_turn, segmented
+from bawthub.tts import chat_turn, held_turns, segmented
 from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from bawthub.tts.opus_output import OpusOutput
 
 
 class Turn(Protocol):
@@ -83,7 +83,7 @@ def make_turn(template: Template, drained: asyncio.Event) -> tuple[Turn, AsyncMo
         turn_id="t1",
         template=template,
         engine_voice="melina",
-        opus_writer=sphn.OpusStreamWriter(24000),
+        opus_writer=OpusOutput(),
         seq_box=[0],
         on_done=lambda _turn: drained.set(),
     )
@@ -260,3 +260,60 @@ async def test_a_short_opening_before_a_pause_is_spoken(
 
     await turn.finish()
     await asyncio.wait_for(drained.wait(), 2)
+
+
+def _events(socket: AsyncMock) -> list[str]:
+    """Frame types in order, runs of audio as one."""
+    types = [json.loads(c.args[0])["type"] for c in socket.send_text.call_args_list]
+    kept = [t for t in types if t != "word"]
+    return [t for i, t in enumerate(kept) if i == 0 or kept[i - 1] != t]
+
+
+@pytest.mark.asyncio
+async def test_the_page_is_told_where_a_bubble_ends_not_where_it_pauses() -> None:
+    """TASK-4681: a pause splits the speech, only a tool ends the bubble."""
+    template = Template()
+    drained = asyncio.Event()
+    turn, socket = make_turn(template, drained)
+    synth = cast(chat_turn.TurnSynth, turn)
+    await turn.start()
+    await turn.feed("One sentence.")
+    await asyncio.sleep(0.2)
+    await turn.feed("Another, same bubble.")
+    await synth.end_bubble()
+    await synth.end_bubble()  # the bot's next tool, nothing written between
+    await turn.feed("The next bubble.")
+    await turn.finish()
+    await asyncio.wait_for(drained.wait(), 2)
+    assert len(template.sessions) == 3
+    assert _events(socket) == ["audio", "bubble_end", "audio", "done"]
+
+
+@pytest.mark.asyncio
+async def test_a_bubble_that_already_played_out_still_gets_its_end() -> None:
+    template = Template()
+    drained = asyncio.Event()
+    turn, socket = make_turn(template, drained)
+    await turn.start()
+    await turn.feed("On it.")
+    await asyncio.sleep(0.2)
+    await cast(chat_turn.TurnSynth, turn).end_bubble()
+    await asyncio.sleep(0.05)
+    assert _events(socket) == ["audio", "bubble_end"]
+    await turn.cancel()
+
+
+@pytest.mark.parametrize(
+    ("event", "ends"),
+    [
+        ({"_type": "tool_event", "event": "tool_start"}, True),
+        ({"_type": "tool_event", "event": "tool_end"}, False),
+        (
+            {"_type": "tool_event", "event": "tool_start", "parent_tool_use_id": "t"},
+            False,
+        ),
+        ({"_type": "tts_delta", "delta": "Hi"}, False),
+    ],
+)
+def test_only_the_bots_own_tool_ends_its_bubble(event: dict, ends: bool) -> None:
+    assert held_turns.ends_bubble(event) is ends

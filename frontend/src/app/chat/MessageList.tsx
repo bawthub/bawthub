@@ -20,6 +20,7 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { completionRows } from "./viewport/completionRows";
 import { useAnchorLanding } from "./viewport/useAnchorLanding";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
+import { useOlderRowsLanded } from "./viewport/olderRowsHold";
 import { TranscriptTopBars, virtualRowStyle } from "./viewport/transcriptRows";
 import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
 import { useHeardReplies, wholeReply } from "./heard/heardReply";
@@ -36,8 +37,8 @@ import CredentialErrorCard, { detectCredentialError, credentialErrorProvider } f
 import ModelFailureCard from "./ModelFailureCard";
 import { detectModelFailure } from "./modelFailure";
 import { AssistantFooter } from "./AssistantFooter";
-import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
-import { useLatestSpokenId } from "./responseAudio/latestSpoken";
+import { ReplyReader } from "./responseAudio/replyReader";
+import { useAdoptSavedReply } from "./responseAudio/savedReply";
 import { hasInterleaving, turnToolCalls } from "./interleave";
 import { isAskUserQuestionCall } from "./toolIdentity";
 import type { ToolActivityCall } from "./activity/agentActivity";
@@ -51,7 +52,7 @@ import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { DeferredToolCards } from "./deferredToolCards";
 import { useChatStore, type Message, type MessageAttachment } from "./useChatStore";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
-import { useHeldRows } from "./turns/useHeldRows"; import { QueuedRunsContext } from "./turns/queuedRuns";
+import { useHeldRows } from "./turns/useHeldRows"; import { QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns"; import { isSystemNotice } from "./turns/systemNotice";
 import { getMessageStreamState, useStreamPhases, type MessageStreamState } from "./useMessageStreamState";
 import { formatMessageTimestamp } from "./chatTimestamps";
 import type { useChatStream } from "./stream/ChatStreamContext";
@@ -94,6 +95,10 @@ import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
 import { QueuedMessageEditor } from "./QueuedMessageEditor";
 import { useQueuedEdit } from "./queuedEdit";
 import { CallLiveMessage, newestUserMessage } from "./CallLiveMessage";
+import { NarratorRow } from "./narrator/NarratorBubble";
+import { useNarration } from "./narrator/useNarration";
+import { sameNarration } from "./narrator/placeNarration";
+import { isLiveVoiceLine } from "./narrator/narratorLine";
 import { useViewerAuthor } from "./useViewerAuthor";
 
 // Memoized message component - only re-renders when content or streaming state changes
@@ -117,8 +122,7 @@ const MessageItem = React.memo(({
   renderInterrupt,
   turnDurationMs,
   liveQuota = true,
-  latestSpoken = false,
-  latestSpokenId,
+  narration,
   livePrompt,
   pendingTurn,
   onHeight,
@@ -145,10 +149,8 @@ const MessageItem = React.memo(({
   turnDurationMs?: number;
   /** Newest assistant turn shows live account quota; older ones their stored snapshot. */
   liveQuota?: boolean;
-  /** The chat's latest spoken reply keeps its audio bar (TASK-3786). */
-  latestSpoken?: boolean;
-  /** The same for a reply still being written: its live key. */
-  latestSpokenId?: string | null;
+  /** What Narrator said of this reply, or its words that go with none. */
+  narration?: Message[];
 }) => {
   // TASK-3893: a reply cut to what the user heard still shows all of its text.
   const heardReply = useHeardReplies((s) => (stored.role === "assistant" && stored.id ? s.byId[stored.id] : undefined));
@@ -166,6 +168,7 @@ const MessageItem = React.memo(({
   // streaming InFlightBubble uses) — text segments + interleaved tool blocks.
   // Protocol role chooses that renderer; author identity chooses its chrome.
   if (!isUserRole) {
+    if (isLiveVoiceLine(message.id)) return <NarratorRow lines={narration ?? [message]} author={author} />;
     const credentialError = detectCredentialError(message.content);
     const turn = (
       <AssistantTurn
@@ -184,7 +187,6 @@ const MessageItem = React.memo(({
         interrupts={interrupts}
         renderInterrupt={renderInterrupt}
         onOpenLightbox={onOpenLightbox}
-        bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} latest={latestSpoken} />}
         footer={
           <>
             <ReportFooter bot={selectedBot} messageId={message.id} />
@@ -208,7 +210,7 @@ const MessageItem = React.memo(({
       scrollKey={livePrompt ? scrollKey?.liveAlias : scrollKey?.key}
       author={author} isSelf={isSelf} palette={palette} calls={interleaveCalls}
       interrupts={interrupts} renderInterrupt={renderInterrupt} pendingTurn={pendingTurn}
-      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} typingDots={false} latestSpokenId={latestSpokenId} />;
+      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} typingDots={false} narration={narration} />;
   }
 
   // Keep the durable turn anchor, but only the bot's reply is chat content.
@@ -265,7 +267,7 @@ const MessageItem = React.memo(({
   prev.onOpenLightbox === next.onOpenLightbox &&
   prev.turnDurationMs === next.turnDurationMs &&
   prev.liveQuota === next.liveQuota &&
-  prev.latestSpoken === next.latestSpoken && prev.latestSpokenId === next.latestSpokenId &&
+  sameNarration(prev.narration, next.narration) &&
   prev.interleaveCalls === next.interleaveCalls &&
   prev.interrupts === next.interrupts &&
   prev.renderInterrupt === next.renderInterrupt &&
@@ -323,7 +325,7 @@ export interface MessageListProps {
    *  useLayoutEffect keyed to the virtualizer's getTotalSize() so the
    *  correction lands in the SAME commit that repositions rows, before paint —
    *  closing the move-then-snap gap the deferred ResizeObserver left open. */
-  restoreLockedAnchor: () => void;
+  restoreLockedAnchor: (olderRowsLanded?: boolean) => void;
   handleUserScrollIntent: () => void;
   loadOlderMessages: () => void | Promise<unknown>;
   /** True iff more messages exist newer than the currently-loaded tail.
@@ -503,7 +505,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // after the list instead of between the running prompt and its reply.
   // TASK-3743: every agent send is queued for a moment. One that is starting
   // now isn't held: it keeps its row instead of leaving the list and returning.
-  const { messages, heldTail, runs, startedFromQueueId } = useHeldRows(timelineMessages, rawMessages, selectedBot, inFlightUserMessageIds, startingTurns);
+  const { messages: unheld, heldTail, runs, startedFromQueueId } = useHeldRows(timelineMessages, rawMessages, selectedBot, inFlightUserMessageIds, startingTurns);
+
+  // TASK-4696: Narrator's words sit under the reply they tell, saved or still being said.
+  const { messages, lines: narration, hosts: narrationHosts, narrating, afterCaller } = useNarration(
+    selectedBot, selectedUser, { all: rawMessages, rows: unheld, inFlight: inFlightUserMessageIds, hasMoreNewer });
 
   const activeBotStreams = React.useMemo(
     () => Object.values(chatStream.streams).filter((stream) => stream.botId === selectedBot),
@@ -512,7 +518,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   const answeredUserMessageIds = React.useMemo(() => assistantFollowUpUserIds(messages), [messages]);
   const turnDurations = React.useMemo(() => turnDurationsByAssistantId(messages), [messages]);
   const latestAssistantIndex = React.useMemo(() => liveQuotaIndex(messages, hasMoreNewer), [messages, hasMoreNewer]);
-  const latestSpoken = useLatestSpokenId(messages, hasMoreNewer);
+  useAdoptSavedReply(messages);
   const tailInFlightMessageIndex = tailInFlightIndex(messages, inFlightUserMessageIds, answeredUserMessageIds);
   const authorForInFlightMessage = (userMessageId: string) =>
     activeBotStreams.find((candidate) => candidate.userMessageId === userMessageId)?.assistantMessage.author;
@@ -564,8 +570,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // TASK-3044: room under the transcript's end for the call bar floating over it.
   const callBarClearance = useVoiceCallControls((s) => (s.callBarClearance && s.callBarClearance.bot === selectedBot ? s.callBarClearance.px : 0));
   const spokenReply = useVoiceCallControls((s) => (inCallHere ? s.botReply : ""));
-  const speaking = useVoiceCallControls((s) => s.botHeard || ["speaking_tts", "streaming_text"].includes(s.controls?.conversationPhase ?? ""));
-  useCallSpokenWordHighlight(scrollContainerRef, spokenReply, inCallHere && speaking);
+  const speaking = useVoiceCallControls((s) => s.botHeard);
+  useCallSpokenWordHighlight(scrollContainerRef, spokenReply, inCallHere && speaking && !narrating);
   // TASK-3044: the caller's live utterance is the last item; this is the
   // newest user message it hands off to once sent.
   // TASK-3081: from the raw transcript, not the projected one. An utterance
@@ -616,6 +622,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
     (index: number) => {
       const m = rowMessages[index];
       if (!m) return 120;
+      if (isSystemNotice(m) && !useQueuedFolds.getState().open[m.id!]) return 96; // one line (TASK-4733)
       // Measured sizes win; estimates matter only before a row is measured.
       const content = m.content || "";
       const wrapLines = Math.ceil(content.length / 70);
@@ -688,12 +695,13 @@ function MessageList(props: MessageListProps): React.ReactElement {
     const tail = messages[messages.length - 1];
     return `${messages.length}:${tail?.id ?? ""}`;
   }, [messages]);
+  const olderRowsLanded = useOlderRowsLanded();
   useLayoutEffect(() => {
-    restoreLockedAnchor();
-  }, [virtualTotalSize, terminalGeometryKey, restoreLockedAnchor]);
+    restoreLockedAnchor(olderRowsLanded(messages));
+  }, [virtualTotalSize, terminalGeometryKey, restoreLockedAnchor, olderRowsLanded, messages]);
 
   const hostIndexOf = (id: string) => {
-    const hostId = hostMessageIdByInterruptId[id] ?? id;
+    const hostId = hostMessageIdByInterruptId[id] ?? narrationHosts.get(id) ?? id;
     return messages.findIndex((m) => m.id === hostId);
   };
   const anchorIndex = anchorMessageId ? hostIndexOf(anchorMessageId) : -1;
@@ -726,6 +734,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
     }
   }, [handleScroll, hasMoreNewer, loadNewerMessages, scrollContainerRef]);
 
+  // ReplyReader goes last: it draws nothing, and the keystroke budget places
+  // this list by its first element.
   return (
     <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}><QueuedRunsContext.Provider value={runs}>
     <div
@@ -1008,8 +1018,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       renderInterrupt={renderInterrupt}
                       turnDurationMs={message.role === "assistant" && message.id ? turnDurations.get(message.id) : undefined}
                       liveQuota={index === latestAssistantIndex}
-                      latestSpoken={!!message.id && message.id === latestSpoken}
-                      latestSpokenId={livePrompt ? latestSpoken : undefined}
+                      narration={message.role === "assistant" ? narration.get(livePrompt?.id ?? message.id ?? "") : undefined}
                     />
                     {compactionOutcome(message) && <CompactionChip state={compactionOutcome(message)!} />}
                     {messageAutoNewLabel(message) && <AutoNewChip label={messageAutoNewLabel(message)!} />}
@@ -1044,7 +1053,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         renderInterrupt={renderInterrupt}
                         pendingTurn={inFlightUserMessageIds.has(messageId)}
                         typingDots={false}
-                        latestSpokenId={latestSpoken}
+                        narration={narration.get(messageId)}
                       />
                     )}
                     </SideRowContext.Provider>
@@ -1096,14 +1105,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
             />
           )}
           {inCallHere && livePresentation && (
-            <CallLiveMessage
-              botId={selectedBot}
-              lastUser={lastUserMessage}
-              author={livePresentation.author}
-              palette={livePresentation.palette}
-              isOutgoing={livePresentation.isOutgoing}
-            />
+            <CallLiveMessage botId={selectedBot} lastUser={lastUserMessage} author={livePresentation.author}
+              palette={livePresentation.palette} isOutgoing={livePresentation.isOutgoing} />
           )}
+          {/* With the transcript's own gap this is the 22px between rows. */}
+          {afterCaller && <div className="pt-3.5 wide-chat:pt-2.5"><NarratorRow lines={[afterCaller]} author={selectedBotAuthor} /></div>}
           {/* TASK-3691: below the rows, so it adds at the bottom instead of pushing them. */}
           {activityError && (
             <div className="mx-auto max-w-2xl rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-caption text-amber-100/90">
@@ -1120,7 +1126,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
         </div>
       </div>
     </div>
-    </QueuedRunsContext.Provider></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
+    </QueuedRunsContext.Provider><ReplyReader scope={scrollContainerRef} bot={selectedBot} /></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
   );
 }
 

@@ -184,9 +184,8 @@ test("Anthropic API turn shows spend, never Claude subscription windows", () => 
       <ProviderQuota model="claude-opus@anthropic-api" modelLabel="claude-opus" selectedBot="caid" provider={null} />
     </QueryClientProvider>,
   );
-  assert.match(html, /API <\/span>/);
-  assert.match(html, /\$154\.75/);
-  assert.match(html, /left/);
+  assert.match(text(html), /\$154\.75 left/);
+  assert.doesNotMatch(text(html), /API \$/);
   assert.match(html, /Estimated prepaid balance/);
   assert.doesNotMatch(html, /Quota |5h |7d /);
 });
@@ -211,8 +210,7 @@ test("frozen API route wins over an OAuth model ref in both usage panels", () =>
   );
   assert.match(html, /Anthropic-reported organization spend/);
   assert.match(html, /This month spent/);
-  assert.match(html, /API <\/span>/);
-  assert.match(html, /\$153\.00/);
+  assert.match(text(html), /\$153\.00 left/);
   assert.doesNotMatch(html, /5-hour limit|Current account quota|Weekly · all models/);
 });
 
@@ -447,26 +445,9 @@ test("TASK-2671: a running reply's bar copies and reads the text so far, without
     </QueryClientProvider>,
   );
   assert.match(html, /title="Copy message"/);
-  assert.match(html, /aria-label="Read message aloud"/);
+  assert.match(html, /aria-label="Read aloud"/);
   assert.doesNotMatch(html, /title="Delete message"/);
   assert.match(html, /data-turn-stats/);
-});
-
-test("TASK-2671: a read started live stays lit and stoppable on the saved reply", () => {
-  const playing: ManualSpeak = { speak: () => {}, stop: () => {}, speakingId: "live-reply:prompt-1", loadingId: null, errorId: null, available: true };
-  const footer = (ctx: ManualSpeak, id = "assistant-1") => renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
-      <ManualSpeakContext.Provider value={ctx}>
-        <AssistantFooter message={{ id, role: "assistant", content: "Done", replyToMessageId: "prompt-1",
-          timestamp: "2026-10-18T00:00:00Z", tokenUsage: props.usage, model: props.model }}
-          streamState={{ isStreaming: false, startedAt: null }} selectedBot="caid" />
-      </ManualSpeakContext.Provider>
-    </QueryClientProvider>,
-  );
-  assert.match(footer(playing), /aria-label="Stop reading message"/);
-  // Once that read ends, the saved reply reads under its own id.
-  assert.match(footer({ ...playing, speakingId: null }), /aria-label="Read message aloud"/);
-  assert.match(footer({ ...playing, speakingId: "assistant-1" }), /aria-label="Stop reading message"/);
 });
 
 test("TASK-3082: a running reply's stats line is never blank, and has no timer", () => {
@@ -546,6 +527,8 @@ test("TASK-4232: a phone-width balance is whole dollars from $100, and hides who
     const steps = [...html.slice(html.indexOf("data-provider-quota")).matchAll(/text-white\/(?:35|65) hidden @min-\[([\d.]+)rem\]/g)].map((m) => m[1]);
     assert.equal(steps.at(-1), steps.at(-2));
     assert.ok(Number(steps.at(-1)) < 25.5);
-    assert.equal(text(line(12.5, live)).match(/\$12\.50/g)?.length, 1);
+    // TASK-4372: "left" is never width-gated, so an amount can't read as the reply's price.
+    assert.equal(text(line(12.5, live)).match(/\$12\.50 left/g)?.length, 1);
+    assert.match(line(12.5, live), /\$12\.50<\/span> left<\/span>/);
   }
 });

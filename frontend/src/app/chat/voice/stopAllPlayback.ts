@@ -5,7 +5,7 @@
  * connected; with nothing playing it does nothing.
  */
 import { stopAuditions } from "@/app/voiceCatalog/useVoiceAudition";
-import { stopResponseAudioForDictation } from "../responseAudio/responseAudioStore";
+import { stopReplay } from "../responseAudio/responseAudioStore";
 import { useVoiceCallControls } from "../../voiceCallControls";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 
@@ -20,17 +20,18 @@ export function setSharedPlaybackStop(next: () => void): () => void {
   };
 }
 
-export function stopAllPlayback(): void {
+/** `call: false` leaves the live call's own voice alone. */
+export function stopAllPlayback({ call: withCall = true } = {}): void {
   // Read what is playing before the queue empties, then empty the queue first:
   // stopping a player hands the output to the next reply in line.
   const { stream, bubble } = useVoicePlaybackStore.getState();
   const players = [...Object.values(stream), ...Object.values(bubble)].filter((player) => player.active);
   stopShared?.();
   for (const player of players) player.stop();
-  stopResponseAudioForDictation(); // saved replies keep their place, like Pause
+  stopReplay();
   stopAuditions();
   // Only while the call's bot is heard: stopTalking also ends a reply that
   // hasn't started speaking yet.
   const call = useVoiceCallControls.getState();
-  if (call.botHeard) call.controls?.stopTalking();
+  if (withCall && call.botHeard) call.controls?.stopTalking();
 }

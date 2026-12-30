@@ -138,6 +138,12 @@ export function measureAnchorDelta(container: HTMLElement, anchor: ScrollAnchor)
   return anchorDelta(currentTop, container.getBoundingClientRect().top, anchor);
 }
 
+/** Hold the same message `by` pixels further down the screen. */
+export function moveAnchor(anchor: ScrollAnchor, by: number): void {
+  anchor.offset += by;
+  if (anchor.content) anchor.content.offset += by;
+}
+
 /** After a hold: note where the row sits now, so if the content block goes (a
  *  cancelled message, TASK-4283) the row holds from here, not from where it was
  *  at capture. */

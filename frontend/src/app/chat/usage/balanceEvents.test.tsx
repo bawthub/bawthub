@@ -43,7 +43,7 @@ test("turn completion updates the mounted chip cache immediately, even if chat a
   const client = new QueryClient();
   const key = usageQueryOptions("bot", null, path).queryKey;
   client.setQueryData(key, report(49));
-  assert.match(chip(client), /API <\/span><span[^>]*>\$49\.00<\/span>/);
+  assert.match(chip(client), />\$49\.00<\/span> left/);
   useChatStore.getState().recordTurnCompletion({
     turnId: "balance-test-turn", botId: "bot", userId: "user", status: "completed", ts: 109,
   });
@@ -53,7 +53,7 @@ test("turn completion updates the mounted chip cache immediately, even if chat a
       _type: "turn_complete", bot_id: "bot", user_id: "user", turn_id: "balance-test-turn",
       status: "completed", ts: 110, balance_update: update(47.25, 110),
     }));
-    assert.match(chip(client), /API <\/span><span[^>]*>\$47\.25<\/span>/);
+    assert.match(chip(client), />\$47\.25<\/span> left/);
   } finally {
     off();
     useChatStore.getState().clearTurnCompletion("bot", "balance-test-turn");

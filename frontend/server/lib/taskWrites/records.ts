@@ -11,6 +11,7 @@ import type { Prisma } from "@prisma/client";
 import type { Actor } from "../agentActivity";
 import { BROWSER_CHECK_ENTITY_ID } from "../auth/browserCheck";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
+import { resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
 import { resolveStatusEntry } from "../taskStatusValidation";
 import { createTaskRow, updateTaskRow } from "./rows";
 import type { WriteScope } from "./scope";
@@ -67,13 +68,15 @@ export interface CreateTaskInput {
   /** Raw request values; TASK-2115 WAITING kind and release condition. */
   waitingOn?: unknown;
   waitingReason?: unknown;
-  /** Raw request value; TASK-1422 "Where to look" links, required for a bot creating a task in REVIEW. */
+  /** Raw request value; TASK-1422 "Where to look" links, required for a bot creating a task in NEEDS_USER. */
   checkLinks?: unknown;
   /** TASK-3558 Playground artifacts that are the task's design spec, already validated. */
   specArtifacts?: SpecArtifact[];
   priority?: string;
   projectId?: string | null;
   agentBotId?: string | null;
+  /** Who the request wants to coordinate the card (requestedCoordinator). */
+  coordinator?: CoordinatorRequest;
   planned?: boolean;
   position?: number;
   steps?: readonly CreateStepInput[];
@@ -90,6 +93,8 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
     checkLinks: input.checkLinks, requireCheckLinks: s.actor.actorType !== "user",
   });
   if (!entry.ok) throw new TaskWriteConflictError(entry.error);
+  const coordinator = resolveCoordinator(null, { agentBotId: input.agentBotId ?? null, status }, input.coordinator ?? {});
+  if (!coordinator.ok) throw new TaskWriteConflictError(coordinator.error);
   const task = await createTaskRow(s, {
     data: {
       ...(input.id && { id: input.id }),
@@ -110,6 +115,7 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
       priority: (input.priority ?? "MEDIUM") as Prisma.AgentTaskCreateInput["priority"],
       projectId: input.projectId ?? null,
       agentBotId: input.agentBotId ?? null,
+      coordinatorBotId: coordinator.coordinatorBotId ?? null,
       ...(input.planned !== undefined && { planned: input.planned }),
       position: input.position ?? 0,
       steps: input.steps?.length ? { createMany: { data: input.steps.map(stepRow) } } : undefined,

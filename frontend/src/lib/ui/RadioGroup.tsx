@@ -30,6 +30,8 @@ export interface RadioGroupProps<T extends string = string> {
   orientation?: "vertical" | "horizontal";
   /** Two-column cards without a dot, for a choice that fills a setup step. */
   cards?: boolean;
+  /** Vertical rows each in their own outline, for a page's main choice. */
+  boxed?: boolean;
   className?: string;
 }
 
@@ -63,6 +65,7 @@ export function RadioGroup<T extends string = string>({
   size = "sm",
   orientation = "vertical",
   cards = false,
+  boxed = false,
   className,
 }: RadioGroupProps<T>) {
   const horizontal = orientation === "horizontal";
@@ -141,7 +144,7 @@ export function RadioGroup<T extends string = string>({
       aria-label={label}
       aria-disabled={disabled || undefined}
       className={clsx(
-        cards ? "grid gap-2 sm:grid-cols-2" : ["flex gap-1", horizontal ? "flex-row flex-wrap" : "flex-col"],
+        cards ? "grid gap-2 sm:grid-cols-2" : ["flex", boxed ? "gap-2.5" : "gap-1", horizontal ? "flex-row flex-wrap" : "flex-col"],
         className,
       )}
     >
@@ -166,14 +169,14 @@ export function RadioGroup<T extends string = string>({
               opt.apart && "mt-1 sm:col-start-1 sm:justify-self-start",
               isSelected ? "border-cyan-300/40 bg-cyan-300/10 text-white" : "border-white/15 bg-white/[0.025] text-white/75",
             ) : clsx(
-              "flex items-start text-left transition-colors",
-              horizontal ? "min-w-0 flex-1 basis-32" : "w-full",
+              "flex text-left transition-colors",
+              horizontal ? "min-h-11 min-w-0 flex-1 basis-44 items-center" : "w-full items-start",
               "rounded-[var(--radius-md)] border",
               "focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]",
-              s.row,
+              boxed ? "gap-2.5 p-3" : s.row,
               isSelected
                 ? "border-cyan-300/25 bg-cyan-400/10"
-                : "border-transparent hover:bg-white/[0.05]",
+                : [horizontal || boxed ? "border-white/15" : "border-transparent", "hover:bg-white/[0.05]"],
               isDisabled && "cursor-not-allowed opacity-40",
             )}
           >
@@ -202,13 +205,14 @@ export function RadioGroup<T extends string = string>({
                 className={clsx(
                   "block leading-tight",
                   s.label,
+                  boxed && "font-semibold",
                   isSelected ? "text-white" : "text-white/80",
                 )}
               >
                 {opt.label}
               </span>
               {opt.description && (
-                <span className={clsx("mt-0.5 block leading-snug text-white/40", s.desc)}>
+                <span className={clsx("block leading-snug", boxed ? "mt-1 text-[var(--text-secondary)]" : "mt-0.5 text-white/40", s.desc)}>
                   {opt.description}
                 </span>
               )}

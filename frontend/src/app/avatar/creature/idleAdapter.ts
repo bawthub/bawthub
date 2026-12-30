@@ -23,7 +23,7 @@ export interface IdleAdapter {
 
 const NAME = /^[\w.-]{1,40}$/;
 const BASE = /^[A-Za-z0-9][\w.-]{0,127}$/;
-const HAND_ROOM_MAX = 0.5;
+export const HAND_ROOM_MAX = 0.5;
 
 const names = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 128 && v.every(s => typeof s === "string" && NAME.test(s));
 

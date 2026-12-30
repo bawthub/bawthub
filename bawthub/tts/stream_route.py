@@ -26,11 +26,11 @@ import asyncio
 import logging
 
 import numpy as np
-import sphn
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.tts.base_provider import TTSAudioChunk
+from bawthub.tts.opus_output import OpusOutput
 from bawthub.tts.utterance import VoiceUnavailableError, stream_utterance
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ async def tts_stream_route(websocket: WebSocket) -> None:
         return
 
     voice_id = request_voice(voice)
-    writer = sphn.OpusStreamWriter(SAMPLE_RATE)
+    writer = OpusOutput()
     got_pcm = False
     try:
         async with asyncio.timeout(UTTERANCE_TIMEOUT_S):

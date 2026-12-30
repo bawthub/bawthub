@@ -161,7 +161,8 @@ export interface ComposerProps {
   loadRecentHistory?: (showLoading?: boolean) => Promise<void>;
   openSystemPromptEditor?: () => void;
   openPersonaSwitcher?: () => void;
-  hasActivePersona: boolean;
+  /** Unset for someone the server keeps it from. */
+  hasActivePersona?: boolean;
 }
 
 function Composer(props: ComposerProps): React.ReactElement {

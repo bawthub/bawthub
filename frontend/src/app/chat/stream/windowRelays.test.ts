@@ -32,6 +32,7 @@ const RELAYED: [name: string, event: string, frame: { _type: string }][] = [
   ["computer_access_changed is relayed with its state (TASK-4073)", "app:computer-access-changed", { _type: "computer_access_changed", access: { allowed: true } } as { _type: string }],
   ["media_library_changed is relayed with its item (TASK-4176)", "app:media-library-changed", { _type: "media_library_changed", change: "added", item: { asset_id: "ma_1" } } as { _type: string }],
   ["media_models_changed is relayed with its library (TASK-4127)", "app:media-models-changed", { _type: "media_models_changed", models: [], defaults: { image: null, video: null } } as { _type: string }],
+  ["search_settings_changed is relayed with its settings (TASK-4701)", "app:search-settings-changed", { _type: "search_settings_changed", settings: { providers: [] } } as { _type: string }],
 ];
 for (const [name, event, frame] of RELAYED) test(name, () => {
   const target = new EventTarget();

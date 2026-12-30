@@ -19,7 +19,7 @@ function appFor(user: string | null, calls: unknown[]) {
     loadTaskRetro: async (...args) => { calls.push(args); return fixture; },
     loadWeeklyRetro: async (...args) => {
       calls.push(args); return { ...summarizeRetro([], 0, 0, new Map(), null),
-        start: args[0], end: args[1], warnings: [], tasks: [], unattributed: fixture.totals, spend: [] };
+        start: args[0], end: args[1], warnings: [], tasks: [], unattributed: fixture.totals, spend: [], deletedBots: [] };
     },
   }));
   return app;

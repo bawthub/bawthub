@@ -11,7 +11,7 @@ import { useAppStore } from "@/lib/useAppStore";
 import Link from "@/lib/AppLink";
 import { getPalette } from "@/lib/botColorUtils";
 import { usePathname } from "@/lib/routing";
-import { dateLabel, isReportRunning, markReportOpened, reportHeading, type ReportHeading } from "@/lib/topicReports";
+import { dateLabel, isReportRunning, markReportOpened, offersPhone, reportHeading, type ReportHeading } from "@/lib/topicReports";
 import { endpointScopeFor } from "@/app/models/endpointOptions";
 import { useModelEndpoints } from "@/app/models/useModelEndpoints";
 import { useBots, type BotRecord } from "@/lib/useBots";
@@ -84,10 +84,11 @@ function BotStart({ bot, user }: { bot: BotRecord; user: string }) {
     return route ? modelUse(route) : null;
   }, [endpoints, bot.endpoint_id]);
 
-  // A report that just landed is still being read, so the offer waits for the next visit.
+  // Decided once per visit: a report that lands while the page is open is still being read,
+  // so its offer waits for the next one. Headlines nobody wrote up count as a report too.
   const [offerPhone, setOfferPhone] = useState<boolean | null>(null);
   if (watch !== undefined && offerPhone === null) {
-    setOfferPhone(watch?.report?.status === "written" && !watch.phone_declined && !inNativeShell());
+    setOfferPhone(offersPhone(watch) && !inNativeShell());
   }
 
   const unread = report && !report.opened && !isReportRunning(report) ? report.id : null;

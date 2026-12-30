@@ -1,6 +1,7 @@
 package com.bawthub.app
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -10,21 +11,23 @@ import android.os.Build
 import android.util.Log
 import android.webkit.CookieManager
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
  * The app icon's "Update app" shortcut: asks the server the app is on which
  * app build it offers (`/api/shell/app`), then the main server if that one has
- * none to give (TASK-4235). A newer build than this one is downloaded and
- * handed to Android's installer. The requests carry the web view's cookies, so
- * each server sees the sign-in the app has there.
+ * none to give (TASK-4235). For a newer build than this one it opens that server's
+ * download page in the browser, which downloads and installs it. The app never
+ * installs anything itself: the permission to do so is the suspected reason Google
+ * Play Protect blocked it as harmful (TASK-4703). The requests carry the web
+ * view's cookies, so each server sees the sign-in the app has there.
  */
 object Updater {
     private const val TAG = "BawtHubUpdater"
+    /** Settings › Phone app, where the browser downloads the app. */
+    private const val DOWNLOAD_PAGE = "/tools/settings/phone-app"
 
     @Volatile private var running = false
 
@@ -66,7 +69,7 @@ object Updater {
                 val servers = listOf(current, Servers.list(activity).first()).distinctBy { it.url }
                 val (server, answer) = pick(servers) { ask(it.url) }
                 when (answer) {
-                    is Answer.Offer -> install(activity, server, answer)
+                    is Answer.Offer -> openDownload(activity, server, answer)
                     Answer.NoApp -> toast(activity, "This server has no app download.")
                     Answer.SignedOut -> signIn(activity, server)
                     is Answer.Failed -> toast(activity, "Couldn't check ${server.name} for an update (${answer.why}).")
@@ -113,7 +116,7 @@ object Updater {
         activity.runOnUiThread { activity.openSignIn() }
     }
 
-    private fun install(activity: MainActivity, server: Servers.Server, offer: Answer.Offer) {
+    private fun openDownload(activity: MainActivity, server: Servers.Server, offer: Answer.Offer) {
         val (offered, name, certs) = offer
         val pkg = activity.packageManager.getPackageInfo(activity.packageName, 0)
         upToDate(offered, versionCode(pkg), pkg.versionName)?.let { return toast(activity, it) }
@@ -123,27 +126,28 @@ object Updater {
             return toast(activity, "This server offers a differently signed app. Uninstall this one to switch.")
         }
 
-        toast(activity, "Downloading $name…")
-        val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val apk = File(dir, "bawthub-$offered.apk")
-        open("${server.url}/api/shell/app/download").use { c ->
-            if (isSignedOut(c.responseCode)) return signIn(activity, server)
-            if (c.responseCode != 200) return toast(activity, "Download failed (${c.responseCode}).")
-            c.inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
+        toast(activity, "Version $name is ready. Tap Download for Android, then open the file.")
+        val page = Intent(Intent.ACTION_VIEW, Uri.parse("${server.url}$DOWNLOAD_PAGE")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.runOnUiThread {
+            // The browser that signed this app in has the server's sign-in already.
+            val browser = activity.signIn.browser()
+            if ((browser == null || !opens(activity, Intent(page).setPackage(browser))) && !opens(activity, page)) {
+                toast(activity, "Open ${server.url} in a browser and go to Settings › Phone app.")
+            }
         }
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", apk)
-        val install = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        // Android asks once to allow installs from BawtHub, then shows its Install screen.
-        activity.runOnUiThread { activity.startActivity(install) }
+    }
+
+    private fun opens(activity: Activity, intent: Intent): Boolean = try {
+        activity.startActivity(intent)
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
     }
 
     private fun open(url: String): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
-            readTimeout = 60_000
+            readTimeout = 15_000
             instanceFollowRedirects = false
             CookieManager.getInstance().getCookie(url)?.let { setRequestProperty("Cookie", it) }
         }

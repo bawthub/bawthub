@@ -15,6 +15,7 @@ import { type ToolActivityCall } from "./activity/agentActivity";
 import { isMcpStyleToolName, normalizeToolName, summarizeScalarArgs, toolNamespaceDescriptor } from "./toolPresentation";
 import { isRecallToolName, parseRecallRequest } from "./recallResult";
 import { getToolMeta } from "./toolRegistry";
+import { browseStep } from "./toolResults/browserResults";
 import { toolResultSummary } from "./toolResults/summaries";
 
 /* ─── Generic arg helpers (shared with ClaudeToolCallCard body renderers) ── */
@@ -102,7 +103,7 @@ export function toolDescriptor(call: ToolActivityCall): string {
   // showing which server handled the call and a compact scalar-arg summary.
   // Codex records MCP names bare, so there is no server: the args carry it.
   if (isMcpStyleToolName(call.name)) {
-    return namespace || summarizeScalarArgs(call.arguments, 2);
+    return namespace || (browseStep(call) ?? summarizeScalarArgs(call.arguments, 2));
   }
 
   // Whitelisted tools where `args.description` is meant as a human label.
@@ -148,7 +149,7 @@ export function toolDetail(call: ToolActivityCall): string {
   const name = normalizeToolName(call.name);
   if (isMcpStyleToolName(call.name)) {
     // A readable result renderer may summarize the outcome in one line.
-    const summary = toolResultSummary(call);
+    const summary = browseStep(call) ?? toolResultSummary(call);
     if (summary) return summary;
     // context_recall nests its arguments under `request`; show the question.
     if (isRecallToolName(call.name)) return parseRecallRequest(call.arguments)?.query?.replace(/\s+/g, " ") ?? "";

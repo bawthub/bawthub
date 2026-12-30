@@ -39,3 +39,16 @@ test("a failed repaint leaves what's on screen alone", async () => {
   assert.equal(await syncCanonicalTimeline(bot, null, failing), false);
   assert.equal(useChatStore.getState().bots[bot]?.messages.length, 1);
 });
+
+test("a line saved while the repaint was on its way stays on screen", async () => {
+  const bot = "sample-bot-3";
+  const store = useChatStore.getState();
+  const asked = { id: "lv-1", role: "user", content: "what's next?", timestamp: 1 } as never;
+  store.setMessages(bot, [{ id: "gone", role: "user", content: "removed", timestamp: 0 } as never, asked]);
+  let arrive!: (response: Response) => void;
+  const synced = syncCanonicalTimeline(bot, null, () => new Promise<Response>((resolve) => { arrive = resolve; }));
+  store.setMessages(bot, [asked, { id: "lv-2", role: "assistant", content: "Lunch", timestamp: 2 } as never]);
+  arrive(Response.json({ messages: [asked] }));
+  assert.equal(await synced, true);
+  assert.deepEqual(useChatStore.getState().bots[bot]?.messages.map((m) => m.id), ["lv-1", "lv-2"]);
+});

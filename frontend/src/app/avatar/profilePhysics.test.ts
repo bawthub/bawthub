@@ -208,3 +208,40 @@ test("crossing the gate mid-swing eases instead of snapping", async () => {
   const off = run(true, [[0, 1], [120, 0]]);
   assert.ok(off.worst < 0.14, `releasing mid-motion jumped ${off.worst} rad`);
 });
+
+test("a balanced chain rests at its modelled pose under strong gravity, and hangs lower when tilted", async () => {
+  const THREE = await import("three");
+  const { ProfilePhysics } = await import("./profilePhysics");
+  const build = (balanced: boolean) => {
+    const scene = new THREE.Group();
+    const head = new THREE.Bone(); head.name = "Head"; scene.add(head);
+    const names = ["Ear1", "Ear2", "Ear3"], bones: InstanceType<typeof THREE.Bone>[] = [];
+    names.forEach((name, i) => {
+      const b = new THREE.Bone(); b.name = name; b.position.set(i ? 0.15 : 0.2, i ? -0.1 : 0.2, 0);
+      (bones[i - 1] ?? head).add(b); bones.push(b);
+    });
+    const profile = readPhysicsProfile({ extras: { bawthubPhysics: {
+      version: 1,
+      chains: [{ roots: ["Ear1"], includeRoot: true, skip: "Ear3", balanced, settings: { stiffness: 1, dragForce: 0.3, gravityPower: 0.4 } }],
+    } } })!;
+    const p = new ProfilePhysics({ scene, humanoid: null } as never, profile);
+    const tip = () => { scene.updateMatrixWorld(true); return bones[2].getWorldPosition(new THREE.Vector3()); };
+    const run = (n: number) => { for (let i = 0; i < n; i++) { scene.updateMatrixWorld(true); p.update(1 / 60); } };
+    return { head, p, tip, run };
+  };
+  const plain = build(false), modelled = plain.tip();
+  plain.run(240);
+  assert.ok(plain.tip().distanceTo(modelled) > 0.03, "without it, this gravity makes the chain sag");
+
+  const b = build(true);
+  b.run(240);
+  assert.ok(b.tip().distanceTo(modelled) < 1e-3, `settles on the modelled pose, off by ${b.tip().distanceTo(modelled)}`);
+  b.head.rotation.z = 0.4;
+  const rigid = b.tip();
+  b.run(240);
+  assert.ok(b.tip().y < rigid.y - 0.01, "tilted up, gravity pulls it below where a stiff one would be");
+  b.head.rotation.z = 0;
+  b.p.reset();
+  assert.ok(b.tip().distanceTo(modelled) < 1e-6, "reset goes straight to the modelled pose");
+  assert.equal(readPhysicsProfile({ extras: { bawthubPhysics: { ...ok, chains: [{ ...ok.chains[0], balanced: 1 }] } } }), null);
+});

@@ -1,4 +1,6 @@
 import { Compass } from "lucide-react";
+import { APP_ACTIONS, type AppActionDefinition } from "@/lib/appActions";
+import { runAppAction } from "@/app/appActions/appActionStore";
 import { normalizeSiteHref, resolveNavigationTarget, targetFromHref } from "@/lib/navigation/targets";
 import { isMainMenuGroup } from "@/lib/navigation/types";
 import type { MainMenuEntryConfig, NavigationPayload, NavigationSectionDefinition, NavigationTarget } from "@/lib/navigation/types";
@@ -76,6 +78,16 @@ export function buildLocationIndex(payload: NavigationPayload): LocationEntry[] 
   return [...entries.values()];
 }
 
+/** App actions that run on any page, so they can be reached without a keyboard. */
+const ACTION_ENTRIES: LocationEntry[] = (APP_ACTIONS as readonly AppActionDefinition[])
+  .filter((action) => !action.routePrefixes)
+  .map((action) => ({
+    id: `action:${action.id}`, href: "", title: action.label, subtitle: action.description,
+    location: { external: false, icon: action.icon }, favorite: false,
+    terms: [action.label, action.description, ...(action.keywords ?? [])],
+    onSelect: () => runAppAction(action.id as (typeof APP_ACTIONS)[number]["id"]),
+  }));
+
 export function searchLocations(index: LocationEntry[], query: string, limit: number) {
   const q = normalize(query.trim());
   const tokens = q.split(/\s+/).filter(Boolean);
@@ -92,12 +104,14 @@ export function searchLocations(index: LocationEntry[], query: string, limit: nu
 }
 
 export function createLocationsProvider(payload: NavigationPayload): SearchProvider {
-  const index = buildLocationIndex(payload);
+  const pages = buildLocationIndex(payload);
+  // First, so an action leads a page with the same name. Suggestions before typing stay pages.
+  const all = [...ACTION_ENTRIES, ...pages];
   return {
     id: "locations", label: "Locations", icon: Compass,
     search: async (query, opts) => {
       opts.signal.throwIfAborted();
-      return searchLocations(index, query, opts.limit);
+      return searchLocations(query.trim() ? all : pages, query, opts.limit);
     },
   };
 }

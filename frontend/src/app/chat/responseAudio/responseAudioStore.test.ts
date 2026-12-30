@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  applyResponseAudioEvent, parseResponseAudio, reconcileHistoryAudio, refreshSavingEntries, registerLiveSink,
+  applyResponseAudioEvent, parseResponseAudio, refreshSavingEntries,
   resetResponseAudioForTests, setLivePaused, setLiveSpeech, useResponseAudio,
 } from "./responseAudioStore";
+import { registerLiveSink } from "./liveSink";
+import { reconcileHistoryAudio } from "./historyAudio";
 import { isSpeechPlaying } from "../../nativeShell/speechActivity";
 
 test("saved audio playing counts as speech, so the phone app pauses other music", () => {

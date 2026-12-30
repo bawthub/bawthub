@@ -42,6 +42,8 @@ export interface ApplePush {
   image?: string;
   /** Seconds Apple keeps it for a phone that is off. */
   ttl: number;
+  /** A call (TASK-4736): `endpoint` is the phone's address for calls, and it rings until this time (epoch ms). */
+  ringUntil?: number;
 }
 
 /** A device of the iPhone app, not a browser. */
@@ -112,9 +114,14 @@ export function applePayload(push: Pick<ApplePush, "title" | "body" | "url" | "s
   return payload;
 }
 
+/** The app shows it as an incoming call from `title`; one that arrives after `ringUntil` was missed. */
+export const appleRingPayload = ({ title, url, server, ringUntil }: Pick<ApplePush, "title" | "url" | "server" | "ringUntil">): string =>
+  JSON.stringify({ aps: {}, title, url, server, ringUntil });
+
 /** Resolves once Apple took it. Rejects with `statusCode`; 410 means the device is gone. */
 export function sendApplePush(key: AppleKey, push: ApplePush): Promise<void> {
   const url = new URL(push.endpoint);
+  const rings = push.ringUntil !== undefined;
   return new Promise((resolve, reject) => {
     const session = connect(url.origin);
     const finish = (err?: Error) => {
@@ -129,12 +136,12 @@ export function sendApplePush(key: AppleKey, push: ApplePush): Promise<void> {
       [constants.HTTP2_HEADER_METHOD]: "POST",
       [constants.HTTP2_HEADER_PATH]: url.pathname,
       authorization: `bearer ${appleToken(key)}`,
-      "apns-topic": push.topic,
-      "apns-push-type": "alert",
+      "apns-topic": rings ? `${push.topic}.voip` : push.topic,
+      "apns-push-type": rings ? "voip" : "alert",
       "apns-priority": "10",
       "apns-expiration": String(Math.floor(Date.now() / 1000) + push.ttl),
       // A newer one from the same bot replaces it, as on the web. Apple's limit is 64 bytes.
-      ...(push.tag && push.tag.length <= 64 ? { "apns-collapse-id": push.tag } : {}),
+      ...(!rings && push.tag && push.tag.length <= 64 ? { "apns-collapse-id": push.tag } : {}),
     });
     let status = 0;
     let answer = "";
@@ -153,6 +160,6 @@ export function sendApplePush(key: AppleKey, push: ApplePush): Promise<void> {
       // A token Apple doesn't know is as gone as one it retired.
       finish(Object.assign(new Error(reason || "Apple push failed"), { statusCode: reason === "BadDeviceToken" ? 410 : status, reason }));
     });
-    request.end(applePayload(push));
+    request.end(rings ? appleRingPayload(push) : applePayload(push));
   });
 }

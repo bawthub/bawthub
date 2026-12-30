@@ -161,3 +161,24 @@ test("without the upright stance the clip's knee plane is kept (creatures)", () 
   planter.update(1 / 60);
   assert.ok(kneeBend(legs[0]) > 20, "creature legs keep their crouch");
 });
+
+test("squared feet stay down while a clip shuffles to another spot and back (TASK-4608)", () => {
+  const moved = (square?: number) => {
+    const { root, hips, legs, pose } = bowedPair();
+    const planter = new FootPlanter(root, legs, { pelvis: hips, forward: new THREE.Vector3(0, 0, 1), square });
+    const at = (dx: number) => {
+      pose();
+      // The clip's legs carry both feet dx to the side.
+      for (const l of legs) l.upper.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), dx));
+      planter.update(1 / 60);
+      return legs.map((l) => world(l.foot));
+    };
+    at(0);
+    const start = at(0);
+    let far = 0;
+    for (const dx of [0.2, 0]) for (let i = 0; i < 120; i++) at(dx).forEach((p, j) => { far = Math.max(far, p.distanceTo(start[j])); });
+    return far;
+  };
+  assert.ok(moved() > 0.1, `the clip's own shuffle steps ${moved()} m`);
+  assert.ok(moved(0.7) < 2e-3, `squared feet moved ${moved(0.7)} m`);
+});

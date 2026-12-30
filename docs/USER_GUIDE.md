@@ -89,6 +89,30 @@ Rules are a safety net, not a wall. Agent bots can also reach the computer BawtH
 
 **Ops › Schedules › New schedule** sends a bot a message later, once or on repeat. For a one-off reminder you can also use **Schedule** in the chat menu.
 
+## Monitors
+
+BawtHub can watch things for you, such as a NAS, a website or a nightly backup, and tell you when one stops working. Only an admin can add or change monitors.
+
+The easy way is to ask an agent bot: *"Watch my NAS at http://192.168.1.20:5000 and message me if it goes down."*
+
+To do it yourself, open **Ops › System**, choose **Edit monitors**, then **Add check**. The main kinds are:
+
+| Kind | What it watches |
+| --- | --- |
+| **HTTP endpoint** | A web address. It should answer without an error. For a device, use the address of its web page |
+| **Heartbeat** | A job that reports in each time it finishes, such as a backup. You're told when it goes quiet |
+| **Compose service** | A Docker Compose service on the computer BawtHub runs on |
+
+The accounts your bots sign in to are watched already.
+
+For a heartbeat, save it, then press the key button beside it to get its address. Have your job send a POST request there each time it succeeds. The address is shown only once, and anyone who has it can report in for that job, so keep it private.
+
+**When something goes down**, it shows in the bell. If you leave **Critical** on, it also shows on Home and marks the whole system as down, so turn it off for things BawtHub doesn't need.
+
+**To have a bot look into it**, set **When it goes down, wake** to an agent bot. It gets the error and your **Runbook**, which is where you say what to check and whether to message you. A monitor doesn't send a phone notification by itself, but the bot can.
+
+**Muted until** and **Weekly maintenance** stop bots being woken during planned work. A failure still shows in the bell.
+
 ## Connections
 
 - **Other tools:** add an MCP server in **Settings › MCP servers**, then choose which bots can use it.

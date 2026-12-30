@@ -200,6 +200,38 @@ test("every starter gesture is a clip in each shipped motion file", () => {
   }
 });
 
+const shipped = path.join(import.meta.dirname, "../../starter-avatars");
+const starterModels = fs.readdirSync(path.join(shipped, "models")).filter((f) => f.endsWith(".vrm"));
+
+test("every shipped starter model has a photo and may be redistributed", () => {
+  for (const file of starterModels) {
+    assert.ok(fs.existsSync(path.join(shipped, "model-photos", file.replace(/vrm$/, "jpg"))), `${file} has no photo`);
+    const glb = fs.readFileSync(path.join(shipped, "models", file));
+    const { meta } = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12))).extensions.VRMC_vrm;
+    // VRM reads a missing field as "only the author, no redistribution".
+    assert.equal(meta.allowRedistribution, true, file);
+    assert.equal(meta.avatarPermission, "everyone", file);
+    assert.equal(meta.modification, "allowModificationRedistribution", file);
+    assert.ok(meta.copyrightInformation && meta.otherLicenseUrl, file);
+  }
+});
+
+test("a new shipped starter reaches an existing install without touching what's there", () => {
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-upgrade-"));
+  const all = seedStarterAvatars(shipped, dest).copied;
+  const added = ["model-photos/BawtHubMale.jpg", "models/BawtHubMale.vrm"];
+  assert.ok(added.every((f) => all.includes(f)));
+  // As an install from before the new starter: its files and marker entries are absent, and one model was edited.
+  for (const f of added) fs.unlinkSync(path.join(dest, f));
+  const marker = path.join(dest, STARTER_MARKER);
+  const state = JSON.parse(fs.readFileSync(marker, "utf8"));
+  fs.writeFileSync(marker, JSON.stringify({ ...state, seeded: all.filter((f) => !added.includes(f)) }));
+  fs.writeFileSync(path.join(dest, "models/BawtHubWoman.vrm"), "operator's edit");
+  assert.deepEqual(seedStarterAvatars(shipped, dest).copied, added);
+  assert.equal(fs.readFileSync(path.join(dest, "models/BawtHubWoman.vrm"), "utf8"), "operator's edit");
+  fs.rmSync(dest, { recursive: true });
+});
+
 test("seeding is a no-op without a starter folder", () => {
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-nostarter-"));
   assert.deepEqual(seedStarterAvatars(path.join(dest, "missing"), dest), { copied: [], skipped: [] });

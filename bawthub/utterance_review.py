@@ -44,21 +44,24 @@ MIN_CONFIRM_SEC = 1.0
 # has words far under its others ("you're"), and one of them refused it all.
 WORD_LEVEL_PAD_SEC = 0.25
 # TASK-4250: the end of a turn is prepared only once the caller has been quiet
-# this long, not between the sentences of someone still talking.
-PREPARE_QUIET_SEC = 0.3
+# this long. TASK-4671: short, so it is ready when the pause ends; if the caller
+# was only between two words, it is prepared again.
+PREPARE_QUIET_SEC = 0.1
 
 
 @dataclass
 class Early:
     """TASK-4250: the re-read started while the pause was still running."""
 
-    # The live words it read; it is of no use once they change.
+    # The live words when it started.
     heard: tuple[object, ...]
     # The audio it covers.
     end_sec: float
     ahead: stt_final_pass.ReadAhead
     # The better reading, and whether words in it were confirmed as theirs.
     reread: asyncio.Task[tuple[str | None, bool]]
+    # What was said, once it is read.
+    text: str | None = None
 
 
 class UtteranceReview:
@@ -300,10 +303,14 @@ class UtteranceReview:
         if (
             early is not None
             and early.heard == self._heard()
-            and self._quiet_since(early.end_sec)
+            and self.quiet_since(early.end_sec)
         ):
             reading = asyncio.shield(early.reread)
             ahead = early.ahead
+        elif early is not None and self._already_read(early, text):
+            self._reread_words = list(early.ahead.words)
+            last["content"] = early.text
+            return early.text or text
         else:
             reading = self._reread(ahead, text, end_sec)
         reread, self._voice_confirmed = await reading
@@ -372,12 +379,21 @@ class UtteranceReview:
             len(call.rejected_secs),
         )
 
-    def _quiet_since(self, start_sec: float) -> bool:
+    def quiet_since(self, start_sec: float) -> bool:
         """Nothing at the caller's level since then; False when unknown."""
         gate = self._call.speaker_gate
         now = self._call.audio_received_sec()
         threshold = gate.threshold_db(now)
         return threshold is not None and gate.peak_db(start_sec, now) < threshold
+
+    def _already_read(self, early: Early, live: str) -> bool:
+        """TASK-4671: the live recognizer has since written the very words the
+        early read already had, and the caller said nothing more."""
+        return (
+            early.text is not None
+            and stt_final_pass.same_words(early.text, live)
+            and self.quiet_since(early.end_sec)
+        )
 
     def prepare(self) -> None:
         """TASK-4250: per mic frame near the end of a turn's pause. Re-reads and
@@ -387,16 +403,33 @@ class UtteranceReview:
         """
         call = self._call
         heard = self._heard()
+        early = self._early
         if (
             self.keyword
-            or heard == self._prepared_for
+            # Never cancelled: the speech service would still be busy with it,
+            # and refuse the next.
             or (self._prepare_task is not None and not self._prepare_task.done())
+            or (
+                heard == self._prepared_for
+                # TASK-4671: a read that missed the end of the caller's sound
+                # is of no use at the pause either.
+                and not (
+                    early is not None
+                    and self.caller_voice_in_last(
+                        call.audio_received_sec() - early.end_sec
+                    )
+                )
+            )
             or self.caller_voice_in_last(PREPARE_QUIET_SEC)
         ):
             return
         last = call.chatbot.chat_history[-1]
         text = last["content"].strip()
         if not text or text == USER_SILENCE_MARKER:
+            return
+        if early is not None and early.text and self._already_read(early, text):
+            # Not asked for yet if the last word was written during the read.
+            self._start_cleanup(early.text)
             return
         early = None
         if (
@@ -426,6 +459,14 @@ class UtteranceReview:
             reread, _ = await asyncio.shield(early.reread)
             if reread:
                 text = self._with_carried(reread)
+            # TASK-4671: a last word it could not yet tell was the caller's. The
+            # live recognizer usually writes it next; until then it only waits here.
+            read = self._with_carried(
+                " ".join(str(w["text"]).strip() for w in early.ahead.words)
+            )
+            if stt_final_pass.goes_on_from(read, text):
+                text = read
+            early.text = text
         if self._heard() == heard:
             self._start_cleanup(text)
 

@@ -43,6 +43,7 @@ import { BlockedReason, WaitingReason, useBlockedStatusChange, type StatusChange
 import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
 import { notifyRequestFailure, notifyImageUploadFailures } from "@/lib/notifications/notifyRequestFailure";
 import { timeAgo } from "@/lib/dates";
+import { TaskRoles } from "./TaskCoordinator";
 import { CheckLinksBlock } from "./CheckLinks";
 import PriorityBadge from "./PriorityBadge";
 import TaskArchiveChip from "./TaskArchiveChip";
@@ -226,6 +227,19 @@ export default function TaskDetailView({
     <TaskAttachments taskId={task.id} imageUrls={task.imageUrls ?? []} imageLabels={readImageLabels(task.imageLabels)} editable={editable} onEdit={editImages} />
   );
 
+  const workerButton = assignedBot && (
+    <button
+      type="button"
+      onClick={handleGoToChat}
+      aria-label={`Open chat with ${assignedBot.name}`}
+      title={`Assigned: ${assignedBot.name} — open chat`}
+      className="touch-hit inline-flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 text-body font-medium text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+    >
+      <BotAvatar avatar={assignedBot.avatar} palette={assignedPalette} size="md" />
+      <span>{assignedBot.name}</span>
+    </button>
+  );
+
   return (
     <KeepTextContext.Provider value={keep}>
     <div className={`space-y-4 sm:space-y-5 ${variant === "modal" ? "task-detail-modal" : ""}`}>
@@ -275,18 +289,6 @@ export default function TaskDetailView({
               <ProjectBadge name={task.project.name} color={task.project.color} />
             </RouterLink>
           ) : <ProjectBadge name={task.project.name} color={task.project.color} />)}
-          {assignedBot && (
-            <button
-              type="button"
-              onClick={handleGoToChat}
-              aria-label={`Open chat with ${assignedBot.name}`}
-              title={`Assigned: ${assignedBot.name} — open chat`}
-              className="touch-hit inline-flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 text-body font-medium text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-            >
-              <BotAvatar avatar={assignedBot.avatar} palette={assignedPalette} size="md" />
-              <span>{assignedBot.name}</span>
-            </button>
-          )}
           <span className="text-white/50">{timeAgo(task.updatedAt)}</span>
           {edit.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />}
           <div className="ml-auto flex items-center gap-2">
@@ -340,8 +342,10 @@ export default function TaskDetailView({
         </h3>
       )}
 
+      <TaskRoles task={task} worker={workerButton} editable={editable} onChoose={(coordinatorBotId) => void patchTask({ coordinatorBotId })} />
+
       {/* ── Where to look (TASK-1422): the pages to open and what to check, first ── */}
-      {!closedTask && <CheckLinksBlock raw={task.checkLinks}>
+      {!closedTask && <CheckLinksBlock raw={task.checkLinks} status={task.status}>
         {hasImages ? attachments : null}
       </CheckLinksBlock>}
 
@@ -463,7 +467,7 @@ export default function TaskDetailView({
       {!hasImages && editable && attachments}
 
       {/* ── Review panel ── */}
-      {editable && (task.status === "REVIEW" || task.status === "FAILED") && (
+      {editable && (task.status === "REVIEW" || task.status === "NEEDS_USER" || task.status === "FAILED") && (
         <ReviewPanel
           task={task}
           onApproved={variant === "modal" ? closeTaskModal : undefined}

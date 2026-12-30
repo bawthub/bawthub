@@ -3,7 +3,7 @@ import test, { type TestContext } from "node:test";
 import { resetShellInfoForTests } from "@/lib/nativeShell";
 import { useAppStore } from "@/lib/useAppStore";
 import {
-  devicePush, disablePush, dropDeviceSubscription, enablePush, isAppleMobile, keyBytes, pushSupport, refreshAppDevice, type PushEnv,
+  devicePush, disablePush, dropDeviceSubscription, enablePush, isAppleMobile, keyBytes, openRingScreenSettings, pushSupport, refreshAppDevice, type PushEnv,
 } from "./webPush";
 
 // TASK-2812: which devices can enable push, and the key encoding.
@@ -41,11 +41,13 @@ test("VAPID key decodes from base64url", () => {
 
 /** The app and the server, as this page sees them. */
 function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: string; caps?: string[]; ready?: boolean }) {
-  const app = { permission: phone.permission, endpoint: phone.endpoint ?? "apple:one", answer: "granted", calls: [] as string[] };
+  const app = { permission: phone.permission, endpoint: phone.endpoint ?? "apple:one", answer: "granted", ring: undefined as string | undefined, calls: [] as string[] };
+  /** What each save said about calls. */
+  const rings: Array<string | undefined> = [];
   const saved = new Set<string>();
   const server = { down: false };
   const storage = new Map<string, string>();
-  const state = () => ({ permission: app.permission, ...(app.permission === "granted" ? { endpoint: app.endpoint, topic: "com.example.app" } : {}) });
+  const state = () => ({ permission: app.permission, ...(app.permission === "granted" ? { endpoint: app.endpoint, topic: "com.example.app", ring: app.ring } : {}) });
   const globals: Record<string, unknown> = {
     window: { location: { origin: "https://one.example.test" }, Capacitor: {
       addListener: () => ({ remove: () => {} }),
@@ -62,7 +64,7 @@ function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: strin
       removeItem: (k: string) => storage.delete(k),
     },
     fetch: async (url: string, init?: RequestInit) => {
-      const body = init?.body ? JSON.parse(String(init.body)) as { endpoint: string; topic?: string; server?: string } : null;
+      const body = init?.body ? JSON.parse(String(init.body)) as { endpoint: string; topic?: string; server?: string; ring?: string } : null;
       if (url.endsWith("/apple-push")) return Response.json({ ready: phone.ready ?? true });
       if (server.down) return new Response(null, { status: 503 });
       if (url.endsWith("/status")) return Response.json({ enabled: saved.has(body!.endpoint) });
@@ -71,6 +73,7 @@ function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: strin
         assert.equal(body!.topic, "com.example.app");
         assert.equal(body!.server, "https://one.example.test");
         saved.add(body!.endpoint);
+        rings.push(body!.ring);
       }
       return Response.json({ ok: true });
     },
@@ -87,7 +90,7 @@ function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: strin
     resetShellInfoForTests();
     useAppStore.setState({ selectedUser: "" });
   });
-  return { app, saved, server };
+  return { app, saved, server, rings };
 }
 
 test("a server that doesn't answer never reads as off, and turning off can be tried again", async (t) => {
@@ -168,6 +171,18 @@ test("a changed Apple address is saved again for the account that turned it on, 
   assert.equal(saved.size, 0);
 });
 
+test("an iPhone app that learned to ring, or got a new address for calls, tells the server once", async (t) => {
+  const { app, saved, rings } = iphoneApp(t, { permission: "prompt" });
+  await enablePush();
+  for (const ring of ["calls:one", "calls:two"]) {
+    app.ring = ring;
+    await refreshAppDevice();
+    await refreshAppDevice();
+  }
+  assert.deepEqual(rings, [undefined, "calls:one", "calls:two"]);
+  assert.deepEqual([...saved], ["apple:one"]);
+});
+
 test("signing out turns the iPhone app off", async (t) => {
   const { app, saved } = iphoneApp(t, { permission: "prompt" });
   await enablePush();
@@ -185,8 +200,12 @@ test("the Android app turns on with web push keys, and is asked nothing about Ap
   capacitor.nativePromise = async (_plugin: string, method: string, options: unknown) => {
     if (method === "info") return { platform: "android", capabilities };
     if (method === "pushEnable") [asked, app.permission] = [options, "granted"];
-    return app.permission === "granted" ? { permission: "granted", endpoint: address, keys } : { permission: app.permission };
+    if (method === "ringScreenSettings") return void (ringScreenBlocked = false);
+    return app.permission === "granted"
+      ? { permission: "granted", endpoint: address, keys, ...(ringScreenBlocked ? { ringScreenBlocked } : {}) }
+      : { permission: app.permission };
   };
+  let ringScreenBlocked = false;
   let address = "fcm:one";
   let capabilities = ["push"];
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -213,6 +232,13 @@ test("the Android app turns on with web push keys, and is asked nothing about Ap
   await refreshAppDevice();
   assert.deepEqual(posted.slice(1).map((p) => JSON.parse(p.body)), [{ endpoint: "fcm:one", keys, rings: true }]);
   assert.deepEqual([...saved], ["fcm:one"]);
+  // Android keeps its calls off the lock screen, until the user turns that switch on.
+  const blocked = async () => { const now = await devicePush(); return now.state === "on" && now.ringScreenBlocked; };
+  assert.equal(await blocked(), undefined);
+  ringScreenBlocked = true;
+  assert.equal(await blocked(), true);
+  await openRingScreenSettings();
+  assert.equal(await blocked(), undefined);
   // Google changed the address, and the server already dropped the old one as expired: still on.
   address = "fcm:two";
   saved.clear();

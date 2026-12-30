@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import {
-  applyResponseAudioEvent, captureLiveFrame, playResponseAudio, pauseResponseAudio, registerLiveSink, resetResponseAudioForTests, seekLiveSpeech,
-  seekResponseAudio, setCallActive, stopResponseAudioForDictation, setLiveSpeech, startBubbleSpeech, endBubbleSpeech, noteLiveTurn, useResponseAudio,
+  applyResponseAudioEvent, captureLiveFrame, playResponseAudio, pauseResponseAudio, resetResponseAudioForTests, readFrom,
+  replyAudio, setCallActive, setLiveSpeech, startBubbleSpeech, endBubbleSpeech, noteLiveTurn, useResponseAudio,
 } from "./responseAudioStore";
+import { registerLiveSink } from "./liveSink";
 import { encodeCapturedWav } from "./capturedWav";
 
 // Minimal HTMLAudioElement stand-in: events fire synchronously when asked.
@@ -54,7 +55,7 @@ test("frames reach the live output until a seek detaches the reply", async () =>
   const calls = startLive();
   assert.equal(captureLiveFrame(frame(2000), RATE), true);
   assert.equal(useResponseAudio.getState().liveCapturedSec, 2);
-  seekLiveSpeech("m1", 0.5);
+  readFrom("m1", 0.5, "nova");
   await Promise.resolve();
   const el = FakeAudio.last!;
   assert.ok(calls.includes("flush"), "queued live speech dropped");
@@ -71,14 +72,14 @@ test("frames reach the live output until a seek detaches the reply", async () =>
 test("a seek clamps to what has arrived", () => {
   startLive();
   captureLiveFrame(frame(1500), RATE);
-  seekLiveSpeech("m1", 99);
-  assert.equal(useResponseAudio.getState().positionSec, 1.5);
+  readFrom("m1", 99, "nova");
+  assert.equal(replyAudio("m1")!.position, 1.5);
 });
 
 test("playback grows with the capture and waits at the live edge", async () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   const el = FakeAudio.last!;
   captureLiveFrame(frame(1000), RATE);
   const firstSrc = el.src;
@@ -101,7 +102,7 @@ test("playback grows with the capture and waits at the live edge", async () => {
 test("the reply ending flushes the remaining tail to a waiting replay", () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   const el = FakeAudio.last!;
   el.emit("ended");
   captureLiveFrame(frame(100), RATE); // tail under the threshold
@@ -113,7 +114,7 @@ test("the reply ending flushes the remaining tail to a waiting replay", () => {
 test("a new reply's frames go to the live output again", () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   assert.equal(captureLiveFrame(frame(10), RATE), false);
   setLiveSpeech(false);
   setLiveSpeech(true, "t2");
@@ -124,8 +125,8 @@ test("calls own the output: no live seek during a call", () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
   setCallActive(true);
-  seekLiveSpeech("m1", 0);
-  assert.equal(useResponseAudio.getState().notice, "Replay is paused during a call.");
+  readFrom("m1", 0, "nova");
+  assert.equal(useResponseAudio.getState().activeId, null);
   assert.equal(captureLiveFrame(frame(10), RATE), true);
   setCallActive(false);
 });
@@ -142,7 +143,7 @@ test("captured WAV header and samples", () => {
 test("a call taking over never restarts a waiting live replay", async () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   const el = FakeAudio.last!;
   el.emit("ended"); // waiting at the live edge
   captureLiveFrame(frame(100), RATE); // sub-threshold tail
@@ -160,11 +161,11 @@ test("a call taking over never restarts a waiting live replay", async () => {
 test("rewinding at the live edge is honored when more speech arrives", () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   const el = FakeAudio.last!;
   el.emit("loadedmetadata");
   el.emit("ended"); // waiting at 1 s
-  seekLiveSpeech("m1", 0.2); // rewind within the loaded audio
+  readFrom("m1", 0.2, "nova"); // rewind within the loaded audio
   assert.equal(el.currentTime, 0.2);
   const src = el.src;
   captureLiveFrame(frame(600), RATE);
@@ -175,7 +176,7 @@ test("rewinding at the live edge is honored when more speech arrives", () => {
 test("only the live reply's own row can seek its speech", () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("old-stale-recording", 0);
+  readFrom("old-stale-recording", 0, "nova");
   assert.equal(useResponseAudio.getState().activeId, null);
   assert.equal(captureLiveFrame(frame(10), RATE), true, "live output untouched");
 });
@@ -183,7 +184,7 @@ test("only the live reply's own row can seek its speech", () => {
 test("a paused live replay keeps its full audio after the next turn starts", async () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   const el = FakeAudio.last!;
   pauseResponseAudio();
   captureLiveFrame(frame(2000), RATE);
@@ -199,18 +200,18 @@ test("a paused live replay keeps its full audio after the next turn starts", asy
   assert.equal(captureLiveFrame(frame(10), RATE), true, "new reply still reaches the live output");
 });
 
-test("seeking a saved reply before playing cues it there without playing (TASK-2464)", () => {
+test("a saved reply moves only while it is being read, and plays from there", async () => {
   resetResponseAudioForTests();
-  seekResponseAudio("saved-1", 17.4);
+  readFrom("saved-1", 17.4, "nova");
+  assert.equal(useResponseAudio.getState().activeId, null, "a tap on idle text starts nothing");
+  await playResponseAudio("saved-1", "nova");
   const el = FakeAudio.last!;
   assert.match(el.src, /response-audio\/saved-1$/);
+  pauseResponseAudio();
+  readFrom("saved-1", 17.4, "nova");
   assert.equal(el.currentTime, 17.4);
-  assert.equal(el.plays, 0, "a seek alone never starts playback");
-  const s = useResponseAudio.getState();
-  assert.equal(s.activeId, "saved-1");
-  assert.equal(s.positionSec, 17.4);
-  seekResponseAudio("saved-1", 3);
-  assert.equal(el.currentTime, 3, "later seeks move the loaded reply");
+  assert.equal(el.paused, false, "a paused reply carries on at once");
+  assert.equal(replyAudio("saved-1")!.position, 17.4);
 });
 
 test("a bubble's Read aloud is captured and seekable like a streamed reply (TASK-3050)", async () => {
@@ -226,7 +227,7 @@ test("a bubble's Read aloud is captured and seekable like a streamed reply (TASK
   // The turn engine going idle doesn't end the bubble's read.
   setLiveSpeech(false);
   assert.equal(useResponseAudio.getState().liveActive, true);
-  seekLiveSpeech("older", 1);
+  readFrom("older", 1, "nova");
   await Promise.resolve();
   assert.ok(calls.includes("flush"));
   assert.equal(useResponseAudio.getState().activeId, "older");
@@ -251,12 +252,12 @@ test("ending a bubble read is a no-op once a streamed reply took the output", ()
 test("dictation starting at the live edge: arriving speech never restarts the replay (TASK-3097)", async () => {
   startLive();
   captureLiveFrame(frame(1000), RATE);
-  seekLiveSpeech("m1", 0);
+  readFrom("m1", 0, "nova");
   const el = FakeAudio.last!;
   el.emit("ended"); // caught up with the live edge: waiting for more
   assert.equal(useResponseAudio.getState().playing, false);
   const plays = el.plays;
-  stopResponseAudioForDictation();
+  pauseResponseAudio();
   captureLiveFrame(frame(1000), RATE);
   setLiveSpeech(false);
   await Promise.resolve();

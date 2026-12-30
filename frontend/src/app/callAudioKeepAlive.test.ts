@@ -121,6 +121,19 @@ test("the silent loop starts once, starts again after iOS stops it, and stays of
   assert.equal(plays, 3);
 });
 
+test("the silent loop is too short for iOS to take it for the phone's music player (TASK-4664)", async (t) => {
+  const made = t.mock.method(URL, "createObjectURL");
+  Object.defineProperty(globalThis, "Audio", { configurable: true, value: class { removeAttribute() {} load() {} pause() {} } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "Audio"); });
+  silentLoop().stop();
+  const wav = new DataView(await (made.mock.calls[0].arguments[0] as Blob).arrayBuffer());
+  const bytes = wav.getUint32(40, true);
+  assert.equal(wav.byteLength, 44 + bytes);
+  assert.equal(wav.getUint32(4, true), 36 + bytes);
+  const seconds = bytes / wav.getUint32(28, true);
+  assert.ok(seconds > 0 && seconds <= 0.95, `${seconds} s`);
+});
+
 test("mic snapshot reports the recorder context and track", () => {
   const track = { label: "Headset", readyState: "live", muted: true, enabled: true, getSettings: () => ({ sampleRate: 16000, echoCancellation: true, deviceId: "abcdef0123456789" }) };
   const snap = micSnapshot({

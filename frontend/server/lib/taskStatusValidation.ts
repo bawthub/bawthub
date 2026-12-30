@@ -122,7 +122,7 @@ export function resolveBlockedReason(
 
 // ── Owner of started work (TASK-4591) ──────────────────────────────────────
 // QUEUED and REFINED are not started: bots file unassigned cards on purpose.
-const STARTED_STATUSES = new Set(["PLANNING", "IN_PROGRESS", "WAITING", "REVIEW"]);
+const STARTED_STATUSES = new Set(["PLANNING", "IN_PROGRESS", "WAITING", "REVIEW", "NEEDS_USER"]);
 
 /**
  * The bot that owns a card nobody owns once this write puts it in a started
@@ -149,9 +149,9 @@ export interface StatusEntryInput {
   waitingReason?: unknown;
   /** TASK-1422: the request's checkLinks (replace semantics). */
   checkLinks?: unknown;
-  /** The row's stored checkLinks, which satisfy REVIEW when the request sends none. */
+  /** The row's stored checkLinks, which satisfy NEEDS_USER when the request sends none. */
   currentCheckLinks?: unknown;
-  /** Whether REVIEW needs check links for this writer: bots and automation, not a person moving a card. */
+  /** Whether NEEDS_USER needs check links for this writer: bots and automation, not a person moving a card. */
   requireCheckLinks?: boolean;
 }
 
@@ -190,10 +190,10 @@ export function resolveStatusEntry(
   };
 }
 
-// ── REVIEW (TASK-1422) ─────────────────────────────────────────────────────
-// REVIEW is the operator's queue of changes to look at, so a bot entering it
-// says where: at least one check link. Any status may carry links; leaving
-// REVIEW keeps them as history. While a task is in REVIEW a bot cannot empty
+// ── NEEDS_USER (TASK-1422, TASK-4685) ──────────────────────────────────────
+// NEEDS_USER is the operator's queue of things only they can do, so a bot
+// entering it says where: at least one check link. Any status may carry links;
+// leaving NEEDS_USER keeps them as history. While a task is in it a bot cannot empty
 // them. A person moving a card is not held to it (requireCheckLinks false).
 
 type CheckLinksEntry = { ok: true; checkLinks: CheckLink[] | undefined } | { ok: false; error: string };
@@ -206,15 +206,15 @@ function resolveCheckLinks(currentStatus: string, nextStatus: string | undefined
     provided = parsed.links;
   }
   const target = nextStatus ?? currentStatus;
-  const entering = target === "REVIEW" && currentStatus !== "REVIEW";
-  const emptying = target === "REVIEW" && provided !== undefined;
+  const entering = target === "NEEDS_USER" && currentStatus !== "NEEDS_USER";
+  const emptying = target === "NEEDS_USER" && provided !== undefined;
   if (input.requireCheckLinks && (entering || emptying)) {
     const effective = provided ?? readCheckLinks(input.currentCheckLinks);
     if (effective.length === 0) {
       return {
         ok: false,
-        error: "checkLinks is required for REVIEW: list the pages to open, each as {label, path, steps}, "
-          + "with plain-language steps saying what to check",
+        error: "checkLinks is required for NEEDS_USER: list the pages to open, each as {label, path, steps}, "
+          + "with plain-language steps saying what the user must do or decide",
       };
     }
   }

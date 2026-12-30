@@ -83,7 +83,7 @@ export function lookAtTaskRef(link: string | null): string | null {
   return TASK_CARD_PATH.exec(link.split(/[?#]/)[0])?.[1]?.toUpperCase() ?? null;
 }
 
-/** TASK-3630: a REVIEW card's fields the derived Look at items need. */
+/** TASK-3630: a NEEDS_USER card's fields the derived Look at items need. */
 export interface ReviewCardLinks {
   shortId: string;
   title: string;
@@ -104,7 +104,7 @@ function linkHash(link: string): string {
   return h.toString(36);
 }
 
-/** Each REVIEW card's Playground check links, as Look at items (one per link). */
+/** Each NEEDS_USER card's Playground check links, as Look at items (one per link). */
 export function reviewLookAtItems(cards: ReviewCardLinks[]): LookAtItem[] {
   const items: LookAtItem[] = [];
   for (const card of cards) {

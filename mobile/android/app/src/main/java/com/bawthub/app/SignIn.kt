@@ -85,7 +85,7 @@ class SignIn(
         // A redirect loop (several sign-in pages in a row) opens one tab, not many.
         // A tab that has come back (no verifier) doesn't hold up the next try.
         if (verifier != null && System.currentTimeMillis() - startedAt < 3_000) return
-        val browser = authTabBrowser()
+        val browser = browser()
         if (browser == null) {
             Log.w(TAG, "no Auth Tab browser among ${customTabBrowsers()}")
             return offerAgain("Signing in needs Chrome 137 or newer. Update Chrome, then tap Sign in.")
@@ -118,7 +118,7 @@ class SignIn(
      * then the default browser, then any other. Samsung Internet as the default
      * offers Custom Tabs but not Auth Tab, so it must not end the search.
      */
-    private fun authTabBrowser(): String? {
+    fun browser(): String? {
         val installed = customTabBrowsers()
         val default = CustomTabsClient.getPackageName(activity, null)
         val chrome = listOf("com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary")

@@ -125,13 +125,15 @@ describe("runAutopilot", () => {
     /** Full URL (pathname + search + hash), as window.location reports it. */
     let location = state.pathname;
     let resolveClaim: (ok: boolean) => void = () => {};
+    let ended: string | undefined;
     const deps = {
       view: () => ({ ...state, pathname: location.split(/[?#]/, 1)[0] }),
-      ack: (outcome: string) => {
+      ack: (outcome: string, path?: string) => {
         acks.push(outcome);
+        ended = path;
         return outcome === "claimed" ? new Promise<boolean>((r) => { resolveClaim = r; }) : Promise.resolve(true);
       },
-      hasPage: (path: string) => !path.startsWith("/nowhere"),
+      resolvePage: (path: string) => (path.startsWith("/nowhere") ? null : path.replace(/^\/tools\/settings/, "/settings")),
       pin: (bot: string) => { state.pinnedBot = bot; },
       push: (path: string) => { pushed.push(path); if (commits) location = committedForm(path); },
       openTask: (task: string) => {
@@ -150,7 +152,7 @@ describe("runAutopilot", () => {
       location: () => location,
     };
     return {
-      deps, acks, pushed, state,
+      deps, acks, pushed, state, ended: () => ended,
       navigateManually: (path: string) => { location = path; },
       resolveClaim: (ok: boolean) => resolveClaim(ok),
     };
@@ -251,13 +253,23 @@ describe("runAutopilot", () => {
       assert.deepEqual(t.pushed, []);
     }
   });
-  it("confirms the full destination, not just its path", async () => {
+  it("reports the page the tab ended on, not the one asked for (TASK-4663)", async () => {
     const t = tab(view());
     const deps = { ...t.deps, push: () => { t.navigateManually("/repos"); } }; // query dropped
     const run = runAutopilot(event, deps);
     await Promise.resolve();
     t.resolveClaim(true);
-    assert.equal(await run, "released");
+    assert.equal(await run, "navigated");
+    assert.equal(t.ended(), "/repos");
+  });
+  it("opens and reports the page a moved address leads to (TASK-4663)", async () => {
+    const t = tab(view());
+    const run = runAutopilot({ ...event, path: "/tools/settings/phone-app" }, t.deps);
+    await Promise.resolve();
+    t.resolveClaim(true);
+    assert.equal(await run, "navigated");
+    assert.deepEqual(t.pushed, ["/settings/phone-app"]);
+    assert.equal(t.ended(), "/settings/phone-app");
   });
   it("confirms a destination the browser percent-encodes", async () => {
     const t = tab(view());
@@ -325,6 +337,7 @@ describe("runAutopilot", () => {
       const item = { ...card, task: undefined, path: `/bots/playground?open=${id}` };
       const t = tab(view({ pathname: "/chat/helper", pinnedBot: "loopy" }));
       const run = runAutopilot(item, t.deps);
+      await Promise.resolve();
       t.resolveClaim(true);
       assert.equal(await run, "navigated");
       assert.deepEqual(t.pushed, [`popup:${id}`]);

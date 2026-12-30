@@ -9,9 +9,8 @@ import numpy as np
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub.heard_cut import HeardTracker
-from bawthub.stream_types import CloseStream
 
-HandlerOutput = tuple[int, np.ndarray] | ora.ServerEvent | CloseStream
+HandlerOutput = tuple[int, np.ndarray] | ora.ServerEvent
 
 
 @dataclass(eq=False)

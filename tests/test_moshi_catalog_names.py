@@ -2,9 +2,11 @@
 
 import pytest
 
-from bawthub.tts import settings
+from bawthub.tts import pocket_provider, settings
 from bawthub.tts.base_provider import VoiceInfo
+from bawthub.tts.house_voices import MOSHI_MIXES
 from bawthub.tts.moshi_provider import MoshiTTSProvider
+from bawthub.tts.registry import TTSProviderRegistry
 from bawthub.tts.settings.models import TtsVoice
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore
 
@@ -140,3 +142,84 @@ def test_curated_mix_path_is_owned(monkeypatch: pytest.MonkeyPatch) -> None:
     assert provider.owns_voice("sample-mix")
     assert provider.owns_voice(path)
     assert not provider.owns_voice("bawthub-mix/other.wav")
+
+
+def test_mix_gender_comes_from_its_sources_and_house_voices_state_theirs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4666: the voice menus split on this; a mix of differing voices
+    stays untagged instead of guessed."""
+    women = ["vctk/p303_023.wav", "vctk/p239_023.wav"]
+    man = "vctk/p245_023.wav"
+    house = MOSHI_MIXES["bawthub-male"]["mix"]
+    mixes = {
+        "two-women": [{"path": p, "weight": 0.5} for p in women],
+        "both": [{"path": p, "weight": 0.5} for p in (women[0], man)],
+        "bawthub-male": house,
+    }
+    repo = MemoryRepository()
+    for voice_id, mix in mixes.items():
+        repo.upsert_voice(
+            TtsVoice(
+                provider="moshi",
+                voice_id=voice_id,
+                name=voice_id,
+                config={"path_on_server": f"bawthub-mix/{voice_id}.wav", "mix": mix},
+            )
+        )
+    for voice_id in ("pocket:bawthub-male", "pocket:clone"):
+        repo.upsert_voice(TtsVoice(provider="pocket", voice_id=voice_id, name="v"))
+    store = TtsSettingsStore(repo)
+    monkeypatch.setattr(settings, "get_store", lambda: store)
+    monkeypatch.setattr(pocket_provider, "get_store", lambda: store)
+    monkeypatch.setattr(
+        MoshiTTSProvider, "_with_embedding_status", lambda _self, voice: voice
+    )
+
+    listed = [
+        *MoshiTTSProvider(voice_catalog=[]).available_voices,
+        *pocket_provider.PocketTTSProvider().available_voices,
+    ]
+
+    assert {v.id: v.extras.get("gender") for v in listed} == {
+        "two-women": "female",
+        "both": None,
+        "bawthub-male": "male",
+        "pocket:bawthub-male": "male",
+        "pocket:clone": None,
+    }
+
+
+def test_a_saved_voices_own_gender_wins_and_an_unknown_one_is_not_guessed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4742: Narrator's word for a bot comes from here, by voice id or file."""
+    repo = MemoryRepository()
+    genders = {"labelled": "male", "plain": None}
+    for name, gender in genders.items():
+        repo.upsert_voice(
+            TtsVoice(
+                provider="moshi",
+                voice_id=name,
+                name=name,
+                enabled=True,
+                config={"path_on_server": f"voices/{name}.wav"}
+                | ({"gender": gender} if gender else {}),
+            )
+        )
+    store = TtsSettingsStore(repo)
+    monkeypatch.setattr(settings, "get_store", lambda: store)
+    monkeypatch.setattr(
+        MoshiTTSProvider, "_with_embedding_status", lambda _self, voice: voice
+    )
+    monkeypatch.setattr(
+        "bawthub.tts.moshi_voice_pins.voice_tag_extras",
+        lambda path: {"gender": "female"} if "labelled" in path else {},
+    )
+    registry = TTSProviderRegistry([MoshiTTSProvider(voice_catalog=[])])
+
+    for name, gender in genders.items():
+        assert registry.voice_gender(name) == gender
+        assert registry.voice_gender(f"voices/{name}.wav") == gender
+    assert registry.voice_gender("nobody") is None
+    assert registry.voice_gender(None) is None

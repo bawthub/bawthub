@@ -65,6 +65,7 @@ const CHECKS = [
   { name: "completion-handoff", module: "/src/app/chat/viewport/completionHandoff.browser.tsx", run: "verifyCompletionHandoff" },
   { name: "question-bar", module: "/src/app/chat/questionBar.browser.tsx", run: "verifyQuestionBar" },
   { name: "scroll-lock", module: "/src/app/chat/viewport/scrollLock.browser.tsx", run: "runScrollLockBrowserTests", seconds: 25 },
+  { name: "load-older-stays", module: "/src/app/chat/viewport/loadOlderStays.browser.tsx", run: "verifyLoadOlderStays", touch: true, seconds: 70 },
   { name: "open-whole-card", module: "/src/app/chat/viewport/openWholeCard.browser.tsx", run: "verifyOpenWholeCard", seconds: 60 },
 ];
 

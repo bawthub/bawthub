@@ -7,24 +7,12 @@ import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 import { openCallMic, type CallMic } from "./callMic";
+import { getAudioWorkletNode } from "./audioWorklet";
 import { followSpeaker } from "./audioDevices";
 import { CallWordClock } from "./chat/voice/callWordClock";
 import { startNativeMicSource, type NativeMicSource } from "./nativeShell/handsFree";
 import type { PlacedCall } from "./nativeShell/phoneCall";
 import { connectNativeSpeech, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "./nativeShell/nativeSpeech";
-
-const getAudioWorkletNode = async (
-  audioContext: AudioContext,
-  name: string,
-  options: AudioWorkletNodeOptions = {},
-) => {
-  try {
-    return new AudioWorkletNode(audioContext, name, options);
-  } catch {
-    await audioContext.audioWorklet.addModule(`/${name}.js`);
-    return new AudioWorkletNode(audioContext, name, options);
-  }
-};
 
 export interface AudioProcessor {
   audioContext: AudioContext;
@@ -139,7 +127,7 @@ export const useAudioProcessor = (
         resources.stopSpeaker = followSpeaker(audioContext);
         const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor", {
           // TASK-2949: 240 ms default still chopped the first word of call replies.
-          processorOptions: { initialBufferMs: 400, reportPlayed: true },
+          processorOptions: { initialBufferMs: 400, firstWaitMs: 1200, reportPlayed: true },
         });
         // TASK-2863: the call's volume slider drives this gain (meters stay pre-gain).
         const outputGain = resources.outputGain = audioContext.createGain();

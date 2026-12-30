@@ -48,6 +48,8 @@ export type WeeklyRetro = RetroSummary & {
   unattributed: RetroTotals;
   /** All matching work, linked to a task or not, with background work and deleted chats (TASK-4556). */
   spend: SpendRow[];
+  /** Bots named here that no longer exist, under any name. */
+  deletedBots: string[];
 };
 /** Always true of a retro, whatever was read. Any other warning is about this particular read. */
 export const RETRO_NOTES: readonly string[] = [
@@ -204,7 +206,7 @@ export function retroProcess(
     : f.resolvedByReviewId ? `review:${f.resolvedByReviewId}` : null);
   const dispatchAt = events.find((e) => e.type === "task.dispatched")?.createdAt ?? null;
   const firstWorkAt = turns.map((t) => t.created_at).sort()[0] ?? null;
-  const firstReviewAt = transitions.find((t) => t.to === "REVIEW")?.at ?? null;
+  const firstReviewAt = transitions.find((t) => t.to === "REVIEW" || t.to === "NEEDS_USER")?.at ?? null;
   const completedAt = status === "COMPLETED" ? transitions.filter((t) => t.to === "COMPLETED").at(-1)?.at ?? null : null;
   const duration = (a: string | null, b: string | null) => {
     if (!a || !b) return null;
@@ -221,7 +223,7 @@ export function retroProcess(
     changeRequests: decisions.filter((r) => r.verdict === "REQUEST_CHANGES").length,
     findings: findings.length, fixedFindings: findings.filter((f) => f.resolution === "FIXED").length,
     fixCycles: fixKeys.some((key) => key === null) ? null : new Set(fixKeys).size,
-    reopens: transitions.filter((t) => ["REVIEW", "COMPLETED"].includes(t.from)
+    reopens: transitions.filter((t) => ["REVIEW", "NEEDS_USER", "COMPLETED"].includes(t.from)
       && ["IN_PROGRESS", "QUEUED", "BUG"].includes(t.to)).length,
     messages, gateRuns: null,
   };

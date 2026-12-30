@@ -10,7 +10,7 @@ import { CONTEXT_SIZES } from "./_components/ContextSection";
 import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import { buildResolvedFromBot, type ResolvedSetting } from "./_lib/contextModel";
 import { loadContextSeed } from "./_lib/contextSeed";
-import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
+import { ADMIN_ONLY_NOTE, useAdminCheck } from "@/lib/useIsAdmin";
 import { Notice } from "@/lib/ui/Notice";
 
 interface SchemaEntry {
@@ -35,13 +35,14 @@ export default function BotContextPanel({ slug, name, included, adminOnlyNote = 
   /** Full-width sections below the settings. */
   children?: ReactNode;
 }) {
+  const { isAdmin, checked } = useAdminCheck();
   const { data, isFetching: loading, error, refetch } = useQuery({
-    queryKey: ["bot-context", slug],
-    enabled: Boolean(slug),
+    queryKey: ["bot-context", slug, isAdmin],
+    enabled: checked && Boolean(slug),
     queryFn: async () => {
       const [schemaRes, eff, { seed, seedError }] = await Promise.all([
         toolsApi.getConfigSchema(),
-        toolsApi.getEffectiveConfig(slug),
+        isAdmin ? toolsApi.getEffectiveConfig(slug) : null,
         loadContextSeed(() => toolsApi.getContextSeed(slug)),
       ]);
       return {
@@ -52,7 +53,6 @@ export default function BotContextPanel({ slug, name, included, adminOnlyNote = 
       };
     },
   });
-  const isAdmin = useIsAdmin();
   const resolved = data?.resolved ?? new Map<string, ResolvedSetting>();
   const seed = data?.seed;
   const problem = data?.seedError ? `Context budget unavailable: ${data.seedError}`

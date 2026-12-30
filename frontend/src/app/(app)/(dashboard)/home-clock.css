@@ -7,8 +7,6 @@
   container-type: inline-size;
 }
 
-/* The roster owns the full width. Quotas sit beside the launcher only when
-   both have room; narrow screens keep the same agents → menu → quotas order. */
 /* One ordered column, so a section with nothing to show leaves no gap. Not a
    grid that drops the row with :has(): when Coming up arrived after the page,
    iPhones kept the old rows and squeezed every section to a strip (TASK-4312). */
@@ -17,12 +15,14 @@
   flex-direction: column;
   gap: 20px;
 }
-/* TASK-3335/4086: Coming up and Look at sit under Needs you on narrow screens. On wide ones
-   Coming up tops the side column and Look at spans both columns (TASK-4469). The
-   wrappers are layout-free until then, so each element renders once and only reflows. */
-.home-content-grid__top,
+/* TASK-3335/4086: Needs you, Coming up and Look at sit above the launcher here. The
+   two column wrappers are layout-free until Home is wide (TASK-4469), so each
+   element renders once and only reflows. */
+.home-content-grid__columns,
+.home-content-grid__main,
 .home-content-grid__side { display: contents; }
 .home-content-grid__agents { order: 1; }
+.home-content-grid__needs { order: 1; }
 .home-content-grid__comingup { order: 2; }
 .home-content-grid__lookat { order: 3; }
 .home-content-grid__tiles { order: 4; }
@@ -39,9 +39,17 @@
 
 /* TASK-4469: Look at. Two lines per item on a phone; from 550px one line per item
    in columns. Below 846px a line shows its question or, without one, its subject;
-   from there both have a column. The cells keep one DOM order and are placed by column. */
+   from there both have a column. The cells keep one DOM order and are placed by column.
+   "Full list" measures its dialog the same way. */
 .home-look-at { background: linear-gradient(115deg, #0c2343, #081329 70%); }
+.home-look-at__head { display: flex; align-items: center; gap: 2px; min-height: 44px; }
+.home-look-at__pages { display: flex; align-items: center; margin-left: auto; }
+.home-look-at__range { min-width: 84px; text-align: center; white-space: nowrap; }
+.home-look-at__pages > .home-look-at__range:only-child { min-width: 0; padding-right: 8px; }
+/* Six full rows, so a short last page doesn't move the widgets below it. */
+.home-look-at__list--paged { min-height: 413px; }
 .home-look-at__cols { display: none; }
+.home-look-at--full { background: none; }
 .home-look-at__row { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 3px 0; }
 .home-look-at__row:hover { background: rgba(255, 255, 255, 0.035); }
 .home-look-at__num {
@@ -67,9 +75,22 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
 .home-look-at__time { color: #a6b7cf; }
 .home-look-at__act { flex: none; width: 44px; height: 44px; }
 
+/* Title, arrows and Full list share one line on a phone: the icons give way, never the words. */
+.home-look-at__head h2 { white-space: nowrap; }
+@container home-shell (max-width: 549px) {
+  .home-look-at__range { min-width: 76px; }
+  .home-look-at__open svg { display: none; }
+}
+@container home-shell (max-width: 379px) {
+  .home-look-at__head h2 svg { display: none; }
+}
 @container home-shell (max-width: 333px) {
   .home-look-at__num,
   .home-look-at__time { display: none; }
+  .home-look-at__range { min-width: 0; }
+  .home-look-at__head h2 { letter-spacing: normal; }
+  .home-look-at__pages > button { width: 32px; }
+  .home-look-at__head > .home-look-at__open { padding-inline: 2px; }
 }
 
 @container home-shell (min-width: 550px) {
@@ -87,7 +108,9 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
     padding: 0;
   }
   .home-look-at__cols { min-height: 32px; border-block: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.016); color: #a8bad4; }
+  .home-look-at--full .home-look-at__cols { position: sticky; top: 0; z-index: 2; background: #112441; }
   .home-look-at__num { grid-column: 1; width: auto; height: auto; margin: 0; background: none; color: #94a9c3; font-weight: 400; }
+  .home-look-at__list--paged { min-height: 269px; }
   .home-look-at__copy,
   .home-look-at__meta { display: contents; }
   .home-look-at__row > *,
@@ -184,45 +207,59 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
   .home-launcher__tile--wide { min-height: 112px; }
 }
 
-@container home-shell (min-width: 1200px) {
-  .home-content-grid {
-    display: grid;
-    align-items: start;
-    /* TASK-3335: the side column (Coming up, Quotas) grows with the screen. */
-    grid-template-columns: minmax(0, 1.95fr) minmax(340px, 1fr);
-    /* The tall quotas column spans a trailing 1fr row, so its height doesn't
-       stretch the tiles row and leave a gap above Task activity. */
-    grid-template-rows: auto auto auto 1fr;
-    grid-template-areas: "agents agents" "tiles side" "activity side" ". side";
+/* TASK-4469: every widget in one view. The launcher is one slim row, Look at and
+   Task activity share the wide column, and the rest stacks beside them. */
+@container home-shell (min-width: 1100px) {
+  .home-content-grid { gap: 12px; }
+  .home-content-grid__columns { display: flex; order: 5; align-items: flex-start; gap: 14px; }
+  .home-content-grid__main,
+  .home-content-grid__side { display: flex; flex: 1 1 0; flex-direction: column; gap: 12px; min-width: 0; }
+  .home-content-grid__main { flex-grow: 1.53; }
+  /* With every widget of one column off, the other has the full width. */
+  .home-content-grid__main:empty,
+  .home-content-grid__side:empty { display: none; }
+  .home-content-grid__side > * { order: 0; }
+  .home-content-grid__needs { max-width: none; padding: 0; }
+
+  .home-menu { display: flex; align-items: flex-start; gap: 10px; }
+  .home-menu > * { margin: 0; }
+  .home-menu__rows { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; }
+  .home-menu__rows > * { margin: 0; }
+  .home-menu__favorites { order: 2; max-width: 40%; margin-left: auto; justify-content: flex-end; }
+  .home-menu__favorites > a { min-height: 54px; }
+  .home-launcher { gap: 10px; }
+  .home-launcher[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .home-launcher .home-launcher__tile {
+    flex-direction: row; justify-content: flex-start; gap: 12px;
+    height: 54px; min-height: 0; padding: 0 14px;
   }
-  .home-content-grid__top {
-    grid-area: agents;
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
-    min-width: 0;
-  }
-  .home-content-grid__tiles { grid-area: tiles; }
-  .home-task-activity { grid-area: activity; }
-  .home-content-grid__side {
-    grid-area: side;
-    display: flex;
-    flex-direction: column;
-    gap: 24px;
-    min-width: 0;
-    position: sticky;
-    top: 24px;
-  }
-  .home-launcher { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
-  .home-launcher[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-launcher[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .home-launcher__tile--wide,
-  .home-launcher__item--wide { grid-column: span 2; }
-  .home-launcher__tile--wide { min-height: 152px; }
-  .home-launcher[data-columns="1"] .home-launcher__tile--wide,
-  .home-launcher[data-columns="1"] .home-launcher__item--wide { grid-column: 1 / -1; }
-  .home-launcher__tile--compact { min-height: 120px; }
+  .home-launcher .home-tile-emoji { font-size: 24px; line-height: 1; }
+  .home-launcher .home-launcher__copy { flex: 1; text-align: left; }
+  .home-launcher .home-launcher__copy > p { overflow: hidden; margin: 0; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; }
+  .home-launcher .home-launcher__title { font-size: var(--text-body); }
+
+  /* The page of six says what each item is; the question and time are in the full list. */
+  .home-look-at--preview { --num: 24px; --id: 95px; --bot: 88px; --time: 0px; --gap: 10px; padding-block: 3px; }
+  .home-look-at--preview .home-look-at__cols,
+  .home-look-at--preview .home-look-at__time,
+  .home-look-at--preview .home-look-at__main .home-look-at__ask { display: none; }
+  .home-look-at--preview .home-look-at__main { display: block; }
+  .home-look-at--preview .home-look-at__main .home-look-at__subject { display: inline; font-weight: 500; }
+
+  .home-task-activity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .home-task-activity > * { grid-column: 1 / -1; }
+  .home-task-activity__head { display: contents; }
+  .home-task-activity__title { grid-column: 1; padding-left: 16px; }
+  .home-task-activity > .home-task-activity__lanes { grid-row: 1; grid-column: 2; border: 0; }
+  .home-task-activity__board { grid-row: 1; grid-column: 3; margin-right: 8px; }
+  .home-task-activity > ol { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+  .home-task-activity__row { padding-block: 0; }
+  .home-task-activity__line { grid-template-columns: 95px minmax(0, 1fr) auto; min-height: 44px; }
+  .home-task-activity__line > * { grid-row: 1; justify-self: start; }
+  .home-task-activity__name { grid-column: 2; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .home-task-activity__meta { grid-column: 3; }
+  .home-task-activity__time,
+  .home-task-activity__summary { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

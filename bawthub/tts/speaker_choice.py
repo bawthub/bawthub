@@ -17,6 +17,7 @@ from typing import Any
 from bawthub.call_windows import call_windows
 from bawthub.page_place import Place
 from bawthub.tts.held_turns import chat_key
+from bawthub.voice_sessions import voice_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +126,28 @@ def page_has_turn(user_id: str, bot_id: str, turn_id: str, started_at: float) ->
         return True
     return any(
         page.attached and page.attached_at <= started_at
+        for key, pages in LISTENERS.items()
+        if chat_key(*key) == chat
+        for page in pages
+    )
+
+
+def asked_away_from_call(
+    user_id: str, bot_id: str, message_id: Any, started_at: float | None = None
+) -> bool:
+    """Whether an open page sent this message from a computer none of the
+    user's calls runs on (TASK-4731).
+
+    With ``started_at``, when its reply's turn began, the page must also have
+    been listening by then, or it could not speak it (see ``speaker_for``).
+    """
+    if not isinstance(message_id, str) or not message_id:
+        return False
+    chat = chat_key(user_id, bot_id)
+    return any(
+        message_id in page.sent
+        and (started_at is None or (page.attached and page.attached_at <= started_at))
+        and not voice_sessions.call_open_at(user_id, page.place)
         for key, pages in LISTENERS.items()
         if chat_key(*key) == chat
         for page in pages

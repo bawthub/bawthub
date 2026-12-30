@@ -4,14 +4,19 @@
  * bots' replies play one after another instead of over each other.
  *
  * Rules (design v3 on TASK-3491):
- *  - FIFO by turn_start. The head plays; every other turn buffers its raw Ogg
- *    pages until its turn comes, however many wait and however long
- *    (TASK-3855). MAX_TURN_BYTES only bounds the page's memory.
+ *  - TASK-4681: the unit in line is a bubble, the text a bot writes between
+ *    two tool calls. Bubbles play in the order their first audio arrived,
+ *    across bots; the server says where each ends (bubbleEnd). A bubble is
+ *    never cut or interleaved. Once it has played out the output goes to the
+ *    next one, whether or not its turn is still open, and a turn with nothing
+ *    to say never holds up one that has. Everything waiting buffers its raw
+ *    Ogg pages, however many wait and however long (TASK-3855).
+ *    MAX_TURN_BYTES only bounds the page's memory.
  *  - One decoder per socket, fed strictly in arrival order. A dropped turn's
  *    pages are still decoded, into a null sink, so the next turn on that
  *    socket keeps its Ogg continuity.
  *  - A turn is promoted only when every earlier turn on its socket has been
- *    fed and the previous head has drained. It plays only after its grant
+ *    fed and the bubble before it has drained. It plays only after its grant
  *    resolves; a grant landing after the turn was dropped is released at once.
  *  - Skip stops only the head (a server stop only while it is still
  *    arriving); Clear drops everything. Manual read-aloud clears the queue,
@@ -19,99 +24,24 @@
  *    call, other bots' turns are skipped.
  *  - TASK-3788: a turn whose speech goes quiet while its bot still works
  *    (tools, thinking) is parked, not dropped: it gives up the output and
- *    holds nobody, and its next page puts it back in line. It ends with the
+ *    holds nobody, and its next page puts it back in line. ARRIVAL_GAP_MS does
+ *    this only for a bubble whose end never came. It ends with the
  *    turn (done, the next turn_start, or its socket closing) or a user stop.
  *  - TASK-4109: other windows on this computer have their own queue. A turn
  *    with sound to play waits here for this window's turn to speak (deps.turn)
- *    and gives it back when it leaves the output.
+ *    and gives it back after each bubble.
  *
  * The class is pure: sockets, decoders, the grant and the output are
  * injected, so the ordering rules are unit tested without audio.
  */
 import type { PlaybackToken } from "../../nativeShell/playbackLock";
-import type { SpeechTurnGate } from "../../callWindows/speechTurn";
-
-export type SkipReason = "too_long" | "stalled" | "read_aloud" | "in_call" | "refused" | "elsewhere" | "skipped" | "cleared" | "muted" | "already_played";
-
-export interface ArbiterDeps {
-  acquire: (turnId: string | null, opts: { inCall: boolean }) => Promise<PlaybackToken | null>;
-  release: (token: PlaybackToken | null) => void;
-  /** Turns with the other windows on this computer. */
-  turn: Pick<SpeechTurnGate, "alone" | "take" | "changed" | "leave">;
-  /** Ask the server to stop synthesizing [turnId] on [socketId]. */
-  sendStop: (socketId: string, turnId: string) => void;
-  /** Feed one Ogg page to [socketId]'s decoder; its PCM comes back tagged with [tag]. */
-  decode: (socketId: string, tag: string, page: Uint8Array) => void;
-  /** Drop everything queued on the shared output. */
-  flushOutput: () => void;
-  /** Pause the shared output and give the device's audio session back. */
-  suspendOutput: () => void;
-  /** Write one decoded frame to the shared output. */
-  play: (frame: Float32Array, turnId: string) => void;
-  /** True once everything written has actually played out (the sink's own
-   * drain signal, not an enqueue-time buffer report). */
-  sinkIdle: () => boolean;
-  /** Output sample rate of decoded frames; defaults to 48 kHz. */
-  sampleRate?: () => number;
-  now: () => number;
-}
-
-export interface ArbiterTurnView { key: string; botId: string; turnId: string }
-/** TASK-3562: one live turn's timing, read on demand for the queue view. */
-export interface ArbiterTurnDetail {
-  phase: "waiting" | "granting" | "playing";
-  /** Times on deps.now()'s clock. */
-  startedAt: number;
-  lastArrival: number;
-  grantAt: number;
-  hasAudio: boolean;
-  complete: boolean;
-}
-export interface ArbiterSkip extends ArbiterTurnView { reason: SkipReason; at: number }
-/** Read-aloud's hold on the output. */
-export interface ManualGrant {
-  /** Gives it back; does nothing once another read or page has it. */
-  end: () => void;
-}
-
-interface ManualHold { token: PlaybackToken | null; onLost: () => void }
-
-export interface ArbiterState {
-  speaking: ArbiterTurnView | null;
-  queued: ArbiterTurnView[];
-  /** Most recent first, bounded. */
-  skipped: ArbiterSkip[];
-  manual: boolean;
-}
-
-interface Turn extends ArbiterTurnView {
-  socketId: string;
-  inCall: boolean;
-  pages: Uint8Array[];
-  /** Pages handed to the decoder so far. */
-  fed: number;
-  /** Pages fed under the playing tag that the decoder has not acknowledged yet. */
-  unacked: number;
-  bytes: number;
-  complete: boolean;
-  startedAt: number;
-  lastArrival: number;
-  /** When the grant was asked for / the first frame went to the output. */
-  grantAt: number;
-  firstFrameAt: number | null;
-  /** Samples written to the output for this turn. */
-  played: number;
-  /** When it finished feeding and began waiting on the sink to drain. */
-  drainAt: number | null;
-  phase: "waiting" | "granting" | "playing" | "parked" | "dropped";
-  /** PCM tag while it plays; frames with any other tag are dropped. */
-  tag: string | null;
-  token: PlaybackToken | null;
-}
+import type {
+  SkipReason, ArbiterDeps, ArbiterTurnView, ArbiterTurnDetail, ArbiterSkip, ManualGrant, ManualHold, ArbiterState, Turn,
+} from "./outputArbiterTypes";
 
 /** Over half an hour of waiting speech at any bitrate the server sends. */
 export const MAX_TURN_BYTES = 32 * 1024 * 1024;
-/** TASK-3788: quiet this long, an unfinished turn gives the output up until it speaks again. */
+/** TASK-3788: quiet this long, a bubble whose end never came gives the output up until it speaks again. */
 export const ARRIVAL_GAP_MS = 20_000;
 /** TASK-3561: the head may never hold the output forever. */
 export const GRANT_TIMEOUT_MS = 15_000;
@@ -133,6 +63,8 @@ export class OutputArbiter {
   /** Pending turns skipped or cleared before they started: dropped on start. */
   private skipAhead = new Map<string, SkipReason>();
   private generation = 0;
+  private arrivals = 0;
+  private resting = false;
   private inCallBot: string | null = null;
   private listeners = new Set<(s: ArbiterState) => void>();
   private snapshot: ArbiterState = { speaking: null, queued: [], skipped: this.skipped, manual: false };
@@ -152,6 +84,7 @@ export class OutputArbiter {
     // (its pane switched), never queues: nothing plays for a bot off screen.
     const bound = this.bound.get(socketId);
     if (bound !== undefined && bound !== botId) return;
+    this.resting = false;
     const key = `${socketId}|${turnId}`;
     this.unpend(key);
     if (this.find(key)) return;
@@ -160,7 +93,7 @@ export class OutputArbiter {
     for (const t of this.turns) if (t.socketId === socketId) t.complete = true;
     const now = this.deps.now();
     const turn: Turn = {
-      key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], fed: 0, unacked: 0, bytes: 0,
+      key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], bubbles: [], bubbleCount: 0, fed: 0, unacked: 0, bytes: 0,
       complete: false, startedAt: now, lastArrival: now, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null, phase: "waiting", tag: null, token: null,
     };
     this.turns.push(turn);
@@ -220,12 +153,25 @@ export class OutputArbiter {
       if (!this.turns.some((t) => t.socketId === socketId)) this.deps.decode(socketId, NULL_TAG, page);
       return;
     }
-    if (turn.phase === "parked") this.unpark(turn);
+    const now = this.deps.now();
+    if (turn.phase === "parked") turn.phase = "waiting";
+    const last = turn.bubbles.at(-1);
+    const starts = turn.phase !== "dropped" && (!last || last.end !== null);
+    if (starts) turn.bubbles.push({ seq: ++this.arrivals, nth: ++turn.bubbleCount, at: now, end: null });
     turn.pages.push(page);
     turn.bytes += page.byteLength;
-    turn.lastArrival = this.deps.now();
+    turn.lastArrival = now;
     if (turn.phase === "waiting" && turn.bytes > MAX_TURN_BYTES) this.drop(turn, "too_long", true);
     this.feed(turn);
+    this.pump();
+  }
+
+  /** TASK-4681: every page of [turnId]'s current bubble has arrived. */
+  bubbleEnd(socketId: string, turnId: string): void {
+    const turn = this.find(`${socketId}|${turnId}`);
+    const last = turn?.bubbles.at(-1);
+    if (!turn || !last || last.end !== null) return;
+    last.end = turn.pages.length;
     this.pump();
   }
 
@@ -382,7 +328,7 @@ export class OutputArbiter {
     }
     this.emit();
     const read = `read-aloud#${++this.generation}`;
-    while (this.manual === hold && !this.deps.turn.take(read, true)) await this.deps.turn.changed();
+    while (this.manual === hold && !this.deps.turn.take(read, { readAloud: true })) await this.deps.turn.changed();
     if (this.manual !== hold) return null;
     const token = await this.deps.acquire(null, { inCall: false });
     if (this.manual !== hold) {
@@ -410,7 +356,15 @@ export class OutputArbiter {
    * nobody else has it or is next in line; each turn wakes it at its start.
    */
   rest(): void {
-    if (!this.head() && !this.manual) this.deps.suspendOutput();
+    if (this.head() || this.manual) return;
+    this.resting = true;
+    this.deps.suspendOutput();
+  }
+
+  /** The output rests and [turnId] is about to speak again: wake it. */
+  needsWake(socketId: string, turnId: string): boolean {
+    const turn = this.find(`${socketId}|${turnId}`);
+    return this.resting && turn !== undefined && turn.phase !== "dropped";
   }
 
   /* ── Housekeeping ───────────────────────────────────────────────── */
@@ -421,9 +375,9 @@ export class OutputArbiter {
     for (const turn of this.turns) {
       if (turn.phase !== "waiting" || turn.complete) continue;
       // TASK-3547/3788: no speech yet means it is queued at the speech server or
-      // its bot is still working. It steps aside until its first page. One that
-      // did speak keeps its place, however long its bot has been quiet since.
-      if (turn.bytes === 0 && now - turn.startedAt > ARRIVAL_GAP_MS) this.park(turn);
+      // its bot is still working. It steps aside until its next page. One with
+      // speech keeps its place, however long its bot has been quiet since.
+      if (!turn.bubbles.length && now - Math.max(turn.startedAt, turn.grantAt) > ARRIVAL_GAP_MS) this.park(turn);
     }
     // TASK-3561: the head holds everyone else, so it gets the same bounds plus
     // two of its own: a grant that never lands, and a sink that never reports
@@ -431,15 +385,19 @@ export class OutputArbiter {
     const head = this.head();
     if (head?.phase === "granting" && now - head.grantAt > GRANT_TIMEOUT_MS) {
       this.drop(head, "stalled", !head.complete);
+    } else if (head?.phase === "playing" && head.drainAt !== null) {
+      if (now > Math.max(this.audibleEnd(head), head.drainAt) + DRAIN_GRACE_MS) this.bubbleOver(head, true);
     } else if (head?.phase === "playing" && !head.complete) {
       // Quiet counts from the end of what it had to say, so a backlog that
       // built up while it waited plays out first.
       if (now - Math.max(head.lastArrival, head.grantAt, this.audibleEnd(head)) > ARRIVAL_GAP_MS) {
-        if (head.unacked > 0 || !this.outputDone()) this.flush();
-        this.park(head);
+        const flush = head.unacked > 0 || !this.outputDone();
+        if (head.bubbles[0]?.end != null) this.bubbleOver(head, flush);
+        else {
+          if (flush) this.flush();
+          this.park(head);
+        }
       }
-    } else if (head?.phase === "playing" && head.drainAt !== null) {
-      if (now > Math.max(this.audibleEnd(head), head.drainAt) + DRAIN_GRACE_MS) this.finishHead(head, true);
     }
     this.pump();
   }
@@ -455,8 +413,8 @@ export class OutputArbiter {
     if (held) return { phase: "waiting", startedAt: held.at, lastArrival: held.at, grantAt: 0, hasAudio: false, complete: false };
     if (!turn || turn.phase === "dropped" || turn.phase === "parked") return null;
     return {
-      phase: turn.phase, startedAt: turn.startedAt, lastArrival: turn.lastArrival,
-      grantAt: turn.grantAt, hasAudio: turn.bytes > 0, complete: turn.complete,
+      phase: turn.phase, startedAt: turn.bubbles[0]?.at ?? turn.startedAt, lastArrival: turn.lastArrival,
+      grantAt: turn.grantAt, hasAudio: turn.bubbles.length > 0, complete: turn.complete,
     };
   }
 
@@ -483,7 +441,7 @@ export class OutputArbiter {
     if (turn.phase === "waiting") {
       if (this.manual) return "waiting:read_aloud";
       const head = this.head();
-      if (head === turn && turn.bytes > 0) return "waiting:other_window";
+      if (head === turn && turn.bubbles.length) return "waiting:other_window";
       return head && head !== turn ? `waiting:${head.botId}` : "waiting";
     }
     return turn.phase;
@@ -500,8 +458,30 @@ export class OutputArbiter {
     return this.turns.find((t) => t.key === key);
   }
 
+  /** The turn that has the output, else the next in line. */
   private head(): Turn | undefined {
-    return this.turns.find((t) => t.phase !== "dropped" && t.phase !== "parked");
+    return this.holder() ?? this.line()[0];
+  }
+
+  private holder(): Turn | undefined {
+    return this.turns.find((t) => t.phase === "playing" || t.phase === "granting");
+  }
+
+  /** Waiting turns: those with speech in the order it arrived, then the silent ones. */
+  private line(): Turn[] {
+    const place = (t: Turn) => t.bubbles[0]?.seq ?? Infinity;
+    return this.turns.filter((t) => t.phase === "waiting").sort((a, b) => (place(a) < place(b) ? -1 : place(a) > place(b) ? 1 : 0));
+  }
+
+  /** Someone else, here or in another window, may want the output. */
+  private wanted(): boolean {
+    return !!this.line()[0]?.bubbles.length || !this.deps.turn.alone();
+  }
+
+  /** Where [turn]'s current bubble ends, or null while that isn't known. */
+  private endOf(turn: Turn): number | null {
+    const bubble = turn.bubbles[0];
+    return bubble ? bubble.end ?? (turn.complete ? turn.pages.length : null) : null;
   }
 
   private admission(turn: Turn): SkipReason | null {
@@ -519,23 +499,39 @@ export class OutputArbiter {
   private park(turn: Turn): void {
     if (turn.phase === "playing") this.deps.release(turn.token);
     turn.phase = "parked";
+    turn.bubbles = [];
     turn.token = null;
     turn.tag = null;
     turn.unacked = 0;
   }
 
-  /** It speaks again: back in line behind whoever is there, as a fresh wait. */
-  private unpark(turn: Turn): void {
-    const now = this.deps.now();
-    Object.assign(turn, { phase: "waiting", startedAt: now, bytes: 0, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null });
-    // Nothing on its own socket can be behind it: a newer turn there ends it.
-    this.turns = [...this.turns.filter((t) => t !== turn), turn];
+  /** The holder's bubble played out (or its drain timed out): next, please. */
+  private bubbleOver(turn: Turn, flush: boolean): void {
+    if (flush) this.flush();
+    turn.bubbles.shift();
+    this.startBubble(turn);
+    if (turn.bubbles.length && this.wanted()) this.stepAside(turn);
+  }
+
+  private startBubble(turn: Turn): void {
+    Object.assign(turn, { grantAt: this.deps.now(), firstFrameAt: null, played: 0, drainAt: null, unacked: 0 });
+  }
+
+  /** The holder gives the output up between bubbles. Its next one, if it is
+   * here already, waits in line; with none it holds nobody. pump() then tells
+   * the other windows once: which bubble is next here, or that none is. */
+  private stepAside(turn: Turn): void {
+    const others = !!this.line()[0]?.bubbles.length;
+    const later = turn.bubbles;
+    this.park(turn);
+    if (later.length || !others) Object.assign(turn, { phase: "waiting", bubbles: later });
   }
 
   private drop(turn: Turn, reason: SkipReason, stopServer: boolean): void {
     if (turn.phase === "dropped") return;
     const wasHolding = turn.phase === "playing" || turn.phase === "granting";
     turn.phase = "dropped";
+    turn.bubbles = [];
     turn.tag = null;
     turn.unacked = 0;
     if (wasHolding) this.deps.release(turn.token);
@@ -553,28 +549,36 @@ export class OutputArbiter {
     const earlier = this.turns.slice(0, this.turns.indexOf(turn)).filter((t) => t.socketId === turn.socketId);
     if (earlier.some((t) => !(t.complete && t.fed === t.pages.length))) return;
     const tag = turn.phase === "playing" && turn.tag ? turn.tag : NULL_TAG;
-    while (turn.fed < turn.pages.length) {
+    const until = turn.phase === "playing" ? turn.bubbles[0]?.end ?? turn.pages.length : turn.pages.length;
+    while (turn.fed < until) {
       if (tag !== NULL_TAG) turn.unacked++;
+      turn.bytes -= turn.pages[turn.fed].byteLength;
       this.deps.decode(turn.socketId, tag, turn.pages[turn.fed++]);
     }
     if (turn.phase === "dropped") turn.pages = turn.pages.map(() => EMPTY);
   }
 
   private pump(): void {
-    // Finished turns leave once fully fed: a played one after its output drained.
+    // A bubble gives the output up once fully fed and drained, a turn once it is done.
     let changed = true;
     while (changed) {
       changed = false;
-      const head = this.head();
-      if (head?.phase === "playing" && head.complete && head.fed === head.pages.length && head.unacked === 0) {
-        if (this.outputDone()) {
-          this.finishHead(head, false);
-          changed = true;
-        } else head.drainAt ??= this.deps.now();
+      const held = this.holder();
+      if (held && !held.bubbles.length) {
+        if (held.complete) this.finishHead(held);
+        else if (this.wanted()) this.stepAside(held);
+      } else if (held?.phase === "playing") {
+        this.feed(held);
+        if (held.fed === this.endOf(held) && held.unacked === 0) {
+          if (this.outputDone()) {
+            this.bubbleOver(held, false);
+            changed = true;
+          } else held.drainAt ??= this.deps.now();
+        }
       }
       for (const turn of this.turns) {
-        // A parked turn that ended had already said everything.
-        if (turn.phase === "parked" && turn.complete) {
+        // One that ended with nothing left to say had already said everything.
+        if ((turn.phase === "parked" || turn.phase === "waiting") && turn.complete && !turn.bubbles.length) {
           turn.phase = "dropped";
           this.markEnded(turn);
         }
@@ -586,21 +590,26 @@ export class OutputArbiter {
     }
     const head = this.head();
     if (!this.manual) {
-      if (!head || this.quiet(head)) this.deps.turn.leave();
-      else if ((head.phase !== "waiting" || this.socketOrderReady(head)) && this.deps.turn.take(`${head.botId}|${head.turnId}`)
-        && head.phase === "waiting") this.promote(head);
+      if (!head || this.quiet(head) || (head.phase === "waiting" && !this.socketOrderReady(head))) this.deps.turn.leave();
+      else if (this.ourTurn(head) && head.phase === "waiting") this.promote(head);
     }
     this.emit();
   }
 
-  /** Next to play but with no sound yet: it doesn't hold the other windows up. */
-  private quiet(turn: Turn): boolean {
-    return turn.phase === "waiting" && turn.bytes === 0 && !turn.complete && !this.deps.turn.alone();
+  /** TASK-4109/4681: asks the computer's other windows for [turn]'s current bubble. */
+  private ourTurn(turn: Turn): boolean {
+    const bubble = turn.bubbles[0];
+    const waited = () => (bubble ? this.deps.now() - bubble.at : 0);
+    return this.deps.turn.take(`${turn.botId}|${turn.turnId}#${bubble?.nth ?? 0}`, { waited });
   }
 
-  /** The head played out (or its drain timed out): it leaves and frees the output. */
-  private finishHead(head: Turn, flush: boolean): void {
-    if (flush) this.flush();
+  /** Next to play but with no sound yet: it doesn't hold the other windows up. */
+  private quiet(turn: Turn): boolean {
+    return turn.phase === "waiting" && !turn.bubbles.length && !turn.complete && !this.deps.turn.alone();
+  }
+
+  /** The head said everything: it leaves and frees the output. */
+  private finishHead(head: Turn): void {
     this.deps.release(head.token);
     head.token = null;
     head.phase = "dropped";
@@ -634,7 +643,7 @@ export class OutputArbiter {
 
   private promote(turn: Turn): void {
     turn.phase = "granting";
-    turn.grantAt = this.deps.now();
+    this.startBubble(turn);
     const gen = ++this.generation;
     const tag = `${turn.key}#${gen}`;
     turn.tag = tag;
@@ -660,7 +669,7 @@ export class OutputArbiter {
     const head = this.head();
     const view = (t: Turn): ArbiterTurnView => ({ key: t.key, botId: t.botId, turnId: t.turnId });
     const speaking = head && (head.phase === "playing" || head.phase === "granting" || (!this.manual && this.quiet(head))) ? view(head) : null;
-    const queued = [...this.turns.filter((t) => t.phase === "waiting" && t.key !== speaking?.key).map(view),
+    const queued = [...this.line().filter((t) => t.key !== speaking?.key).map(view),
       ...this.pending.map(({ key, botId, turnId }) => ({ key, botId, turnId }))];
     const next: ArbiterState = { speaking, queued, skipped: this.skipped, manual: this.manual !== null };
     if (sameState(next, this.snapshot)) return;

@@ -7,10 +7,10 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-import sphn
 
 from bawthub.tts import chat_route
-from bawthub.tts.base_provider import TTSAudioChunk
+from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from bawthub.tts.opus_output import OpusOutput
 
 
 @pytest.mark.asyncio
@@ -28,7 +28,7 @@ async def test_synth_loop_exits_when_cancelled_mid_utterance(
     state.queue.put_nowait({"seq": 1, "text": "hello"})
     loop = asyncio.create_task(
         chat_route._synth_loop(  # pyright: ignore[reportPrivateUsage]
-            AsyncMock(), state, "v", sphn.OpusStreamWriter(24000)
+            AsyncMock(), state, "v", OpusOutput()
         )
     )
     await started.wait()
@@ -52,7 +52,7 @@ async def test_stop_frame_cancel_keeps_synth_loop_running(
     state.queue.put_nowait({"seq": 1, "text": "hello"})
     loop = asyncio.create_task(
         chat_route._synth_loop(  # pyright: ignore[reportPrivateUsage]
-            AsyncMock(), state, "v", sphn.OpusStreamWriter(24000)
+            AsyncMock(), state, "v", OpusOutput()
         )
     )
     await started.wait()
@@ -80,7 +80,7 @@ async def _speak(text: str = "hello") -> list[dict[str, Any]]:
     socket.send_text = send_text
     socket.send_json = send_json
     await chat_route._synthesize_one(  # pyright: ignore[reportPrivateUsage]
-        socket, "v", {"seq": 1, "text": text}, sphn.OpusStreamWriter(24000)
+        socket, "v", {"seq": 1, "text": text}, OpusOutput()
     )
     return sent
 
@@ -143,3 +143,22 @@ async def test_a_message_that_is_only_code_finishes_without_speech(
 
     monkeypatch.setattr(chat_route, "stream_utterance", forbidden)
     assert await _speak("```\nx = 1\n```") == [{"type": "done", "seq": 1}]
+
+
+@pytest.mark.asyncio
+async def test_word_times_come_with_the_speech(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def stream(
+        *_a: object, on_open: Callable[[], None], **_k: object
+    ) -> AsyncIterator[TTSAudioChunk | TTSWordTiming]:
+        on_open()
+        yield TTSWordTiming(text="hel", start_s=0, stop_s=0.1)
+        yield CHUNK
+        yield TTSWordTiming(text="lo", start_s=0.08, stop_s=0.1, estimated=True)
+
+    monkeypatch.setattr(chat_route, "stream_utterance", stream)
+    assert [m for m in await _speak() if m["type"] == "word"] == [
+        {"type": "word", "seq": 1, "text": "hel", "at": 0.0},
+        {"type": "word", "seq": 1, "text": "lo", "at": 0.08, "estimated": True},
+    ]

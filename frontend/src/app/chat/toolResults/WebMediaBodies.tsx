@@ -101,13 +101,13 @@ export function SearchResults({ view, expanded }: { view: SearchView; expanded: 
   return (
     <>
       {view.answer && <WebProse text={view.answer} />}
-      {view.hits.length === 0 ? !view.answer && <p className="text-caption text-white/50">No results.</p> : (
+      {view.hits.length === 0 ? !view.answer && <p className="text-caption text-white/50">{view.problem ?? "No results."}</p> : (
         // The 96px live preview fits one whole result; min-h keeps the footer below its cut.
         <ol className="min-w-0 space-y-1.5 [.tool-auto-preview_&]:min-h-24">
           {view.hits.map((hit, index) => (
             <li key={`${index}:${hit.url}`} className={`min-w-0 space-y-0.5 ${index > 0 ? "[.tool-auto-preview_&]:hidden" : ""}`}>
               <ExternalUrl url={hit.url}><span className="font-medium [.tool-auto-preview_&]:line-clamp-1">{hit.title}</span></ExternalUrl>
-              <span className="block truncate text-caption text-white/40">{hostOf(hit.url)}</span>
+              <span className="block truncate text-caption text-white/60">{[hostOf(hit.url), hit.facts].filter(Boolean).join(" · ")}</span>
               {hit.snippet && <p className={`${TEXT} text-white/70 ${expanded ? "" : "line-clamp-2 [.tool-auto-preview_&]:line-clamp-1"}`}>{hit.snippet}</p>}
             </li>
           ))}
@@ -193,7 +193,7 @@ export function AttachmentBody({ call, expanded, fallback }: ToolResultBodyProps
                     <span className={`${PILL} ${item.kind === "failed" ? BAD : GOOD}`}>{item.kind === "failed" ? "failed" : "loaded"}</span>
                     <span className="min-w-0">
                       <span className="block break-all text-white/75">{item.ref}</span>
-                      <span className="block text-caption text-white/45">
+                      <span className="block text-caption text-white/60">
                         {item.kind === "failed" ? item.error : [kb(item.bytes), "sent to the bot; not previewed here"].filter(Boolean).join(" · ")}
                       </span>
                     </span>

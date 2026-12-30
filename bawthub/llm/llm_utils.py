@@ -329,6 +329,7 @@ class StatelessLLMStream:
         bot: str | None = None,
         user_id: str | None = None,
         tts_mode: bool = False,
+        narrated: bool = False,
         include_summaries: bool = True,
         animations: list[dict[str, Any]] | None = None,
         avatar_visible: bool = False,
@@ -341,6 +342,10 @@ class StatelessLLMStream:
         self.bot = bot
         self.user_id = user_id
         self.tts_mode = tts_mode
+        #: TASK-4696: Narrator tells the caller the reply, so the bot writes it in
+        #: full, and each tool step it starts is named to ``on_step``.
+        self.narrated = narrated
+        self.on_step: Callable[[str], None] | None = None
         self.include_summaries = include_summaries
         # TASK-214: animations come from bawthub Prisma (via the session), not
         # llm-bawt. Each request includes the catalog the model may pick from.
@@ -614,6 +619,8 @@ class StatelessLLMStream:
             body["call_handover_ticket"] = self.call_handover_ticket
         if self.tts_mode:
             body["tts_mode"] = True
+        if self.narrated:
+            body["narrated"] = True
         if self.answered_question_id:
             body["answered_question_id"] = self.answered_question_id
             if self.parent_turn_id:
@@ -716,6 +723,11 @@ class StatelessLLMStream:
                         # Cancelled, stopped or merged into a turn spoken elsewhere.
                         self.settled = True
                         return
+
+                    if data.get("object") == "service.step":
+                        if self.on_step and isinstance(data.get("doing"), str):
+                            self.on_step(data["doing"])
+                        continue
 
                     # The app plays it from the turn's own end event.
                     if data.get("object") == "service.animation":

@@ -9,7 +9,7 @@ test("home route bounds the digest and never caches task state", async () => {
   const app = new Hono<AppEnv>();
   registerTaskHomeRoutes(app, async (limit) => {
     calls.push([limit]);
-    return { counts: { doing: 0, review: 0, blocked: 0 }, tasks: [] };
+    return { counts: { doing: 0, "needs-you": 0, blocked: 0 }, tasks: [] };
   });
   for (const query of ["limit=0", "limit=6", "limit=1.5", "limit=bad", "limit="]) {
     assert.equal((await app.request(`/api/tasks/home?${query}`)).status, 400, query);

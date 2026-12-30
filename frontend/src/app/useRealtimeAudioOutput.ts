@@ -3,6 +3,7 @@
 import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
 import { followSpeaker } from "./audioDevices";
+import { getAudioWorkletNode } from "./audioWorklet";
 import { inNativeShell, shellInfo } from "@/lib/nativeShell";
 import { connectNativeSpeech, contextStopped, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "./nativeShell/nativeSpeech";
 
@@ -27,19 +28,6 @@ const CHAT_OUTPUT_START_BUFFER_MS = 600;
 // The iPhone app gathers NATIVE_LEAD_SECONDS more before it plays; together
 // they would be a long wait, so the page waits only as long as a call does.
 const NATIVE_START_BUFFER_MS = 400;
-
-const getAudioWorkletNode = async (
-  audioContext: AudioContext,
-  name: string,
-  options?: AudioWorkletNodeOptions,
-) => {
-  try {
-    return new AudioWorkletNode(audioContext, name, options);
-  } catch {
-    await audioContext.audioWorklet.addModule(`/${name}.js`);
-    return new AudioWorkletNode(audioContext, name, options ?? {});
-  }
-};
 
 // Tap, then the worklet: where every decoded frame goes.
 // Returns true when the frame was posted to the worklet (which answers every
@@ -164,12 +152,19 @@ export function resumeOutputNodes(output: SuspendableOutput): void {
   }
 }
 
-/** Seconds of reply audio still queued: the backlog last reported, counted down
- * only while the context plays (a suspended context drains nothing). */
-export function remainingBufferedSeconds(buffered: number, updatedAt: number, now: number, draining: boolean): number {
-  if (buffered <= 0) return 0;
-  if (!draining || updatedAt <= 0) return buffered;
-  return Math.max(0, buffered - (now - updatedAt) / 1000);
+/** Reply audio still queued: samples sent to the worklet less those it says it
+ * has used up, as CallWordClock counts a call. A frame counts from the moment it
+ * is sent, so what has been heard never jumps ahead and back, and a wait to
+ * start or a suspended context (TASK-3003) uses up nothing. */
+export class QueuedSound {
+  private sent = 0;
+  private played = 0;
+  wrote(samples: number): void { this.sent += samples; }
+  /** The worklet's count so far; one from before a clear() can still come in. */
+  report(played: number): void { this.played = Math.max(this.played, played); }
+  /** Emptied: the worklet counts what it dropped as used up. */
+  clear(): void { this.played = this.sent; }
+  samples(): number { return Math.max(0, this.sent - this.played); }
 }
 
 /** Close an output, or what a failed setup had built of one. */
@@ -197,8 +192,7 @@ export const useRealtimeAudioOutput = () => {
   // hooks, or two consumers can build competing AudioContexts and whichever
   // finishes last silently strands the other's decoder/worklet.
   const setupPromiseRef = useRef<Promise<RealtimeAudioOutput> | null>(null);
-  const bufferedSecondsRef = useRef(0);
-  const bufferedSecondsUpdatedAtRef = useRef(0);
+  const queuedRef = useRef(new QueuedSound());
   // TASK-3492: frames written to the worklet that it has not yet played out.
   // Set on every write; cleared only by the worklet's own "drained" message
   // once it has also reported on every write (posts and reports are ordered),
@@ -279,6 +273,7 @@ export const useRealtimeAudioOutput = () => {
         processorOptions: {
           maxBufferMs: CHAT_OUTPUT_MAX_BUFFER_MS,
           initialBufferMs: useNative ? NATIVE_START_BUFFER_MS : CHAT_OUTPUT_START_BUFFER_MS,
+          reportPlayed: true,
         },
       },
     );
@@ -311,13 +306,10 @@ export const useRealtimeAudioOutput = () => {
     outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
       const data =
         event.data && typeof event.data === "object"
-          ? (event.data as { bufferedSamples?: unknown })
+          ? (event.data as { bufferedSamples?: unknown; playedSamples?: unknown; drained?: unknown })
           : null;
-      const bufferedSamples =
-        typeof data?.bufferedSamples === "number" ? data.bufferedSamples : 0;
-      bufferedSecondsRef.current = Math.max(0, bufferedSamples / audioContext.sampleRate);
-      bufferedSecondsUpdatedAtRef.current = performance.now();
-      if ((event.data as { drained?: unknown } | null)?.drained === true) {
+      if (typeof data?.playedSamples === "number") queuedRef.current.report(data.playedSamples);
+      if (data?.drained === true) {
         if (sinkReportedRef.current >= sinkPostedRef.current) sinkPendingRef.current = false;
         return;
       }
@@ -328,7 +320,7 @@ export const useRealtimeAudioOutput = () => {
     decoder.onmessage = (event: MessageEvent<unknown>) => {
       const data = Array.isArray(event.data) ? event.data : null;
       const frame = data?.[0];
-      if (frame instanceof Float32Array && writeFrame(frameTapRef.current, outputWorklet, audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; }
+      if (frame instanceof Float32Array && writeFrame(frameTapRef.current, outputWorklet, audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; queuedRef.current.wrote(frame.length); }
     };
 
     decoder.postMessage({
@@ -387,7 +379,7 @@ export const useRealtimeAudioOutput = () => {
   /** TASK-3492: write one already-decoded frame to the output. */
   const playFrame = useCallback((frame: Float32Array) => {
     const output = outputRef.current;
-    if (output && writeFrame(frameTapRef.current, output.outputWorklet, output.audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; }
+    if (output && writeFrame(frameTapRef.current, output.outputWorklet, output.audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; queuedRef.current.wrote(frame.length); }
   }, []);
 
   /** TASK-3492: everything written has played out. */
@@ -401,7 +393,7 @@ export const useRealtimeAudioOutput = () => {
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
     // After the reset, so nothing queued before it follows.
     outputRef.current?.native?.clear();
-    bufferedSecondsRef.current = 0;
+    queuedRef.current.clear();
     sinkPendingRef.current = false;
   }, []);
 
@@ -441,33 +433,11 @@ export const useRealtimeAudioOutput = () => {
     );
   }, []);
 
-  const pageBufferedSeconds = useCallback(() => {
-    const output = outputRef.current;
-    return remainingBufferedSeconds(
-      bufferedSecondsRef.current,
-      bufferedSecondsUpdatedAtRef.current,
-      performance.now(),
-      output?.audioContext.state === "running",
-    );
-  }, []);
-
   /** Seconds of reply audio not heard yet, including what the iPhone app still has. */
-  const getBufferedSeconds = useCallback(
-    () => pageBufferedSeconds() + (outputRef.current?.native?.tail() ?? 0),
-    [pageBufferedSeconds],
-  );
-
-  // TASK-3003: the worklet reports its backlog only when a chunk arrives, and
-  // getBufferedSeconds counts it down while the context runs. A suspended
-  // context stops that count, so store what is left at suspend (not the stale
-  // backlog from the last chunk) and restart the count on resume. Otherwise
-  // the idle suspend after a reply brought back seconds of "buffered" audio,
-  // the reply looked like it was playing again, and the phone re-paused the
-  // user's music a moment after releasing it.
-  const freezeBufferedSeconds = useCallback(() => {
-    bufferedSecondsRef.current = pageBufferedSeconds();
-    bufferedSecondsUpdatedAtRef.current = performance.now();
-  }, [pageBufferedSeconds]);
+  const getBufferedSeconds = useCallback(() => {
+    const output = outputRef.current;
+    return output ? queuedRef.current.samples() / output.audioContext.sampleRate + (output.native?.tail() ?? 0) : 0;
+  }, []);
 
   // Release the iOS audio session while TTS is idle WITHOUT tearing the
   // pipeline down. On iOS the playing MediaStream <audio> sink and a "running"
@@ -479,24 +449,21 @@ export const useRealtimeAudioOutput = () => {
   const suspendOutput = useCallback(() => {
     const output = outputRef.current;
     if (!output) return;
-    freezeBufferedSeconds();
     suspendOutputNodes(output);
-  }, [freezeBufferedSeconds]);
+  }, []);
 
   const resumeOutput = useCallback(() => {
     const output = outputRef.current;
     if (!output) return;
-    freezeBufferedSeconds();
     resumeOutputNodes(output);
-  }, [freezeBufferedSeconds]);
+  }, []);
 
   const shutdownOutput = useCallback(() => {
     const output = outputRef.current;
     if (!output) return;
 
     disposeOutput(output);
-    bufferedSecondsRef.current = 0;
-    bufferedSecondsUpdatedAtRef.current = 0;
+    queuedRef.current = new QueuedSound(); // the next worklet counts from zero
     sinkPostedRef.current = 0;
     sinkReportedRef.current = 0;
     sinkPendingRef.current = false;
@@ -517,7 +484,6 @@ export const useRealtimeAudioOutput = () => {
 
   return {
     setFrameTap,
-    bufferedSecondsRef,
     getBufferedSeconds,
     outputRef,
     setupOutput,

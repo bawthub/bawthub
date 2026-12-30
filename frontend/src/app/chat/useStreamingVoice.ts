@@ -21,7 +21,9 @@
  */
 
 import { TurnWords } from "./spokenWords";
-import { captureLiveFrame, hasLiveSink, registerLiveSink, setLiveSpeech } from "./responseAudio/responseAudioStore";
+import { noteSpeechFrame } from "./responseAudio/replySpeech";
+import { liveSink, registerLiveSink } from "./responseAudio/liveSink";
+import { captureLiveFrame, setLiveSpeech } from "./responseAudio/responseAudioStore";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useVoiceCall } from "../VoiceCallContext";
 import { isSoundBlocked } from "../useRealtimeAudioOutput";
@@ -299,7 +301,7 @@ export function useStreamingVoice({
     setFrameTap(captureLiveFrame);
     return () => {
       unregister();
-      if (!hasLiveSink()) setFrameTap(null);
+      if (!liveSink()) setFrameTap(null);
     };
   }, [suspendOutput, resumeOutput, flushLocalAudio, getBufferedSeconds, setFrameTap]);
 
@@ -368,6 +370,7 @@ export function useStreamingVoice({
         void ensureAudio().then((ready) => { if (ready) outputReady(); });
       };
       turnWordsRef.current.frame(msg, suppressAudioRef.current);
+      noteSpeechFrame(msg);
       switch (msg.type) {
         case "ready":
           reconnectAttemptRef.current = 0;
@@ -393,7 +396,9 @@ export function useStreamingVoice({
           // A slow turn the stall check closed is still speaking: re-open it
           // as a fresh turn. The idle path released the playback lock and the
           // iOS session clip, so take both back (TASK-3169, TASK-2951).
-          if (!turnActiveRef.current && turnStallEndedRef.current) startTurn();
+          // TASK-4681: likewise when the output went to rest between two bubbles.
+          if ((!turnActiveRef.current && turnStallEndedRef.current)
+            || (msg.turn_id && arbiter.needsWake(instanceId, msg.turn_id))) startTurn();
           playbackCheck.current.received++;
           const binary = atob(msg.delta);
           const bytes = new Uint8Array(binary.length);
@@ -403,6 +408,9 @@ export function useStreamingVoice({
           playbackCheck.current.played++;
           break;
         }
+        case "bubble_end":
+          if (msg.turn_id) arbiter.bubbleEnd(instanceId, msg.turn_id);
+          break;
         case "done":
           if (msg.turn_id) arbiter.done(instanceId, msg.turn_id);
           turnActiveRef.current = false;

@@ -59,7 +59,7 @@ test("a row has short text, the counts, its project and the time it entered its 
   await task("dep");
   const link = { label: "Open", path: "/x", steps: ["look"] };
   const full = await task("a", {
-    projectId: "p1", status: "REVIEW", description: `${"x".repeat(150)}${" ".repeat(20)}tail`, response: "short",
+    projectId: "p1", status: "NEEDS_USER", description: `${"x".repeat(150)}${" ".repeat(20)}tail`, response: "short",
     imageUrls: ["/a.png", "/b.png"], checkLinks: [link], archivedAt: OLD,
     dependsOn: { connect: { id: "dep" } },
     steps: { create: [{ title: "1", orderIndex: 0, status: "COMPLETED" }, { title: "2", orderIndex: 1 }] },
@@ -67,7 +67,7 @@ test("a row has short text, the counts, its project and the time it entered its 
   const changed = (to: string, createdAt: Date) => prisma.agentActivity.create({
     data: { type: "task.status_changed", taskId: "a", actorType: "user", actorId: "operator", createdAt, meta: { to } } as never });
   await changed("IN_PROGRESS", new Date("2026-01-01T00:00:00Z"));
-  await changed("REVIEW", OLD);
+  await changed("NEEDS_USER", OLD);
 
   const [row] = await readGridRows(prisma, { ids: ["a"] });
   assert.equal(row.description, `${"x".repeat(150)}…`);
@@ -106,13 +106,13 @@ test("the page's JSON is the same rows, written by the database", { skip }, asyn
   await project("p1");
   await task("plain", { updatedAt: new Date("2026-03-01T00:00:00Z") });
   await task("full", {
-    projectId: "p1", status: "REVIEW", title: 'Say "hi" \\ é 🎙\n\u2028', description: "x".repeat(400), response: "tab\there", outcome: "o",
+    projectId: "p1", status: "NEEDS_USER", title: 'Say "hi" \\ é 🎙\n\u2028', description: "x".repeat(400), response: "tab\there", outcome: "o",
     checkLinks: [{ label: "Open", path: "/x", steps: ["look"] }], imageUrls: ["/a.png"], agentBotId: "alpha", focusRank: 2,
     focusedAt: new Date("2026-02-01T00:00:00.007Z"), archivedAt: OLD, dependsOn: { connect: { id: "plain" } },
     steps: { create: [{ title: "1", orderIndex: 0, status: "COMPLETED" }] },
   });
   await task("parked", { status: "WAITING", waitingOn: "RESTART", waitingReason: "r", waitingSince: OLD, updatedAt: new Date("2026-04-01T00:00:00Z") });
-  await prisma.agentActivity.create({ data: { type: "task.status_changed", taskId: "full", actorType: "user", actorId: "operator", createdAt: OLD, meta: { to: "REVIEW" } } as never });
+  await prisma.agentActivity.create({ data: { type: "task.status_changed", taskId: "full", actorType: "user", actorId: "operator", createdAt: OLD, meta: { to: "NEEDS_USER" } } as never });
   await task("gone", { status: "DELETED", updatedAt: new Date("2026-05-01T00:00:00Z") });
   assert.deepEqual([await same(false), await same(true)], [3, 4]);
 });

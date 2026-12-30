@@ -1,5 +1,6 @@
 import type { Message } from "./useChatStore";
 import { toEpochSeconds } from "@/lib/dates";
+import { isLiveVoiceLine } from "./narrator/narratorLine";
 
 /** Reply identity, not physical adjacency, decides which live bubble retires.
  * Concurrent approval/HTTP turns may finish in either order. Only old rows
@@ -41,12 +42,12 @@ interface ReplyRow { role: string; id?: string; replyToMessageId?: string; local
 
 /** The prompt an assistant row answers. A linked row says so itself; an old row
  * without a link answers the prompt right above it. A local send notice and a
- * line the live call voice spoke itself (`lv-` id) answer no turn, wherever they sit. */
+ * line Narrator said on a call (`lv-` id) answer no turn, wherever they sit. */
 export function replySourceId(messages: readonly ReplyRow[], index: number): string | undefined {
   const message = messages[index];
   if (message?.role !== "assistant") return undefined;
   if (message.replyToMessageId) return message.replyToMessageId;
-  if (message.localNotice || message.id?.startsWith("lv-")) return undefined;
+  if (message.localNotice || isLiveVoiceLine(message.id)) return undefined;
   const previous = messages[index - 1];
   return previous?.role === "user" ? previous.id : undefined;
 }

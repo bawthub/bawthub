@@ -12,7 +12,7 @@ XAI_API_KEY, ...).
 import os
 import posixpath
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
@@ -379,6 +379,8 @@ class MoshiVoiceConfig(_VoiceConfig):
     mix: list[MoshiMixSource] | None = None
     # TASK-3838: playback speed at the same pitch; None is normal speed.
     speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
+    # TASK-4742: said by whoever saved the voice; wins over the scan's label.
+    gender: Literal["female", "male"] | None = None
 
     @model_validator(mode="after")
     def _strip(self) -> "MoshiVoiceConfig":
@@ -412,6 +414,8 @@ class PocketVoiceConfig(_VoiceConfig):
     source_kind: str | None = Field(
         default=None, pattern=r"^(published_preset_embedding|bundled_preset_state)$"
     )
+    # TASK-4742: not from the worker, but said by whoever saved the voice.
+    gender: Literal["female", "male"] | None = None
 
 
 class PlainVoiceConfig(_VoiceConfig):

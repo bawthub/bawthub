@@ -3,7 +3,7 @@
 // TASK-2752: the Usage page's options in the Tasks page header row (menu layers,
 // TASK-2168). Range, bots and roles live in the URL (retroFilters).
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { FilterCount } from "@/app/SecondaryNavRows";
 import { BotChip } from "@/lib/bots/BotChip";
@@ -12,17 +12,18 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
 import { Input, Select } from "@/lib/ui";
+import { revealInHeaderRow } from "@/lib/ui/ViewTabs";
 import { toolButton } from "@/app/(app)/(dashboard)/tasks/board/BoardViewControls";
 import {
-  RETRO_MAX_DAYS, RETRO_PRESETS, RETRO_ROLE_OPTIONS, atLatest, presetOf, presetRange, spanDays, stepRange,
-  useRetroView, type RetroPreset, type RetroView,
+  RETRO_MAX_DAYS, RETRO_PRESETS, RETRO_ROLE_OPTIONS, atLatest, presetOf, spanDays, stepRange, useRetroView,
+  withPreset, type RetroPreset, type RetroView,
 } from "./retroFilters";
 
 const PICKER = "h-8 px-2.5 text-caption";
 
 type Props = { view: RetroView; setView: (v: RetroView) => void };
 
-function RangePicker({ view, setView }: Props) {
+function RangePicker({ view, onPick }: { view: RetroView; onPick: (p: RetroPreset) => void }) {
   const preset = presetOf(view);
   return (
     <label className="shrink-0 w-36">
@@ -30,7 +31,7 @@ function RangePicker({ view, setView }: Props) {
       <Select<RetroPreset>
         size="sm"
         value={preset}
-        onChange={(p) => setView({ ...view, ...(p === "custom" ? {} : presetRange(p)) })}
+        onChange={onPick}
         options={RETRO_PRESETS}
         triggerClassName={PICKER}
       />
@@ -38,7 +39,7 @@ function RangePicker({ view, setView }: Props) {
   );
 }
 
-function CustomDates({ view, setView }: Props) {
+function CustomDates({ view, setView, pairRef }: Props & { pairRef: RefObject<HTMLDivElement | null> }) {
   const [error, setError] = useState<string | null>(null);
   const set = (key: "from" | "to", value: string) => {
     const next = { ...view, [key]: value };
@@ -49,14 +50,16 @@ function CustomDates({ view, setView }: Props) {
   };
   return (
     <>
-      <label className="shrink-0 w-36">
-        <span className="sr-only">From (UTC)</span>
-        <Input type="date" value={view.from} max={view.to} onChange={(e) => set("from", e.target.value)} className="h-8 py-0 text-caption" />
-      </label>
-      <label className="shrink-0 w-36">
-        <span className="sr-only">To (UTC)</span>
-        <Input type="date" value={view.to} min={view.from} onChange={(e) => set("to", e.target.value)} className="h-8 py-0 text-caption" />
-      </label>
+      <div ref={pairRef} className="flex shrink-0 items-center gap-1.5">
+        <label className="shrink-0 w-36">
+          <span className="sr-only">From (UTC)</span>
+          <Input type="date" value={view.from} max={view.to} onChange={(e) => set("from", e.target.value)} className="h-8 py-0 text-caption" />
+        </label>
+        <label className="shrink-0 w-36">
+          <span className="sr-only">To (UTC)</span>
+          <Input type="date" value={view.to} min={view.from} onChange={(e) => set("to", e.target.value)} className="h-8 py-0 text-caption" />
+        </label>
+      </div>
       {error ? <p role="alert" className="shrink-0 whitespace-nowrap text-caption text-amber-200">{error}</p> : null}
     </>
   );
@@ -110,6 +113,19 @@ function RolePicker({ view, setView }: Props) {
 export default function RetroControls() {
   const { view, setView } = useRetroView();
   const days = spanDays(view.from, view.to);
+  // Picking "Custom range" brings both dates into view on a narrow row. Only the pick does:
+  // a reload, an arrow or a date edit leaves the row where it is.
+  const datePair = useRef<HTMLDivElement>(null);
+  const pickedCustom = useRef(false);
+  const pick = (preset: RetroPreset) => {
+    pickedCustom.current = preset === "custom";
+    setView(withPreset(view, preset));
+  };
+  useLayoutEffect(() => {
+    if (!pickedCustom.current || !datePair.current) return;
+    pickedCustom.current = false;
+    revealInHeaderRow(datePair.current);
+  }, [view]);
   const arrow = `${toolButton(false)} w-8 px-0 disabled:cursor-not-allowed disabled:opacity-40`;
   return (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -119,8 +135,8 @@ export default function RetroControls() {
         aria-label={`Previous ${days} days`} title={`Previous ${days} days`}>
         <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
       </button>
-      <RangePicker view={view} setView={setView} />
-      {presetOf(view) === "custom" ? <CustomDates view={view} setView={setView} /> : null}
+      <RangePicker view={view} onPick={pick} />
+      {presetOf(view) === "custom" ? <CustomDates view={view} setView={setView} pairRef={datePair} /> : null}
       <button type="button" className={arrow} onClick={() => setView(stepRange(view, 1))} disabled={atLatest(view)}
         aria-label={`Next ${days} days`} title={`Next ${days} days`}>
         <ChevronRight className="h-3.5 w-3.5" aria-hidden />

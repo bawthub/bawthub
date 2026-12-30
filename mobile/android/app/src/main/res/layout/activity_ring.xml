@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A bot's call on a locked phone (RingActivity). Scrolls only when very large text needs it. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="@dimen/ring_top"
+        android:paddingBottom="@dimen/ring_bottom">
+
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/ring_halo"
+            android:padding="22dp">
+
+            <ImageView
+                android:id="@+id/ring_picture"
+                android:layout_width="@dimen/ring_picture"
+                android:layout_height="@dimen/ring_picture"
+                android:background="@drawable/ring_disc"
+                android:importantForAccessibility="no"
+                android:src="@mipmap/ic_launcher_round" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/ring_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:maxLines="2"
+            android:paddingHorizontal="24dp"
+            android:textColor="#E2E8F0"
+            android:textSize="@dimen/ring_name" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:text="@string/ring_kind"
+            android:textColor="#B8C4D6"
+            android:textSize="16sp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:minHeight="12dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:paddingHorizontal="@dimen/ring_side">
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <LinearLayout
+                    android:id="@+id/ring_decline"
+                    style="@style/RingButton">
+
+                    <ImageView
+                        style="@style/RingButtonCircle"
+                        android:background="@drawable/ring_decline"
+                        android:rotation="135" />
+
+                    <TextView
+                        style="@style/RingButtonLabel"
+                        android:text="@string/ring_decline" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <LinearLayout
+                    android:id="@+id/ring_answer"
+                    style="@style/RingButton">
+
+                    <ImageView
+                        style="@style/RingButtonCircle"
+                        android:background="@drawable/ring_answer" />
+
+                    <TextView
+                        style="@style/RingButtonLabel"
+                        android:text="@string/ring_answer" />
+                </LinearLayout>
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

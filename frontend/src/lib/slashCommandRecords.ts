@@ -22,6 +22,13 @@ export interface SlashCommandRecord {
   sortOrder: number;
 }
 
+/** Added to installs already in use by the `limits-slash-command` data change. */
+export const LIMITS_SLASH_RECORD: Omit<SlashCommandRecord, "id"> = {
+  trigger: "limits", title: "Limits",
+  description: "Show balances and subscription limits",
+  template: "", actionId: "limits", color: "text-sky-300", icon: "Gauge", sortOrder: 4,
+};
+
 /** The commands a new install starts with; also what the client shows until they load. */
 export const DEFAULT_SLASH_RECORDS: Array<Omit<SlashCommandRecord, "id">> = [
   {
@@ -48,4 +55,5 @@ export const DEFAULT_SLASH_RECORDS: Array<Omit<SlashCommandRecord, "id">> = [
     description: "Start a fresh session. Choose how much history to keep: 90m, 1h, 7d, 2w or 30k tokens",
     template: "/new", color: "text-emerald-300", icon: "Plus", sortOrder: 3,
   },
+  LIMITS_SLASH_RECORD,
 ];

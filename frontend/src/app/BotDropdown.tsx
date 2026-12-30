@@ -16,7 +16,7 @@ import { useSetSelectedBot } from "./useSetSelectedBot";
 import { useNavigateToBot } from "./useNavigateToBot";
 import { useSplitView } from "./chat/useSplitView";
 import type { BotSlug } from "@/lib/botSlug";
-import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
+import { useHiddenBots } from "@/lib/hiddenBots";
 
 
 interface BotDropdownProps {
@@ -54,24 +54,11 @@ function BotDropdown({
   const [hoveredSlug, setHoveredSlug] = useState<string | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
-  // Hidden bots preference
-  const hiddenBotsRaw = prefs.get<string[]>(ACCOUNT_PREF_KEYS.hiddenBots, []);
-  const hiddenBots = useMemo(() => new Set(Array.isArray(hiddenBotsRaw) ? hiddenBotsRaw : []), [hiddenBotsRaw]);
-  const hiddenCount = useMemo(() => bots.filter((b) => hiddenBots.has(b.slug)).length, [bots, hiddenBots]);
+  const { hiddenBots, toggleHideBot } = useHiddenBots(bots);
+  const hiddenCount = hiddenBots.size;
 
   // Bot order preference (shared botbar order)
   const botOrder = useBotOrder();
-
-  const toggleHideBot = useCallback((slug: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const next = new Set(hiddenBots);
-    if (next.has(slug)) {
-      next.delete(slug);
-    } else {
-      next.add(slug);
-    }
-    prefs.set(ACCOUNT_PREF_KEYS.hiddenBots, Array.from(next));
-  }, [hiddenBots, prefs]);
 
   const moveBotInGroup = useCallback((slug: string, direction: "up" | "down", groupItems: BotRecord[]) => {
     const slugs = groupItems.map((b) => b.slug);
@@ -224,7 +211,7 @@ function BotDropdown({
                             )}
                             <button
                               type="button"
-                              onClick={(e) => toggleHideBot(bot.slug, e)}
+                              onClick={(e) => { e.stopPropagation(); toggleHideBot(bot.slug); }}
                               className={`rounded p-0.5 transition-colors ${
                                 isHidden
                                   ? "text-white/70 hover:bg-white/10 hover:text-white"

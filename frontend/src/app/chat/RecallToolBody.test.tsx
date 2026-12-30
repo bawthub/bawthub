@@ -205,7 +205,7 @@ test("a truncated preview renders from the complete stored result; unreadable re
 test("a narrow header swaps to the outcome alone and keeps the whole line for screen readers", () => {
   const result = JSON.stringify({ status: "partly_answered", missing: ["the VM name"], findings: [{ source: "messages", id: "m1", quote: "Built on echo." }] });
   const html = decode(markup(<ToolCardHeaderSummary call={call(result)} />));
-  const narrow = html.match(/<span aria-hidden="true"[^>]*data-recall-narrow-outcome="1"[^>]*>([^<]*)</);
+  const narrow = html.match(/<span aria-hidden="true"[^>]*data-narrow-outcome="1"[^>]*>([^<]*)</);
   assert.equal(narrow?.[1], "Partly answered");
   assert.match(narrow![0], /class="hidden [^"]*@max-\[28rem\]\/tool-card:block/);
   assert.match(html, /@max-\[28rem\]\/tool-card:sr-only">Partly answered: 1 finding · Which scope did we choose for working memory\?</);

@@ -18,8 +18,8 @@
  * events (tool_approval_required / tool_await_result / *_resolved) keep them
  * live. Bots with nothing pending render null.
  *
- * The whole panel collapses to nothing when the queue is empty — the home screen
- * stays clean when there's nothing waiting on you.
+ * With an empty queue the panel is one quiet line on a wide Home, and nothing
+ * at all on narrower ones.
  */
 
 import { useMemo } from "react";
@@ -28,6 +28,7 @@ import { BellRing, ChevronRight, ShieldAlert } from "lucide-react";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useAppStore } from "@/lib/useAppStore";
 import { useChatStore } from "@/app/chat/useChatStore";
+import { HomeIdleLine } from "./HomeIdleLine";
 import { useHomeAttentionHydration } from "./useHomeAttentionHydration";
 import { ApprovalCard } from "@/app/chat/ApprovalCard";
 import DockedQuestion from "@/app/chat/DockedQuestion";
@@ -128,8 +129,8 @@ function CredentialProblem({ problem }: { problem: ProviderHealthEntry }) {
   );
 }
 
-export default function HomeAttention() {
-  const { bots } = useBots();
+export default function HomeAttention({ wide = false }: { wide?: boolean }) {
+  const { bots, isLoading } = useBots();
   const selectedUser = useAppStore((s) => s.selectedUser);
   const userId = selectedUser.trim();
 
@@ -171,7 +172,7 @@ export default function HomeAttention() {
   // the queue is clear.
   const empty = total === 0;
   return (
-    <section className={empty ? "contents" : "w-full max-w-2xl px-2"}>
+    <section className={empty ? "contents" : "home-content-grid__needs w-full max-w-2xl px-2"}>
       <div
         className={
           empty
@@ -179,7 +180,7 @@ export default function HomeAttention() {
             : "rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-3 shadow-[0_0_30px_-12px_rgba(245,158,11,0.5)] backdrop-blur-sm sm:p-4"
         }
       >
-        {!empty && (
+        {empty ? wide && <HomeIdleLine icon={BellRing} title="Needs you" text={isLoading ? null : "Nothing pending"} /> : (
           <div className="mb-3 flex items-center gap-2">
             <BellRing className="h-4 w-4 text-amber-300" aria-hidden />
             <h2 className="text-label font-semibold uppercase tracking-[0.16em] text-amber-100/90">

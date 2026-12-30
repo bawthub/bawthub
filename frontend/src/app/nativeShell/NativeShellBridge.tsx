@@ -10,6 +10,7 @@ import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type Call
 import { setPhoneCallPlacer, stopInApp } from "./phoneCall";
 import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
+import { onApprovalResolution } from "../notifications/approvalHistory";
 import { notify } from "@/lib/notifications/notify";
 import { refreshAppDevice } from "@/lib/notifications/webPush";
 import { connectCallSounds } from "./callSounds";
@@ -40,7 +41,8 @@ export function assistantBot(): string | null {
  *   system's call controls see it; hanging up there ends the BawtHub call.
  * - The phone's assistant button starts a call with the chosen bot.
  * - Other apps' music pauses while a spoken reply plays outside a call.
- * - A tapped notification opens its bot's chat (TASK-4005).
+ * - A tapped notification opens its bot's chat (TASK-4005); opening that chat
+ *   any other way removes it from the phone (TASK-4708).
  * - Shares from other apps, and each bot's Direct Share entry, open that bot's
  *   chat with the shared text and files (shellShare.ts).
  * - A download opens the iPhone's share sheet, or goes to Android's Downloads (downloads.ts).
@@ -224,6 +226,17 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     void shellCall("callStatus", { status, muted, label }).catch(() => {});
   };
 
+  // TASK-4708: the phone drops the notifications of a chat that is on screen.
+  let shownKey = "";
+  const syncSeen = () => {
+    if (!hasCapability(infoRef.current, "pushSeen")) return;
+    const bots = [...new Set(useVoiceCallControls.getState().panes)];
+    const key = bots.join("\u0000");
+    if (key === shownKey) return;
+    shownKey = key;
+    void shellCall("pushSeen", { bots }).catch(() => {});
+  };
+
   // The native assistant sheet's call button names the bot it was talking to;
   // the iPhone's call screen also says whether that call was muted.
   const startAssist = (d: AssistAction, source: string) => {
@@ -257,6 +270,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     // paused until the next reply; a fresh page states its focus once.
     syncFocus(true);
     syncNotification();
+    syncSeen();
     if (hasCapability(info, "push")) void refreshAppDevice().catch(() => {});
     if (hasCapability(info, "assist")) {
       void shellCall<AssistAction>("takePendingAction")
@@ -295,6 +309,10 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       syncCall();
       syncFocus();
       syncNotification();
+      syncSeen();
+    }),
+    onApprovalResolution(({ request_id }) => {
+      if (hasCapability(infoRef.current, "pushSeen")) void shellCall("pushDecided", { approval: request_id }).catch(() => {});
     }),
     onSpeechPlayingChange(() => syncFocus()),
     onShellEvent("hangupRequested", (d: { source?: string; code?: number; reason?: string | null }) => {

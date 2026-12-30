@@ -18,6 +18,7 @@ import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm, PromptRevision } from "./types";
 import { COMPACT_SIZE_KEY, compactSizeField, compactSizeSetting, useCompactSize, withSavedCompactSize } from "./compactSize";
 import { TIMEOUT_KEY, timeoutSetting, toForm } from "./botForm";
+import { liveVoiceConnected } from "./liveVoice";
 import { runtimeFields, withRemoteRuntime } from "./runtimeSwitch";
 import { profilePayload } from "./botPayload";
 import { PROMPT_CACHE_TTL_KEY, storedRow, type StoredSettingRow } from "./promptCacheTtl";
@@ -25,6 +26,8 @@ import { missingModel } from "./modelRule";
 import { persistRevisions, readRevisions } from "./revisions";
 import { isSelectionCurrent } from "./selectionGuard";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
+import { usePreferences } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { botAliasTarget, currentBotId } from "@/app/(app)/(fullscreen)/_botShell/botRouteState";
 import { keepLaterEdits } from "@/lib/keepLaterEdits";
 import { asSentence } from "@/lib/asSentence";
@@ -33,7 +36,7 @@ import { asSentence } from "@/lib/asSentence";
 interface BotRuntimeChanged {
   bot_id: string;
   renamed_from?: string;
-  identity?: { name: string };
+  identity?: { name: string; default_voice?: string | null };
   runtime?: Pick<BotProfileDetail, "agent_backend" | "agent_backend_config" | "harness" | "default_model"
     | "endpoint_id" | "secondary_endpoint_id" | "uses_tools" | "last_choice_by_runtime">;
 }
@@ -43,6 +46,7 @@ const NO_AGENT = { agent_backend: "default", endpoint_id: null, agent_compact_si
 /** The bot being edited: which one, its form against what the server has, and saving, reactivating or deleting it. */
 export function useBotEditor() {
   const queryClient = useQueryClient();
+  const { setEntry } = usePreferences();
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -76,6 +80,8 @@ export function useBotEditor() {
   // so any bot with a non-default runtime setting mis-flagged as "Unsaved" on
   // load. Snapshot the exact loaded/saved form instead.
   const [baselineForm, setBaselineForm] = useState<BotEditorForm | null>(null);
+  /** Goes up each time the form is put back to the saved bot: loaded, saved or discarded. */
+  const [settled, setSettled] = useState(0);
   // The chat menu can save this size while the editor is open beside it.
   const liveSettings = useRuntimeSettings(form ? { type: "bot", slug: loadedSlug } : null).data;
   const savedCompactSize = liveSettings && compactSizeField(liveSettings.settings);
@@ -114,6 +120,7 @@ export function useBotEditor() {
         const loadedForm = toForm(detail, defaultVoice, botSettings.settings);
         setForm(loadedForm);
         setBaselineForm(loadedForm);
+        setSettled((count) => count + 1);
         setRevisions(readRevisions(slug));
         setRevisionsSlug(slug);
 
@@ -195,18 +202,28 @@ export function useBotEditor() {
 
   const formsRef = useRef({ form, baselineForm });
   useEffect(() => { formsRef.current = { form, baselineForm }; }, [form, baselineForm]);
-  // The chat menu, another window or a bot changed how this bot runs. The event
+  // The chat menu, another window or a bot changed how this bot runs or its voice. The event
   // carries the new values, so an open editor follows without a reload.
   useEffect(() => {
     return onAppEvent("app:bot-profile-changed", (detail) => {
       const { bot_id: slug, runtime, renamed_from: from, identity } = (detail ?? {}) as Partial<BotRuntimeChanged>;
       if (identity) setActiveProfile((profile) => profile?.slug === (from ?? slug) ? { ...profile!, name: identity.name } : profile);
-      const { form: current, baselineForm: baseline } = formsRef.current;
-      if (!runtime || slug !== selectedSlugRef.current || !current || !baseline) return;
-      setActiveProfile((profile) => profile && { ...profile, ...runtime });
-      const next = withRemoteRuntime(current, baseline, runtimeFields(toForm({ slug, name: "", system_prompt: "", ...runtime })));
-      setForm(next.form);
-      setBaselineForm(next.baseline);
+      let { form: current, baselineForm: baseline } = formsRef.current;
+      if (slug !== selectedSlugRef.current || !current || !baseline) return;
+      if (identity?.default_voice !== undefined) {
+        const saved = { default_voice: identity.default_voice ?? "" };
+        setActiveProfile((profile) => profile && { ...profile, ...saved });
+        // An unsaved pick here stays; otherwise the menu follows.
+        if (current.default_voice === baseline.default_voice) current = { ...current, ...saved };
+        baseline = { ...baseline, ...saved };
+      }
+      if (runtime) {
+        setActiveProfile((profile) => profile && { ...profile, ...runtime });
+        const remote = runtimeFields(toForm({ slug, name: "", system_prompt: "", ...runtime }));
+        ({ form: current, baseline } = withRemoteRuntime(current, baseline, remote));
+      }
+      setForm(current);
+      setBaselineForm(baseline);
     });
   }, []);
 
@@ -259,21 +276,37 @@ export function useBotEditor() {
     setSaving(true);
     setError(null);
     try {
+      // Only switching to it needs the connection: a bot already on it saves its other edits without one.
+      if (form.live_voice_model && !baselineForm?.live_voice_model && !(await liveVoiceConnected())) {
+        notify.error("Connect the OpenAI API before saving, or set Live calls back to the normal voice.");
+        return "refused";
+      }
       // Only edited fields are sent, merged onto the bot as it is now. Identity
       // changes are saved only by the shared Profile editor.
       const payload = profilePayload(form, await toolsApi.getBotProfile(slug), baselineForm, selectedUser || null);
       const tags = payload.tags;
       if (Object.keys(payload).length > 0) await toolsApi.patchBotProfile(slug, payload);
+      // Whoever sets the bot's voice hears it, not one they picked for themselves before (TASK-4666).
+      if ("default_voice" in payload) setEntry(ACCOUNT_PREF_KEYS.voiceOverrides, slug, null);
       // The profile is saved even if a settings write below fails: a retry must
       // not send it again, or its own tags would come back as a conflict.
       if (isSelectionCurrent(slug, selectedSlugRef.current)) setBaselineForm((current) => current && {
         ...form,
+        live_voice_model: current.live_voice_model,
+        live_voice_name: current.live_voice_name,
+        live_voice_answers: current.live_voice_answers,
         agent_timeout: current.agent_timeout,
         agent_compact_size: current.agent_compact_size,
         agent_prompt_cache_ttl: current.agent_prompt_cache_ttl,
         history_scope: current.history_scope,
         history_scope_override: current.history_scope_override,
       });
+      // The model last, so it never answers a call with a voice or choice being replaced.
+      for (const key of ["live_voice_name", "live_voice_answers", "live_voice_model"] as const) {
+        if (form[key] === (baselineForm?.[key] ?? "")) continue;
+        if (form[key]) await saveRuntimeSetting(queryClient, scope, key, form[key]);
+        else await clearRuntimeSetting(queryClient, scope, key);
+      }
       if (timeoutEdited) {
         if (timeout === null) await clearRuntimeSetting(queryClient, scope, TIMEOUT_KEY);
         else await saveRuntimeSetting(queryClient, scope, TIMEOUT_KEY, timeout);
@@ -312,7 +345,8 @@ export function useBotEditor() {
       const savedForm = toForm(refreshed, refreshed.default_voice || "", savedSettings.settings);
       setForm((current) => current && keepLaterEdits(current, form, savedForm));
       setBaselineForm(savedForm);
-      onSaveRevision("Saved to server", refreshed.system_prompt);
+      setSettled((count) => count + 1);
+      onSaveRevision("Saved to server", refreshed.system_prompt ?? "");
       if (tags) void invalidateTagCatalog();
       // NOTE: No need to call /v1/admin/reload-bots here — the profile PATCH
       // endpoint already reloads the bot registry and invalidates the cached
@@ -425,7 +459,8 @@ export function useBotEditor() {
   }, [form, baselineForm]);
 
   return {
-    selectedSlug, setSelectedSlug, activeProfile, form, setForm, baselineForm, onTagRenamed, hasChanges, discard: () => setForm(baselineForm),
+    selectedSlug, setSelectedSlug, activeProfile, form, setForm, baselineForm, settled, onTagRenamed, hasChanges,
+    discard: () => { setForm(baselineForm); setSettled((count) => count + 1); },
     error: error ?? (botsError ? `Couldn't load your bots (${botsError.message}).` : null), loadFailed, reload: loadSelectedBotFromServer,
     revisions, setRevisions, onSaveRevision, globalPromptCacheTtl,
     saving, onSave, reactivating, onReactivate, openCreated,

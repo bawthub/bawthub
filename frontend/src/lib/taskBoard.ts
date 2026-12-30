@@ -7,7 +7,7 @@
 //
 // A lane is a set of statuses, optionally narrowed by focus and by archive
 // (TASK-1380), plus the status a dropped card takes. The kanban view groups
-// the workflow into Blocked / To do / Doing / Review / Done, with the
+// the workflow into Needs you / Review / Doing / Waiting / To do / Done, with the
 // unfocused not-started work in a Backlog drawer under To do and the archived
 // finished work in an Archived drawer under Done; the status view is one lane
 // per status.
@@ -88,12 +88,14 @@ const NOT_STARTED: readonly TaskStatus[] = ["QUEUED", "PLANNING", "REFINED"];
 export const KANBAN_DONE_STATUSES: readonly TaskStatus[] = ARCHIVABLE_STATUSES.filter((s) => s !== "CANCELLED");
 
 /**
- * Kanban reads Review (what needs the operator), Doing, Waiting, then To do
- * and Done (TASK-2718). Doing contains only In Progress; blocked and bug
+ * Kanban reads Needs you (the one lane waiting on the operator), Review
+ * (finished work its coordinator checks), Doing, Waiting, then To do and Done
+ * (TASK-2718, TASK-4685). Doing contains only In Progress; blocked and bug
  * reports have an exception lane. Focus and archive semantics are unchanged.
  * Open columns never age out.
  */
 export const KANBAN_LANES: readonly BoardLane[] = [
+  lane("needs-you", "Needs you", ["NEEDS_USER"], "NEEDS_USER"),
   lane("review", "Review", ["REVIEW"], "REVIEW"),
   lane("doing", "Doing", ["IN_PROGRESS"], "IN_PROGRESS", { focusFirst: true }),
   lane("waiting", "Waiting", ["WAITING"], "WAITING"),
@@ -118,7 +120,7 @@ export const ARCHIVED_LANE: BoardLane = lane("archived", "Archived", KANBAN_DONE
 });
 
 /** The workflow statuses, left to right. */
-const STATUS_FLOW: readonly TaskStatus[] = ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED"];
+const STATUS_FLOW: readonly TaskStatus[] = ["QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "NEEDS_USER", "COMPLETED"];
 /** Exception lanes: shown only while they hold a (matching) task. */
 const STATUS_EXCEPTIONS: readonly TaskStatus[] = ["BUG", "FAILED"];
 
@@ -357,7 +359,7 @@ function compareTasks(l: BoardLane) {
       Number(isFocused(b)) - Number(isFocused(a))
       || (isFocused(a) ? compareFocus(a, b) : compareUrgency(a, b));
   }
-  if (l.id === "review") return (a: BoardRow, b: BoardRow) => statusSinceMs(a) - statusSinceMs(b) || a.id.localeCompare(b.id);
+  if (l.id === "needs-you" || l.id === "review") return (a: BoardRow, b: BoardRow) => statusSinceMs(a) - statusSinceMs(b) || a.id.localeCompare(b.id);
   if (l.archived !== undefined) return (a: BoardRow, b: BoardRow) => statusSinceMs(b) - statusSinceMs(a) || a.id.localeCompare(b.id);
   if (isClosedLane(l)) return (a: BoardRow, b: BoardRow) => updatedMs(b) - updatedMs(a);
   return compareUrgency;

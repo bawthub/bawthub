@@ -97,6 +97,7 @@ async def test_voice_change_or_disable_uses_existing_barge_in(
     handler.chatbot = cast(
         Chatbot, SimpleNamespace(conversation_state=lambda: "bot_speaking")
     )
+    handler.front = None
     handler.interrupt_bot = AsyncMock()
     session = SessionConfig.model_validate({"tts_mode": enabled, **voice_update})
     await handler.update_session(session)

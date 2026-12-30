@@ -247,6 +247,10 @@ class Call:
     def rest(self, seconds: float) -> None:
         self._mic.extend([_QUIET] * round(seconds * SAMPLE_RATE / SAMPLES_PER_FRAME))
 
+    def unsaid_frames(self) -> int:
+        """How much of what was queued the microphone has yet to send."""
+        return len(self._mic)
+
     async def hang_up(self) -> None:
         """Close the page, and return once the server has let go of the call."""
         assert self._route is not None

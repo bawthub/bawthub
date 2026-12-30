@@ -76,7 +76,7 @@ export async function readBoardRows(
       SELECT t."id", t."shortId", t."title", t."status"::text AS "status", t."priority"::text AS "priority",
         t."agentBotId", t."focusRank", t."focusedAt", t."archivedAt", t."updatedAt", t."blockedReason",
         t."waitingOn"::text AS "waitingOn", t."waitingReason", t."waitingSince",
-        t."projectId", p."name" AS "projectName", ${STATUS_SINCE} AS "statusSince"
+        t."coordinatorBotId", t."projectId", p."name" AS "projectName", ${STATUS_SINCE} AS "statusSince"
       FROM "AgentTask" t
       LEFT JOIN "AgentProject" p ON p."id" = t."projectId"
       WHERE t."status" <> 'DELETED'${mayMatch(scope.query)}
@@ -89,7 +89,7 @@ export async function readBoardRows(
     )
     SELECT "id", "shortId", "title", "status", "priority", "agentBotId", "focusRank", "focusedAt", "archivedAt",
       "updatedAt", "blockedReason", "waitingOn", "waitingReason", "waitingSince", "statusSince",
-      "projectId", "projectName", "count"
+      "coordinatorBotId", "projectId", "projectName", "count"
     FROM folded
     ORDER BY "updatedAt" DESC`;
   return found.map(({ projectId, projectName, ...task }) => ({

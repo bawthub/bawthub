@@ -10,16 +10,17 @@
  * link or the row's task badge opens the shared task popup in place without
  * leaving the homepage; the check marks it looked at, with a few seconds of
  * Undo. Reply (TASK-4278) opens the chat of the bot that added the row, with
- * the row in the message box. Nothing renders when the list is empty.
+ * the row in the message box.
  *
- * One line per item, two on a phone (TASK-4469); home-clock.css lays it out, and
- * shows only the question or only the subject where there is no room for both.
+ * Home shows six at a time and "Full list" opens them all over it (TASK-4469).
+ * One line per item, two on a phone; home-clock.css lays it out, and shows only
+ * the question or only the subject where there is no room for both.
  */
 import { requestJson } from "@/lib/apiClient";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Reply } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Eye, Maximize2, Reply, X } from "lucide-react";
 import { TaskLink } from "@/app/tasks/TaskLink";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import Link from "@/lib/AppLink";
@@ -37,6 +38,8 @@ import { parseLookAtChanged } from "@/lib/lookAtLive";
 import { onAppEvent } from "@/lib/appEvents";
 import { useRouter } from "@/lib/routing";
 import { busyClick } from "@/lib/pressFeedback";
+import { EditorDialog } from "@/lib/ui/EditorDialog";
+import { HomeIdleLine } from "./HomeIdleLine";
 import { lookAtReference } from "./lookAtReply";
 import { getArtifact } from "./playground/api";
 import { replyInChat } from "./playground/replyInChat";
@@ -72,112 +75,201 @@ interface ListProps {
   onUndo: (() => void) | null;
   error: string | null;
   now: number;
+  /** Home has room for both columns; an empty list then keeps its place with one line. */
+  wide?: boolean;
+  /** The list has been read, so empty means empty. */
+  loaded?: boolean;
 }
 
 const ACT = "home-look-at__act inline-flex items-center justify-center rounded-xl transition-colors hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-300 active:scale-95";
+const PAGE = "h-11 w-11 text-cyan-200 disabled:pointer-events-none disabled:text-slate-500";
 const MAIN = "home-look-at__main text-body text-white/90";
 
-/** The panel itself; renders nothing with no items and nothing to undo. */
-export function HomeLookAtPanel({ items, botOf, onReply, onDismiss, onOpenTask, onUndo, error, now }: ListProps) {
-  if (items.length === 0 && !onUndo && !error) return null;
+/** Rows on one page of Home; the full list shows them all. */
+export const LOOK_AT_PAGE = 6;
+
+type RowProps = Omit<ListProps, "items" | "onUndo" | "error" | "wide" | "loaded"> & { item: LookAtItem; number: number };
+
+function LookAtRow({ item, number, botOf, onReply, onDismiss, onOpenTask, now }: RowProps) {
   // A plain click opens the card's popup here; modified clicks keep the link (new tab).
   const openInPlace = (taskRef: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     onOpenTask(taskRef);
   };
+  const linkedTask = lookAtTaskRef(item.link);
+  const bot = botOf(item.setBy);
+  const full = lookAtFullText(item);
+  // Too narrow for both columns, the line is the question: one a coordinator
+  // wrote, or a real one from the card's steps. Else it is the subject.
+  const asksFirst = Boolean(item.ask) && (!isReviewItemId(item.id) || item.ask?.endsWith("?"));
+  const main = asksFirst ? `${MAIN} home-look-at__main--asks` : MAIN;
+  const words = (
+    <>
+      <span className="home-look-at__subject">{item.text}</span>
+      {item.ask ? <span className="home-look-at__ask">{item.ask}</span> : null}
+    </>
+  );
+  return (
+    <li className="home-look-at__row">
+      <span aria-hidden className="home-look-at__num text-caption tabular-nums">{number}</span>
+      <div className="home-look-at__copy">
+        {item.link ? (
+          <Link href={item.link} prefetch={false} title={full} aria-label={full}
+            onClick={linkedTask ? openInPlace(linkedTask) : undefined}
+            className={`${main} no-underline hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300`}>
+            {words}
+          </Link>
+        ) : <span title={full} className={main}>{words}</span>}
+        <div className="home-look-at__meta text-caption">
+          {item.task ? (
+            <TaskLink taskRef={item.task} aria-label={`Open ${item.task}`}
+              className="home-look-at__task no-underline focus-visible:outline-2 focus-visible:outline-cyan-300">
+              <TaskTag shortId={item.task} className="transition-colors hover:bg-sky-400/25" />
+            </TaskLink>
+          ) : <span aria-hidden className="home-look-at__none">—</span>}
+          {bot ? <span className="home-look-at__maker"><BotChip {...bot} size="xs" truncateName /></span> : null}
+          <time dateTime={item.setAt} title={`${isReviewItemId(item.id) ? "Task updated" : "Added"} ${new Date(item.setAt).toLocaleString()}`}
+            className="home-look-at__time tabular-nums">{timeAgo(item.setAt, now, { short: true })}</time>
+        </div>
+      </div>
+      {bot ? (
+        <button type="button" onClick={(event) => busyClick(event, () => onReply(item))} aria-label={`Reply to ${bot.name} about: ${item.text}`} title={`Reply to ${bot.name}`}
+          className={`${ACT} home-look-at__reply text-cyan-300`}>
+          <Reply className="h-[18px] w-[18px]" aria-hidden />
+        </button>
+      ) : null}
+      <button type="button" onClick={() => onDismiss(item)} aria-label={`Looked at: ${item.text}`} title="Mark looked at"
+        className={`${ACT} home-look-at__check text-slate-400 hover:text-white`}>
+        <Check className="h-[18px] w-[18px]" aria-hidden />
+      </button>
+    </li>
+  );
+}
+
+function ColumnNames() {
+  return (
+    <div aria-hidden className="home-look-at__cols text-caption font-medium">
+      <span className="text-center">#</span>
+      <span>Task</span>
+      <span className="home-look-at__main">
+        <span className="home-look-at__subject">Subject</span>
+        <span className="home-look-at__ask">Question or action</span>
+      </span>
+      <span className="home-look-at__maker">From</span>
+      <span className="home-look-at__time">Updated</span>
+      <span className="home-look-at__reply">Reply</span>
+      <span className="home-look-at__check">Seen</span>
+    </div>
+  );
+}
+
+/** `inHeader`: in the title line's free space, where it covers and moves nothing. Otherwise it is
+    pinned to the bottom of what scrolls, so Undo is in reach from any row of a long list. */
+function UndoBar({ onUndo, error, inHeader = false }: Pick<ListProps, "onUndo" | "error"> & { inHeader?: boolean }) {
+  if (!onUndo && !error) return null;
+  return (
+    <div role="status" className={`flex min-h-11 items-center text-label text-slate-200 ${inHeader
+      ? "ml-3 min-w-0 gap-1"
+      : "sticky bottom-3 z-10 mx-auto mt-1 w-fit max-w-full gap-3 rounded-xl border border-white/20 bg-slate-900 pl-3.5 pr-1 shadow-lg"}`}>
+      <span className="min-w-0 flex-1 truncate">{error ?? "Marked looked at"}</span>
+      {onUndo && !error ? (
+        <button type="button" onClick={onUndo}
+          className="min-h-11 rounded-lg px-3 font-semibold text-cyan-300 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300">
+          Undo
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Every item with every column, over Home and as wide as both its columns. */
+function FullList({ items, onUndo, error, onClose, ...row }: ListProps & { onClose: () => void }) {
+  return (
+    <EditorDialog label={`Look at, all ${items.length}`} size="wide" onClose={onClose} bodyClassName="px-1 pb-2 sm:px-3"
+      header={<>
+        <Eye className="h-4 w-4 shrink-0 text-cyan-300" aria-hidden />
+        <h2 className="min-w-0 flex-1 text-reading font-semibold text-cyan-100">
+          Look at <span className="tabular-nums text-slate-400">{items.length}</span>
+        </h2>
+        <button type="button" onClick={onClose} aria-label="Close" title="Close" className={`${ACT} text-white/75 hover:text-white`}>
+          <X className="h-5 w-5" aria-hidden />
+        </button>
+      </>}>
+      {/* Its own home-shell, so the rows fit the dialog's width. */}
+      <div className="home-shell">
+        <div className="home-look-at home-look-at--full">
+          {items.length > 0 ? <ColumnNames /> : <p className="px-2 py-6 text-center text-body text-slate-300">Nothing to look at</p>}
+          <ol className="divide-y divide-white/[0.06]">
+            {items.map((item, index) => <LookAtRow key={item.id} {...row} item={item} number={index + 1} />)}
+          </ol>
+          <UndoBar onUndo={onUndo} error={error} />
+        </div>
+      </div>
+    </EditorDialog>
+  );
+}
+
+/** Six items at a time. With no items and nothing to undo it is one quiet line on a wide Home, and nothing elsewhere. */
+export function HomeLookAtPanel(props: ListProps) {
+  const { items, onUndo, error, wide = false, loaded = true, ...row } = props;
+  const [page, setPage] = useState(0);
+  const [full, setFull] = useState(false);
+  const pages = Math.max(1, Math.ceil(items.length / LOOK_AT_PAGE));
+  // Items leave the list by themselves, so the page asked for may be gone.
+  const shown = Math.min(page, pages - 1);
+  const start = shown * LOOK_AT_PAGE;
+  if (items.length === 0 && !onUndo && !error && !full) {
+    return wide ? <HomeIdleLine icon={Eye} title="Look at" text={loaded ? "Nothing to look at" : null} /> : null;
+  }
   return (
     <section aria-labelledby="home-look-at-title"
-      className="home-content-grid__lookat home-look-at min-w-0 rounded-2xl border border-cyan-300/[0.18] px-3 pb-1.5 pt-3">
-      <h2 id="home-look-at-title" className="mb-1 flex items-center gap-2 px-1 text-label font-semibold uppercase tracking-[0.16em] text-cyan-100/90">
-        <Eye className="h-4 w-4 text-cyan-300" aria-hidden /> Look at
-        {items.length > 0 ? <span className="tracking-normal tabular-nums text-slate-400">{items.length}</span> : null}
-      </h2>
+      className="home-content-grid__lookat home-look-at home-look-at--preview min-w-0 rounded-2xl border border-cyan-300/[0.18] px-3 pb-1.5 pt-1.5">
+      <header className="home-look-at__head">
+        <h2 id="home-look-at-title" className="flex items-center gap-2 px-1 text-label font-semibold uppercase tracking-[0.16em] text-cyan-100/90">
+          <Eye className="h-4 w-4 text-cyan-300" aria-hidden /> Look at
+        </h2>
+        {wide && !full ? <UndoBar inHeader onUndo={onUndo} error={error} /> : null}
+        {items.length > 0 ? (
+          <>
+            <div role="group" aria-label="Look at pages" className="home-look-at__pages text-label">
+              {pages > 1 ? (
+                <button type="button" disabled={shown === 0} onClick={() => setPage(shown - 1)} aria-label="Previous six" title="Previous six" className={`${ACT} ${PAGE}`}>
+                  <ChevronLeft className="h-4 w-4" aria-hidden />
+                </button>
+              ) : null}
+              <output aria-live="polite" className="home-look-at__range tabular-nums text-slate-200">
+                {start + 1}–{Math.min(start + LOOK_AT_PAGE, items.length)} of {items.length}
+              </output>
+              {pages > 1 ? (
+                <button type="button" disabled={shown === pages - 1} onClick={() => setPage(shown + 1)} aria-label="Next six" title="Next six" className={`${ACT} ${PAGE}`}>
+                  <ChevronRight className="h-4 w-4" aria-hidden />
+                </button>
+              ) : null}
+            </div>
+            <button type="button" aria-haspopup="dialog" onClick={() => setFull(true)}
+              className="home-look-at__open inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-label font-medium text-cyan-200 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300">
+              Full list <Maximize2 className="h-4 w-4" aria-hidden />
+            </button>
+          </>
+        ) : null}
+      </header>
       {items.length > 0 ? (
         <>
-          <div aria-hidden className="home-look-at__cols text-caption font-medium">
-            <span className="text-center">#</span>
-            <span>Task</span>
-            <span className="home-look-at__main">
-              <span className="home-look-at__subject">Subject</span>
-              <span className="home-look-at__ask">Question or action</span>
-            </span>
-            <span className="home-look-at__maker">From</span>
-            <span className="home-look-at__time">Updated</span>
-            <span className="home-look-at__reply">Reply</span>
-            <span className="home-look-at__check">Seen</span>
-          </div>
-          <ol className="divide-y divide-white/[0.06]">
-            {items.map((item, index) => {
-              const linkedTask = lookAtTaskRef(item.link);
-              const bot = botOf(item.setBy);
-              const full = lookAtFullText(item);
-              // Too narrow for both columns, the line is the question: one a coordinator
-              // wrote, or a real one from the card's steps. Else it is the subject.
-              const asksFirst = Boolean(item.ask) && (!isReviewItemId(item.id) || item.ask?.endsWith("?"));
-              const main = asksFirst ? `${MAIN} home-look-at__main--asks` : MAIN;
-              const words = (
-                <>
-                  <span className="home-look-at__subject">{item.text}</span>
-                  {item.ask ? <span className="home-look-at__ask">{item.ask}</span> : null}
-                </>
-              );
-              return (
-                <li key={item.id} className="home-look-at__row">
-                  <span aria-hidden className="home-look-at__num text-caption tabular-nums">{index + 1}</span>
-                  <div className="home-look-at__copy">
-                    {item.link ? (
-                      <Link href={item.link} prefetch={false} title={full} aria-label={full}
-                        onClick={linkedTask ? openInPlace(linkedTask) : undefined}
-                        className={`${main} no-underline hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300`}>
-                        {words}
-                      </Link>
-                    ) : <span title={full} className={main}>{words}</span>}
-                    <div className="home-look-at__meta text-caption">
-                      {item.task ? (
-                        <TaskLink taskRef={item.task} aria-label={`Open ${item.task}`}
-                          className="home-look-at__task no-underline focus-visible:outline-2 focus-visible:outline-cyan-300">
-                          <TaskTag shortId={item.task} className="transition-colors hover:bg-sky-400/25" />
-                        </TaskLink>
-                      ) : <span aria-hidden className="home-look-at__none">—</span>}
-                      {bot ? <span className="home-look-at__maker"><BotChip {...bot} size="xs" truncateName /></span> : null}
-                      <time dateTime={item.setAt} title={`${isReviewItemId(item.id) ? "Task updated" : "Added"} ${new Date(item.setAt).toLocaleString()}`}
-                        className="home-look-at__time tabular-nums">{timeAgo(item.setAt, now, { short: true })}</time>
-                    </div>
-                  </div>
-                  {bot ? (
-                    <button type="button" onClick={(event) => busyClick(event, () => onReply(item))} aria-label={`Reply to ${bot.name} about: ${item.text}`} title={`Reply to ${bot.name}`}
-                      className={`${ACT} home-look-at__reply text-cyan-300`}>
-                      <Reply className="h-[18px] w-[18px]" aria-hidden />
-                    </button>
-                  ) : null}
-                  <button type="button" onClick={() => onDismiss(item)} aria-label={`Looked at: ${item.text}`} title="Mark looked at"
-                    className={`${ACT} home-look-at__check text-slate-400 hover:text-white`}>
-                    <Check className="h-[18px] w-[18px]" aria-hidden />
-                  </button>
-                </li>
-              );
-            })}
+          <ColumnNames />
+          {/* A short last page keeps the height of a full one, so nothing below moves. */}
+          <ol className={`divide-y divide-white/[0.06] ${pages > 1 ? "home-look-at__list--paged" : ""}`}>
+            {items.slice(start, start + LOOK_AT_PAGE).map((item, index) => <LookAtRow key={item.id} {...row} item={item} number={start + index + 1} />)}
           </ol>
         </>
       ) : null}
-      {onUndo || error ? (
-        // Pinned to the bottom of the screen, so Undo is in reach from any row of a long list.
-        <div role="status" className="sticky bottom-3 z-10 mx-auto mt-1 flex min-h-11 w-fit max-w-full items-center gap-3 rounded-xl border border-white/20 bg-slate-900 pl-3.5 pr-1 text-label text-slate-200 shadow-lg">
-          <span className="min-w-0 flex-1 truncate">{error ?? "Marked looked at"}</span>
-          {onUndo && !error ? (
-            <button type="button" onClick={onUndo}
-              className="min-h-11 rounded-lg px-3 font-semibold text-cyan-300 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300">
-              Undo
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {full ? <FullList {...props} onClose={() => setFull(false)} /> : null}
+      {wide || full ? null : <UndoBar onUndo={onUndo} error={error} />}
     </section>
   );
 }
 
-export default function HomeLookAt() {
+export default function HomeLookAt({ wide = false }: { wide?: boolean }) {
   const user = useAppStore((state) => state.selectedUser);
   // The server's name for this user; the event is addressed to it.
   const { owner } = usePreferences();
@@ -223,10 +315,10 @@ export default function HomeLookAt() {
     try {
       const saved = await postDismissed(id, dismissed);
       qc.setQueryData<LookAtReply>(key, (current) => current && current.at > saved.at ? current : saved);
-    } catch (err) {
+    } catch {
       if (before) qc.setQueryData(key, before);
       setUndo(null);
-      setError(err instanceof Error ? `Couldn't save: ${err.message}` : "Couldn't save");
+      setError("Couldn't save. Try again.");
     }
   }, [qc, key]);
 
@@ -246,5 +338,5 @@ export default function HomeLookAt() {
   }, [undo, write]);
 
   return <HomeLookAtPanel items={query.data?.items ?? []} botOf={botOf} onReply={onReply} onDismiss={onDismiss} onOpenTask={openTask}
-    onUndo={undo ? onUndo : null} error={error} now={now} />;
+    onUndo={undo ? onUndo : null} error={error} now={now} wide={wide} loaded={query.isSuccess} />;
 }

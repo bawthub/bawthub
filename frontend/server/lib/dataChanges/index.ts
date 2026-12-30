@@ -1,5 +1,6 @@
 import { applyOnce } from "./applyOnce";
 import { moveOldClipVotes } from "./oldClipVotes";
+import { addLimitsCommand } from "./limitsCommand";
 import { startingMenuKept } from "./startingMenu";
 
 /**
@@ -9,7 +10,11 @@ import { startingMenuKept } from "./startingMenu";
  * too.
  */
 export function applyDataChanges(): void {
-  const changes = { menus: startingMenuKept(), "clip votes": applyOnce("old-clip-votes-to-feedback", moveOldClipVotes) };
+  const changes = {
+    menus: startingMenuKept(),
+    "clip votes": applyOnce("old-clip-votes-to-feedback", moveOldClipVotes),
+    "slash commands": applyOnce("limits-slash-command", addLimitsCommand),
+  };
   for (const [what, change] of Object.entries(changes)) {
     change.catch((error: unknown) => console.error(`[data] one-time change to ${what} failed:`, error));
   }

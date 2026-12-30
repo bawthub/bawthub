@@ -60,6 +60,10 @@ unfinished scope setup on a live-stream remount.
   or more, with content and pane the same size, and not found while correcting
   for changed content. A tool
   shrink can clamp the scroll position to the new bottom, but not away from it.
+- An older page landing above the reader is the one correction that never waits
+  out a gesture (TASK-4734): the tap on "Load older messages" usually follows a
+  swipe. `restoreLockedAnchor(true)` moves by what was inserted, in the commit that
+  inserts it, and keeps the same message as the anchor, not a new unmeasured row.
 - iOS momentum can outlast any intent window. Controller writes are tracked by
   value, and automatic pins check for pending reader movement before writing
   again. Neither a queued pin nor a coalesced scroll event can consume that move.

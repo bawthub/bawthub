@@ -36,7 +36,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import { approvalConversationHref, baseToolName, summarizeApproval } from "./approvalSummary";
 import { getToolMeta } from "./toolRegistry";
 import Link from "@/lib/AppLink";
-import { ApprovalFactList, ApprovalPrompt, ApprovalTitle } from "./ApprovalFacts";
+import { ApprovalFactList, ApprovalPrompt, ApprovalTitle, ApproveGate } from "./ApprovalFacts";
 
 const SEVERITY_STYLE: Record<string, { chip: string; ring: string; label: string }> = {
   low: { chip: "bg-sky-500/15 text-sky-200/90", ring: "border-sky-400/30 bg-sky-500/[0.05]", label: "Low" },
@@ -196,6 +196,19 @@ export function ApprovalCard({
       "aria-hidden": true,
     });
 
+    const approveButton = (
+      <button
+        type="button"
+        disabled={submitting !== null}
+        onClick={() => resolve("approve")}
+        className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-[1.6] border-emerald-400/40 bg-emerald-500/15 font-semibold text-emerald-100 hover:bg-emerald-500/25"
+        title="Approve — run it."
+      >
+        {submitting === "approve" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Check className="h-3 w-3" aria-hidden />}
+        {submitting === "approve" ? "Approving…" : "Approve"}
+      </button>
+    );
+
     return (
       <div className={`@container/approval min-w-0 [overflow-wrap:anywhere] space-y-2.5 rounded-xl border px-3.5 py-3 ${sev.ring}`}>
         {/* ── Header strip: badge + severity + bot ── */}
@@ -323,16 +336,7 @@ export function ApprovalCard({
         <div className="space-y-1.5 pt-0.5">
           {error && <p className="text-caption leading-snug text-rose-300/90">{error}</p>}
           <div className="grid grid-cols-2 @[26rem]/approval:grid-cols-4 gap-2 [&>button]:min-h-11">
-            <button
-              type="button"
-              disabled={submitting !== null}
-              onClick={() => resolve("approve")}
-              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-[1.6] border-emerald-400/40 bg-emerald-500/15 font-semibold text-emerald-100 hover:bg-emerald-500/25"
-              title="Approve — run it."
-            >
-              {submitting === "approve" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Check className="h-3 w-3" aria-hidden />}
-              {submitting === "approve" ? "Approving…" : "Approve"}
-            </button>
+            <ApproveGate toolName={pending.toolName ?? ""} noteClassName="col-span-full">{approveButton}</ApproveGate>
             <button
               type="button"
               disabled={submitting !== null}

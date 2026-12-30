@@ -9,6 +9,11 @@ const KEY = "bawthub:quota-summary:v3"; // only remote subscription windows; bal
 
 export const USAGE_REFRESH_MS = 120_000;
 
+// The last full reading, balances included, for as long as this tab lives.
+let lastReading: AllUsage | null = null;
+export const rememberUsage = (data: AllUsage): void => { lastReading = data; };
+export const lastKnownUsage = (): AllUsage | null => lastReading;
+
 /** Persist only displayed canonical fields, never provider-native raw/debug payloads. */
 export function stripUsageForStorage(data: AllUsage): AllUsage {
   return {

@@ -93,8 +93,14 @@ function stateGuidance(task: AgentTask): string[] {
     case "REVIEW":
       return [
         "Work is already submitted. Do NOT move it back to IN_PROGRESS just to look at it.",
-        "Only visually confirmable UI/UX stays in REVIEW for the user (dev URL and exact steps or screenshot). A coordinator verifies shipped non-visual work and closes it COMPLETED.",
+        `${task.coordinatorBotId ?? "A coordinator"} checks it and closes it COMPLETED, sends it back, or moves it to NEEDS_USER when only the user can take the next step.`,
         "If asked to change it: link the turn, make the change, and update `response`/`outcome`; follow the closure rule below.",
+        `Link this turn: \`tasks_associate_current(task_id="${id}")\``,
+      ];
+    case "NEEDS_USER":
+      return [
+        "Waiting on the user: `checkLinks` says where and for what. Do NOT move it back to IN_PROGRESS just to look at it.",
+        "When they have answered, link the turn and move it on: IN_PROGRESS to carry on, or REVIEW when the work is finished.",
         `Link this turn: \`tasks_associate_current(task_id="${id}")\``,
       ];
     case "BLOCKED":

@@ -14,7 +14,8 @@ import Link from "@/lib/AppLink";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { api, type Operation } from "@/lib/opsApi";
 import { copyToClipboard } from "@/lib/clipboard";
-import { factOpensPopup, parseApprovalPrompt, splitTaskRefs, type ApprovalFact } from "./approvalSummary";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { baseToolName, factOpensPopup, parseApprovalPrompt, splitTaskRefs, type ApprovalFact } from "./approvalSummary";
 
 const POPOVER_CLASS =
   "floating-glass-surface w-[min(26rem,calc(100vw-16px))] rounded-xl border border-white/15 p-3 text-caption text-white/80 shadow-xl";
@@ -229,6 +230,20 @@ export function ApprovalTitle({ title, kind }: { title: string; kind: "operation
       <TextWithTasks text={title} />
     </p>
   );
+}
+
+function AdminOnly({ className, children }: { className: string; children: ReactNode }) {
+  return useIsAdmin() ? children : (
+    <p className={`text-caption leading-snug text-white/70 ${className}`}>Only an admin can change API keys. Ask one to do it.</p>
+  );
+}
+
+/**
+ * Wraps every Approve button. Provider keys are shared by the whole install, so
+ * the server takes only an admin's Approve (TASK-4695); anyone else is told so.
+ */
+export function ApproveGate({ toolName, noteClassName = "", children }: { toolName: string; noteClassName?: string; children: ReactNode }) {
+  return baseToolName(toolName) === "provider_key" ? <AdminOnly className={noteClassName}>{children}</AdminOnly> : children;
 }
 
 /**

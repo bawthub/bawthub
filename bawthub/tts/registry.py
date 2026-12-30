@@ -273,6 +273,19 @@ class TTSProviderRegistry:
             (p for p in self._providers.values() if p.owns_voice(voice_id)), None
         )
 
+    def voice_gender(self, voice_id: str | None) -> str | None:
+        """ "female" or "male" when the catalog says so for the voice a call speaks
+        with (its id or its file); None is not known, never a guess."""
+        voice_id = self.realtime_voice_id(voice_id)
+        if not voice_id or (owner := self._owner(voice_id)) is None:
+            return None
+        known = {voice_id, owner.resolve_voice(voice_id)}
+        for voice in owner.available_voices:
+            if voice.id in known or voice.extras.get("path_on_server") in known:
+                gender = str(voice.extras.get("gender") or "").lower()
+                return gender if gender in ("female", "male") else None
+        return None
+
     async def select_template(
         self, voice_id: str | None, *, strict: bool = False
     ) -> BaseTTSProvider | None:

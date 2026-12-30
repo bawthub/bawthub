@@ -167,20 +167,21 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
         {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={(event) => busyClick(event, () => profile.refetch())}>Retry</button></p>}
       </section>
   );
-  const summaryEditor = (
+  // The server keeps a bot's summary and attributes from anyone who isn't an admin (TASK-4325).
+  const summaryEditor = readOnly ? <p className="text-body text-white/60">Only an admin can see this bot&apos;s summary and attributes.</p> : (
       <ProfileSummaryEditor
-        target={target} profile={saved} readOnly={readOnly}
+        target={target} profile={saved}
         saving={save.isPending} error={summaryError ? error?.message : undefined}
         draft={summary} setDraft={setSummary}
       />
   );
   const AttributesPanel = target.type === "user" ? UserProfileAttributesPanel : ProfileAttributesPanel;
-  const attributesPanel = (
+  const attributesPanel = readOnly ? null : (
       <AttributesPanel
         attributes={(saved.attributes ?? []).flatMap((row) => typeof row.id === "number" ? [{
           ...row, id: row.id, source: row.source ?? undefined, created_at: row.created_at ?? undefined, updated_at: row.updated_at ?? undefined,
         }] : [])}
-        saving={attributes.isPending} readOnly={readOnly}
+        saving={attributes.isPending}
         onAdd={(input) => attributes.mutateAsync(() => toolsApi.upsertProfileAttribute({ ...input, entity_type: target.type, entity_id: target.id, source: "explicit" }))}
         onUpdate={(id, next) => attributes.mutateAsync(() => toolsApi.updateProfileAttribute(id, { value: next }))}
         onDelete={(id) => attributes.mutateAsync(() => toolsApi.deleteProfileAttribute(id))}
@@ -198,10 +199,10 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
         <section aria-label="Profile summary and attributes" className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.03]">
           <button type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}
             className="flex min-h-12 w-full items-center justify-between gap-2 rounded-2xl px-3 text-left text-body text-white/80 hover:bg-white/[0.04] @md:px-4">
-            <span>Profile summary &amp; attributes <span className="text-white/45">({count})</span></span>
+            <span>Profile summary &amp; attributes{!readOnly && <> <span className="text-white/45">({count})</span></>}</span>
             {detailsOpen ? <ChevronDown className="h-4 w-4 text-white/40" /> : <ChevronRight className="h-4 w-4 text-white/40" />}
           </button>
-          {detailsOpen && <div className="space-y-3 px-3 pb-3 @md:px-4"><DesktopColumns>{summaryEditor}{attributesPanel}</DesktopColumns></div>}
+          {detailsOpen && <div className="space-y-3 px-3 pb-3 @md:px-4">{readOnly ? summaryEditor : <DesktopColumns>{summaryEditor}{attributesPanel}</DesktopColumns>}</div>}
         </section>
       </div>
     );
@@ -218,9 +219,8 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
   );
 }
 
-function ProfileSummaryEditor({ target, profile, readOnly, saving, error, draft, setDraft }: {
+function ProfileSummaryEditor({ target, profile, saving, error, draft, setDraft }: {
   target: ProfileTarget;
-  readOnly: boolean;
   profile: ProfileDetail;
   saving: boolean;
   error?: string;
@@ -236,7 +236,7 @@ function ProfileSummaryEditor({ target, profile, readOnly, saving, error, draft,
     summary={draft === null ? profile.summary ?? null : undefined} updatedAt={profile.summary_updated_at}
     rebuilding={rebuild.isPending} rebuildDisabled={saving || draft !== null}
     rebuildMessage={rebuild.error?.message ?? (rebuild.isSuccess ? "Profile summary regenerated." : null)} rebuildError={rebuild.isError}
-    onRebuild={readOnly ? undefined : () => rebuild.mutate()}
+    onRebuild={() => rebuild.mutate()}
   >
     {target.type === "user" && (draft === null ? (
       <Button size="sm" className="min-h-11" disabled={saving || rebuild.isPending} onClick={() => setDraft(profile.summary ?? "")}>Edit summary</Button>

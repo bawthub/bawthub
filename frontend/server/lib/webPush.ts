@@ -87,6 +87,8 @@ interface SubscriptionRow {
   apnsTopic: string | null;
   appServer: string | null;
   rings: boolean;
+  /** Apple's address for calls to this iPhone. */
+  ringEndpoint: string | null;
 }
 
 export interface WebPushDeps {
@@ -134,7 +136,7 @@ const defaultDeps: WebPushDeps = {
   vapid: loadVapid,
   list: (userIds) => prisma.webPushSubscription.findMany({
     where: { entityId: { in: userIds } },
-    select: { id: true, endpoint: true, p256dh: true, auth: true, apnsTopic: true, appServer: true, rings: true },
+    select: { id: true, endpoint: true, p256dh: true, auth: true, apnsTopic: true, appServer: true, rings: true, ringEndpoint: true },
   }),
   remove: async (ids) => {
     if (ids.length) await prisma.webPushSubscription.deleteMany({ where: { id: { in: ids } } });
@@ -199,14 +201,27 @@ export async function pushToUsers(
     if (!key) throw new Error("no Apple push key");
     return key;
   });
-  const sendTo = async (row: SubscriptionRow) => {
+  /** Whether it rings there. */
+  const sendTo = async (row: SubscriptionRow): Promise<boolean> => {
     if (isAppleDevice(row.endpoint)) {
       const { title, body, url, tag, image } = message;
-      await deps.sendApple(await apple(), { endpoint: row.endpoint, topic: row.apnsTopic ?? "", server: row.appServer ?? "", title, body, url, tag, image, ttl: TTL_SECONDS });
-      return;
+      const push = { endpoint: row.endpoint, topic: row.apnsTopic ?? "", server: row.appServer ?? "", title, body, url, tag, image, ttl: TTL_SECONDS };
+      if (message.ring && row.ringEndpoint) {
+        try {
+          await deps.sendApple(await apple(), { ...push, endpoint: row.ringEndpoint, ringUntil: Date.now() + RING_MS });
+          return true;
+        } catch (err) {
+          // Without Apple's answer it may ring after all, and a call never comes as both.
+          if (statusOf(err) === null) throw err;
+          console.warn(`[web-push] Apple refused a call: ${statusOf(err)}`);
+        }
+      }
+      await deps.sendApple(await apple(), push);
+      return false;
     }
     const { payload, ringing, options } = await web();
     await deps.send({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, row.rings ? ringing : payload, options);
+    return !!message.ring && row.rings;
   };
   const sentIds: string[] = [];
   const goneIds: string[] = [];
@@ -214,9 +229,8 @@ export async function pushToUsers(
   let failed = 0;
   await Promise.all(rows.map(async (row) => {
     try {
-      await sendTo(row);
+      if (await sendTo(row)) rang += 1;
       sentIds.push(row.id);
-      if (message.ring && row.rings) rang += 1;
     } catch (err) {
       const status = statusOf(err);
       if (status === 404 || status === 410) {

@@ -62,7 +62,8 @@ export function pushSupport(env: PushEnv): PushSupport {
 export type DeviceSubscription = Pick<PushSubscription, "endpoint" | "unsubscribe">;
 
 export type DevicePush =
-  | { state: "on"; subscription: DeviceSubscription }
+  /** ringScreenBlocked: Android keeps bots' calls off this phone's lock screen. */
+  | { state: "on"; subscription: DeviceSubscription; ringScreenBlocked?: boolean }
   | { state: "off" | "blocked" | "needs-home-screen" | "unsupported" }
   | { state: "app-blocked" | "app-unsupported" }
   /** The server has no Apple key yet; only its owner can add one. */
@@ -75,24 +76,29 @@ interface AppPush {
   endpoint?: string;
   /** iPhone: the app's bundle ID. */
   topic?: string;
+  /** iPhone: its address for calls, from an app that can ring. */
+  ring?: string;
   /** Android: a web push address comes with its keys. */
   keys?: { p256dh: string; auth: string };
+  /** Android 14 and later: a ring can't fill the lock screen until its switch is on. */
+  ringScreenBlocked?: boolean;
 }
 
-/** The address last saved, for whom, and whether that said the phone can ring: each can change at any app start. */
+/** The address last saved, for whom, and what that said about ringing (an iPhone's address for calls, or that an
+ *  Android phone can): each can change at any app start. */
 const APP_DEVICE_KEY = "bawthub.shell.push";
 
-function savedAppDevice(): { endpoint: string; user: string; rings: boolean } | null {
+function savedAppDevice(): { endpoint: string; user: string; rings: string | boolean } | null {
   try {
     const value = JSON.parse(localStorage.getItem(APP_DEVICE_KEY) ?? "null") as { endpoint?: unknown; user?: unknown; rings?: unknown } | null;
     return typeof value?.endpoint === "string" && typeof value.user === "string"
-      ? { endpoint: value.endpoint, user: value.user, rings: value.rings === true } : null;
+      ? { endpoint: value.endpoint, user: value.user, rings: typeof value.rings === "string" ? value.rings : value.rings === true } : null;
   } catch {
     return null;
   }
 }
 
-function rememberAppDevice(endpoint: string | null, rings = false): void {
+function rememberAppDevice(endpoint: string | null, rings: string | boolean = false): void {
   try {
     if (endpoint) localStorage.setItem(APP_DEVICE_KEY, JSON.stringify({ endpoint, user: useAppStore.getState().selectedUser, rings }));
     else localStorage.removeItem(APP_DEVICE_KEY);
@@ -111,7 +117,7 @@ const appDevice = (endpoint: string): DeviceSubscription => ({
 });
 
 const appCanPush = async () => hasCapability(await shellInfo(), "push");
-const appCanRing = async () => hasCapability(await shellInfo(), "ring");
+const appRings = async ({ keys, ring }: AppPush) => (keys ? hasCapability(await shellInfo(), "ring") : ring ?? false);
 const onIphone = async () => (await shellInfo())?.platform === "ios";
 
 async function appPush(): Promise<DevicePush> {
@@ -122,14 +128,19 @@ async function appPush(): Promise<DevicePush> {
     const { ready, owner } = (await res.json()) as { ready: boolean; owner?: boolean };
     if (!ready) return { state: "app-needs-key", owner: owner === true };
   }
-  const { permission, endpoint } = await shellCall<AppPush>("pushState");
+  const { permission, endpoint, ringScreenBlocked } = await shellCall<AppPush>("pushState");
   if (permission === "denied") return { state: "app-blocked" };
   // Offline, the phone may not know its address; the one saved last still says whether it is on.
   const saved = savedAppDevice();
   const at = endpoint ?? (saved?.user === useAppStore.getState().selectedUser ? saved.endpoint : undefined);
-  if (permission === "granted" && at && (await isSaved(at))) return { state: "on", subscription: appDevice(at) };
+  if (permission === "granted" && at && (await isSaved(at))) {
+    return { state: "on", subscription: appDevice(at), ...(ringScreenBlocked ? { ringScreenBlocked } : {}) };
+  }
   return { state: "off" };
 }
+
+/** Opens Android's switch for calls on the lock screen; resolves when the user is back. */
+export const openRingScreenSettings = (): Promise<void> => shellCall("ringScreenSettings");
 
 /** Whether this device gets the signed-in account's notifications, or why it can't.
  *  Rejects when that couldn't be checked: "off" is only ever a real answer. */
@@ -160,7 +171,7 @@ async function saveChangedAddress(): Promise<void> {
   const now = await shellCall<AppPush>("pushState");
   const { endpoint } = now;
   const moved = endpoint !== saved.endpoint;
-  if (!endpoint || (!moved && saved.rings === (await appCanRing()))) return;
+  if (!endpoint || (!moved && saved.rings === (await appRings(now)))) return;
   // iPhone: turned off meanwhile by the Home Screen web app, so it stays off. On Android only this
   // app turns itself off, which clears `saved`: an old address that is gone was dropped by the
   // server because it had expired, and the new one takes its place.
@@ -193,13 +204,14 @@ async function registration():Promise<ServiceWorkerRegistration> {
 
 /** On an iPhone with the app's address for this server, so a tapped notification opens here and
  *  not on another one. The Android app has an address per server and knows it by that. */
-async function saveApp(endpoint: string, { topic, keys }: AppPush): Promise<void> {
-  const rings = await appCanRing();
-  await save(keys ? { endpoint, keys, rings } : { endpoint, topic, server: window.location.origin });
+async function saveApp(endpoint: string, app: AppPush): Promise<void> {
+  const { topic, keys, ring } = app;
+  const rings = await appRings(app);
+  await save(keys ? { endpoint, keys, rings: rings === true } : { endpoint, topic, ring, server: window.location.origin });
   rememberAppDevice(endpoint, rings);
 }
 
-async function save(device: PushSubscriptionJSON | { endpoint: string; keys: object; rings: boolean } | { endpoint: string; topic?: string; server: string }): Promise<void> {
+async function save(device: PushSubscriptionJSON | { endpoint: string; keys: object; rings: boolean } | { endpoint: string; topic?: string; ring?: string; server: string }): Promise<void> {
   const res = await fetch(`${BASE}/subscriptions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

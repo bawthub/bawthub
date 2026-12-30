@@ -1,9 +1,4 @@
-/** Respect the shared hidden-bot preference without trusting persisted data's shape. */
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
-export function visibleHomeBots<T extends { slug: string }>(bots: T[], hidden: unknown): T[] {
-  const hiddenSlugs = new Set(Array.isArray(hidden) ? hidden : []);
-  return bots.filter((bot) => !hiddenSlugs.has(bot.slug));
-}
 
 /**
  * Working bots first, then most recently active. Activity is the latest turn

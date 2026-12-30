@@ -17,6 +17,7 @@ Object.defineProperties(globalThis, {
   document: { configurable: true, value: window.document },
   navigator: { configurable: true, value: window.navigator },
   HTMLElement: { configurable: true, value: window.HTMLElement },
+  requestAnimationFrame: { configurable: true, value: (run: () => void) => setTimeout(run, 0) },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 

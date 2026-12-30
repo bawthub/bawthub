@@ -16,6 +16,6 @@ export interface HomeTask {
 }
 
 export interface TaskHomeReply {
-  counts: { doing: number; review: number; blocked: number };
+  counts: { doing: number; "needs-you": number; blocked: number };
   tasks: HomeTask[];
 }

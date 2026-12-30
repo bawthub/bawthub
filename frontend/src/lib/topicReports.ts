@@ -194,6 +194,13 @@ function earlierThatDay({ report, previous, timezone }: ReportWatch): TopicRepor
   return dayNumber(new Date(report.slot), timezone) === dayNumber(new Date(previous.slot), timezone) ? previous : null;
 }
 
+/** The finished report has a story or a headline to read, as llm-bawt's `_TOLD` counts one. */
+const toldNews = (report: TopicReport | null): boolean =>
+  !!report?.items.length && ["written", "headlines", "nothing_new"].includes(report.status);
+
+/** The start page offers reports on a phone once one has told something, until they say no. */
+export const offersPhone = (watch: ReportWatch | null): boolean => !!watch && !watch.phone_declined && toldNews(watch.report);
+
 /** "Nothing new in space today", or "Nothing else new" when an earlier report that day had news. */
 export const nothingNew = (watch: ReportWatch): string =>
   `Nothing ${earlierThatDay(watch) ? "else " : ""}new in ${watch.report?.noun ?? watch.noun} today`;

@@ -66,7 +66,7 @@ type Marker = typeof MARKERS[number];
 
 /** Statuses an assignment can hand over; anything else is the assigner's explicit choice. */
 const HANDOFF_STATUSES = new Set(["QUEUED", "IN_PROGRESS"]);
-/** A bot holding one of these is busy; WAITING, REVIEW and BLOCKED don't count. */
+/** A bot holding one of these is busy; WAITING, REVIEW, NEEDS_USER and BLOCKED don't count. */
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "PLANNING"]);
 /** Which waiting card a freed bot gets first: highest priority, then longest waiting. */
 export function byHandoffOrder(a: { priority: TaskPriority; updatedAt: Date }, b: { priority: TaskPriority; updatedAt: Date }): number {

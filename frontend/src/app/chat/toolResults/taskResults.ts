@@ -4,7 +4,7 @@
  * models plus a one-line header summary each. React-free.
  */
 
-import { asRecord, clip, everyRow, finishedResult, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
+import { asRecord, clip, closeJson, everyRow, finishedResult, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 import { reviewOf, type Review } from "./taskReviewResults";
 
 const TASK_ID = /^TASK-\d+$/;
@@ -367,7 +367,8 @@ export function taskListSummary(call: Call): string | null {
 }
 
 function oneTask(task: { shortId: string; title: string; status?: string }): string {
-  return [task.shortId, task.status, clip(task.title, 60)].filter(Boolean).join(" · ");
+  // The row truncates the name to the room it has.
+  return [task.shortId, task.status, clip(task.title, 300)].filter(Boolean).join(" · ");
 }
 
 /** "chars 2,601–5,200 of 9,000" for a page that is not the whole value; null otherwise. */
@@ -394,6 +395,32 @@ export function taskReadSummary(call: Call & { arguments?: unknown }): string | 
   if (read.kind === "doc") return oneTask(read.doc);
   const { page } = read;
   if (page.content.type === "task" && !pageRange(page)) return oneTask(page.content.task);
+  return [askedTask(call), page.path, pageCount(page.content), pageRange(page)].filter(Boolean).join(" · ");
+}
+
+function askedTask(call: { arguments?: unknown }): string | null {
   const ref = str(toolArgs(call.arguments).task_id);
-  return [ref && TASK_ID.test(ref) ? ref : null, page.path, pageCount(page.content), pageRange(page)].filter(Boolean).join(" · ");
+  return ref && TASK_ID.test(ref) ? ref : null;
+}
+
+const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
+const WHOLE_FIELD = String.raw`\s*${JSON_STRING}\s*:\s*(?:${JSON_STRING}|[\w.+-]+)\s*,`;
+/** The plain fields a task read opens with. Each ends in a comma, so none is cut short. */
+const READ_OPENING = new RegExp(String.raw`^\s*\{\s*"view"\s*:\s*"(?:summary"\s*,\s*"task"\s*:\s*\{|detail"\s*,)((?:${WHOLE_FIELD})+)`);
+
+function readOpening(value: unknown): Json | null {
+  const fields = typeof value === "string" ? READ_OPENING.exec(value)?.[1] : undefined;
+  return fields ? asRecord(closeJson(`{${fields}`, "cut")) : null;
+}
+
+/** The same line from a preview cut partway (TASK-4673): the number, status and name come before the long fields. */
+export function cutTaskReadSummary(call: Call & { arguments?: unknown }): string | null {
+  const opening = finishedResult(call, (raw) => readOpening(raw)
+    ?? unwrapToolResult(typeof raw === "string" ? closeJson(raw, "cut") : raw, readOpening));
+  if (!opening) return null;
+  const path = str(opening.path);
+  if (path) return [askedTask(call), path].filter(Boolean).join(" · ");
+  const shortId = str(opening.shortId);
+  const title = str(opening.title);
+  return shortId && title ? oneTask({ shortId, title, status: str(opening.status) }) : null;
 }

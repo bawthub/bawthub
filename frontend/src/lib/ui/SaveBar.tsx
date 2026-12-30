@@ -23,13 +23,18 @@ export type SaveSection = {
    * was sent and the section already said what to fix; the edits stay. */
   save?: () => Promise<boolean | "refused" | void>;
   discard: () => void;
+  /** What to do before this section can be saved. The bar says it and turns Save off. */
+  blocked?: string | false;
   /** True when these search params open another record on the same page. */
   leavesOn?: (params: URLSearchParams) => boolean;
 };
 
+/** `inBar`: whether the bar saves it. */
+type DirtySection = { inBar: boolean; blocked: string };
+
 type Registry = {
   register: (id: string, section: { current: SaveSection }) => () => void;
-  setDirty: (id: string, dirty: boolean, inBar: boolean) => void;
+  setDirty: (id: string, dirty: DirtySection | null) => void;
   dirty: boolean;
   /** Ask before throwing edits away; true when there are none or the user agrees. Discards on agree.
    * `action` is the word for what throws them away. */
@@ -46,7 +51,8 @@ export function useSaveSection(section: SaveSection) {
   useLayoutEffect(() => { latest.current = section; });
   useLayoutEffect(() => registry?.register(id, latest), [registry, id]);
   const inBar = !!section.save;
-  useEffect(() => registry?.setDirty(id, section.dirty, inBar), [registry, id, section.dirty, inBar]);
+  const blocked = section.blocked || "";
+  useEffect(() => registry?.setDirty(id, section.dirty ? { inBar, blocked } : null), [registry, id, section.dirty, inBar, blocked]);
 }
 
 /**
@@ -83,24 +89,27 @@ export function SaveBarScope({ children, own = false }: { children: ReactNode; /
 
 function PageSaveBar({ children }: { children: ReactNode }) {
   const sections = useRef(new Map<string, { current: SaveSection }>());
-  /** Each section with unsaved edits, and whether the bar saves it. */
-  const [dirtyIds, setDirtyIds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  /** Each section with unsaved edits. */
+  const [dirtyIds, setDirtyIds] = useState<ReadonlyMap<string, DirtySection>>(new Map());
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const dirty = dirtyIds.size > 0;
-  const barDirty = [...dirtyIds.values()].includes(true);
+  const inBar = [...dirtyIds.values()].filter((section) => section.inBar);
+  const barDirty = inBar.length > 0;
+  const blocked = inBar.find((section) => section.blocked)?.blocked;
   // The failure was about edits that are gone now.
   if (failed && !barDirty && !saving) setFailed(null);
 
-  const setDirty = useCallback((id: string, next: boolean, inBar: boolean) => setDirtyIds((current) => {
-    if (current.get(id) === (next ? inBar : undefined)) return current;
+  const setDirty = useCallback((id: string, next: DirtySection | null) => setDirtyIds((current) => {
+    const was = current.get(id);
+    if (was?.inBar === next?.inBar && was?.blocked === next?.blocked) return current;
     const copy = new Map(current);
-    if (next) copy.set(id, inBar); else copy.delete(id);
+    if (next) copy.set(id, next); else copy.delete(id);
     return copy;
   }), []);
   const register = useCallback((id: string, section: { current: SaveSection }) => {
     sections.current.set(id, section);
-    return () => { sections.current.delete(id); setDirty(id, false, false); };
+    return () => { sections.current.delete(id); setDirty(id, null); };
   }, [setDirty]);
 
   const dirtySections = () => [...sections.current.values()].filter((section) => section.current.dirty);
@@ -166,11 +175,11 @@ function PageSaveBar({ children }: { children: ReactNode }) {
             <span className="flex min-w-0 flex-1 items-center gap-2 text-body text-white/85">
               {saving ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
                 : <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />}
-              <span className="truncate">{saving ? "Saving…" : "Unsaved changes"}</span>
+              <span className="truncate">{saving ? "Saving…" : blocked || "Unsaved changes"}</span>
               {failed && <span role="alert" className="truncate text-caption text-red-300">{failed}</span>}
             </span>
             <Button variant="ghost" className="min-h-11" disabled={saving} onClick={() => discard(true)}>Discard</Button>
-            <Button variant="primary" className="min-h-11" disabled={saving} onClick={() => void save()}>Save</Button>
+            <Button variant="primary" className="min-h-11" disabled={saving || !!blocked} onClick={() => void save()}>Save</Button>
           </div>
         </div>
       )}

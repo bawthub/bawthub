@@ -7,7 +7,7 @@
  * chronological feed, and cross-references with pending questions, tasks,
  * and live streaming state. The result is a unified timeline where every
  * entry is either a user prompt (with its resolution status) or an action
- * item (question, review, failure, queued task).
+ * item (question, needs-you card, failure, queued task).
  *
  * Design: no LLM calls on load. Loads once, then stays live from the stream.
  */
@@ -44,7 +44,7 @@ const TIMELINE_TURNS_KEY = "relay-timeline-turns";
 export type TimelineKind =
   | "turn"      // user prompt → bot response cycle
   | "question"  // pending AskUserQuestion (bot blocked on user)
-  | "review"    // task awaiting review
+  | "needs-you" // task waiting on the user
   | "blocked"   // task BLOCKED on the user (TASK-1368)
   | "failed"    // task failed
   | "queued"    // task queued for dispatch
@@ -229,14 +229,14 @@ export function useTimelineData(): TimelineData {
     refetchOnWindowFocus: false,
     staleTime: Infinity,
     queryFn: async () => {
-      const [reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks] = await Promise.all([
-        listByStatus("REVIEW"),
+      const [needsUserTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks] = await Promise.all([
+        listByStatus("NEEDS_USER"),
         listByStatus("BLOCKED"),
         listByStatus("FAILED"),
         listByStatus("QUEUED"),
         listByStatus("IN_PROGRESS"),
       ]);
-      return { reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks };
+      return { needsUserTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks };
     },
   });
 
@@ -261,7 +261,7 @@ export function useTimelineData(): TimelineData {
       };
     }
 
-    const { reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks } = raw;
+    const { needsUserTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks } = raw;
     const workingBotIds = streamingBotIds;
     const approvalBotIds = new Set(
       Object.entries(pendingApprovalsByBot).filter(([, bucket]) => Object.keys(bucket).length > 0).map(([botId]) => botId),
@@ -370,10 +370,10 @@ export function useTimelineData(): TimelineData {
       });
     }
 
-    for (const t of reviewTasks) {
+    for (const t of needsUserTasks) {
       entries.push({
-        id: `review:${t.id}`,
-        kind: "review",
+        id: `needs-you:${t.id}`,
+        kind: "needs-you",
         botId: t.agentBotId ?? "",
         botName: nameFor(t.agentBotId),
         botSlug: t.agentBotId ?? "",
@@ -513,7 +513,7 @@ export function useTimelineData(): TimelineData {
         (e) =>
           e.botId === bot.slug &&
           e.needsAction &&
-          (e.kind === "question" || e.kind === "review" || e.kind === "blocked" || e.kind === "failed"),
+          (e.kind === "question" || e.kind === "needs-you" || e.kind === "blocked" || e.kind === "failed"),
       ).length;
 
       const status: FleetBot["status"] = workingBotIds.has(bot.slug)

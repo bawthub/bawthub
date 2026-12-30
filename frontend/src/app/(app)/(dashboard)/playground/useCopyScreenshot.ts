@@ -8,7 +8,7 @@ export type CopyScreenshot = { state: ScreenshotState; copy: () => void };
 
 const SHOWN_MS = 2_500;
 /** The viewer's own background, behind documents and text. */
-const VIEWER_BACKGROUND = "rgb(2 6 23)";
+export const VIEWER_BACKGROUND = "rgb(2 6 23)";
 const COPYABLE = new Set<PlaygroundArtifact["kind"]>(["html", "markdown", "text", "image"]);
 
 function download(blob: Blob, title: string) {

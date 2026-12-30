@@ -10,6 +10,7 @@ import { saveBaseSystemPrompt } from "./saveBaseSystemPrompt";
 import ToolDiffViewer from "./ToolDiffViewer";
 import { Notice } from "@/lib/ui/Notice";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { ADMIN_ONLY_INSTRUCTIONS } from "@/lib/useIsAdmin";
 
 const REFINE_INSTRUCTION_KEY = "chat.system_prompt_refine_instruction";
 
@@ -119,6 +120,8 @@ export default function QuickSystemPromptEditor({
     };
 
     const loadBase = (nextProfile: BotProfileDetail) => {
+      // Withheld, not blank: never offer an empty box to save over it.
+      if (nextProfile.system_prompt === null) throw new Error(ADMIN_ONLY_INSTRUCTIONS);
       setMode("base");
       setProfile(nextProfile);
       setDraft(nextProfile.system_prompt || "");

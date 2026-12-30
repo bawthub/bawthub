@@ -6,8 +6,8 @@ import test from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { resolveActor } from "../lib/agentActivity";
-import { setRequestUser } from "../lib/identity/requestUser";
-import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
+import { requestUser, setRequestUser } from "../lib/identity/requestUser";
+import { botTurnUser, verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { createServiceAuth } from "./serviceAuth";
 
 const TOKEN = "k".repeat(40);
@@ -51,6 +51,18 @@ test("sessions on: the valid token plus a bot id is that bot; a cron header is t
     actor: { actorType: "system", actorId: "service" }, verified: true,
   });
   assert.equal((await who(app({ sessions: true }), { ...auth, "x-agent-bot-id": "bad id!" })).status, 400);
+});
+
+test("the person whose turn a bot writes from is believed only beside the token, and never becomes the request's user", async () => {
+  for (const sessions of [true, false]) {
+    const a = new Hono<AppEnv>();
+    a.use("*", createServiceAuth({ sessions, env }));
+    a.get("/for", (c) => c.json({ forUser: botTurnUser(c), user: requestUser(c) }));
+    const read = async (headers: Record<string, string>) =>
+      (await a.request("/for", { headers: { "x-agent-bot-id": "byte", "x-agent-for-user": "sam", ...headers } })).json();
+    assert.deepEqual(await read({ authorization: `Bearer ${TOKEN}` }), { forUser: "sam", user: null });
+    assert.deepEqual(await read({}), { forUser: null, user: null });
+  }
 });
 
 test("sessions on: a wrong token is 401, with or without a bot header", async () => {

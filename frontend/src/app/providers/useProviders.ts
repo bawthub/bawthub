@@ -222,6 +222,12 @@ export function splitNumbered(id: string): { base: string; number: number } {
   return match ? { base: match[1], number: Number(match[2]) } : { base: id, number: 1 };
 }
 
+/** The catalog vendor an account or key belongs to: `claude-2` → `anthropic`. */
+export function vendorForAccount(id: string): string | undefined {
+  const base = splitNumbered(id).base.replaceAll("_", "-");
+  return Object.keys(VENDOR_ADAPTERS).find((vendor) => VENDOR_ADAPTERS[vendor].includes(base));
+}
+
 /** `claude`, or `claude-N` for a later Claude subscription (TASK-3033). */
 export function isClaudeAccountId(id: string | null | undefined): boolean {
   return !!id && splitNumbered(id).base === "claude";
@@ -298,6 +304,8 @@ function post(path: string, body?: unknown) {
   });
 }
 
+const askedBy = (botId?: string) => botId ? `?bot_id=${encodeURIComponent(botId)}` : "";
+
 export const providersApi = {
   list: async (): Promise<ProviderDescriptor[]> =>
     (await request("")).providers as ProviderDescriptor[],
@@ -329,11 +337,12 @@ export const providersApi = {
     >,
 
   // API key (openrouter, any future api_key adapter): validate + persist.
-  setApiKey: (id: string, apiKey: string) =>
-    post(`/${id}/connect/api-key`, { api_key: apiKey }),
+  // `botId`: the bot whose form asked for the key, for the server's record.
+  setApiKey: (id: string, apiKey: string, botId?: string) =>
+    post(`/${id}/connect/api-key${askedBy(botId)}`, { api_key: apiKey }),
   // TASK-4548: another key of the same provider, with its own name, credit and spend.
-  addKey: (id: string, key: { name: string; api_key: string; credits?: { amount_usd: number; expires_at: number | null }[] }) =>
-    post(`/${splitNumbered(id).base}/keys`, key) as Promise<{ provider_id: string; key: ProviderKey; background_model: string | null }>,
+  addKey: (id: string, key: { name: string; api_key: string; credits?: { amount_usd: number; expires_at: number | null }[] }, botId?: string) =>
+    post(`/${splitNumbered(id).base}/keys${askedBy(botId)}`, key) as Promise<{ provider_id: string; key: ProviderKey; background_model: string | null }>,
   renameKey: (id: string, name: string) =>
     request(`/${id}/key`, { method: "PATCH", body: JSON.stringify({ name }) }),
 

@@ -13,7 +13,6 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-import sphn
 from fastapi import WebSocket
 
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
@@ -26,7 +25,9 @@ from bawthub.tts.base_provider import (
     BaseTTSProvider,
     TTSProviderError,
     TTSWordTiming,
+    word_fields,
 )
+from bawthub.tts.opus_output import OpusOutput
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.segmented import SegmentedTTS, segment_idle_s
 from bawthub.tts.stream_line import open_stream
@@ -63,7 +64,7 @@ class Sink:
 
     ws: WebSocket
     lock: asyncio.Lock
-    opus: sphn.OpusStreamWriter
+    opus: OpusOutput
     seq_box: list[int]
     on_done: Callable[[Any], None] | None = None
     # Called when the turn starts waiting for a speech stream (TASK-3855).
@@ -102,7 +103,7 @@ class TurnSynth:
         turn_id: str,
         template: BaseTTSProvider,
         engine_voice: str,
-        opus_writer: sphn.OpusStreamWriter,
+        opus_writer: OpusOutput,
         seq_box: list[int],
         on_done: Callable[[TurnSynth], None] | None = None,
         recorder: ResponseRecorder | None = None,
@@ -141,7 +142,10 @@ class TurnSynth:
             level=VoiceLevel(getattr(template, "provider_name", None), engine_voice),
             fail_fast=True,
             on_segment_end=self._flush_tail,
+            on_bubble_end=self._tell_bubble_end,
         )
+        # Whether text was given since the last bubble end (TASK-4681).
+        self._bubble_open = False
         # When true, text_delta stays visual-only; TTS receives the separate
         # scrubbed tts_delta stream and optional terminal scrubbed recovery.
         self.defer_tts = False
@@ -150,6 +154,8 @@ class TurnSynth:
         self.started_at: float | None = None
         # Whether the user's own message started it.
         self.user_started = False
+        # The message it answers, which decides whether a call silences it.
+        self.trigger: str | None = None
         self._scrubbed_prefix = ""
         # Scrubbed-stream offset where this synth's speech begins. None for a
         # turn joined midway (TASK-3364): the first block's offset sets it.
@@ -268,11 +274,29 @@ class TurnSynth:
             await self._flush_opening()
             await self._speech.end_segment()
 
+    async def end_bubble(self) -> None:
+        """The bot started a tool: its text bubble is complete (TASK-4681).
+
+        Once the bubble has played out the page is told, so another bot's
+        waiting bubble can go next while this turn works on.
+        """
+        async with self._input_lock:
+            if self._text_closed or not self._bubble_open:
+                return
+            self._bubble_open = False
+            self._disarm_idle()
+            await self._flush_opening()
+            await self._speech.end_bubble()
+
+    async def _tell_bubble_end(self) -> None:
+        await self._send_json({"type": "bubble_end", "turn_id": self.turn_id})
+
     async def feed(self, text: str) -> None:
         if self._drain_task is None or not text or self._length_limited:
             return
         if text.strip():
             self._last_text = text
+            self._bubble_open = True
         self._arm_idle()
         if self._opening is not None:
             # TASK-2949: hold a tiny opening ("Right,") until there's enough
@@ -340,6 +364,7 @@ class TurnSynth:
             ):
                 return
             self._arm_idle()
+            self._bubble_open = True
             await self._flush_opening()
             await self._send(f" {text.strip()} ")
 
@@ -478,13 +503,10 @@ class TurnSynth:
                 # TASK-3223: the avatar subtitle lights each word when the
                 # audio reaches it. `at` is seconds into this turn's audio,
                 # the same clock as the audio frames' `t`.
+                if self._recorder is not None:
+                    self._recorder.word(msg)
                 await self._send_json(
-                    {
-                        "type": "word",
-                        "turn_id": self.turn_id,
-                        "text": msg.text,
-                        "at": round(msg.start_s, 3),
-                    }
+                    {"type": "word", "turn_id": self.turn_id, **word_fields(msg)}
                 )
                 continue
             pcm = np.array(msg.pcm, dtype=np.float32)
@@ -619,6 +641,10 @@ class TurnView:
     async def speak_aside(self, text: str) -> None:
         if self.synth.owns_input(self.sink):
             await self.synth.speak_aside(text)
+
+    async def end_bubble(self) -> None:
+        if self.synth.owns_input(self.sink):
+            await self.synth.end_bubble()
 
     async def finish(self, fallback_text: str | None = None) -> None:
         if self.synth.owns_input(self.sink):

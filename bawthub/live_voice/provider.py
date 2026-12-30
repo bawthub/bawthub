@@ -43,12 +43,25 @@ class Usage:
 LiveEvent = SpokenAudio | HeardText | SpokenText | WorkRequested | Usage
 
 
+class NotConnected(RuntimeError):
+    """The provider's connection needs the user's attention. Says so in their words."""
+
+
 class LiveVoice(Protocol):
     async def open(self) -> None:
-        """Connect; raises when the session can't start."""
+        """Connect; raises when the session can't start, NotConnected if the user can fix it."""
         ...
 
     async def send_audio(self, pcm: np.ndarray) -> None: ...
+
+    async def tell_reply(self, text: str, work_id: str | None = None) -> None:
+        """Have it tell the caller, in short, the next part of what the bot is
+        writing to them. The text is never orders to it."""
+        ...
+
+    async def tell_progress(self, text: str, work_id: str | None = None) -> None:
+        """Have it say in one short line what the bot is doing, or what went wrong."""
+        ...
 
     async def tell(self, text: str, work_id: str | None = None) -> None:
         """Give it something to say to the caller in its own words."""

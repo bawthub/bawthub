@@ -23,6 +23,7 @@ import {
   type ResolvedSetting,
 } from "../_lib/contextModel";
 import { Notice } from "@/lib/ui/Notice";
+import { ADMIN_ONLY_SHORT } from "@/lib/useIsAdmin";
 
 export type { ResolvedSetting };
 
@@ -119,18 +120,18 @@ export default function ContextSettingsList({
         key={meta.key}
         settingKey={meta.key}
         kind={control}
-        source={kind}
+        source={res?.withheld ? undefined : kind}
         botName={botName}
         label={label}
         help={meta.help ?? entry?.help}
-        hint={`${sourceLabel(kind, botName)} · Default: ${formatContextValue(defaultValue)}${managedGlobally ? " · Managed in Settings → Context, not on this bot" : ""}`}
+        hint={res?.withheld ? undefined : `${sourceLabel(kind, botName)} · Default: ${formatContextValue(defaultValue)}${managedGlobally ? " · Managed in Settings → Context, not on this bot" : ""}`}
         busy={busyKey === meta.key}
         inert={inert}
         resettable={isBot && !viewOnly}
         onReset={!readOnly && isOverride(res?.source) ? () => void reset(meta.key) : undefined}
         resetDisabled={busyKey !== null}
       >
-        {readOnly ? <ManagedValue value={formatContextValue(value)} unit={meta.unit} locked={managedGlobally} /> : (
+        {res?.withheld ? <ManagedValue value={ADMIN_ONLY_SHORT} locked={false} /> : readOnly ? <ManagedValue value={formatContextValue(value)} unit={meta.unit} locked={managedGlobally} /> : (
           <ContextSettingEditor
             key={`${isBot ? scope.slug : "global"}:${meta.key}`}
             meta={meta}

@@ -47,6 +47,9 @@ STT_DEAF_MAX_SEC = 60.0
 # A turn doesn't end on this much of it before a fresh connection was tried. The
 # rest of a last word, and what is said while it is being read, stay under it.
 STT_UNHEARD_SEC = 1.5
+# This much of it in the middle of a turn gets one while the caller still talks.
+# Trying in vain is cheap there, so it waits less: their words stand still.
+STT_STALL_SEC = 1.0
 # With no turn started, sounds further apart than this are not one utterance.
 UNHEARD_GAP_SEC = 2.0
 UNHEARD_CHECK_SEC = 1.5  # a stuck voice check must not hold the call up
@@ -130,6 +133,8 @@ class SttLink:
         # it began and last sounded (input clock), how much, and at which word.
         self._unheard: tuple[float, float, float] | None = None
         self._unheard_watch: tuple[int, int] = (0, 0)
+        # When a silent stretch of a turn was last judged (input clock).
+        self._stall_judged_sec = -math.inf
         # True while the old STT closes and the new one starts.
         self.swapping = False
         # True while a reconnect is only dialling, so hanging up may cancel it.
@@ -194,7 +199,7 @@ class SttLink:
     def watch_unheard(
         self, stt: SpeechToText, amplitude: float, n_samples: int
     ) -> None:
-        """TASK-4544: notice a whole utterance that gave no words.
+        """TASK-4544: notice speech that gave no words before any turn began.
 
         Only a word starts the caller's turn, so ``determine_pause`` never sees
         the first thing they say when the recognizer misses all of it.
@@ -226,11 +231,43 @@ class SttLink:
         if loud:
             spoken += n_samples / call.input_sample_rate
             self._unheard = (start, now, spoken)
-        elif spoken >= STT_UNHEARD_SEC and now - last >= MIN_SILENCE_BEFORE_PAUSE_SEC:
+            # TASK-4758: someone who talks on, as after cutting a reply off,
+            # doesn't wait for their first pause. One try until a word is heard.
+            due = call.words_heard != self._retried_after
+            last = now
+        else:
+            due = now - last >= MIN_SILENCE_BEFORE_PAUSE_SEC
+        if due and spoken >= STT_UNHEARD_SEC:
             self._unheard = None
             self.reconnect_task = asyncio.create_task(
                 self._recover_unheard(seen, start, last)
             )
+
+    def watch_stall(self, stt: SpeechToText) -> None:
+        """TASK-4758: the recognizer went silent in the middle of a turn.
+
+        It keeps stepping, so only the mic tells. Waiting for the turn's pause
+        or for ``watch_deafness`` froze the caller's words for six seconds.
+        """
+        call = self._call
+        now = call.audio_received_sec()
+        if (
+            self.unheard_sec(stt) < STT_STALL_SEC
+            or now - self._stall_judged_sec < STT_STALL_SEC
+            or call.words_heard == self._retried_after  # already tried
+            or call.chatbot.conversation_state() != "user_speaking"
+            or call.turn_in_flight
+            or call.paused
+            or call.phase == "review"
+            or call.review.submitting
+            or self.catching_up
+            or self.provider in FINAL_ONLY_STT_PROVIDERS
+        ):
+            return
+        self._stall_judged_sec = now
+        self.reconnect_task = asyncio.create_task(
+            self._recover_unheard(self._words_seen(stt), now - STT_STALL_SEC, now)
+        )
 
     async def _recover_unheard(
         self, seen: tuple[int, int], start_sec: float, end_sec: float
@@ -260,8 +297,8 @@ class SttLink:
                 and now - self._retried_sec < UNHEARD_RETRY_SEC
             ):
                 return
-            self._retried_after = self._call.words_heard
-            self._retried_sec = now
+        self._retried_after = self._call.words_heard
+        self._retried_sec = self._call.audio_received_sec()
         self._log_silent()
         await self._reconnect()
 
@@ -297,7 +334,7 @@ class SttLink:
         """
         if self.reconnect_task is not None and not self.reconnect_task.done():
             return False
-        fresh = await self._dial()
+        fresh = await self.dial()
         if fresh is None and not self._at_capacity:
             return False
         logger.warning(
@@ -452,7 +489,7 @@ class SttLink:
         while True:
             if self._call.ended:
                 return
-            fresh = await self._dial()
+            fresh = await self.dial()
             if fresh is not None:
                 break
             if time.monotonic() >= give_up_at:
@@ -477,7 +514,13 @@ class SttLink:
                 self._dialling = False
         await self._swap(fresh)
 
-    async def _dial(self) -> SpeechToText | None:
+    def take_over(self, fresh: SpeechToText, start_sec: float) -> None:
+        """TASK-4742: the call is the recognizer's again, from ``start_sec`` on."""
+        self.swapping = True
+        self.replay_floor_sec = start_sec
+        self.reconnect_task = asyncio.create_task(self._swap(fresh))
+
+    async def dial(self) -> SpeechToText | None:
         self._dialling = True
         try:
             return await asyncio.wait_for(connect_stt(), STT_RECONNECT_TIMEOUT_SEC)
@@ -491,7 +534,7 @@ class SttLink:
 
     async def _reconnect(self) -> None:
         """Swap in a fresh STT connection mid-call (TASK-3474)."""
-        fresh = await self._dial()
+        fresh = await self.dial()
         if self.end_of_flush_time is not None:
             # A turn is being flushed on the old connection; retry later.
             logger.info("STT reconnect skipped: a turn is being flushed")
@@ -550,7 +593,12 @@ class SttLink:
             heard_sec = self.to_input_sec(0.0)
             if old.last_word is not None:
                 word_sec = self.to_input_sec(old.last_word.start_time)
-                self._reread = (word_sec, tokens(old.last_word.text))
+                due = self._reread
+                if due is not None and word_sec < due[0] - REREAD_SAME_SEC:
+                    # Lost before its replay got back to the last word heard.
+                    word_sec = due[0]
+                else:
+                    self._reread = (word_sec, tokens(old.last_word.text))
                 heard_sec = word_sec - REPLAY_LEAD_SEC
         start_sec = max(heard_sec, now - REPLAY_MAX_SEC, self.replay_floor_sec)
         # Whole frames back from the newest audio, so live frames follow on.

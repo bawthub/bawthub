@@ -15,7 +15,7 @@ const task = {
   summaryLabel: "Waiting" as const,
 };
 const data: TaskHomeReply = {
-  counts: { doing: 7, review: 2, blocked: 0 }, tasks: [task],
+  counts: { doing: 7, "needs-you": 2, blocked: 0 }, tasks: [task],
 };
 const props = { now, retry() {}, openTask() {} };
 const client = new QueryClient({ defaultOptions: { queries: { enabled: false, gcTime: Infinity } } });
@@ -39,7 +39,7 @@ test("card covers loading, empty, error and retained stale data", () => {
 
 test("summary links carry explicit fleet-wide lane scopes", () => {
   const html = render({ data });
-  for (const lane of ["doing", "review", "blocked"]) {
+  for (const lane of ["doing", "needs-you", "blocked"]) {
     assert.ok(html.includes(`/tasks/board?view=kanban&amp;updated=all&amp;lane=${lane}`));
   }
   assert.match(html, /TASK-1/);

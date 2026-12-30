@@ -52,11 +52,12 @@ test("open boards are told which cards and projects lost their bot", async () =>
   const tx = new Proxy({
     agentProject: { ...none, findMany: async () => [{ id: "project-1" }], updateMany: async () => ({ count: 1 }) },
     agentTask: { ...none, findMany: async () => [card], updateMany: async () => ({ count: 1 }) },
-    $queryRaw: async () => [{ present: true }],
+    $queryRaw: async (sql: TemplateStringsArray) =>
+      sql.join("").includes('"coordinatorBotId"') ? [{ id: "card-2" }] : [{ present: true }],
     $executeRaw: async () => 0,
   } as Record<string, unknown>, { get: (known, key: string) => known[key] ?? none });
   const removed = await removeDeletedBotRows({ $transaction: (async (fn: (t: unknown) => unknown) => fn(tx)) as never }, "gone", new Date());
-  assert.deepEqual(removed, { "AgentProject.agentBotId": 1, "AgentTask.agentBotId": 1 });
+  assert.deepEqual(removed, { "AgentProject.agentBotId": 1, "AgentTask.agentBotId": 1, "AgentTask.coordinatorBotId": 1 });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(published, [["project", "project-1"], ["task", "card-1"]]);
+  assert.deepEqual(published, [["project", "project-1"], ["task", "card-2", "card-1"]]);
 });

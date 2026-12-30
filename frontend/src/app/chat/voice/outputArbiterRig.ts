@@ -1,5 +1,6 @@
 import { createSpeechTurn, type SpeechTurnGate } from "../../callWindows/speechTurn";
-import { OutputArbiter, type ArbiterDeps } from "./outputArbiter";
+import { OutputArbiter } from "./outputArbiter";
+import type { ArbiterDeps } from "./outputArbiterTypes";
 
 /** An OutputArbiter on a hand-moved clock, with everything it asks for logged (tests only). */
 export function rig({ grant = true, ack = "auto", turn = createSpeechTurn().gate }: { grant?: boolean | "manual"; ack?: "auto" | "manual"; turn?: SpeechTurnGate } = {}) {

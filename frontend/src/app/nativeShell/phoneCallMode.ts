@@ -30,7 +30,7 @@ const END_WAIT_MS = 1500;
 export async function moveToPhoneCall(route: RoutePref): Promise<void> {
   savePhoneMic(false);
   saveRoutePref(route);
-  const { controls, movingCall } = useVoiceCallControls.getState();
+  const { controls, movingCall, narrator } = useVoiceCallControls.getState();
   if (!controls?.inCall || movingCall) return;
   const { callBot, callDuration, isMuted, isPaused } = controls;
   // Android refuses a second call while the first one is still closing.
@@ -48,6 +48,6 @@ export async function moveToPhoneCall(route: RoutePref): Promise<void> {
   // Its private conversation ended meanwhile, or something else already started a call.
   if (!s.movingCall || s.startRequested) return;
   if (s.controls?.inCall) return s.clearStartRequest();
-  useVoiceCallControls.setState({ resume: { seconds: callDuration, muted: isMuted, paused: isPaused } });
+  useVoiceCallControls.setState({ resume: { seconds: callDuration, muted: isMuted, paused: isPaused, narrator } });
   s.requestStart(callBot, "to-phone-call");
 }

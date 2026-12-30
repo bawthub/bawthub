@@ -1032,6 +1032,90 @@ async def test_voice_after_the_early_read_is_read_again(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("late_word", ["now", "not"])
+async def test_a_last_word_written_late_was_already_read(
+    monkeypatch: pytest.MonkeyPatch, late_word: str
+) -> None:
+    """TASK-4671: the early read had "now." before the live recognizer did. A
+    different word is read again."""
+    words = _words(("use", 0.6), ("babel", 1.0), ("now.", 1.6))
+    handler, sent, cleaned, prompts = _pausing(monkeypatch, words)
+
+    async def caller_said(_spans: object, _within: bool) -> bool:
+        return True
+
+    handler.review._caller_said = caller_said  # type: ignore[method-assign]
+    handler.review.prepare()
+    await _settle()
+    assert cleaned == ["use babel now."]
+    handler.chatbot.chat_history[-1]["content"] += f" {late_word}"
+    handler.turn_live_words.append(late_word)
+    handler.turn_word_secs.append(1.6)
+    if late_word == "now":
+        handler.review.prepare()  # nothing left to prepare
+        await _settle()
+    await handler.review.submit_or_review()
+    assert len(sent) == 1
+    if late_word == "now":
+        assert sent == ["use babel now."]
+        assert len(prompts) == len(cleaned) == 1
+    else:
+        assert len(prompts) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_last_word_written_during_the_read_is_still_cleaned_early(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4671: the read was used but its cleanup only began at the pause."""
+    words = _words(("use", 0.6), ("babel", 1.0), ("now.", 1.6))
+    handler, sent, cleaned, prompts = _pausing(monkeypatch, words)
+
+    async def caller_said(_spans: object, _within: bool) -> bool:
+        return True
+
+    handler.review._caller_said = caller_said  # type: ignore[method-assign]
+    handler.review.prepare()
+    handler.chatbot.chat_history[-1]["content"] += " now"
+    handler.turn_live_words.append("now")
+    handler.turn_word_secs.append(1.6)
+    await _settle()
+    for _ in range(2):  # the next frames ask for the cleanup, once
+        handler.review.prepare()
+        await _settle()
+    assert cleaned == ["use babel now."]
+    await handler.review.submit_or_review()
+    assert sent == ["use babel now."]
+    assert len(prompts) == len(cleaned) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("written", [True, False])
+async def test_a_last_word_not_known_as_theirs_waits_for_the_live_one(
+    monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    """TASK-4671: too short to tell whose it is, "now." is ready if the live
+    recognizer writes it, and is never sent if it doesn't."""
+    words = _words(("use", 0.6), ("babel", 1.0), ("now.", 1.6))
+    handler, sent, cleaned, prompts = _pausing(monkeypatch, words)
+
+    async def caller_said(_spans: object, _within: bool) -> bool:
+        return False
+
+    handler.review._caller_said = caller_said  # type: ignore[method-assign]
+    handler.review.prepare()
+    await _settle()
+    if written:
+        handler.chatbot.chat_history[-1]["content"] += " now"
+        handler.turn_live_words.append("now")
+        handler.turn_word_secs.append(1.6)
+    await handler.review.submit_or_review()
+    assert sent == ["use babel now." if written else "use babel"]
+    assert len(prompts) == 1
+    assert len(cleaned) == (1 if written else 2)
+
+
+@pytest.mark.asyncio
 async def test_nothing_is_prepared_while_the_caller_is_heard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1040,6 +1124,39 @@ async def test_nothing_is_prepared_while_the_caller_is_heard(
     handler.review.prepare()
     await _settle()
     assert prompts == cleaned == []
+
+
+@pytest.mark.asyncio
+async def test_a_read_that_missed_the_end_of_the_sound_is_done_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4671: prepared between two words, then the caller finished."""
+    handler, sent, cleaned, prompts = _pausing(
+        monkeypatch, _words(("use", 0.6), ("Fable", 1.0))
+    )
+    handler.review.prepare()
+    await _settle()
+    assert len(prompts) == 1
+    # Sound at 3.2 s, after the first read ended at 3.0 s; quiet again by 3.5.
+    now = 3.5
+    handler.audio_received_sec = lambda: now  # type: ignore[method-assign]
+    handler.speaker_gate.peak_db = (  # type: ignore[method-assign]
+        lambda start, end: -20.0 if start <= 3.2 <= end else -80.0
+    )
+
+    async def transcribe(*_args: object, **_kw: object) -> list[dict]:
+        prompts.append("again")
+        return _words(("use", 0.6), ("Fable", 1.0), ("now.", 2.7))
+
+    monkeypatch.setattr(stt_final_pass, "transcribe", transcribe)
+    handler.review.prepare()
+    await _settle()
+    assert len(prompts) == 2
+    handler.review.prepare()  # that one covers it all
+    await _settle()
+    await handler.review.submit_or_review()
+    assert len(prompts) == 2
+    assert sent == [cleaned[-1]]
 
 
 @pytest.mark.asyncio

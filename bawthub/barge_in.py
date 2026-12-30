@@ -477,9 +477,8 @@ class BargeIn:
                 continue
             keep = around >= LATE_WORD_THRESHOLD and close >= LATE_CLOSE_THRESHOLD
             logger.info(
-                "Turned-away word %s after all: %s, score %.2f, right at it %.2f",
+                "Turned-away word %s after all, score %.2f, right at it %.2f",
                 "is the caller's" if keep else "is not the caller's",
-                text,
                 around,
                 close,
             )
@@ -490,11 +489,22 @@ class BargeIn:
         return " ".join(text for text, _ in kept), kept[0][1]
 
     async def heard_is_caller(self, text: str, word_sec: float) -> bool:
-        """TASK-3782: whether a word heard around the reply is the caller's."""
+        """TASK-3782: whether a word heard around the reply is the caller's.
+
+        A word that isn't may be a bystander's, so its text is never logged.
+        """
         self._voice_only = False
         heard_at = self._heard_at(word_sec)
         if not self.echo.playing(heard_at):
-            return await self._voice_filter_accepts(word_sec)
+            accepted = await self._voice_filter_accepts(word_sec)
+            if not accepted:
+                gate = self._call.speaker_gate
+                logger.info(
+                    "Word dropped as another voice: level %.0f dB, caller's %s dB",
+                    gate.word_level_db(word_sec),
+                    "none" if gate.reference_db is None else f"{gate.reference_db:.0f}",
+                )
+            return accepted
         echo = self.echo.match(text, heard_at)
         command = self.echo.command(text, heard_at)
         self._call.stt_link.loop_stage = "voice filter"
@@ -546,9 +556,7 @@ class BargeIn:
             ):
                 self._misheard += 1
                 logger.info(
-                    "Ignoring a word no louder than the echo around it: %s, score %s",
-                    text,
-                    shown,
+                    "Ignoring a word no louder than the echo around it, score %s", shown
                 )
                 return False
             logger.info(
@@ -559,8 +567,7 @@ class BargeIn:
             logger.info("Cut-in word kept over the reply: %s, score %s", command, shown)
             return True
         logger.info(
-            "Ignoring another voice over the reply: %s, score %s < %.2f",
-            text,
+            "Ignoring another voice over the reply: score %s < %.2f",
             shown,
             OVER_PLAYBACK_THRESHOLD,
         )

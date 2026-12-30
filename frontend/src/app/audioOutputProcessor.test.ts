@@ -110,6 +110,63 @@ for (const rate of [24000, 44100, 48000]) {
   });
 }
 
+test("a call's first packet waits for the rest instead of playing alone (TASK-4083)", () => {
+  const { processor, push, render, drain } = createProcessor(48000, { initialBufferMs: 400, firstWaitMs: 1200 });
+  const gaps: number[] = [];
+  processor.port.postMessage = ({ gapMs }) => { if (gapMs !== undefined) gaps.push(gapMs); };
+  const silentFor = (ms: number) => { for (let i = 0; i < (ms * 48) / 128; i++) assert.ok(render().every((s) => s === 0)); };
+  push(1920); // 40 ms, then nothing for a second, as every iPhone call logged
+  silentFor(1010);
+  push(48000);
+  drain();
+  assert.deepEqual(gaps, []);
+  // Later scraps, like a reply's tail, keep the short wait.
+  push(1920);
+  let quanta = 0;
+  while (processor.currentSamples()) { render(); quanta++; }
+  assert.ok((quanta * 128) / 48 < 600, `${(quanta * 128) / 48} ms`);
+});
+
+test("a call's first packet still plays when nothing follows it", () => {
+  const { processor, push, render } = createProcessor(48000, { initialBufferMs: 400, firstWaitMs: 1200 });
+  push(1920);
+  let quanta = 0;
+  while (processor.currentSamples() && quanta < 1000) { render(); quanta++; }
+  assert.ok((quanta * 128) / 48 < 1350, `${(quanta * 128) / 48} ms`);
+});
+
+test("a call holds a lone first word for the rest, also when a reply goes on after a pause (TASK-4083)", () => {
+  const { processor, push, render, drain } = createProcessor(48000, { initialBufferMs: 400, firstWaitMs: 1200 });
+  const quietFor = (ms: number) => { for (let i = 0; i < (ms * 48) / 128; i++) assert.ok(render().every((s) => s === 0)); };
+  for (let part = 0; part < 2; part++) {
+    push(21120); // 440 ms: one word, over the usual 400 ms start
+    quietFor(1000);
+    push(48000);
+    let heard = false;
+    while (processor.currentSamples()) {
+      const sound = render().some((s) => s !== 0);
+      assert.ok(sound || !heard || !processor.currentSamples(), "no silence inside the line");
+      heard ||= sound;
+    }
+    drain();
+    quietFor(9000); // the bot works
+  }
+});
+
+test("a call's one-word reply starts at once when it is complete", () => {
+  const { processor, push, render } = createProcessor(48000, { initialBufferMs: 400, firstWaitMs: 1200 });
+  const msToEnd = () => { let quanta = 0; while (processor.currentSamples() && quanta < 2000) { render(); quanta++; } return (quanta * 128) / 48; };
+  const complete = () => processor.port.onmessage({ data: { type: "complete" } });
+  complete(); // for a reply already played out: the next one still waits
+  push(21120);
+  assert.ok(msToEnd() > 1500);
+  for (let i = 0; i < 400; i++) render();
+  push(21120);
+  complete();
+  const ms = msToEnd();
+  assert.ok(ms < 440 + 60, `${ms} ms`);
+});
+
 test("chat start buffer holds a one-word first chunk until the next chunk arrives (TASK-2949)", () => {
   const { processor, push, render, drain } = createProcessor(48000, { initialBufferMs: 600 });
   push(14400); // 300 ms: one word. The 240 ms call default would start here.

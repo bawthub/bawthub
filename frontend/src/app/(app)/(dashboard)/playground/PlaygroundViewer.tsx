@@ -250,7 +250,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
         </div>
         <div ref={scroller} data-testid="playground-scroller" className="absolute inset-0 overflow-auto"
           style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
-          <div ref={zoomBox} className={`${fillsViewer(artifact.kind) ? "h-full" : ""} ${ready ? "" : "opacity-0"}`}>
+          {/* Only the page waits out of sight: while it loads, or when it can't, that shows (TASK-4731). */}
+          <div ref={zoomBox} className={`${fillsViewer(artifact.kind) ? "h-full" : ""} ${ready ? "" : "[&_iframe]:opacity-0"}`}>
             {older
               ? <ArtifactBody key={older.revision} kind={older.kind} src={versionSrc(src, older.revision)} revision={1}
                   title={artifact.title} filename={older.filename} />
@@ -512,7 +513,7 @@ function MediaBody({ kind, src, title }: { kind: "image" | "video" | "audio"; sr
 }
 
 function TextBody({ kind, src, revision, title }: {
-  kind: "html" | "markdown" | "text";
+  kind: TextKind;
   src: string;
   revision: number;
   title: string;
@@ -537,11 +538,18 @@ function TextBody({ kind, src, revision, title }: {
     return state.deleted ? <LoadFailed message={DELETED} />
       : <LoadFailed onRetry={() => { setState(null); setAttempt((n) => n + 1); }} />;
   }
-  if (kind === "html") return <StyledHtmlFrame html={state.text} title={title} />;
+  return <ArtifactText kind={kind} text={state.text} title={title} />;
+}
+
+export type TextKind = "html" | "markdown" | "text";
+
+/** A page, document or text once its content is here; PlaygroundPicture draws the same. */
+export function ArtifactText({ kind, text, title }: { kind: TextKind; text: string; title: string }) {
+  if (kind === "html") return <StyledHtmlFrame html={text} title={title} />;
   if (kind === "markdown") {
-    return <div className="pg-doc px-4 py-4"><RichMarkdown content={state.text} /></div>;
+    return <div className="pg-doc px-4 py-4"><RichMarkdown content={text} /></div>;
   }
-  return <pre className="whitespace-pre-wrap break-words px-4 py-4 font-mono text-body text-white/85">{state.text}</pre>;
+  return <pre className="whitespace-pre-wrap break-words px-4 py-4 font-mono text-body text-white/85">{text}</pre>;
 }
 
 /** Opt-in app styles (TASK-3550) wait for the stylesheet; plain artifacts go straight in. */

@@ -19,6 +19,7 @@ mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null }); //
 let createRoot: typeof import("react-dom/client").createRoot;
 let McpServersPage: typeof import("./mcp-servers/page").default;
 let HostAccessPage: typeof import("./host-access/page").default;
+let SearchPage: typeof import("./search/page").default;
 let SecretsPage: typeof import("./secrets/page").default;
 let VoicesPage: typeof import("../tts/page").default;
 let MemoryPage: typeof import("../memory/page").default;
@@ -38,6 +39,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ default: McpServersPage } = await import("./mcp-servers/page"));
   ({ default: HostAccessPage } = await import("./host-access/page"));
+  ({ default: SearchPage } = await import("./search/page"));
   ({ default: SecretsPage } = await import("./secrets/page"));
   ({ default: VoicesPage } = await import("../tts/page"));
   ({ default: MemoryPage } = await import("../memory/page"));
@@ -103,6 +105,9 @@ const ANSWERS: [string, unknown][] = [
     available: true, last_message_at: null, pending_routes: 0, exclusion_reasons: [] })) }],
   ["/v1/jobs", { total_count: 1, jobs: [{ id: "j1", job_type: "media_gc", bot_id: "*", enabled: true, interval_minutes: 30, last_run_at: null, next_run_at: null,
     last_status: null, last_duration_ms: null, last_error: null }] }],
+  ["/v1/search/settings", { default_depth: "deep", x_mode: "asked", sort_model: "", sort_model_in_use: "sample-model@sample", providers: [
+    { id: "sample", label: "Sample search", description: "", needs_key: true, paid: true, connected: true, enabled: true, working: true, last_error: null },
+    { id: "x", label: "X", description: "", needs_key: true, paid: true, connected: true, enabled: true, working: null, last_error: null }] }],
   ["/v1/usage/", {}],
   ["/v1/usage", { fetched_at: 1, providers: [samplePlan, sampleCredit, { ...samplePlan, provider: "late-plan", display_name: "Late plan", status: "stale" }] }],
   ["/v1/profiles/bot/helper", { entity_type: "bot", entity_id: "helper", display_name: "Helper", avatar: "H", description: "Answers questions", summary: "A helper.",
@@ -203,6 +208,17 @@ test("Bot secrets and Voices: someone else is told why, not shown an error", asy
   }
 });
 
+test("Search: someone else reads each choice and source", async (t) => {
+  const admin = await open(t, <SearchPage />, true);
+  const other = await open(t, <SearchPage />, false);
+  for (const name of ["Deep search", "Use utility model", "Test Sample search", "Use Sample search", "Also for news"]) {
+    assert.ok(admin.controls.some((label) => label.startsWith(name)), `admin has no "${name}": ${admin.controls.join(" | ")}`);
+  }
+  assert.deepEqual(other.controls, []);
+  assert.match(other.text, NOTE);
+  assert.match(other.text, /Deep search.*Utility model.*Sample model.*Sample searchConnected.*On.*X.*Only when asked/);
+});
+
 test("Integrations: someone else sees what is connected, without the forms or Disconnect", async (t) => {
   const admin = await open(t, <IntegrationConnections />, true);
   assert.ok(admin.controls.includes("Reconnect") && admin.controls.includes("Disconnect Sample search"));
@@ -274,20 +290,52 @@ test("Prompts: someone else is told why there are none, not shown an empty list"
   assert.doesNotMatch(other.text, /Sample prompt|0 prompts/);
 });
 
-test("Bots: someone else reads a bot's profile, prompt and settings", async (t) => {
+test("Bots: someone else reads a bot's profile, and is told what only an admin sees", async (t) => {
   const admin = await open(t, <BotsPage />, true, "/bots?bot=helper");
   const other = await open(t, <BotsPage />, false, "/bots?bot=helper");
   onlyFor(admin, other, ["Change avatar", "Upload", "+ Insert", "Talk like a companion", "Summary count", "Add tools", "Web search for Helper",
-    "Edit the Coder tag", "Add skill", "sample-model", "Voice"]);
-  assert.match(other.text, /You are Helper\./);
+    "Edit the Coder tag", "Add skill", "sample-model", "Normal voice"]);
+  assert.match(other.text, /Normal voice.*Live callsThe normal voice/);
+  assert.match(other.text, /Only an admin can see this bot's instructions\./);
+  assert.match(other.text, /Summary countAdmin only/);
+  assert.doesNotMatch(other.text, /You are Helper\./);
   assert.match(other.text, /Answers questions/);
   assert.match(other.text, /sample-model/);
   assert.match(other.text, /Web search/);
   assert.match(other.text, /Alpha/);
   assert.match(other.text, NOTE);
   const details = await other.press("Profile summary");
-  assert.match(details.text, /A helper\..*tone/s);
+  assert.match(details.text, /Only an admin can see this bot's summary and attributes\./);
+  assert.doesNotMatch(details.text, /A helper\./);
   onlyFor(await admin.press("Profile summary"), details, ["Rebuild profile", "Add attribute", "Edit tone", "Delete tone"]);
+});
+
+test("Bots: a voice picked in chat is the one named, until it is cleared", async (t) => {
+  const { PreferencesContext } = await import("@/lib/preferences");
+  function Prefs({ children }: { children: React.ReactNode }) {
+    const [saved, setSaved] = React.useState<Record<string, unknown>>({ "chat-voice-override": { helper: "picked-voice", second: "kept" } });
+    const cleared = JSON.stringify(saved["chat-voice-override"]);
+    return (
+      <PreferencesContext.Provider value={{
+        get: <T,>(key: string, fallback: T) => (saved[key] as T) ?? fallback, set: () => {}, remove: () => {}, owner: "alice", loadError: false, loading: false,
+        initialize: async () => null,
+        setEntry: (key, entry, value) => setSaved((prev) => {
+          const map = { ...(prev[key] as Record<string, unknown>) };
+          if (value === null) delete map[entry]; else map[entry] = value;
+          return { ...prev, [key]: map };
+        }),
+      }}>{children}<output>{cleared}</output></PreferencesContext.Provider>
+    );
+  }
+  for (const isAdmin of [true, false]) {
+    const page = await open(t, <Prefs><BotsPage /></Prefs>, isAdmin, "/bots?bot=helper");
+    assert.match(page.text, /You hear picked-voice, because you picked it for this bot in chat/);
+    assert.match(page.text, isAdmin ? /Calls and read-aloud both use picked-voice, your chat voice\./ : /Live callspicked-voice, your chat voice/);
+    const after = await page.press("Clear my chat voice");
+    assert.doesNotMatch(after.text, /picked-voice/);
+    assert.match(after.text, /\{"second":"kept"\}/, "other bots keep theirs");
+    await page.close();
+  }
 });
 
 test("Bots: a fallback model that can't be looked up says so", async (t) => {
@@ -332,24 +380,28 @@ test("System jobs: someone else reads each job, its model and its routing", asyn
 });
 
 test("Usage: someone else reads each account, without reconnecting, hiding or setting it", async (t) => {
-  const admin = await (await open(t, <UsagePage />, true)).press("Sample plan", "Account details");
+  const admin = await (await open(t, <UsagePage />, true)).press("Details for Sample plan");
   for (const name of ["Hide from Limits", "Reconnect"]) assert.ok(admin.controls.includes(name), name);
   await act(async () => { document.querySelectorAll('[role="dialog"]').forEach((el) => el.remove()); });
   const page = await open(t, <UsagePage />, false);
-  assert.match(page.text, /Sample plan/);
-  const other = await page.press("Sample plan", "Account details");
+  assert.match(page.text, /Sample plan.*Weekly/);
+  const other = await page.press("Details for Sample plan");
   onlyFor(admin, other, ["Hide from Limits", "Reconnect"]);
-  assert.match(other.text, /Weekly/);
   assert.match(other.text, NOTE);
 });
 
 test("Usage: anyone may refresh credit the provider reports, and an expired sign-in says who can fix it", async (t) => {
   for (const isAdmin of [true, false]) {
-    const credit = await (await open(t, <UsagePage />, isAdmin)).press("Sample credit", "Account details");
+    const credit = await (await open(t, <UsagePage />, isAdmin)).press("Details for Sample credit");
     assert.ok(credit.controls.includes("Refresh balance"), `admin: ${isAdmin}`);
+    assert.equal(credit.text.includes("Only an admin can see this balance"), !isAdmin);
     await act(async () => { document.querySelectorAll('[role="dialog"]').forEach((el) => el.remove()); });
   }
-  const late = await (await open(t, <UsagePage />, false)).press("Late plan", "Account details");
+  const reconnect = "Reconnect Late plan";
+  assert.ok((await open(t, <UsagePage />, true)).controls.includes(reconnect));
+  const other = await open(t, <UsagePage />, false);
+  assert.ok(!other.controls.includes(reconnect));
+  const late = await other.press("Details for Late plan");
   assert.match(late.text, /Only an admin can reconnect this account\./);
 });
 

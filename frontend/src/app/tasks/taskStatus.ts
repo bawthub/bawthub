@@ -12,6 +12,7 @@ import {
   CircleCheckBig,
   Loader2,
   Eye,
+  ListChecks,
   CheckCircle2,
   XCircle,
   Bug,
@@ -43,7 +44,9 @@ const STATUS_LOOK: Record<TaskStatus, StatusLook> = {
   REFINED: { icon: CircleCheckBig, color: "text-teal-400", badge: "bg-teal-500/10 border-teal-400/20 text-teal-300" },
   IN_PROGRESS: { icon: Loader2, color: "text-blue-400", spin: true, badge: "bg-blue-500/15 border-blue-400/25 text-blue-300" },
   WAITING: { icon: Hourglass, color: "text-sky-300", badge: "bg-sky-500/10 border-sky-300/25 text-sky-200" },
-  REVIEW: { icon: Eye, color: "text-amber-400", badge: "bg-amber-500/10 border-amber-400/20 text-amber-300" },
+  REVIEW: { icon: ListChecks, color: "text-sky-200", badge: "bg-sky-400/10 border-sky-300/25 text-sky-200" },
+  // Amber with the eye means the user is needed; Look at uses the same pair.
+  NEEDS_USER: { icon: Eye, color: "text-amber-400", badge: "bg-amber-500/10 border-amber-400/20 text-amber-300" },
   BLOCKED: { icon: OctagonAlert, color: "text-orange-400", badge: "bg-orange-500/15 border-orange-400/30 text-orange-300" },
   COMPLETED: { icon: CheckCircle2, color: "text-emerald-400", badge: "bg-emerald-500/10 border-emerald-400/20 text-emerald-400" },
   FAILED: { icon: XCircle, color: "text-red-400", badge: "bg-red-500/10 border-red-400/20 text-red-400" },

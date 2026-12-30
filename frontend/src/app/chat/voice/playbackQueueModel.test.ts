@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSpeechTurn } from "../../callWindows/speechTurn";
-import { OutputArbiter, type ArbiterDeps } from "./outputArbiter";
+import { OutputArbiter } from "./outputArbiter";
+import type { ArbiterDeps } from "./outputArbiterTypes";
 import { STUCK_WAIT_MS, queueView } from "./playbackQueueModel";
 
 function rig() {

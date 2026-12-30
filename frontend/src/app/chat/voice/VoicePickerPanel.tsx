@@ -64,8 +64,8 @@ interface VoicePickerPanelProps {
   manage?: VoiceManagement;
   /** The caller's own reason a voice can't go yet (it's in the open mix). */
   inUse?: (voice: MultiProviderVoice) => string | null;
-  /** Marks every default voice, where no single bot's default applies. */
-  markDefaults?: boolean;
+  /** Marks every voice in use, where no single bot's default applies. */
+  markInUse?: boolean;
   /** The voice's star, when the list doesn't use the catalog's own IDs. */
   favoriteKey?: (voice: MultiProviderVoice) => string;
   /** TASK-2616: a play button on every row (the voice's fixed sample). */
@@ -111,7 +111,7 @@ export default function VoicePickerPanel({
   onUseDefault,
   manage,
   inUse,
-  markDefaults = false,
+  markInUse = false,
   favoriteKey = voiceFavoriteKey,
   onAddVoice,
   preview,
@@ -260,7 +260,7 @@ export default function VoicePickerPanel({
                 {group.voices.map((voice) => {
                   const key = `${voice.provider}:${voice.id}`;
                   const star = favoriteKey(voice);
-                  const isDefault = voice.id === botDefaultVoice ? defaultLabel : markDefaults && manage?.isDefault(voice) ? "Default" : "";
+                  const isDefault = voice.id === botDefaultVoice ? defaultLabel : markInUse && manage?.inUse(voice) ? "In use" : "";
                   const saved = manage?.savedId(voice);
                   return (
                     <VoiceRow key={key} data-voice-id={voice.id} {...panels.of(key)} className="mb-1 break-inside-avoid"

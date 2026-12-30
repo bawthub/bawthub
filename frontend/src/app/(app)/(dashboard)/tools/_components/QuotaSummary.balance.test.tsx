@@ -21,6 +21,7 @@ Object.defineProperties(globalThis, {
   HTMLInputElement: { configurable: true, value: window.HTMLInputElement },
   requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 1; } },
   cancelAnimationFrame: { configurable: true, value: () => {} },
+  ResizeObserver: { configurable: true, value: class { observe() {} disconnect() {} } },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 
@@ -34,13 +35,7 @@ const saved = (provider: string, name: string, amount: number) => ({ ...base, pr
 
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 const control = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-/** Opens an account's row, unless it is open. */
-const expand = (name: string) => act(async () => document.querySelector<HTMLButtonElement>(`button[aria-expanded="false"][aria-label^="${name}"]`)?.click());
-/** Opens the row, then its balance form. */
-async function edit(name: string, verb = "Update") {
-  await expand(name);
-  await act(async () => control(`${verb} balance for ${name}`)!.click());
-}
+const edit = (name: string) => act(async () => control(`Edit balance for ${name}`)!.click());
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
 async function home(t: TestContext, providers: object[], { admin = true, save, read }: { admin?: boolean; save?: (url: string, init: RequestInit) => Response | Promise<Response>; read?: () => Promise<Response> } = {}) {
@@ -84,7 +79,7 @@ async function enter(amount: string) {
   await flush();
 }
 
-test("Update saves the real credit: the amount changes and Balance details go, without reading usage again", async (t) => {
+test("Edit saves the real credit: the amount changes, without reading usage again", async (t) => {
   const writes: unknown[] = [];
   const { host, reads } = await home(t, [{ ...base, provider: "typed_one", display_name: "Typed One", balance: estimate }], {
     save: (url, init) => {
@@ -94,9 +89,6 @@ test("Update saves the real credit: the amount changes and Balance details go, w
   });
   assert.match(host.textContent!, /≈ \$22\.99/);
   assert.doesNotMatch(host.textContent!, /uncounted/);
-  await expand("Typed One");
-  const details = [...host.querySelectorAll("details")];
-  assert.deepEqual(details.map((d) => [d.open, /331 turns uncounted/.test(d.textContent!)]), [[false, true]]);
   const before = reads();
   await edit("Typed One");
   await enter("80");
@@ -111,17 +103,16 @@ test("an account with no balance opens the same popup from Set balance", async (
   const { host } = await home(t, [{ ...base, provider: "typed_two", display_name: "Typed Two", balance: null }], {
     save: () => Response.json(saved("typed_two", "Typed Two", 12.5)),
   });
-  await expand("Typed Two");
   const set = control("Set balance for Typed Two")!;
   assert.equal(set.textContent, "Set balance");
   await act(async () => set.click());
   await enter("12.5");
   assert.ok(!dialog());
   assert.match(host.textContent!, /\$12\.50/);
-  assert.ok(control("Update balance for Typed Two"));
+  assert.ok(control("Edit balance for Typed Two"));
 });
 
-test("a refused save keeps the popup open with the reason, and the row unchanged", async (t) => {
+test("a refused save keeps the popup open with the reason, and the tile unchanged", async (t) => {
   const { host } = await home(t, [{ ...base, provider: "typed_three", display_name: "Typed Three", balance: estimate }], {
     save: () => Response.json({ error: "Balance store is offline" }, { status: 503 }),
   });
@@ -146,7 +137,7 @@ test("a slow save reply and an older usage read can't undo a newer balance", asy
   await enter("80");
   // A read from before the save is still on its way.
   read = null;
-  await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "refresh")!.click());
+  await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Refresh")!.click());
   assert.ok(read);
   const newer = { ...saved("typed_six", "Typed Six", 80), fetched_at: at + 950 };
   newer.balance = { ...newer.balance, remaining_usd: 79.5, used_usd: 0.5, updated_at: at + 950 };
@@ -171,7 +162,7 @@ test("Clear beats a balance from earlier in the same second, and one saved later
   await press("Remove estimate");
   await flush();
   assert.ok(control("Set balance for Typed Seven"));
-  await press("refresh");
+  await press("Refresh");
   await flush();
   assert.ok(control("Set balance for Typed Seven"));
   assert.doesNotMatch(host.textContent!, /\$22\.99/);
@@ -182,7 +173,7 @@ test("Clear beats a balance from earlier in the same second, and one saved later
 });
 
 for (const change of ["save", "clear"] as const) {
-  test(`a slow ${change} from a closed popup updates the row but leaves the reopened popup and its text alone`, async (t) => {
+  test(`a slow ${change} from a closed popup updates the tile but leaves the reopened popup and its text alone`, async (t) => {
     let reply!: (response: Response) => void;
     const name = `Slow ${change}`, provider = { ...base, provider: `slow_${change}`, display_name: name, balance: estimate };
     const { host } = await home(t, [provider], { save: () => new Promise((resolve) => { reply = resolve; }) });
@@ -224,18 +215,16 @@ test("credit the provider reports itself gets no control, with or without an amo
     { ...own, provider: "own_two", display_name: "Own Two", balance: null },
   ]);
   assert.match(host.textContent!, /\$22\.99/);
-  assert.match(host.textContent!, /Unavailable/);
-  for (const name of ["Own One", "Own Two"]) await expand(name);
+  assert.match(host.textContent!, /Balance unavailable/);
   assert.ok(!document.querySelector('button[aria-haspopup="dialog"]'));
 });
 
-test("someone who isn't an admin sees the balances but no control", async (t) => {
+test("someone who isn't an admin gets no control, and isn't told a balance kept from them is missing", async (t) => {
   const { host } = await home(t, [
     { ...base, provider: "typed_four", display_name: "Typed Four", balance: estimate },
     { ...base, provider: "typed_five", display_name: "Typed Five", balance: null },
   ], { admin: false });
   assert.match(host.textContent!, /\$22\.99/);
-  assert.match(host.textContent!, /Not set/);
-  for (const name of ["Typed Four", "Typed Five"]) await expand(name);
+  assert.match(host.textContent!, /Typed FiveAdmin only/);
   assert.ok(!document.querySelector('button[aria-haspopup="dialog"]'));
 });

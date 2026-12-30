@@ -75,7 +75,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { VRM, VRMHumanBoneName, VRMExpressionPresetName } from "@pixiv/three-vrm";
 import { autoMapBonesToMap } from "@/lib/boneMapping";
 import { extractRestPoses } from "./retarget";
-import { footLevelPending, invalidateFootLevel, measureDrawnFeet } from "./footLevel";
+import { applyFootLevel, measureDrawnFeet } from "./footLevel";
 import type {
   ModelType, ModelDiscovery, MaterialOverrides, MorphRef,
   BonesState, OrigMaterialProps,
@@ -97,6 +97,14 @@ function footBonesMinY(bones: THREE.Object3D[]): number {
     if (_footScratch.y < minY) minY = _footScratch.y;
   }
   return minY;
+}
+
+/** How high the lowest foot bone sits when the drawn soles stand on the floor. */
+function standingFootBoneY(scene: THREE.Object3D, vrm: VRM | undefined, bones: THREE.Object3D[]): number | null {
+  const drawn = measureDrawnFeet(scene, vrm);
+  if (drawn.boneHeight !== null) return drawn.boneHeight;
+  const y = footBonesMinY(bones) - drawn.minY;
+  return Number.isFinite(y) ? y : null;
 }
 
 interface UseModelSetupArgs {
@@ -188,7 +196,7 @@ export function useModelSetup({
   const pendingRecomputeRef = useRef(false);
   const settledForRef = useRef(0);
   const [grounded, setGrounded] = useState(false);
-  const groundingRef = useRef({ frames: 0, framed: 0, low: new Map<THREE.Mesh, number[]>() });
+  const groundingRef = useRef({ frames: 0, framed: 0 });
 
   // Pull the r3f camera up here so the main setup effect can read its FOV
   // without hitting a temporal-dead-zone error (r3fCamera is also used in the
@@ -739,44 +747,25 @@ export function useModelSetup({
   const regroundFramesRef = useRef(0);
   const modelControls = materialOverrides.modelControls;
   const materialVisibility = materialOverrides.materialVisibility;
-  const regroundPassesRef = useRef(0);
   useEffect(() => {
     // TASK-3648: wait out a slider drag (each tick restarts this) before the
     // full-vertex sole walk, instead of walking every few frames mid-drag.
     regroundFramesRef.current = 15;
-    regroundPassesRef.current = 0;
-    invalidateFootLevel(modelType === "vrm" ? vrm : undefined);
   }, [setupDone, meshVisibility, morphOverrides, modelControls, materialVisibility, meshMapVersion, vrm, modelType]);
 
   useFrame((_, delta) => {
-    // A foot that was lifted through the last measurement has landed: measure it.
-    if (regroundFramesRef.current === 0 && modelType === "vrm" && footLevelPending(vrm)) {
-      regroundFramesRef.current = 1;
-      regroundPassesRef.current = 0;
-    }
     // ─── Re-seat the drawn soles after a look change ───────────────────────
     // The clamp holds a foot BONE height, but what touches the floor is the
     // drawn sole, which moves when shoes come off or a heel morph flattens the
-    // foot (bones unchanged). Once per change, a couple of frames after the
-    // menu has applied it, measure the lowest drawn vertex against the bones
-    // and move the clamp's target so that sole meets y=0; the clamp then eases
-    // there. A one-off walk, never per frame; feet still move freely.
+    // foot (bones unchanged). Once per change, a few frames after the menu has
+    // applied it, measure the sole against the bones and move the clamp's
+    // target so that sole meets y=0; the clamp then eases there. The same walk
+    // reads each foot's shape for its ankle levelling (footLevel). A one-off
+    // walk, never per frame; feet still move freely.
     if (regroundFramesRef.current > 0 && setupDone && scene && baselineFootYRef.current !== null && footBonesRef.current.length) {
       if (--regroundFramesRef.current === 0) {
-        // Same walk measures each planted foot's heel and ball and updates its
-        // ankle levelling (footLevel); if that moved, the soles moved too, so
-        // measure again (bounded).
-        const drawn = measureDrawnFeet(scene, modelType === "vrm" ? vrm : undefined);
-        const bones = footBonesMinY(footBonesRef.current);
-        // Soles measured before their levelling took hold would lift the model
-        // and drop it again a few frames later, so wait for the levelled ones.
-        const measureAgain = drawn.changed && regroundPassesRef.current < 4;
-        if (!measureAgain && drawn.minY !== Infinity && bones !== Infinity) baselineFootYRef.current = bones - drawn.minY;
-        if (import.meta.env.DEV && typeof window !== "undefined") (window as unknown as { __feet?: unknown }).__feet = drawn;
-        if (measureAgain) {
-          regroundPassesRef.current++;
-          regroundFramesRef.current = 3;
-        }
+        const height = standingFootBoneY(scene, vrm, footBonesRef.current);
+        if (height !== null) baselineFootYRef.current = height;
       }
     }
 
@@ -787,10 +776,7 @@ export function useModelSetup({
     // vertices) is cheap enough for every frame. Ease the offset so it tracks
     // the animation without a visible pop, and cap it so a wild frame can't
     // launch the model.
-    // Not while the feet are being levelled: that moves the foot bones, not the
-    // floor, and chasing them would sink the model until the next measurement.
-    const levelling = regroundPassesRef.current > 0 && regroundFramesRef.current > 0;
-    if (!levelling && setupDone && scene && baselineFootYRef.current !== null && footBonesRef.current.length) {
+    if (setupDone && scene && baselineFootYRef.current !== null && footBonesRef.current.length) {
       let minY = Infinity;
       for (const b of footBonesRef.current) {
         b.getWorldPosition(_footScratch);
@@ -828,16 +814,15 @@ export function useModelSetup({
       if (grounding.framed) { if (++grounding.framed > 3) setGrounded(true); return; }
       if (++grounding.frames === 1) return; // the pose goes on later this frame
       if (baselineFootYRef.current === null && footBonesRef.current.length) {
-        const drawn = measureDrawnFeet(scene, modelType === "vrm" ? vrm : undefined, grounding.low);
-        if (drawn.changed && grounding.frames < 6) return; // levels them this frame
-        if (drawn.minY !== Infinity) {
-          recenterScene(scene, 0, drawn.minY, 0);
-          baselineFootYRef.current = footBonesMinY(footBonesRef.current);
+        const height = standingFootBoneY(scene, vrm, footBonesRef.current);
+        if (height !== null) {
+          if (vrm) applyFootLevel(vrm); // this frame's pose was drawn before the feet were measured
+          recenterScene(scene, 0, footBonesMinY(footBonesRef.current) - height, 0);
+          baselineFootYRef.current = height;
           regroundFramesRef.current = 0;
         }
       }
       grounding.framed = 1;
-      grounding.low.clear();
       // Nothing to settle, so frame it now. A saved view doesn't depend on
       // that walk: show the model first and let it run at its usual time.
       if (!viewSaved) settledForRef.current = SETTLE_S;

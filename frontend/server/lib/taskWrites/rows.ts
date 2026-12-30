@@ -70,6 +70,18 @@ export async function renameCardBot(
   return { count: rows.length, open: rows.filter((r) => r.status !== "COMPLETED" && r.status !== "CANCELLED").map((r) => r.id) };
 }
 
+/**
+ * TASK-4685: a deleted bot stops coordinating open cards; the next one to reach
+ * REVIEW is given another. Raw, so "updated" stays. Returns the cards.
+ */
+export async function clearDeletedCoordinator(tx: Prisma.TransactionClient, slug: string, before: Date): Promise<string[]> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    UPDATE "AgentTask" SET "coordinatorBotId" = NULL
+    WHERE "coordinatorBotId" = ${slug} AND "status" NOT IN ('COMPLETED', 'CANCELLED') AND "updatedAt" < ${before}
+    RETURNING id`;
+  return rows.map((row) => row.id);
+}
+
 /** Insert one task row (with nested steps, if any). Touches the new task. */
 export async function createTaskRow<A extends Omit<Prisma.AgentTaskCreateArgs, "select">>(
   s: WriteScope,

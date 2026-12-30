@@ -18,6 +18,8 @@ import { isMcpStyleToolName, normalizeToolName, toolNamespaceDescriptor } from "
 import { toolResultSummary } from "./toolResults/summaries";
 import { isRecallToolName, recallNarrowOutcome } from "./recallResult";
 import { isStoredReviewHeader, useStoredReviewHeader } from "./toolResults/useStoredReviewHeader";
+import { wakeupSummary } from "./toolResults/controlResults";
+import { WakeupAudience } from "./toolResults/WakeupAudience";
 import { PathDetail } from "@/app/_components/PathDetail";
 import { MiddleEllipsis } from "@/app/_components/MiddleEllipsis";
 import { MONO } from "./toolBodies/ToolBodyLayout";
@@ -35,6 +37,9 @@ const NARROW_HIDDEN = "@max-[32rem]/tool-card:hidden";
 /** A phone's card beside the open bot rail: what a finished call was (its path,
  * command or outcome) needs the room its size or duration takes. */
 const VERY_NARROW_HIDDEN = "@max-[19rem]/tool-card:hidden";
+/** A phone's closed wake-up card that says who it's for has room for when it fires or its size, not both.
+ * Opening it swaps them: the body has the full time. */
+const SIZE_YIELDS_TO_TIME = "[[data-wakeup-audience]~*_&]:group-aria-[expanded=false]/tool-header:@max-[28rem]/tool-card:hidden";
 
 /** Pre-approved marker, descriptor and one-line detail (or applied-file summary). */
 export function ToolCardHeaderSummary(props: HeaderSummaryProps) {
@@ -102,13 +107,15 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
   // long working directory cannot hide the distinguishing command suffix.
   // TASK-3877: a phone-width recall card has room for its outcome only; below 28rem,
   // so two cards side by side on desktop keep the count and question. Screen readers keep the whole line.
-  const narrowOutcome = isRecallToolName(call.name) && toolResultSummary(call) ? recallNarrowOutcome(call) : null;
+  const isWakeup = normalizeToolName(call.name) === "schedule_wakeup";
+  const narrowOutcome = !toolResultSummary(call) ? null : isRecallToolName(call.name) ? recallNarrowOutcome(call) : isWakeup ? wakeupSummary(call, true) : null;
   const detailIsPath = !!detail && !!meta.pathDetail;
   const detailIsCommand = normalizeToolName(call.name) === "Bash";
   // TASK-2051: applied Edit/MultiEdit/Write name the file and ±counts here.
   const fileSummary = React.useMemo(() => appliedFileSummary(call), [call]);
   return (
     <>
+      {isWakeup && <WakeupAudience call={call} />}
       {/* TASK-305: this re-attempt ran under the user's prior authorization. */}
       {call.preapproved && (
         <span
@@ -160,8 +167,8 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
                   {detail}
                 </span>
                 {narrowOutcome && (
-                  <span aria-hidden="true" title={detail} data-recall-narrow-outcome="1"
-                    className={`hidden min-w-0 flex-1 truncate text-tool-header text-white/70 @max-[28rem]/tool-card:block ${MONO}`}>
+                  <span aria-hidden="true" title={detail} data-narrow-outcome="1"
+                    className={`hidden min-w-0 flex-1 truncate text-tool-header text-white/70 ${isWakeup ? "group-aria-[expanded=false]/tool-header:@max-[28rem]/tool-card:block" : "@max-[28rem]/tool-card:block"} ${MONO}`}>
                     {narrowOutcome}
                   </span>
                 )}
@@ -192,7 +199,7 @@ export function ToolCardHeaderMeta({ call, children }: { call: ToolActivityCall;
       <span className={resultTokens ? "hidden @[32rem]/tool-card:contents" : call.status === "pending" ? "contents" : `contents ${VERY_NARROW_HIDDEN}`}><ToolCallElapsed call={call} /></span>
       <span className="hidden @[32rem]/tool-card:contents"><ToolCallTimestamp call={call} /></span>
       {resultTokens && (
-        <span className={`whitespace-nowrap ${VERY_NARROW_HIDDEN} ${RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].value}`} title={resultTokens[3]}>{resultTokens[0]} <span className={RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].unit}>{resultTokens[1]}</span></span>
+        <span className={`whitespace-nowrap ${VERY_NARROW_HIDDEN} ${SIZE_YIELDS_TO_TIME} ${RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].value}`} title={resultTokens[3]}>{resultTokens[0]} <span className={RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].unit}>{resultTokens[1]}</span></span>
       )}
       {children}
     </span>

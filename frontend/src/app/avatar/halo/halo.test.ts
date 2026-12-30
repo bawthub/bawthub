@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
-import { FLIP, HOLD, IN, OUT, HaloClock, arrowLow, bandTop, clearOfBar, haloPose, nameRows, overEyes, underControls } from "./haloMotion";
+import { EDGE, FLIP, HOLD, IN, OUT, HaloClock, aboveHead, arrowLow, bandTop, clearOfBar, haloPose, limitFor, makeRoom, nameRows, overEyes, underControls } from "./haloMotion";
 import { haloPalette, svgOf } from "./haloModel";
 import { measureHead } from "./measureHead";
 
@@ -217,4 +217,45 @@ test("a floating bar never hides the picture or name", () => {
   assert.deepEqual(clearOfBar(at(1024, 768), 0, 238.6, 70, 200, 98, 1.22, 950.4, small), { limit: 217 }, "under it when there's no room beside");
   assert.equal(clearOfBar(at(1440, 900), 0, 302.3, 70, 678, 122.7, 1.43, 1113.8, { x: 0, y: 186.4, hw: 133.9, hh: 119.5, hd: 133.9 }), null, "a bar over only bare rim");
   assert.equal(clearOfBar(at(1024, 768), 0, 60, 70, 470, 122.9, 1.22, 950.4, big), null, "a band well below it");
+});
+
+test("the band and its arrow rest clear of her hair, whatever her size", () => {
+  const { tilt } = haloPose({ kind: "hold", t: 0, still: true }, 0);
+  for (const [unit, r, y, hh, hd] of [[1.26, 98, 180, 90, 95], [0.72, 98, 60, 45, 50], [1.26, 160, 120, 160, 170], [1.26, 98, -40, 60, 60]]) {
+    const focal = 1300 * unit, low = arrowLow(-40);
+    const rest = aboveHead(low, r, unit, focal, { y, hh, hd });
+    const p = new THREE.Vector3(0, low, r).applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt).multiplyScalar(unit);
+    const seen = ((p.y + rest) * focal) / (focal - p.z);
+    const hair = ((y + hh) * focal) / (focal - hd * 0.5);
+    assert.ok(seen > hair && seen < hair + 8, `${seen} against ${hair}`);
+  }
+});
+
+test("the resting sway never takes the picture past the window's edge", () => {
+  const Y = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0);
+  for (const [unit, r, height] of [[1.26, 98, 793], [1.26, 130, 793], [1.26, 205, 793], [0.72, 98, 420]]) {
+    const edge = height / 2, focal = 1.9 * height, rest = bandTop(edge - EDGE * unit, r, unit, focal);
+    let top = -Infinity;
+    for (let t = 0; t < HOLD + 6; t += 0.05) {
+      const p = haloPose({ kind: "hold", t, still: false }, t);
+      // The coin stands 7 out from the band, up to 60 degrees round it.
+      for (let turn = -1; turn <= 1; turn += 0.1) {
+        const seen = new THREE.Vector3(0, 22, r + 7).applyAxisAngle(Y, turn + p.spin).applyAxisAngle(X, p.tilt).multiplyScalar(unit * p.scale);
+        top = Math.max(top, ((seen.y + rest) * focal) / (focal - seen.z));
+      }
+    }
+    assert.ok(top < edge - 3, `${r}: ${top} against ${edge}`);
+  }
+});
+
+test("the picture moves down only as far as the band needs, and never past her chin", () => {
+  const unit = 1.26, r = 98, focal = 1600, height = 793, limit = height / 2 - 2;
+  for (const y of [100, 250, 330]) assert.ok(Math.abs(bandTop(limitFor(y, r, unit, focal), r, unit, focal) - y) < 1e-6);
+  const fits = bandTop(limit, r, unit, focal);
+  assert.equal(makeRoom(fits - 1, limit, r, unit, focal, height, { y: 180, hh: 90 }), 0);
+  const moved = makeRoom(fits + 40, limit, r, unit, focal, height, { y: 180, hh: 90 });
+  assert.ok(Math.abs(bandTop(limit + moved, r, unit, focal) - (fits + 40)) < 1e-6);
+  assert.ok(makeRoom(fits + 900, limit, r, unit, focal, height, { y: 180, hh: 90 }) < height / 4);
+  // Her chin is already at the bottom of the window.
+  assert.equal(makeRoom(fits + 40, limit, r, unit, focal, height, { y: 0, hh: height / 2 }), 0);
 });

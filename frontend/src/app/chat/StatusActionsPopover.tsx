@@ -126,7 +126,8 @@ export interface StatusActionsPopoverProps {
   loadRecentHistory?: (showLoading?: boolean) => Promise<void>;
   openSystemPromptEditor?: () => void;
   openPersonaSwitcher?: () => void;
-  hasActivePersona: boolean;
+  /** Unset for someone the server keeps it from. */
+  hasActivePersona?: boolean;
   /** Opens the conversation switcher modal (ThreadSwitcher, TASK-255). */
   openThreadSwitcher: () => void;
   /** TASK-3888: opens a side chat; `unavailable` says why it can't now. Absent = no tile. */
@@ -401,7 +402,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
                 : "Quick edit the system message"}
               onClick={() => { close(); openSystemPromptEditor(); }} />}
             {openPersonaSwitcher && <MenuActionRow icon={Users} iconClassName="text-cyan-300" label="Persona" popup
-              value={hasActivePersona ? "Active" : "None"}
+              value={hasActivePersona === undefined ? undefined : hasActivePersona ? "Active" : "None"}
               title="Switch, edit, or create personas (system-prompt overrides)"
               onClick={() => { close(); openPersonaSwitcher(); }} />}
             <MenuGroupHeading>Context</MenuGroupHeading>

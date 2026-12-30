@@ -40,7 +40,7 @@ export default function Spotlight({ startQuery = "" }: {
   /** Text typed while search was still loading. */
   startQuery?: string;
 }) {
-  const { isOpen, open, close: closeSpotlight } = useSpotlight();
+  const { isOpen, open, given, close: closeSpotlight } = useSpotlight();
   const router = useRouter();
   const userId = useAppStore((state) => state.selectedUser);
   const { bots } = useBots();
@@ -169,6 +169,13 @@ export default function Spotlight({ startQuery = "" }: {
     row?.scrollIntoView({ block: "nearest" });
   }, [isOpen, selected?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [taken, setTaken] = useState(given);
+  if (given && given !== taken) {
+    setTaken(given);
+    setQuery(given.words);
+    setActionError(undefined);
+    setFiltersOpen(false);
+  }
   // The shortcut (SpotlightHost) opens and closes search without going through close().
   const [wasOpen, setWasOpen] = useState(isOpen);
   if (wasOpen !== isOpen) {

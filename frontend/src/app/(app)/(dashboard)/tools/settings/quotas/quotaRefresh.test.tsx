@@ -13,6 +13,7 @@ Object.defineProperties(globalThis, {
   navigator: { configurable: true, value: window.navigator },
   HTMLInputElement: { configurable: true, value: window.HTMLInputElement },
   requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 1; } },
+  ResizeObserver: { configurable: true, value: class { observe() {} disconnect() {} } },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 
@@ -82,12 +83,10 @@ test("a failed quota refresh remains visible alongside the last balance and retr
     assert.ok(host.querySelector('[role="alert"]') === null);
     assert.match(host.textContent ?? "", /≈ \$25\.43/);
     assert.equal(usageRequests, 3);
-    const row = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label")?.startsWith("Sample API"));
-    assert.ok(row);
-    await act(async () => row.click());
-    await act(async () => button(host, "Account details").click());
+    await act(async () => button(host, "Details").click());
     const dialog = document.querySelector('[role="dialog"]');
     assert.match(dialog?.textContent ?? "", /Balance entered/);
+    assert.doesNotMatch(dialog?.textContent ?? "", /25\.43/, "details don't repeat the tile");
     const explained = [...dialog!.querySelectorAll("details")].find((d) => /2 turns uncounted/.test(d.textContent ?? ""));
     assert.equal(explained?.open, false, "the explanation waits inside closed Balance details");
     assert.equal(dialog?.querySelector("time")?.getAttribute("datetime"), new Date(ledgerTime * 1000).toISOString());

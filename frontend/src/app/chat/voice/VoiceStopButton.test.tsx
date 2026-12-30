@@ -4,6 +4,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { VoiceStopControl } from "./VoiceStopButton";
+import { resetResponseAudioForTests, useResponseAudio } from "../responseAudio/responseAudioStore";
 
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -38,4 +39,17 @@ test("TASK-3169 fix: Stop audio ignores a press until it has sat still, and re-a
     host.remove();
     now.mock.restore();
   }
+});
+
+test("TASK-4196: a paused reply's Stop never looks like Play", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () => root.render(<VoiceStopControl playing onStop={() => {}} />));
+  const icons = () => host.querySelectorAll("button svg").length;
+  await act(async () => useResponseAudio.setState({ activeId: "a1", playing: true }));
+  assert.equal(icons(), 2, "playing: a play icon that turns into stop");
+  await act(async () => useResponseAudio.setState({ playing: false }));
+  assert.equal(icons(), 1, "paused: only stop");
+  await act(async () => root.unmount());
+  resetResponseAudioForTests();
 });

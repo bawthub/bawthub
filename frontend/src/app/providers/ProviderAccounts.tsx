@@ -57,7 +57,7 @@ function KeySheet({ accounts, onChanged }: { accounts: KeyAccount[]; onChanged: 
   const source = edited ?? connected[0] ?? accounts[0];
   const report = useUsage(null, balanceProviderForAccount(source)).data;
   const taken = new Set(accounts.map((account) => account.key.name.toLowerCase()));
-  let number = accounts.length + 1;
+  let number = 1;
   while (taken.has(`account ${number}`)) number++;
 
   const changed = () => {
@@ -125,7 +125,7 @@ function KeyRow({ account, providerLabel, canManage, onEdit, onChanged }: {
     setError(null);
     try {
       const { used_by: usedBy } = await providersApi.disconnect(account.id);
-      if (typeof usedBy === "string") setError(`Disconnected, but still used by ${usedBy}. Move that to another key, then disconnect again to remove this one.`);
+      if (typeof usedBy === "string") setError(`Disconnected, but still used by ${usedBy}. Pick another key there, then disconnect again to remove this one.`);
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "The key could not be disconnected.");

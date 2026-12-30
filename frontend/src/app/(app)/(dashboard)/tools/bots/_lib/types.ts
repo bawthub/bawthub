@@ -6,6 +6,12 @@ export interface BotEditorForm {
   color: string;
   avatar: string;
   default_voice: string;
+  /** The live speech model that answers this bot's calls; empty = calls use the normal voice (TASK-4655). */
+  live_voice_model: string;
+  /** The voice that model speaks with; empty = its own default. Kept while the model is off. */
+  live_voice_name: string;
+  /** "answer" lets Narrator answer what it can itself; empty = it waits for the bot (TASK-4696). */
+  live_voice_answers: string;
   system_prompt: string;
   default_model: string;
   harness: string;

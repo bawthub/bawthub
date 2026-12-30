@@ -1,5 +1,6 @@
 import { shellCall, shellHas } from "@/lib/nativeShell";
 import { base64EncodeOpus } from "../audioUtil";
+import { addAudioWorklet } from "../audioWorklet";
 
 /**
  * TASK-4248: spoken replies played by the iPhone app instead of the web view.
@@ -95,7 +96,7 @@ export class SentSpeech {
 /** `over`: the page has nothing more to play for now. Without it, silence is taken
  * for a pause inside the reply, and the caller clears at the end. */
 export async function connectNativeSpeech(context: AudioContext, stream: SpeechStream, over = () => false): Promise<NativeSpeech> {
-  await context.audioWorklet.addModule("/speech-tap-processor.js");
+  await addAudioWorklet(context, "speech-tap-processor");
   const tap = new AudioWorkletNode(context, "speech-tap-processor", { outputChannelCount: [1] });
   // Nothing plays this stream; it only keeps the graph running.
   tap.connect(context.createMediaStreamDestination());

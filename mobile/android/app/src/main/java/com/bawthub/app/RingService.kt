@@ -1,7 +1,6 @@
 package com.bawthub.app
 
 import android.app.Activity
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -33,11 +32,12 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * TASK-4242: a bot rings the phone. Android's own incoming-call notification
- * shows the bot's name and picture with Answer and Decline, over other apps and
- * on the lock screen, with the phone's ringtone, vibration and Do Not Disturb
- * rules. Answer opens the app in a voice call with the bot; on a locked phone
- * Android asks to unlock first, as the app is private. Declined, unanswered, too
- * late or while on another call, it leaves a missed call that opens the chat.
+ * shows the bot's name and picture with Answer and Decline over other apps, and
+ * opens RingActivity over the lock screen, with the phone's ringtone, vibration
+ * and Do Not Disturb rules. Answer opens the app in a voice call with the bot; on
+ * a locked phone Android asks to unlock first, as the app is private. Declined,
+ * unanswered, too late or while on another call, it leaves a missed call that
+ * opens the chat.
  */
 class RingService : Service() {
     /** Who rings; [until] (epoch ms) is when to give up. [portrait] is a server path. */
@@ -56,10 +56,45 @@ class RingService : Service() {
         private const val PICTURE_MS = 2_500L
         /** Never longer than this, whatever the phone's clock says. */
         const val MAX_RING_MS = 45_000L
+        /** From tapping Answer, how long there is to unlock the phone. */
+        private const val UNLOCK_MS = 30_000L
 
         /** One ring at a time; held in the app, never in an intent. */
         private val ringing = AtomicReference<Ring?>()
-        @Volatile private var picture: IconCompat? = null
+        @Volatile var picture: IconCompat? = null
+            private set
+
+        // The service and its screen on a locked phone, while they exist. Main thread only.
+        private var service: RingService? = null
+        private var page: RingActivity? = null
+
+        /** The ring [activity] was opened for; null when it is over. */
+        fun opened(activity: RingActivity): Ring? =
+            ringing.get()?.takeIf { it.id == activity.intent.data }?.also { page = activity }
+
+        fun closed(activity: RingActivity) {
+            if (page === activity) page = null
+        }
+
+        /** Its screen was left on an unlocked phone: shows the banner, and rings on. */
+        fun left(activity: RingActivity) {
+            if (page === activity) ringing.get()?.let { service?.show(it, quiet = false) }
+        }
+
+        fun decline(id: Uri) {
+            if (ringing.get()?.id == id) service?.giveUp()
+        }
+
+        /** Answered, but the phone must be unlocked first: goes quiet and allows time for that. */
+        fun waitForUnlock(id: Uri) {
+            val ring = ringing.get()?.takeIf { it.id == id } ?: return
+            service?.run {
+                stopAt = maxOf(stopAt, SystemClock.elapsedRealtime() + UNLOCK_MS)
+                // A silent update leaves the ringtone looping; taking the notification away stops it.
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                show(ring, quiet = true)
+            }
+        }
 
         /** How long a ring that arrives at [now] still has; 0 when it is too late. */
         fun ringFor(until: Long, now: Long): Long = (until - now).coerceIn(0, MAX_RING_MS)
@@ -82,11 +117,13 @@ class RingService : Service() {
             }
         }
 
-        /** Ends ring [id] as answered; null when it had stopped already. */
-        private fun answer(context: Context, id: Uri?): Ring? = ringing.get()?.takeIf { it.id == id }?.also {
+        /** Ends ring [id] and opens the app in the call; nothing when it had stopped already. */
+        fun answer(from: Activity, id: Uri?) {
+            val ring = ringing.get()?.takeIf { it.id == id } ?: return
             // Stopped before the slot is free, or it would stop the next ring.
-            context.stopService(Intent(context, RingService::class.java))
+            from.stopService(Intent(from, RingService::class.java))
             ringing.set(null)
+            MainActivity.answerRing(from, ring.server, ring.bot)
         }
 
         /** Its time is up, or a call is on. */
@@ -131,9 +168,16 @@ class RingService : Service() {
         }
 
         private fun build(context: Context, ring: Ring, quiet: Boolean): Notification {
-            val nothing = Intent(context, RingAnswerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val answer = PendingIntent.getActivity(
-                context, 0, Intent(nothing).setAction(ACTION_ANSWER).setData(ring.id), PendingIntent.FLAG_IMMUTABLE,
+                context, 0,
+                Intent(context, RingAnswerActivity::class.java).setAction(ACTION_ANSWER).setData(ring.id)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            val screen = PendingIntent.getActivity(
+                context, 1,
+                Intent(context, RingActivity::class.java).setData(ring.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE,
             )
             val decline = PendingIntent.getService(
                 context, 3,
@@ -154,20 +198,11 @@ class RingService : Service() {
                 .setGroup(CHANNEL) // else Android folds it, and its buttons, in with the app's messages
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setSilent(quiet)
-                .apply {
-                    if (quiet) return@apply
-                    val inUse = context.getSystemService(PowerManager::class.java).isInteractive &&
-                        !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                    if (inUse) {
-                        // Over other apps, Android hides a call's banner after a few seconds unless it
-                        // has a full-screen intent. This one does nothing if Android ever opens it.
-                        setFullScreenIntent(PendingIntent.getActivity(context, 1, nothing, PendingIntent.FLAG_IMMUTABLE), true)
-                    } else {
-                        // The lock screen keeps the call but folds its buttons under the arrow, so
-                        // tapping the call answers too. A full-screen intent would open in its place.
-                        setContentIntent(answer)
-                    }
-                }
+                // Tapping the call never answers it: only Answer does.
+                .setContentIntent(screen)
+                // Android opens this itself when the phone is locked or its screen is off. In use, it
+                // shows the banner, and keeps it up: without this it would hide after a few seconds.
+                .apply { if (!quiet) setFullScreenIntent(screen, true) }
                 .build()
                 // The ringtone and vibration repeat until it is answered or gone.
                 .apply { if (!quiet) flags = flags or Notification.FLAG_INSISTENT }
@@ -188,6 +223,23 @@ class RingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        service = this
+    }
+
+    /** Shows the call, or shows it again; false when Android refuses. */
+    private fun show(ring: Ring, quiet: Boolean): Boolean {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
+        return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this, ring, quiet), type)
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not ring: $e")
+            false
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val ring = ringing.get()
         if (ring == null) {
@@ -201,11 +253,7 @@ class RingService : Service() {
         // A call may have begun while the picture loaded. Android still wants the
         // notification of a service it started, so that one is silent and goes at once.
         val quiet = tooLate(this, ring)
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
-        try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this, ring, quiet), type)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "could not ring: $e")
+        if (!show(ring, quiet)) {
             giveUp()
             return START_NOT_STICKY
         }
@@ -221,7 +269,7 @@ class RingService : Service() {
     }
 
     /** Lights the screen for the call, as a phone call does; not under Do Not Disturb. */
-    @Suppress("DEPRECATION") // The replacements need a screen of our own.
+    @Suppress("DEPRECATION") // The replacements need RingActivity, which Android may not open.
     private fun wakeScreen() {
         val quiet = getSystemService(NotificationManager::class.java).currentInterruptionFilter !=
             NotificationManager.INTERRUPTION_FILTER_ALL
@@ -242,14 +290,16 @@ class RingService : Service() {
         main.removeCallbacks(watch)
         screen?.let { if (it.isHeld) it.release() }
         screen = null
+        page?.finish()
+        if (service === this) service = null
         super.onDestroy()
     }
 
-    /** The Answer button. Not exported, and shows nothing itself. */
+    /** The banner's Answer button. Not exported, and shows nothing itself. */
     class RingAnswerActivity : Activity() {
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
-            if (intent.action == ACTION_ANSWER) answer(this, intent.data)?.let { MainActivity.answerRing(this, it.server, it.bot) }
+            if (intent.action == ACTION_ANSWER) answer(this, intent.data)
             finish()
         }
     }

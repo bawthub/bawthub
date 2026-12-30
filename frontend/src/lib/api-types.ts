@@ -493,11 +493,12 @@ export interface ContextSeedResponse {
   /** Which limit stopped the seed growing (TASK-2999). */
   binding_limit?: "raw_cap" | "summary_count" | "budget" | "history" | null;
   budget_tokens: number | null;
+  /** Null (like `sizing`) when kept from someone who isn't an admin. */
   budget?: {
     context_window: number;
     effective_reserve: number;
     prompt_budget: number;
-  };
+  } | null;
   sizing?: {
     history_scope: ContextSeedSizingEntry;
     history_tokens: ContextSeedSizingEntry;
@@ -505,7 +506,7 @@ export interface ContextSeedResponse {
     summary_count: ContextSeedSizingEntry;
     /** TASK-785: per-message char cap applied to user/assistant seed rows. */
     seed_message_max_chars?: ContextSeedSizingEntry;
-  };
+  } | null;
   messages: ContextSeedMessage[];
   stats: {
     summary_count: number;
@@ -631,7 +632,8 @@ export interface BotProfileDetail {
   /** The ID the bot gets for its new name once it is idle (TASK-4564). */
   renaming_to?: string | null;
   description?: string;
-  system_prompt: string;
+  /** Null when the server keeps it from someone who isn't an admin. */
+  system_prompt: string | null;
   /** Active persona override (persona id). Null/undefined = using base system_prompt. */
   prompt_override_id?: number | null;
   color?: string | null;

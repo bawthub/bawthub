@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import urllib.parse
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -61,6 +62,14 @@ def voice_tag_extras(path: str | None) -> dict:
     if not tag:
         return {}
     return {k: tag[k] for k in ("gender", "speaker", "speaker_size") if k in tag}
+
+
+def mix_gender(sources: Iterable[str]) -> str | None:
+    """A mix's gender when every voice blended into it is tagged the same
+    (TASK-4666); None when they differ or one is untagged."""
+    genders = {voice_tag_extras(path).get("gender") for path in sources}
+    gender = genders.pop() if len(genders) == 1 else None
+    return gender if gender in ("female", "male") else None
 
 
 @lru_cache(maxsize=1)

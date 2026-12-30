@@ -14,6 +14,7 @@ import {
   restoreTypedTextOnRefusal,
   setCallStarter,
   settleTypedTextAdmitted,
+  refuseSwitch,
   START_FROM_CALL_WINDOW,
   trackTypedText,
   useVoiceCallControls,
@@ -49,17 +50,24 @@ interface SharedCall {
   speed?: number | null;
   callSession?: string | null;
   callThread?: string | null;
+  narrator?: boolean | null;
   liveUserText: string;
   heardUserText: string;
   liveUserPartial: string;
   botReply: string;
+  voiceLine: Store["voiceLine"];
+  heardItems: Store["heardItems"];
   botHeard: boolean;
+  botSpeaking: boolean;
   pendingSubmit: PendingSubmit | null;
   droppedUtterance: string | null;
+  switchRefused?: Store["switchRefused"];
 }
 
 const NO_WORDS = {
-  liveUserText: "", heardUserText: "", liveUserPartial: "", botReply: "", botHeard: false,
+  switchRefused: null,
+  liveUserText: "", heardUserText: "", liveUserPartial: "", botReply: "", botHeard: false, botSpeaking: false,
+  voiceLine: null, heardItems: [],
   pendingSubmit: null, droppedUtterance: null,
 };
 
@@ -74,8 +82,10 @@ function sharedCall(s: Store): SharedCall | null {
     conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId, speed: c.speed,
     callSession: c.callSession ?? null,
     callThread: s.callThread,
+    narrator: s.narrator,
     liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
-botReply: s.botReply, botHeard: s.botHeard, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
+    voiceLine: s.voiceLine, heardItems: s.heardItems, botReply: s.botReply, botHeard: s.botHeard, botSpeaking: s.botSpeaking, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
+    switchRefused: s.switchRefused,
   };
 }
 
@@ -127,7 +137,7 @@ export interface CallWindowLinkOptions {
   /** Show this bot in the avatar window. */
   chooseBot: (bot: string) => void;
   /** The call on screen went on with another bot (TASK-4241). */
-  callMoved: (bot: string) => void;
+  callMoved: (bot: string, from: string | null) => void;
   notice: (message: string) => void;
   /** Stop whatever this window is reading aloud. */
   silence: () => void;
@@ -232,6 +242,11 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       setVoice: (voiceId) => command("set_voice", voiceId),
       speed: state.speed ?? null,
       setSpeed: (speed) => command("set_speed", speed),
+      switchBot: (to) => {
+        if (running) command("switch_bot", to);
+        else refuseSwitch(to, "connecting");
+      },
+      setNarrator: async (on) => command("set_narrator", on), // the window running it says why not
     };
   };
 
@@ -254,6 +269,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       sentSettings = { ...sentSettings, callThread: state.callThread ?? null };
       store.setState({ callThread: state.callThread ?? null });
     }
+    if ("narrator" in state) store.setState({ narrator: state.narrator ?? null });
     store.setState(words);
   };
 
@@ -302,7 +318,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       callError: null,
       resume: state.callDuration === undefined
         ? null
-        : { seconds: state.callDuration, muted: !!state.isMuted, paused: !!state.isPaused },
+        : { seconds: state.callDuration, muted: !!state.isMuted, paused: !!state.isPaused, narrator: state.narrator ?? null },
     });
     if (avatar) chooseBot(bot);
     role = "starting";
@@ -345,8 +361,10 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       case "cancel_pending": c.cancelPending(); break;
       case "start_over": c.startOver(); break;
       case "stop_talking": c.stopTalking(); break;
-      case "set_voice": c.setVoice(typeof msg.value === "string" ? msg.value : null); break;
+      case "set_voice": void Promise.resolve(c.setVoice(typeof msg.value === "string" ? msg.value : null)).catch(() => {}); break; // it reports its own failure
       case "set_speed": c.setSpeed(typeof msg.value === "number" ? msg.value : null); break;
+      case "switch_bot": if (typeof msg.value === "string") c.switchBot(msg.value); break;
+      case "set_narrator": void c.setNarrator(!!msg.value).catch((error: Error) => notice(error.message)); break;
       case "attachment": c.sendAttachment?.(msg.value as CallAttachmentReport); break;
       case "send_text": {
         const text = String(msg.value ?? "");
@@ -445,8 +463,9 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
           if (role === "idle") store.setState({ callThread: null });
           sentSettings = settingsOf(store.getState());
           const bot = String(msg.bot_id ?? "");
+          const from = shown?.bot ?? null;
           watch(bot, !!msg.running, (msg.state ?? {}) as Partial<SharedCall>);
-          if (msg.moved === true) callMoved(bot);
+          if (msg.moved === true) callMoved(bot, from);
         }
         break;
       case "state":

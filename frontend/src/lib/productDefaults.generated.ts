@@ -551,6 +551,14 @@ export const PRODUCT_DEFAULTS: {
               }
             },
             {
+              "icon": "lucide:Search",
+              "id": "main-settings-search",
+              "target": {
+                "destinationKey": "settings.search",
+                "kind": "DESTINATION"
+              }
+            },
+            {
               "icon": "lucide:Server",
               "id": "main-settings-mcp-servers",
               "target": {

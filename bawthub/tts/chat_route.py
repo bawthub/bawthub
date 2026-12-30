@@ -3,7 +3,7 @@
 The browser opens one connection per chat session with the bot's voice
 pinned in the query string, then submits complete sentences as the LLM
 response streams in. Audio comes back as base64 opus deltas tagged with the
-sentence's `seq`, encoded through a single continuous OpusStreamWriter so
+sentence's `seq`, encoded through a single continuous OpusOutput so
 the client decodes one stream for the whole connection (same transport
 format as the realtime voice call).
 
@@ -26,6 +26,7 @@ Client → server frames (JSON text):
 Server → client frames (JSON text):
   {"type": "ready", "voice": "<voice id>"}
   {"type": "audio", "seq": 3, "delta": "<base64 opus>"}
+  {"type": "word", "seq": 3, "text": "Hello", "at": 0.4}  # s into that seq
   {"type": "done", "seq": 3}
   {"type": "error", "seq": 3, "message": "..."}          # that seq skipped
   {"type": "error", "fatal": true, "message": "..."}     # connection over
@@ -39,14 +40,14 @@ import json
 import logging
 
 import numpy as np
-import sphn
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
-from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
+from bawthub.constants import SAMPLES_PER_FRAME
 from bawthub.llm.llm_utils import speech_text
-from bawthub.tts.base_provider import TTSAudioChunk
+from bawthub.tts.base_provider import TTSAudioChunk, word_fields
 from bawthub.tts.local_library import router as local_library_router
 from bawthub.tts.openai_speech_route import router as openai_speech_router
+from bawthub.tts.opus_output import OpusOutput
 from bawthub.tts.render_route import router as render_router
 from bawthub.tts.settings import PlaybackSettings, get_store
 from bawthub.tts.stream_route import router as stream_router
@@ -136,7 +137,7 @@ async def tts_chat_route(websocket: WebSocket):
     state = _ConnectionState(asked_speech_rate(websocket))
     # One continuous opus stream per connection — the browser-side decoder
     # is initialized once and consumes utterances back to back.
-    opus_writer = sphn.OpusStreamWriter(SAMPLE_RATE)
+    opus_writer = OpusOutput()
 
     try:
         async with asyncio.TaskGroup() as tg:
@@ -188,7 +189,7 @@ async def _synth_loop(
     websocket: WebSocket,
     state: _ConnectionState,
     voice: str,
-    opus_writer: sphn.OpusStreamWriter,
+    opus_writer: OpusOutput,
 ) -> None:
     while True:
         item = await state.queue.get()
@@ -251,7 +252,7 @@ async def _synthesize_one(
     websocket: WebSocket,
     voice: str,
     item: dict,
-    opus_writer: sphn.OpusStreamWriter,
+    opus_writer: OpusOutput,
 ) -> None:
     seq: int = item["seq"]
     text = await speech_text(item["text"])
@@ -276,7 +277,12 @@ async def _synthesize_one(
                     ),
                 ):
                     if not isinstance(msg, TTSAudioChunk):
-                        continue  # word timings unused until phase 2
+                        # Where each word falls, to read on from a tapped
+                        # sentence (TASK-4196).
+                        await _send_json(
+                            websocket, {"type": "word", "seq": seq, **word_fields(msg)}
+                        )
+                        continue
                     emitted_audio = True
                     deadline.reschedule(clock() + CHUNK_GAP_TIMEOUT_S)
                     # append_pcm returns whatever opus bytes the encoder has

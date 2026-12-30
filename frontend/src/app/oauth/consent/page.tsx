@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { AuthScreen } from "@/app/auth/SignInScreens";
 import { authClient } from "@/lib/auth/authClient";
-import { consentAccess } from "./consentAccess";
 
 /**
  * TASK-2426: the OAuth consent screen. Better Auth's authorize endpoint sends
@@ -16,7 +15,6 @@ const SCOPE_LABELS: Record<string, string> = {
   profile: "See your name",
   offline_access: "Stay connected without asking again",
   mcp: "Use BawtHub's tools as you",
-  voice: "Ask your bots, hear task updates and add tasks",
 };
 
 const BUTTON =
@@ -25,7 +23,7 @@ const BUTTON =
 export default function OAuthConsentPage() {
   const params = new URLSearchParams(window.location.search);
   const clientId = params.get("client_id") ?? "";
-  const { scopes, voiceOnly } = consentAccess(params);
+  const scopes = (params.get("scope") ?? "").split(" ").filter(Boolean);
   const [clientName, setClientName] = useState<string | null>(null);
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,8 +40,8 @@ export default function OAuthConsentPage() {
     setBusy(accept ? "allow" : "deny");
     setError(null);
     // The oauth-provider client plugin adds the signed query; a redirect
-    // response is followed by Better Auth's client. Saves the scopes shown here.
-    const result = await authClient.$fetch<{ url?: string }>("/oauth2/consent", { method: "POST", body: { accept, scope: scopes.join(" ") } });
+    // response is followed by Better Auth's client.
+    const result = await authClient.$fetch<{ url?: string }>("/oauth2/consent", { method: "POST", body: { accept } });
     if (result.error) {
       setBusy(null);
       setError(result.error.message || "Couldn't record your choice");
@@ -55,11 +53,8 @@ export default function OAuthConsentPage() {
   }
 
   const name = clientName ?? "An app";
-  const access = voiceOnly
-    ? "It can talk to your bots as you, and they can act on what it asks. It can't talk to your private bots."
-    : "It will be able to act as you in BawtHub.";
   return (
-    <AuthScreen title={`Allow ${name} to connect?`} description={`${access} You can disconnect it any time in Settings.`}>
+    <AuthScreen title={`Allow ${name} to connect?`} description="It will be able to act as you in BawtHub. You can disconnect it any time in Settings.">
       <ul className="space-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-4 text-body text-white/80">
         {scopes.map((s) => (
           <li key={s} className="flex items-center gap-2">

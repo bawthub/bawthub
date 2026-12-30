@@ -1,3 +1,15 @@
+import type { SpokenWord } from "../spokenWords";
+import { spokenTurn, type ReplySpeech } from "./replySpeech";
+
+/** A read that leaves out what the reply said earlier (TASK-4750). */
+export interface SpokenFrom {
+  /** Which of the reply's bubbles, and which word in it. */
+  bubble: number;
+  word: number;
+  /** Picked in the text, so it isn't what the speaker reads next time. */
+  picked?: boolean;
+}
+
 /** One spoken reply's speech, captured in this tab as it arrives. */
 export interface LiveCapture {
   turnId: string | null;
@@ -8,9 +20,39 @@ export interface LiveCapture {
   detached: boolean;
   /** A bubble's Read aloud (TASK-3050). */
   bubble?: boolean;
-  /** Furthest point known to have been heard; kept up to date once detached. */
-  heardSec: number;
+  /** Read aloud while the reply was still being written, so not all of it. */
+  partText?: boolean;
+  /** Where in the reply's text this read began; unset for one from the top. */
+  from?: SpokenFrom;
+  /** A bubble's word times; a turn's are found by its id (`spokenTurn`). */
+  speech?: ReplySpeech;
+  /** Stopped before it played out. */
   cut?: boolean;
+}
+
+export interface ReplyAudio {
+  /** Seconds heard so far. */
+  position: number;
+  /** Seconds of audio that exist: nothing past it can be played yet. */
+  arrived: number;
+  /** The whole reply's length, once its last audio is here. */
+  duration: number | null;
+  words: readonly SpokenWord[];
+  /** Where in the reply's text this audio begins, when not at the top. */
+  from?: SpokenFrom;
+  /** Seconds into the audio the read started at. */
+  began: number;
+}
+
+/** What of a clip can be played, and its words. */
+export function captured(c: LiveCapture): Omit<ReplyAudio, "position" | "began"> {
+  const speech = speechOf(c);
+  const arrived = c.samples / c.sampleRate;
+  return { arrived, duration: c.complete || speech?.done ? arrived : null, words: speech?.words ?? [], from: c.from };
+}
+
+export function speechOf(c: LiveCapture): ReplySpeech | undefined {
+  return c.speech ?? (c.turnId ? spokenTurn(c.turnId) : undefined);
 }
 
 /** WAV (16-bit mono) of the samples captured so far. */

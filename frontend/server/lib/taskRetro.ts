@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { listBots } from "./botInfo";
 import { llmFetch } from "./llmFetch";
+import { mapLimit } from "./mapLimit";
 import { taskWhere } from "./taskLookup";
 import {
   RETRO_NOTES, byCost, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, withLinks,
@@ -100,11 +101,8 @@ async function readUsage(refs?: string[], window?: Window) {
   // The quota week is the same whatever the range, so one slice reads it: the
   // latest, which usually already covers most of it.
   const slices: Array<Window | undefined> = window ? retroSlices(window) : [undefined];
-  const reads: Read[] = [];
-  for (let i = 0; i < slices.length; i += SLICE_CONCURRENCY) {
-    reads.push(...(await Promise.all(slices.slice(i, i + SLICE_CONCURRENCY)
-      .map((slice, j) => readSlice(slice, i + j === slices.length - 1)))).flat());
-  }
+  const reads: Read[] = (await mapLimit(slices, SLICE_CONCURRENCY,
+    (slice) => readSlice(slice, slice === slices[slices.length - 1]))).flat();
   const exact = reads.flatMap((r) => r.exact);
   const quota = reads[reads.length - 1].data.claude_quota;
   // A capped read that reaches into the quota week may lack some of the work
@@ -194,9 +192,14 @@ export async function loadWeeklyRetro(
   const [{ data, tags, tasks }, charges] = await Promise.all([
     readUsage(undefined, { start, end }), readCharges({ start, end })]);
   const known = new Set(tasks.map((t) => t.shortId));
+  // A renamed bot is one bot (TASK-4556): its old name counts, and filters, as its current one.
+  const { deleted } = charges.bots;
+  const renamed = new Map(Object.entries(charges.bots.renamed));
+  const now = (bot: string) => renamed.get(bot) ?? bot;
+  charges.background = charges.background.map((row) => row.bot_id ? { ...row, bot_id: now(row.bot_id) } : row);
   // TASK-2752: bot/role filters narrow every total, breakdown and task row.
-  const match = retroTurnMatcher(filter, tags);
-  const turns = data.turns.filter(match).map((t) => withBilling(t, charges.paths));
+  const match = retroTurnMatcher({ ...filter, bots: filter.bots.map(now) }, tags);
+  const turns = data.turns.map((t) => withBilling({ ...t, bot_id: now(t.bot_id) }, charges.paths)).filter(match);
   const assigned = turns.filter((t) => t.task_ref !== null && known.has(t.task_ref));
   const unassigned = turns.filter((t) => t.task_ref === null || !known.has(t.task_ref));
   const byTask = new Map<string, RetroTurn[]>();
@@ -214,5 +217,6 @@ export async function loadWeeklyRetro(
     // Every matching turn, linked to a task or not.
     spend: spendRows(turns, charges, (bot) => match({ bot_id: bot, message_kind: null }),
       !filter.bots.length && !filter.roles.length),
+    deletedBots: deleted,
   };
 }

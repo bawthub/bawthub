@@ -14,7 +14,7 @@ export const BROWSER_TOOLS = [
   "browser_navigate_back", "browser_resize", "browser_snapshot", "browser_click", "browser_type", "browser_wait_for",
   "browser_tabs", "browser_console_messages", "browser_network_requests", "browser_network_request", "browser_press_key",
   "browser_fill_form", "browser_hover", "browser_close", "browser_select_option", "browser_drag", "browser_drop",
-  "browser_handle_dialog", "browser_file_upload",
+  "browser_handle_dialog", "browser_file_upload", "web_browse",
 ] as const;
 
 export interface BrowserView {
@@ -137,8 +137,27 @@ export function snapshotDigest(yaml: string): SnapshotDigest {
   return { text, controls };
 }
 
+/** The text blocks of a `web_browse` result: facts as JSON, then the page's words. Each is labelled untrusted. */
+function browseBlocks(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap((block) => browseBlocks(asRecord(block)?.text));
+  if (typeof value !== "string") return [];
+  return value.split("\n").flatMap((line) => {
+    const envelope = asRecord(parseJson(line)?.value);
+    return envelope?.untrusted_content === true && typeof envelope.data === "string" ? [envelope.data] : [];
+  });
+}
+
+/** BawtHub's own `web_browse` tool (TASK-4657), shown like the Playwright ones. */
+function browseView(value: unknown): BrowserView | null {
+  const [facts, words] = browseBlocks(value);
+  const info = facts === undefined ? null : asRecord(parseJson(facts)?.value);
+  if (!info || info.error != null) return null;
+  const note = [str(info.note), str(info.picture) && `Picture ${info.picture}`].filter(Boolean).join(" ");
+  return { sections: note ? { Note: note } : {}, result: str(words), pageTitle: str(info.title), pageUrl: str(info.url) };
+}
+
 export function parseBrowser(raw: unknown): BrowserView | null {
-  return unwrapToolResult(raw, sectionsOf);
+  return unwrapToolResult(raw, (value) => sectionsOf(value) ?? browseView(value));
 }
 
 /* ─── Per-tool readers ──────────────────────────────────── */
@@ -263,6 +282,31 @@ function valueLine(view: BrowserView): string | undefined {
   }
   const line = firstLine(view.result);
   return line ? clip(line) : undefined;
+}
+
+/**
+ * A `web_browse` header says what the step did ("click Snell's law"). It reads
+ * the request alone, so it is the same while running, after a failure, and when
+ * the stored result is only a preview. Null for any other tool.
+ */
+export function browseStep(call: { name: string; arguments: unknown }): string | null {
+  if (normalizeToolName(call.name) !== "web_browse") return null;
+  const args = toolArgs(call.arguments);
+  const action = str(args.action) ?? "";
+  const at = num(args.x) != null && num(args.y) != null ? `at ${args.x}, ${args.y}` : undefined;
+  const target = str(args.target) ?? at;
+  switch (action) {
+    case "open":
+      return clip(str(args.url)?.replace(/^https?:\/\/(?:www\.)?/, "") ?? action);
+    case "type":
+      return clip([action, str(args.text) && `“${args.text}”`, target && (at === target ? at : `in ${target}`)].filter(Boolean).join(" "));
+    case "key":
+      return clip(`press ${str(args.text) ?? "a key"}`);
+    case "scroll":
+      return (num(args.amount) ?? 1) < 0 ? "scroll up" : "scroll down";
+    default:
+      return clip([action, target].filter(Boolean).join(" "));
+  }
 }
 
 export function browserSummary(call: { name: string; arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {

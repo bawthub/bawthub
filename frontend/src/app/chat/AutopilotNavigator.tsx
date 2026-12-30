@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef } from "react";
-import { matchRoutes } from "react-router-dom";
 import { useRouter } from "@/lib/routing";
+import { resolvePage } from "@/app/routeRedirects";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { openArtifactPopup } from "@/lib/openArtifactPopup";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
@@ -22,6 +22,8 @@ import { onAppEvent } from "@/lib/appEvents";
 const SEEN_LIMIT = 50;
 /** How long an in-place popup may take to reach the URL. */
 const POPUP_URL_WAIT_MS = 1500;
+/** A page may pick its own view as it opens (Studio's last mode); report the one it settles on. */
+const PAGE_SETTLE_MS = 300;
 
 async function popupInUrl(shows: (search: string) => boolean): Promise<void> {
   const deadline = Date.now() + POPUP_URL_WAIT_MS;
@@ -30,12 +32,10 @@ async function popupInUrl(shows: (search: string) => boolean): Promise<void> {
   }
 }
 
-/** Whether a real page answers `path`, not the "not found" one. */
-async function hasPage(path: string): Promise<boolean> {
+async function pageFor(path: string): Promise<string | null> {
   // Imported when asked: the routes themselves mount this component.
   const { routes } = await import("@/routes");
-  const match = matchRoutes(routes, new URL(path, window.location.origin))?.at(-1);
-  return !!match && match.route.path !== "*";
+  return resolvePage(routes, path);
 }
 
 /** This tab's live state; read at call time, never from a render closure. */
@@ -69,13 +69,12 @@ export default function AutopilotNavigator() {
     if (!isFresh(detail, Date.now())) return;
     await runAutopilot(detail, {
       view: liveView,
-      ack: (outcome) => ackUiNavigate(detail.request_id, detail.bot_id, outcome),
-      hasPage,
+      ack: (outcome, path) => ackUiNavigate(detail.request_id, detail.bot_id, outcome, path),
+      resolvePage: pageFor,
       pin: (bot) => useSplitView.getState().setPinnedBot(bot),
       push: async (path) => {
         router.push(path);
-        // Give the router a turn to commit before reading the location.
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS));
       },
       // Each shared popup pushes its own history entry, so Back closes it.
       openTask: (task) => {

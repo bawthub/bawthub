@@ -109,6 +109,8 @@ class PocketTTSProvider(BaseTTSProvider):
 
     @property
     def available_voices(self) -> list[VoiceInfo]:
+        from bawthub.tts.house_voices import HOUSE_GENDERS
+
         return [
             VoiceInfo(
                 id=v.voice_id,
@@ -120,10 +122,18 @@ class PocketTTSProvider(BaseTTSProvider):
                     in ("published_preset_embedding", "bundled_preset_state")
                     else "Cloned voice · CPU synthesis"
                 ),
-                extras={"requires_gpu": False, **v.config},
+                extras={
+                    "requires_gpu": False,
+                    **v.config,
+                    **({"gender": gender} if gender else {}),
+                },
             )
             for v in get_store().voices("pocket")
             if v.enabled
+            for gender in [
+                v.config.get("gender")
+                or HOUSE_GENDERS.get(v.voice_id.removeprefix("pocket:"))
+            ]
         ]
 
     def _http(self) -> httpx.AsyncClient:
@@ -470,6 +480,7 @@ class PocketTTSProvider(BaseTTSProvider):
                                 text=words[word_index] + " ",
                                 start_s=word_start,
                                 stop_s=word_start + duration,
+                                estimated=True,
                             )
                         )
                         word_start += duration
@@ -484,7 +495,9 @@ class PocketTTSProvider(BaseTTSProvider):
         for word, spoken in zip(words[word_index:], said[word_index:], strict=True):
             stop = word_start + (end - word_start) * (len(spoken) + 1) / weights
             await self._output.put(
-                TTSWordTiming(text=word + " ", start_s=word_start, stop_s=stop)
+                TTSWordTiming(
+                    text=word + " ", start_s=word_start, stop_s=stop, estimated=True
+                )
             )
             weights -= len(spoken) + 1
             word_start = stop

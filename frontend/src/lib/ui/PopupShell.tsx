@@ -6,7 +6,7 @@ import { ViewportOverlay } from "./ViewportOverlay";
 import { useMarkTypingPopup } from "./typingPopup";
 import { isIphoneHomeScreenApp, readVisibleViewport } from "./visibleViewport";
 
-export type PopupPresentation = "content" | "form" | "sheet" | "workspace" | "fullscreen" | "drawer";
+export type PopupPresentation = "content" | "form" | "sheet" | "wide" | "workspace" | "fullscreen" | "drawer";
 
 // Portaled content measures against the viewport, never the routed pane.
 // Only intentional workspaces/sheets/drawers opt out of natural geometry.
@@ -16,6 +16,8 @@ const GEOMETRY: Record<PopupPresentation, { overlay: string; panel: string }> = 
   // Fields have no useful natural width, so a form gets a definite one on desktop.
   form: { overlay: "items-center p-2 sm:p-4", panel: `w-max rounded-2xl border sm:w-[42rem] ${READING_FLOW}` },
   sheet: { overlay: "items-end sm:items-center sm:p-4", panel: `w-full rounded-t-2xl border sm:w-max sm:rounded-2xl ${READING_FLOW}` },
+  // A full-width list: as tall as its rows, up to the window.
+  wide: { overlay: "items-center p-2 sm:p-4", panel: "w-full rounded-2xl border sm:max-w-[1440px]" },
   workspace: { overlay: "items-center p-2 sm:p-4", panel: "h-full w-full rounded-2xl border sm:max-w-5xl" },
   fullscreen: { overlay: "items-center", panel: "h-full w-full" },
   drawer: { overlay: "items-center sm:justify-end", panel: "h-full w-full sm:border-l" },

@@ -7,6 +7,7 @@
  * - POST   /api/notifications/web-push/subscriptions   save this device's subscription (upsert by endpoint)
  * - DELETE /api/notifications/web-push/subscriptions   forget this device ({endpoint})
  * - POST   /api/notifications/web-push/test            push a test notification to the user's devices
+ * - GET    /api/notifications/bot-picture?bot=        the bot's avatar as a PNG, for a call or picture text
  * - GET    /api/notifications/apple-push               can this server push to the iPhone app?
  * - PUT    /api/notifications/apple-push               the owner's Apple push key ({keyId, teamId, key}); never sent back
  *
@@ -23,6 +24,9 @@ import { boundUser } from "../lib/identity/requestUser";
 import { mayUse } from "../middleware/routeGuard";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
 import { isAppleDevice, parseAppleKey, readAppleKey, writeAppleKey } from "../lib/applePush";
+import { botPicture, botPicturePath } from "../lib/botPicture";
+import { readRoster, seesEveryBot } from "../lib/hiddenBots";
+import { llmUnavailable } from "../lib/llmFetch";
 import { isAppPath } from "../lib/pushNotifications";
 import { canRing, isPushServiceEndpoint, loadVapid, pushToUsers, type PushMessage } from "../lib/webPush";
 
@@ -36,8 +40,8 @@ function isWebOrigin(value: string): boolean {
 }
 
 export function parseSubscription(raw: unknown):
-  { endpoint: string; p256dh: string; auth: string; apnsTopic: string | null; appServer: string | null; rings: boolean } | { error: string } {
-  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; rings?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  { endpoint: string; p256dh: string; auth: string; apnsTopic: string | null; appServer: string | null; rings: boolean; ringEndpoint: string | null } | { error: string } {
+  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; ring?: unknown; rings?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
   const endpoint = body?.endpoint;
   if (typeof endpoint !== "string" || endpoint.length > 2048) return { error: "endpoint is required" };
   if (!isPushServiceEndpoint(endpoint)) return { error: "endpoint must be a browser push service" };
@@ -46,14 +50,17 @@ export function parseSubscription(raw: unknown):
     if (typeof topic !== "string" || !TOPIC.test(topic)) return { error: "topic is required" };
     const server = body?.server;
     if (typeof server !== "string" || !isWebOrigin(server)) return { error: "server is required" };
-    return { endpoint, p256dh: "", auth: "", apnsTopic: topic, appServer: server, rings: false };
+    // An app that can't ring sends none.
+    const ring = body?.ring ?? null;
+    if (ring !== null && (typeof ring !== "string" || !isAppleDevice(ring))) return { error: "ring must be an Apple device address" };
+    return { endpoint, p256dh: "", auth: "", apnsTopic: topic, appServer: server, rings: ring !== null, ringEndpoint: ring };
   }
   const p256dh = body?.keys?.p256dh;
   const auth = body?.keys?.auth;
   if (typeof p256dh !== "string" || !KEY.test(p256dh) || typeof auth !== "string" || !KEY.test(auth)) {
     return { error: "keys.p256dh and keys.auth are required" };
   }
-  return { endpoint, p256dh, auth, apnsTopic: null, appServer: null, rings: body?.rings === true };
+  return { endpoint, p256dh, auth, apnsTopic: null, appServer: null, rings: body?.rings === true, ringEndpoint: null };
 }
 
 /**
@@ -84,9 +91,11 @@ export function parseSend(raw: unknown): { userId: string | null; message: PushM
   if (image !== undefined && !isAppPath(image)) return { error: "image must be an app path" };
   if (icon !== undefined && !isAppPath(icon)) return { error: "icon must be an app path" };
   if (ring !== undefined && typeof ring !== "boolean") return { error: "ring must be true or false" };
+  // llm-bawt names the bot's portrait when it has one; most have only an avatar.
+  const picture = icon ?? (image || ring ? botPicturePath(body.botId) : undefined);
   return {
     userId: userId as string | null,
-    message: { title, body: text, url, tag: (tag as string | null | undefined) ?? undefined, urgency: urgency ?? "normal", image, icon, ring },
+    message: { title, body: text, url, tag: (tag as string | null | undefined) ?? undefined, urgency: urgency ?? "normal", image, icon: picture, ring },
   };
 }
 
@@ -162,7 +171,22 @@ webPushRoutes.post("/api/notifications/web-push/test", async (c) => {
   }
 });
 
-webPushRoutes.get("/api/notifications/apple-push", async (c) => {
+webPushRoutes.get("/api/notifications/bot-picture", async (c) => {
+  const user = boundUser(c);
+  if (user instanceof Response) return user;
+  const bot = c.req.query("bot") ?? "";
+  try {
+    // Checked here too: the hiddenBots middleware takes "none" or "all" for a filter, not a bot.
+    if (!seesEveryBot(c) && !(await readRoster()).sees(bot)) return c.json({ error: `Bot '${bot}' not found` }, 404);
+  } catch (err) {
+    return llmUnavailable(c, err);
+  }
+  const png = await botPicture(bot);
+  if (!png) return c.json({ error: "no picture" }, 404);
+  return c.body(new Uint8Array(png), 200, { "Content-Type": "image/png", "Cache-Control": "private, no-cache" });
+});
+
+webPushRoutes.get("/api/notifications/apple-push",async (c) => {
   const user = boundUser(c);
   if (user instanceof Response) return user;
   try {

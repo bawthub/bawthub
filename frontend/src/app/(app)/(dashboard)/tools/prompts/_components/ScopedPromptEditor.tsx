@@ -11,7 +11,6 @@ import PromptEditorDialog from "./PromptEditorDialog";
 
 export type ScopedPromptEditorProps = PromptEditorScope & {
   promptKey: string;
-  readOnly?: boolean;
   onClose: () => void;
   onChanged?: () => void | Promise<void>;
   initialTab?: EditorTab;
@@ -19,7 +18,7 @@ export type ScopedPromptEditorProps = PromptEditorScope & {
 
 /** The same editor, history and write controller serve global and per-bot prompts. */
 export default function ScopedPromptEditor(props: ScopedPromptEditorProps) {
-  const { promptKey, scopeType, scopeId, onChanged, readOnly = false } = props;
+  const { promptKey, scopeType, scopeId, onChanged } = props;
   const [globalPrompt, setGlobalPrompt] = useState<PromptRecord | null>(null);
   const [overrides, setOverrides] = useState<PromptSummary[]>([]);
   const [contextError, setContextError] = useState<string | null>(null);
@@ -44,14 +43,13 @@ export default function ScopedPromptEditor(props: ScopedPromptEditorProps) {
 
   return <PromptEditorDialog
     {...editor}
-    readOnly={readOnly}
     promptKey={promptKey}
     scopeType={scopeType}
     scopeId={scopeId}
     scopeDetails={
       <div className="grid min-w-0 gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 text-body text-white/70">
         <p>{scopeType === "bot"
-          ? <>Override for <strong className="break-all text-white">{scopeId}</strong> only.{!readOnly && " Removing it restores this bot’s global fallback."}</>
+          ? <>Override for <strong className="break-all text-white">{scopeId}</strong> only. Removing it restores this bot’s global fallback.</>
           : "Global prompt. Bots without an override inherit this text."}</p>
         {contextLoading ? <p className="text-white/50">Loading scope details…</p> : contextError ? (
           <div role="alert" className="text-red-200">
@@ -63,7 +61,7 @@ export default function ScopedPromptEditor(props: ScopedPromptEditorProps) {
             <summary className="min-h-11 cursor-pointer py-3 font-medium text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300">
               Diff against global prompt
             </summary>
-            <p className="mb-2 text-caption text-white/50">Removed lines are global; added lines are this bot&apos;s {readOnly ? "own" : "draft"}.</p>
+            <p className="mb-2 text-caption text-white/50">Removed lines are global; added lines are this bot&apos;s draft.</p>
             <DiffView oldValue={globalPrompt.body} newValue={editor.editor?.body ?? ""} />
           </details>
         ) : scopeType === "global" ? (

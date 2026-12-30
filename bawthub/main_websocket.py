@@ -13,7 +13,6 @@ from typing import Annotated, Any, NoReturn
 import httpx
 import numpy as np
 import requests
-import sphn
 from fastapi import (
     FastAPI,
     HTTPException,
@@ -49,9 +48,10 @@ from bawthub.exceptions import (
 from bawthub.handler import BawtHubHandler
 from bawthub.llm_client import sync_client
 from bawthub.log_format import configure_voice_logging, log_probe_state
+from bawthub.page_place import place_of
 from bawthub.proxy_auth import VOICE_USER_HEADER, ProxyTokenMiddleware
 from bawthub.service_discovery import async_ttl_cached
-from bawthub.stream_types import CloseStream, audio_to_float32
+from bawthub.stream_types import audio_to_float32
 from bawthub.stt.dictation_route import router as stt_dictation_router
 from bawthub.stt.opus_input import OpusInput, float32_to_pcm16, pcm16_to_float32
 from bawthub.tts import call_follow, get_registry, initialize_registry
@@ -62,6 +62,7 @@ from bawthub.tts.chat_route import router as tts_chat_router
 from bawthub.tts.chat_tts_driver import router as tts_chat_turns_router
 from bawthub.tts.idle_sleep import get_tts_power
 from bawthub.tts.moshi_server import check_moshi_server, moshi_server
+from bawthub.tts.opus_output import OpusOutput
 from bawthub.tts.settings import AzureSettings, AzureVoiceConfig, get_store, moshi_toml
 from bawthub.tts.settings.admin_routes import router as tts_settings_router
 from bawthub.tts.settings.models import MAX_SPEED, MIN_SPEED
@@ -826,7 +827,9 @@ async def websocket_route(websocket: WebSocket):
         try:
             task = asyncio.current_task()
             assert task is not None  # websocket_route runs in an asyncio task
-            connection_id = voice_sessions.connect(task, page_id=page_id)
+            connection_id = voice_sessions.connect(
+                task, page_id=page_id, place=place_of(websocket)
+            )
         except AdmissionDenied:
             await websocket.close(
                 code=status.WS_1013_TRY_AGAIN_LATER,
@@ -1164,6 +1167,9 @@ async def receive_loop(
         elif isinstance(message, ora.BawtHubCallSwitchReady):
             handler.switch.page_ready(message)
 
+        elif isinstance(message, ora.BawtHubCallSwitchRequest):
+            handler.switch.pick(message.bot_id)
+
         else:
             logger.info("Ignoring message: %s", str(message)[:100])
 
@@ -1196,7 +1202,7 @@ async def emit_loop(
     """Send messages to the WebSocket."""
     emit_debug_logger = EmitDebugLogger()
 
-    opus_writer = sphn.OpusStreamWriter(SAMPLE_RATE)
+    opus_writer = OpusOutput()
     # TASK-3870: reply audio sent so far; places each word on that stream.
     audio_sent_s = 0.0
 
@@ -1215,10 +1221,6 @@ async def emit_loop(
 
             if emitted_by_handler is None:
                 continue
-            elif isinstance(emitted_by_handler, CloseStream):
-                # Close here explicitly so that the receive loop stops too
-                await websocket.close()
-                break
             elif isinstance(emitted_by_handler, ora.ServerEvent):
                 to_emit = emitted_by_handler
                 if isinstance(to_emit, ora.ResponseTextDelta):

@@ -6,8 +6,8 @@ export function namesArtifact(value: unknown, id: string): boolean {
   return new RegExp(`${id}(?![0-9A-Za-z])`).test(JSON.stringify(value ?? null));
 }
 
-/** Only a card in REVIEW whose "Where to look" links name the artifact is asking about it. */
+/** Only a card in NEEDS_USER whose "Where to look" links name the artifact is asking about it. */
 export function cardStateOf(id: string, card: { status: string; checkLinks?: unknown }): PlaygroundCardState {
   if (card.status === "COMPLETED") return "done";
-  return card.status === "REVIEW" && namesArtifact(card.checkLinks, id) ? "needs_you" : null;
+  return card.status === "NEEDS_USER" && namesArtifact(card.checkLinks, id) ? "needs_you" : null;
 }

@@ -197,6 +197,21 @@ def _key(word: str) -> str:
     )
 
 
+def _keys(text: str) -> list[str]:
+    return [k for w in text.split() if (k := _key(w))]
+
+
+def same_words(a: str, b: str) -> bool:
+    """Equal but for case and punctuation."""
+    return _keys(a) == _keys(b)
+
+
+def goes_on_from(longer: str, text: str) -> bool:
+    """The words of ``text``, and then more."""
+    more, words = _keys(longer), _keys(text)
+    return len(more) > len(words) and more[: len(words)] == words
+
+
 def _is_negation(word: str) -> bool:
     w = word.casefold().strip('.,!?;:"')
     return w.endswith("n't") or _key(w) in NEGATIONS

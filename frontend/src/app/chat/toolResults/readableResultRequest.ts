@@ -1,11 +1,12 @@
 import { senderName } from "@/lib/bots/senderName";
+import { cronText, dayAndTimeHere } from "@/lib/comingUp";
 import { lookAtFullText } from "@/lib/lookAt";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { looksLikeInternalId, normalizeToolName } from "../toolPresentation";
 import { parseRecallRequest } from "../recallResult";
 import { humanize, toolArgs, type Json } from "./parse";
 
-type Format = (value: unknown) => string | undefined;
+type Format = (value: unknown, args: Json) => string | undefined;
 type Field = readonly [key: string, label: string, format?: Format];
 /** `action` captions a request with no field to show; fields run main one first (TASK-3934). */
 type Spec = { action: string; fields: readonly Field[] };
@@ -16,6 +17,10 @@ const onlyYes: Format = value => (value === true ? "Yes" : undefined);
 const words: Format = value => typeof value === "string" && value.trim()
   ? (/^[a-z][a-z_-]*$/i.test(value) ? humanize(value) : value) : undefined;
 const sender: Format = value => typeof value === "string" && value.trim() ? senderName(value) : undefined;
+/** "Tomorrow at 10:00 AM", on the clock of the time zone the request names, else the reader's. */
+const dayAndClock: Format = (value, args) => typeof value === "string"
+  ? dayAndTimeHere(value.trim(), (typeof args.timezone === "string" && args.timezone.trim()) || undefined) ?? value : undefined;
+const cronWords: Format = value => typeof value === "string" ? cronText(value) ?? value : undefined;
 const present = (label: string): Format => value => typeof value === "string" && value.trim() ? label : undefined;
 const lookAtItems: Format = value => Array.isArray(value)
   ? (value.length === 0 ? "Clear the list" : value.map(lookAtFullText).filter(Boolean).join("\n") || undefined)
@@ -33,6 +38,11 @@ const windowFields = [["before", "Messages before"], ["after", "Messages after"]
 const detailFields = [
   ["task_id", "Task"], ["path", "Section"], ["cursor", "Page", present("Continue review pages")],
 ] as const;
+
+const SEARCH: Spec = { action: "Search", fields: [
+  ["query", "Search"], ["source", "Source", words], ["within", "Within"], ["recency", "From the past", words], ["sort", "Order", words],
+  ["min_popularity", "Popularity at least"], ["depth", "Depth", words], ["output", "Show", words], ["max_results", "Result limit"],
+] };
 
 // An allowlist of public, meaningful fields, not a walk over arbitrary arguments.
 // In particular: no ops args bag, continuations, version tokens, or idempotency keys.
@@ -102,8 +112,9 @@ const SPECS = {
   browser_console_messages: { action: "Read console messages", fields: [["level", "Level", words]] },
   browser_network_requests: { action: "List network requests", fields: [["filter", "Filter"]] },
   browser_close: { action: "Close the browser page", fields: [] },
-  web_search: { action: "Search the web", fields: [["query", "Search"], ["max_results", "Result limit"]] },
-  WebSearch: { action: "Search the web", fields: [["query", "Search"]] },
+  web_search: SEARCH,
+  WebSearch: SEARCH, // an agent's own search, and the name a chat bot's web_search is read under
+  // Retired; kept for searches already in the chat history.
   x_search: { action: "Search X posts", fields: [["query", "Search"], ["max_results", "Result limit"], ["sort_order", "Order", words]] },
   md: { action: "Read a web page", fields: [["url", "Address"], ["q", "Focus"]] },
   crawl: { action: "Crawl web pages", fields: [["urls", "Addresses"]] },
@@ -135,7 +146,8 @@ const SPECS = {
   bots_delivery_get: { action: "Read a delivery", fields: [["delivery_id", "Delivery"]] },
   bots_delivery_cancel: { action: "Cancel a delivery", fields: [["delivery_id", "Delivery"]] },
   schedule_wakeup: { action: "Manage wake-ups", fields: [
-    ["action", "Action", words], ["label", "Label"], ["in_minutes", "In minutes"], ["at", "At"], ["cron", "Repeat"],
+    ["action", "Action", words], ["label", "Label"], ["in_minutes", "In minutes"], ["at", "At", dayAndClock], ["timezone", "Time zone"],
+    ["cron", "Repeat", cronWords], ["for_user", "For you", yesNo], ["ring", "Ring phone", yesNo],
     ["task_id", "Task"], ["target_bot_id", "Bot"], ["schedule_id", "Wake-up"],
   ] },
   ops_list_operations: { action: "List operations", fields: [["slug", "Operation"], ["include_disabled", "Include disabled", yesNo]] },
@@ -180,6 +192,10 @@ const SPECS = {
     ["sender_bot_id", "From"], ["target_bot_id", "To"], ["count", "Message count"], ["force", "Force", yesNo],
   ] },
   agent_context_compact: { action: "Compact agent context", fields: [["bot_id", "Bot"]] },
+  web_browse: { action: "Use a web browser", fields: [
+    ["action", "Action", words], ["url", "Address"], ["target", "Target"], ["text", "Text"], ["x", "Across"], ["y", "Down"],
+    ["amount", "Screens"], ["signed_in", "Signed-in browser", yesNo],
+  ] },
   computer_use: { action: "Use the computer", fields: [["action", "Action", words], ["text", "Text"], ["x", "Across"], ["y", "Down"], ["computer", "Computer"]] },
   playground_read: { action: "Read the Playground", fields: [["query", "Search"], ["id", "Item"]] },
   playground_send: { action: "Send to Playground", fields: [["title", "Title"], ["kind", "Kind", words]] },
@@ -214,7 +230,7 @@ export function readableResultRequest(call: Pick<ToolActivityCall, "name" | "arg
     action: spec.action,
     fields: spec.fields.flatMap(([key, label, format = readableValue]) => {
       // Internal IDs (UUIDs, cuids, hashes) mean nothing to a reader; Raw keeps them.
-      const value = Object.hasOwn(args, key) && !looksLikeInternalId(args[key]) ? format(args[key]) : undefined;
+      const value = Object.hasOwn(args, key) && !looksLikeInternalId(args[key]) ? format(args[key], args) : undefined;
       return value === undefined ? [] : [{ label, value }];
     }),
   };

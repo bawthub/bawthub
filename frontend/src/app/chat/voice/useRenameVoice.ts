@@ -74,7 +74,7 @@ export function protectedVoiceIds(defaultIds: readonly string[], catalog: readon
   return ids;
 }
 
-const DEFAULT_MESSAGE = "This is a default voice. Choose another default before deleting it.";
+const DEFAULT_MESSAGE = "This voice is in use: it's the default, or a bot speaks with it. Choose another there first.";
 
 /**
  * A saved mix that would lose this ingredient, or null. A mix names its voices
@@ -180,7 +180,7 @@ export interface VoiceManagement {
   /** The saved row behind a voice: only those can be renamed or deleted. Null until that's known. */
   savedId: (voice: MultiProviderVoice) => string | null;
   /** The global default, or some bot's own voice. */
-  isDefault: (voice: MultiProviderVoice) => boolean;
+  inUse: (voice: MultiProviderVoice) => boolean;
   /** Why a saved voice can't be deleted; null when it can. */
   deleteBlocked: (voice: MultiProviderVoice) => string | null;
   /** These act on `savedId`, the row the panel was opened on, or fail if it's gone. */
@@ -263,7 +263,7 @@ export function useVoiceManagement(
     const savedOf = (voice: MultiProviderVoice) => (guard ? savedVoiceRow(voice, guard.config) : null);
     return {
       savedId: (voice) => savedOf(voice)?.id ?? null,
-      isDefault: (voice) => !!guard && (guard.protectedIds.has(voice.id) || guard.protectedIds.has(savedOf(voice)?.id ?? "")),
+      inUse: (voice) => !!guard && (guard.protectedIds.has(voice.id) || guard.protectedIds.has(savedOf(voice)?.id ?? "")),
       deleteBlocked: (voice) => (guard ? removeBlockReason(voice, guard.config, guard.protectedIds) ?? null : null),
       speed: (savedId) => moshi?.find((row) => row.id === savedId)?.config.speed ?? 1,
       speaking: (voice) => {

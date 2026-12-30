@@ -13,7 +13,6 @@ const outputRef = { current: null as unknown };
 const context = { state: "running", sampleRate: 48_000 };
 const output = {
   outputRef,
-  bufferedSecondsRef: { current: 0 },
   getBufferedSeconds: () => 0,
   setupOutput: async () => { outputRef.current ??= { audioContext: context, outputWorklet: { port: { postMessage: () => {} } }, outputAnalyser: null }; },
   playFrame: (frame: Float32Array) => { speaker.push(`play ${frame[0]}`); },

@@ -101,6 +101,21 @@ test("Spotlight selects the old query on reopen but not when closing filters", a
     await flushFrames();
     assert.equal(input().value, "col");
     assert.deepEqual([input().selectionStart, input().selectionEnd], [3, 3]);
+
+    // TASK-4660: a bot opens it with words, replacing what was there; a plain open keeps them.
+    const Asks = () => { const s = useSpotlight(); return <>
+      <button id="blue" onClick={() => s.openWith("blue lantern")} /><button id="red" onClick={() => s.openWith("red lantern")} />
+      <button id="plain" onClick={s.open} /><button id="shut" onClick={s.close} /></>; };
+    const press = (id: string) => act(async () => host.querySelector<HTMLButtonElement>(`#${id}`)!.click());
+    await act(async () => root.render(<SpotlightProvider key="given"><Asks /><Trigger /><Spotlight /></SpotlightProvider>));
+    await press("blue");
+    assert.equal(input().value, "blue lantern");
+    await press("shut");
+    await press("red");
+    assert.equal(input().value, "red lantern");
+    await press("shut");
+    await press("plain");
+    assert.equal(input().value, "red lantern");
   } finally {
     await act(async () => root.unmount());
     await window.close();
