@@ -13,6 +13,8 @@ export interface RefusedMessage {
   /** The bubble carries the whole notice (a steer); otherwise a notice row
    * below it says why and the bubble shows only who, until when and the action. */
   standalone: boolean;
+  /** The message box it was sent from; absent is the bot's ordinary chat. */
+  box?: string;
 }
 
 /** Account quota reading cached when the turn ended (TASK-1501). `fetched_at`

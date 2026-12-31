@@ -126,7 +126,7 @@ test("the coordinator setup talks about is the checked one, else the one it woul
 test("an assistant's abilities are promised only for bots setup creates (TASK-4906)", () => {
   const job = "Your everyday helper: quick questions, writing and ideas.";
   const roles = "Ed handles quick requests; Jo hands out tasks.";
-  const abilities = "can search the web and work inside BawtHub. Bots can use the computer’s files or run commands only if you allow computer access.";
+  const abilities = "can search the web, and work with files and run commands in a workspace of their own. They can use your computer only if you allow it.";
   const ed = { name: "Ed", action: "create" };
   const jo = { name: "Jo", action: "create" };
   assert.equal(assistantJob(ed, jo), `${job} ${roles} Both ${abilities}`);

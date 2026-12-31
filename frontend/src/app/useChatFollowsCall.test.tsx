@@ -13,6 +13,7 @@ test("the chat, avatar and pin on screen move from the call's old bot to its new
   const { useSplitView } = await import("./chat/useSplitView");
   const { useAvatarPane } = await import("./avatar/avatarPane");
   const { useVoiceCallControls } = await import("./voiceCallControls");
+  const { pickBot } = await import("./avatar/overlayBotPick");
   const { showCallMoved } = await import("./callSwitch");
   const size = (width: number) => Object.assign(window, {
     innerWidth: width,
@@ -52,6 +53,13 @@ test("the chat, avatar and pin on screen move from the call's old bot to its new
     assert.deepEqual(await after("/chat/ada", "cam"), ["/chat/bob", "cam"]);
     assert.deepEqual(await after("/avatar/ada", "ada"), ["/avatar/bob", "bob"]);
     assert.deepEqual(await after("/avatar/ada", "cam"), ["/avatar/bob", "cam"]);
+
+    // TASK-4991: picked by hand on the avatar page, the new bot takes the pin beside it; a later switch by voice doesn't.
+    useVoiceCallControls.setState({ controls: { inCall: true, callBot: "ada", switchBot() {} } as never });
+    pickBot("/avatar/ada", "bob", () => assert.fail("shown before the call moved"));
+    assert.deepEqual(await after("/avatar/ada", "cam"), ["/avatar/bob", "bob"]);
+    assert.deepEqual(await after("/avatar/ada", "cam"), ["/avatar/bob", "cam"]);
+    useVoiceCallControls.setState({ controls: null });
 
     // A split that already shows the new bot's chat stays as it is.
     const leave = useVoiceCallControls.getState().registerPane("bob");

@@ -5,29 +5,32 @@
  * These are NOT compat shims — they're the permanent routing layer.
  */
 
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import {
   useNavigate,
   useLocation,
   useSearchParams as useRRSearchParams,
   useParams as useRRParams,
 } from "react-router-dom";
+import { PaneRouteContext } from "./paneRoute";
 
-/** App router — wraps useNavigate with push/replace/back/refresh. */
+/** App router — wraps useNavigate with push/replace/back/refresh. Inside a side
+ *  chat pane, that bot's own conversations open in the pane instead. */
 export function useRouter() {
   const navigate = useNavigate();
+  const openInPane = useContext(PaneRouteContext)?.open;
   // Stable identity so effects that depend on the router don't re-run (and
   // tear down in-flight state) on every render.
   return useMemo(() => ({
-    push: (url: string, options?: Record<string, unknown>) => { void options; navigate(url); },
-    replace: (url: string, options?: Record<string, unknown>) => { void options; navigate(url, { replace: true }); },
+    push: (url: string, options?: Record<string, unknown>) => { void options; if (!openInPane?.(url)) navigate(url); },
+    replace: (url: string, options?: Record<string, unknown>) => { void options; if (!openInPane?.(url)) navigate(url, { replace: true }); },
     back: () => navigate(-1),
     forward: () => navigate(1),
     refresh: () => window.location.reload(),
     prefetch: (url: string) => {
       void url; // no-op in SPA
     },
-  }), [navigate]);
+  }), [navigate, openInPane]);
 }
 
 /** Current pathname — wraps useLocation().pathname. */

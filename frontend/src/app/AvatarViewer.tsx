@@ -72,6 +72,7 @@ import { ownView, rememberView, startingView, startsAtSavedView, viewKeyFor } fr
 import RendererCleanup from "./avatar/RendererCleanup";
 import DrawTimer from "./avatar/DrawTimer";
 import { getActiveMotion, subscribeActiveMotion } from "./avatar/clipReview/activeMotion";
+import { useBotMoves } from "./avatar/useBotMoves";
 import PoseLayer from "./avatar/pose/PoseLayer";
 import PoseBar from "./avatar/pose/PoseBar";
 import { usePoseMode } from "./avatar/pose/usePoseMode";
@@ -798,6 +799,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     boneTestRef.current = active ? { boneName, active } : null;
   }, []);
   const [bonesTabActive, setBonesTabActive] = useState(false);
+  // TASK-4985: a move the bot plays itself, now, rather than the pick after its reply.
+  const handleClipStarted = useBotMoves({
+    bot: activeBot, isVrm: modelType === "vrm", saved: pose.savedNames,
+    clips: useMemo(() => configuredClips.map((c) => c.name), [configuredClips]),
+    busy: pose.posing || bonesTabActive, playing: activeClipName,
+    play: (name) => { setActiveClipSource("user"); setActiveClipName(name); },
+  });
   // What the conversation is doing, for creatures that act it out (TASK-3153).
   // In a call the reply arrives word by word as it's spoken; its first words
   // name the reply until the call clears it.
@@ -1306,6 +1314,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 activeClipName={bonesTabActive ? null : activeClipName}
                 activeClipSource={activeClipSource}
                 onClipComplete={handleClipComplete}
+                onClipStarted={handleClipStarted}
                 armSpaceOffset={armSpaceOffset}
                 boneMappingOverride={boneMappingOverride}
                 morphTargetOverride={morphTargetOverride}

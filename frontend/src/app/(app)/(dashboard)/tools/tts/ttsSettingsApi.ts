@@ -18,6 +18,8 @@ export type MoshiSettings = {
   initial_padding: number;
   final_padding: number;
   interleaved_text_only: number;
+  /** Minutes unused before Moshi stops, 0 for never; older voice backends don't send it. */
+  idle_sleep_minutes?: number;
 };
 
 export type AzureSettings = {
@@ -108,6 +110,8 @@ export type TtsConfig = {
 
 export type SettingsProvider = keyof TtsConfig["providers"];
 export type VoiceProvider = Exclude<SettingsProvider, "playback">;
+
+export type VoicesChange = <C>(provider: VoiceProvider, update: (voices: TtsVoice<C>[]) => TtsVoice<C>[]) => void;
 
 export type PatchResult<S> = { settings: S; changed: boolean; restart_required: boolean };
 

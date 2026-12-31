@@ -125,7 +125,8 @@ export async function hydrateOrdinaryQueuedDeliveries(
   if (!Array.isArray(rows)) return;
   const open = openOrdinaryDeliveries(rows, botId, userId);
   const store = useOrdinaryQueuedDeliveries.getState();
-  for (const [messageId, held] of open) {
+  // The list is newest first; joining follows drawing order, so draw oldest first (TASK-4978).
+  for (const [messageId, held] of [...open].reverse()) {
     const { deliveryId, waitReason } = held;
     // Live lifecycle beats a snapshot taken before it, its reason included.
     const lifecycle = deliveryLifecycleStatus(deliveryId);

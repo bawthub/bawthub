@@ -36,9 +36,7 @@ export function SideChatStrip({ botId, userId, view, textareaRef }: {
     setEnding(true);
     try {
       await endSide(botId, userId);
-      const drafts = useChatUiStore.getState();
-      drafts.setDraft(sideKey, "");
-      drafts.setImages(sideKey, () => []);
+      useChatUiStore.getState().clearBox(sideKey);
       setConfirming(false);
       textareaRef.current?.focus();
     } catch (error) {

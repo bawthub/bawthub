@@ -1,11 +1,12 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAppStore } from "@/lib/useAppStore";
 import { useStudioPreferences } from "./_lib/useStudioPreferences";
 import { modeHref } from "./StudioSubNav";
 
-/** Root Studio link returns to the last visited mode; explicit mode URLs win. */
+/** Bare /media returns to the last visited mode, keeping ?query and #hash; explicit mode URLs win. */
 export default function StudioEntry() {
+  const { search, hash } = useLocation();
   const user = useAppStore((state) => state.selectedUser);
   const lastMode = useStudioPreferences((state) => state.lastModeByUser?.[user || "__default__"]);
-  return <Navigate to={modeHref(lastMode === "video" ? "video" : "image")} replace />;
+  return <Navigate to={{ pathname: modeHref(lastMode === "video" ? "video" : "image"), search, hash }} replace />;
 }

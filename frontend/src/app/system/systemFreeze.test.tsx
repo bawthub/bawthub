@@ -4,7 +4,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { freezesShownAt, type SystemFreeze, type SystemFreezeStatus } from "@/lib/systemGate";
-import { SystemFreezeRowView } from "./SystemFreezeRow";
+import { freezeLocksMessaging, SystemFreezeRowView } from "./SystemFreezeRow";
 import { SystemFreezePanelView } from "../(app)/(dashboard)/tools/approvals/_components/SystemFreezePanel";
 
 const now = Date.parse("2026-10-26T12:00:00Z");
@@ -77,6 +77,25 @@ test("row: a gate on named bots says what it holds, never System frozen (TASK-32
   const html = banner(status({ freezes: [freeze({ scope: { allAgents: false, bots: ["bot-a"], backends: [] } })] }));
   assert.match(html, /bot-a held/);
   assert.doesNotMatch(html, /System frozen/);
+});
+
+test("row: yellow when it stops messages to bots in general, else ice blue (TASK-4971)", () => {
+  const scope = (patch: Partial<SystemFreeze["scope"]>) => ({ allAgents: false, bots: [], backends: [], ...patch });
+  const named = freeze({ scope: scope({ bots: ["bot-a"] }) });
+  const cases: [string, SystemFreeze[], boolean][] = [
+    ["every bot", [freeze()], true],
+    ["a whole backend", [freeze({ scope: scope({ backends: ["claude-code"] }) })], true],
+    ["named bots", [named], false],
+    ["in the room: the user's own messages still arrive", [freeze({ admitUser: true })], false],
+    ["named bots leading a freeze on every bot", [{ ...named, expiresAt: "2026-10-26T13:00:00Z" }, freeze({ gateId: 8 })], true],
+  ];
+  for (const [name, freezes, locks] of cases) {
+    const html = banner(status({ freezes }));
+    assert.equal(html.includes("data-locks-messaging"), locks, name);
+    assert.equal(/sky-/.test(html), !locks, name);
+  }
+  assert.equal(freezeLocksMessaging(undefined), false);
+  assert.equal(freezeLocksMessaging(status({ frozen: false, freezes: [] })), false);
 });
 
 test("strip: a bot-scoped gate shows only in that bot's chat and on ops (TASK-3295)", () => {

@@ -15,6 +15,7 @@
  */
 import { emojiizeText } from "@/lib/chatUtils";
 import { PRIVATE_TARGET } from "@/lib/uploads";
+import { callBox } from "./callBox";
 import { PAGE_ID } from "./callWindows/pageId";
 import type { MessageAttachment } from "./chat/messageTypes";
 import { resolvedAuthorOr } from "./chat/messageAuthor";
@@ -78,14 +79,16 @@ export interface CallAttachmentOptions {
   send: (report: CallAttachmentReport) => void;
 }
 
+const NONE: ImageAttachment[] = [];
+
 /** Report this window's box for one call until the returned stop is called. */
 export function startCallAttachments({ bot, userId, inline, isAgent, send }: CallAttachmentOptions): () => void {
   const entries = new Map<string, Entry>();
   let stopped = false;
   const keyOf = (id: string) => `${PAGE_ID}:${id}`;
-  const box = () => useChatUiStore.getState().byBot[bot]?.images ?? [];
+  const box = () => useChatUiStore.getState().byBot[callBox(bot)]?.images ?? NONE;
   const setBox = (update: (images: ImageAttachment[]) => ImageAttachment[]) =>
-    useChatUiStore.getState().setImages(bot, update);
+    useChatUiStore.getState().setImages(callBox(bot), update);
 
   const setError = (id: string, uploadError: string | undefined) => {
     if (box().some((img) => img.id === id && img.uploadError !== uploadError)) {
@@ -183,9 +186,16 @@ export function startCallAttachments({ bot, userId, inline, isAgent, send }: Cal
     }
   };
 
-  const offBox = useChatUiStore.subscribe((s, prev) => {
-    if (s.byBot[bot]?.images !== prev.byBot[bot]?.images) scan();
-  });
+  let seen = box();
+  const look = () => {
+    const now = box();
+    if (now === seen) return;
+    seen = now;
+    scan();
+  };
+  const offBox = useChatUiStore.subscribe(look);
+  const offThread = useVoiceCallControls.subscribe(look); // the call went private: another box
+
   const offEvents = onCallAttachmentEvent((event) => {
     if (event.type === "bawthub.attachments_sent") sent(event);
     else claimForCall(bot, mine(event.keys).map(({ id }) => id));
@@ -193,6 +203,7 @@ export function startCallAttachments({ bot, userId, inline, isAgent, send }: Cal
   scan();
   return () => {
     offBox();
+    offThread();
     offEvents();
     stopped = true;
     claimForCall(bot, []);

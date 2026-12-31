@@ -51,6 +51,7 @@ import NavGroupMenu from "./_components/NavGroupMenu";
 import NavSectionMenu, { type NavSubmenu } from "./_components/NavSectionMenu";
 import ChatModesPanel from "./_components/ChatModesPanel";
 import { chatModeOf } from "./_components/chatModes";
+import { pickBot } from "./avatar/overlayBotPick";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { useAvatarChatSide, useWorkspaceChatPane } from "./chat/workspaceChatPane";
 import { useSplitView } from "./chat/useSplitView";
@@ -259,7 +260,7 @@ export default function AppMainNav() {
         callBot={activeCallBot}
         tone={page.tone}
         avatarFor={(bot) => <BotAvatar avatar={bot.avatar} avatarRender={bot.avatar_render} palette={null} size="sm" />}
-        onSelectBot={(slug) => {
+        onSelectBot={(picked) => pickBot(pathname, picked, (slug) => {
           setSelectedBot(slug);
           // In a text chat or on the avatar page, switching goes to that bot's address,
           // as the bot bar does; elsewhere (Home, review views) it only selects the
@@ -273,7 +274,7 @@ export default function AppMainNav() {
             if (pinLeadsAvatar && !activeCallBot && slug !== pinnedBot) arrangeAvatarPage({ conversation: true, aside: true });
             navigateToBot(slug as BotSlug);
           }
-        }}
+        })}
         close={close}
         layout={chatLayout}
         wide={avatarWide}

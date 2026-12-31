@@ -5,7 +5,8 @@ import { CheckCircle2, ChevronDown, CircleAlert, Clock3, ExternalLink } from "lu
 import Link from "@/lib/AppLink";
 import type { SystemFreezeStatus } from "@/lib/systemGate";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
-import { freezeIsLive, SystemFreezeRow } from "./SystemFreezeRow";
+import { freezeIsLive, freezeLocksMessaging, SystemFreezeRow } from "./SystemFreezeRow";
+import { locksMessaging } from "./liveOpsJobs";
 import { SystemRestartRows } from "./SystemRestartRow";
 import { OPS_STRIP_OFFSET_VAR, opsJobFacts, opsRowElapsed, opsStripCounts, sentence, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
 import { keepReadingPosition } from "./keepReadingPosition";
@@ -48,7 +49,7 @@ const openTone: Record<OpsStripTone, string> = {
 };
 
 /** A job that stops messages to bots (TASK-4971) is yellow, and so is the
- * header while one is open. */
+ * header while a job, restart or freeze that does so is open. */
 const LOCKS_RAISED = "text-[#fffbeb] before:bg-[#6b5306] hover:before:bg-[#785e0a]";
 const LOCKS_OPEN = "bg-[#6b5306] text-[#fffbeb] hover:bg-[#785e0a]";
 const LOCKS_ROW = "bg-[#6b5306] focus-within:bg-[#785e0a] hover:bg-[#785e0a]";
@@ -76,8 +77,9 @@ function stateWord(row: OpsStripRow): string {
 
 const PLAIN_PHASES = new Set(["running", "succeeded", "failed"]);
 
-function JobsHeader({ rows, now, expanded, listId, onToggle }: {
+function JobsHeader({ rows, locks, now, expanded, listId, onToggle }: {
   rows: readonly OpsStripRow[];
+  locks: boolean;
   now: number;
   expanded: boolean;
   listId: string;
@@ -86,7 +88,6 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
   const counts = opsStripCounts(rows);
   const single = rows.length === 1 ? rows[0] : null;
   const tone: OpsStripTone = single ? single.tone : counts.running ? "running" : counts.waiting ? "waiting" : counts.failed ? "failed" : "passed";
-  const locks = rows.some((row) => row.locks);
   // A lone job says its exact phase ("building", "waiting for a slot").
   const parts: [OpsStripTone, string][] = single
     ? [[single.tone, single.phase]]
@@ -215,6 +216,7 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
   const restarting = restarts.length > 0;
   const shown = hasJobs || frozen || restarting;
   const open = expanded && hasJobs;
+  const locks = rows.some((row) => row.locks) || restarts.some((row) => locksMessaging(row.job)) || freezeLocksMessaging(freeze);
 
   // Before paint: the page makes room for the folded strip in the frame it
   // appears, grows or goes (globals.css). Freeze and restart rows have no fixed
@@ -270,7 +272,7 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
       // A lone freeze or restart row fills the row.
       style={{ minHeight: "var(--ops-row-height, 0px)" }}
     >
-      {hasJobs && <JobsHeader rows={rows} now={now} expanded={open} listId={listId} onToggle={() => setExpanded(!expanded)} />}
+      {hasJobs && <JobsHeader rows={rows} locks={locks} now={now} expanded={open} listId={listId} onToggle={() => setExpanded(!expanded)} />}
       {open && <JobsList id={listId} rows={rows} now={now} />}
       {restarting && <SystemRestartRows ref={restartRef} rows={restarts} now={now} />}
       {frozen && <SystemFreezeRow ref={freezeRef} status={freeze} />}

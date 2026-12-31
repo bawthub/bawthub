@@ -234,12 +234,6 @@ export function committedForm(path: string): string {
   return url.pathname + url.search + url.hash;
 }
 
-/** False for a frame replayed after its lifetime (stream resume after sleep). */
-export function isFresh(event: Pick<UiNavigateEvent, "ts" | "expires_in">, nowMs: number): boolean {
-  if (typeof event.ts !== "number" || typeof event.expires_in !== "number") return false;
-  return nowMs / 1000 - event.ts <= event.expires_in;
-}
-
 export function isUiNavigateEvent(value: unknown): value is UiNavigateEvent {
   const v = value as Partial<UiNavigateEvent> | null;
   return !!v && v._type === "ui_navigate" && typeof v.request_id === "string"

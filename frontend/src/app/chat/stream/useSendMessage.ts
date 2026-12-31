@@ -144,7 +144,9 @@ export function useSendMessage({
   textareaRef, onHeldRefused,
 }: UseSendMessageArgs) {
   const side = lane === "side";
-  const draftKey = laneKey(selectedBot, lane);
+  const draftKey = laneKey(selectedBot, lane, sessionId);
+  // One lock for all of a bot's conversations but its side, as /new resets the bot.
+  const submitKey = laneKey(selectedBot, lane);
   const targetBot = useQuery<BotRecord[]>({ queryKey: BOTS_QUERY_KEY, queryFn: fetchBots, enabled: false }).data?.find((b) => b.slug === selectedBot) ?? null; // cache only; unknown → inline
   const privateTarget = sendsInlineAttachments(targetBot);
   const pendingNewWatchers = useRef(new Set<() => void>());
@@ -177,7 +179,7 @@ export function useSendMessage({
     }
     const newChat = isBareNewConversationCommand(typed);
     if (typeof overrideText === "string" && !newChat) return sendNow(overrideText, options);
-    const release = acquireComposerSubmit(draftKey);
+    const release = acquireComposerSubmit(submitKey);
     if (!release) return false;
     const reset = newChat
       ? watchNewConversationSubmit({ botId: selectedBot, userId: selectedUser, release })
@@ -495,7 +497,7 @@ export function useSendMessage({
           return;
         }
         if (refusal) {
-          settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { restoreDraft: !usingOverride });
+          settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { box: draftKey, restoreDraft: !usingOverride });
           setIsLoading(false);
           return usingOverride ? false : undefined;
         }
@@ -512,7 +514,7 @@ export function useSendMessage({
         // An uncertain acknowledgement may already have delivered: never resend.
         let retainedUnsentText = "";
         if (error instanceof SteerRequestError && error.outcome !== "uncertain" && !usingOverride) {
-          if (restoreRefusedSteer(selectedBot, rawText)) {
+          if (restoreRefusedSteer(draftKey, rawText)) {
             useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
           } else {
             // A newer draft wins; retain the older undelivered text in its
@@ -625,7 +627,7 @@ export function useSendMessage({
         if (held) throw chatPostUnconfirmed(error) ? new HeldSendUnconfirmedError() : new AppStillDownError();
         // TASK-4239: a side send or a private attachment can't be held: back in the box unless it arrived.
         if ((side || inlineParts?.length) && chatPostUnconfirmed(error)) {
-          return giveBackUnlessArrived({ messageId: localUserMessageId, botId: selectedBot, userId: selectedUser }, { box: draftKey, putBack, takeOut, withdraw });
+          return giveBackUnlessArrived({ messageId: localUserMessageId, botId: selectedBot, userId: selectedUser }, { submitKey, putBack, takeOut, withdraw });
         }
         if (inlineParts?.length) {
           // Private attachments are never saved, so they can't be held: hand them back.
@@ -640,7 +642,7 @@ export function useSendMessage({
       stopWatchingNew?.();
       // Only a typed pre-admission refusal can put a retryable draft back.
       if (sessionId && !usingOverride && error instanceof SelectedSessionUnavailableError &&
-          restoreRefusedSteer(selectedBot, rawText) && !uploadedAttachments?.length) {
+          restoreRefusedSteer(draftKey, rawText) && !uploadedAttachments?.length) {
         useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
       }
       // The shared stream context records the visible error state.

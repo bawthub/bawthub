@@ -51,6 +51,7 @@ COMPOSITIONS = [
             "app",
             "frontend",
             "agent-bridge",
+            "workspace",
             "ops-reconciler",
             "local-model-bridge",
             "docconv",
@@ -73,6 +74,7 @@ COMPOSITIONS = [
             "app",
             "frontend",
             "agent-bridge",
+            "workspace",
             "ops-reconciler",
             "house-h1",
             "house-h2",
@@ -82,7 +84,15 @@ COMPOSITIONS = [
     (
         "local-db+voice-off+no-houses+no-tools",
         ["VOICE=off", "HOUSES=0", "AGENT_TOOLS=0"],
-        {"postgres", "redis", "app", "frontend", "agent-bridge", "ops-reconciler"},
+        {
+            "postgres",
+            "redis",
+            "app",
+            "frontend",
+            "agent-bridge",
+            "workspace",
+            "ops-reconciler",
+        },
     ),
     (
         "dev-local-db+voice-off+3-houses",
@@ -93,6 +103,7 @@ COMPOSITIONS = [
             "app",
             "frontend",
             "agent-bridge",
+            "workspace",
             "ops-reconciler",
             "house-h1",
             "house-h2",
@@ -163,13 +174,40 @@ def test_every_tenant_service_clears_the_dns_search_domain_and_caps_its_logs(
     }
     assert on_tools == (_TOOLS | callers if _TOOLS <= set(services) else set()), label
     for name, svc in services.items():
-        assert set(svc["networks"]) == (
+        wanted = (
             {"tools"}
             if name in _TOOLS
+            else {"workspace"}
+            if name == "workspace"
             else {"default", "tools"}
             if name in on_tools
             else {"default"}
-        ), f"{label}: {name}"
+        )
+        if name == "agent-bridge":
+            wanted = wanted | {"workspace"}
+        assert set(svc["networks"]) == wanted, f"{label}: {name}"
+    # TASK-4939: bots run whatever they like in there, so nothing of this
+    # computer and no login may be in it.
+    workspace = services["workspace"]
+    mounts = {m["source"]: m.get("read_only", False) for m in workspace["volumes"]}
+    dev = {str(source / "src"): True} if "MODE=dev" in extra else {}
+    assert mounts == {
+        "workspace-link": True,
+        "workspace-files": False,
+        "workspace-state": False,
+        "skill-sources": True,
+        **dev,
+    }, label
+    assert not {"ports", "extra_hosts", "secrets", "privileged"} & set(workspace), label
+    assert set(workspace["environment"]) == {
+        "BAWT_WORKSPACE_BRIDGE",
+        "BAWT_WORKSPACE_DOOR_PORT",
+        "BAWT_WORKSPACE_SECRET_FILE",
+        "BAWT_WORKSPACE_REFUSED",
+        "CLAUDE_CODE_SKILLS_PATH",
+        "SKILL_SOURCES_CURRENT",
+    }, label
+    assert workspace["cap_drop"] == ["ALL"], label
     capped = {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}
     uncapped = [name for name, svc in services.items() if svc.get("logging") != capped]
     assert uncapped == [], f"{label}: services whose logs can fill the disk"

@@ -32,6 +32,7 @@ NAMES = {
     "app": "BawtHub's main service",
     "frontend": "The web page",
     "agent-bridge": "The bot runner",
+    "workspace": "The bots' workspace",
     "local-model-bridge": "The local model service",
     "ops-reconciler": "The maintenance service",
     "voice-backend": "The voice service",

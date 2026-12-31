@@ -1,6 +1,6 @@
 # User guide
 
-How to get around BawtHub once it's running. To install, update or remove it, see [Installing, updating and removing](INSTALL.md). To see what leaves your computer and how to stop it, see [Privacy and outside services](PRIVACY.md).
+How to get around BawtHub once it's running. To install, update or remove it, see [Installing, updating and removing](INSTALL.md). To see what leaves your computer and how to stop it, see [Privacy and outside services](PRIVACY.md). For what bots can reach and what protects your keys, see [How BawtHub protects your computer and your keys](SECURITY_DESIGN.md).
 
 ## Finding your way around
 
@@ -43,7 +43,7 @@ Pick a bot, type and press **Enter**. **Shift+Enter** starts a new line.
 - **See two chats at once:** right-click a bot in the bot list and choose **Add pane**. Your current chat stays open beside it.
 - **Message another bot from here:** type `/msg` and pick one bot, or all of them. You stay in this chat. **Interrupt now** tries to stop each busy bot's current step. Check the results to see which bots have to wait. Before a restart, wait for each bot to say its work is saved.
 - **Save a prompt you use a lot:** type `/` and choose **New command…** to give it a name you can type instead.
-- **Give a bot a password safely:** ask it to request the password with its form. What you enter is stored encrypted, and the bot sees only its name.
+- **Give a bot a password safely:** ask it to request the password with its form. What you enter is stored encrypted and stays out of the chat. A bot can use it in a command only while [computer access](INSTALL.md#what-bots-can-reach) is on, and then any of your bots can read it.
 
 ### Commands
 
@@ -113,7 +113,7 @@ Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings �
 **Add a bot** in **Bots › New Bot**. Give it a name, say what it should do and choose its model. **Write the prompt for me** turns your description into a full prompt, and **Undo** brings your words back. Everything else is already set and waits under **Advanced**, where **Runs as** decides what kind of bot it is:
 
 - **Chat** bots talk, and can use the tools you allow.
-- **Claude Code** and **Codex** bots are agents. They can also work with files, run commands and take on tasks.
+- **Claude Code** and **Codex** bots are agents. They can also take on tasks, work with files and run commands, in [a space of their own](INSTALL.md#what-bots-can-reach) unless you let them use your computer.
 
 To change a bot later, open it in **Bots**, or choose **Edit bot** from the chat menu.
 
@@ -147,7 +147,7 @@ Use a project to group related tasks. Its **Context Prompt** tells bots what the
 
 1. Select **Add repository** in **Repos**.
 2. Choose **Clone from URL** and paste the address, or **Browse folders** to pick one that's already there.
-3. Ask an agent bot to work on it.
+3. Ask an agent bot to work on it. This needs [computer access](INSTALL.md#what-bots-can-reach), because the bots' own space doesn't include your repositories.
 4. Look over the changes in **Repos › Changes**.
 5. Select the files you want and choose **Commit selected**. You see the request first, then pick the bot that makes the commit.
 
@@ -159,7 +159,7 @@ Bots run most actions without asking. On a new install they stop and ask before 
 
 Requests wait in **Ops › Approvals**. Change what needs your OK under **Rules** there: each rule allows an action, blocks it or asks you first.
 
-Rules are a safety net, not a wall. If you [let bots use the computer](INSTALL.md#what-bots-can-reach) BawtHub runs on, agent bots can change anything there that you can, so only give them work you'd trust them with. New installs keep this off until an admin allows it in **Settings › Computer access**.
+Rules are a safety net, not a wall. If you [let bots use the computer](INSTALL.md#what-bots-can-reach) BawtHub runs on, agent bots can change anything there that you can, so only give them work you'd trust them with. New installs keep this off until an admin allows it in **Settings › Computer access**. [How BawtHub protects your computer and your keys](SECURITY_DESIGN.md) explains the rest.
 
 ## Schedules
 

@@ -35,14 +35,14 @@ export function streamGateRefusal(
 }
 
 /**
- * Puts a refused steer's text back in the sending bot's draft. A refused steer
+ * Puts a refused steer's text back in the box it was sent from. A refused steer
  * never reaches the transcript, so without this the user's text is lost. Reads
- * and writes that bot's own draft, whichever bot is on screen by now, and never
+ * and writes that box alone, whichever chat is on screen by now, and never
  * overwrites anything typed there since the send. Returns whether it restored.
  */
-export function restoreRefusedSteer(botId: string, text: string): boolean {
-  if (!text.trim() || getChatDraft(botId).trim()) return false;
-  useChatUiStore.getState().setDraft(botId, text);
+export function restoreRefusedSteer(box: string, text: string): boolean {
+  if (!text.trim() || getChatDraft(box).trim()) return false;
+  useChatUiStore.getState().setDraft(box, text);
   return true;
 }
 
@@ -57,11 +57,12 @@ export function refusedMessageAction(botId: string, messageId: string, refusal: 
   // TASK-3888: the registered sender is Main's; a side message never goes there.
   if (message && isSideMessage(message)) return undefined;
   const text = message?.content ?? "";
+  const box = message?.gateRefusal?.box ?? botId;
   return sendAnywayAction(botId, text, refusal, () => {
     const store = useChatStore.getState();
     store.removeMessage(botId, gateNoticeId(messageId));
     store.removeMessage(botId, messageId);
-    if (getChatDraft(botId) === text) useChatUiStore.getState().setDraft(botId, "");
+    if (getChatDraft(box) === text) useChatUiStore.getState().setDraft(box, "");
     // The backing toast offers the same Send anyway; left up, a second click
     // would send the text twice.
     const keys = new Set([`${GATE_NOTICE_ID_PREFIX}send:${messageId}`, `${GATE_NOTICE_ID_PREFIX}steer:${botId}`]);
@@ -72,11 +73,11 @@ export function refusedMessageAction(botId: string, messageId: string, refusal: 
 }
 
 /** Marks the refused user bubble so it shows the refusal in place. */
-function markRefused(botId: string, messageId: string, refusal: GateRefusal, standalone: boolean): boolean {
+function markRefused(botId: string, messageId: string, refusal: GateRefusal, standalone: boolean, box?: string): boolean {
   const store = useChatStore.getState();
   const message = store.getBotState(botId).messages.find((m) => m.id === messageId);
   if (!message) return false;
-  store.upsertMessage(botId, { ...message, gateRefusal: { botId, refusal, standalone } });
+  store.upsertMessage(botId, { ...message, gateRefusal: { botId, refusal, standalone, ...(box && box !== botId ? { box } : {}) } });
   return true;
 }
 
@@ -93,11 +94,12 @@ function notifyRefused(botId: string, messageId: string, refusal: GateRefusal, m
  * composer mounted) the text also goes back in an empty message box to retry.
  */
 export function settleRefusedSteer(
-  botId: string, messageId: string, text: string, refusal: GateRefusal, { restoreDraft = true } = {},
+  botId: string, messageId: string, text: string, refusal: GateRefusal,
+  { box = botId, restoreDraft = true }: { box?: string; restoreDraft?: boolean } = {},
 ): void {
-  markRefused(botId, messageId, refusal, true);
+  markRefused(botId, messageId, refusal, true, box);
   const canSendAnyway = !!refusedMessageAction(botId, messageId, refusal);
-  const restored = restoreDraft && !canSendAnyway && restoreRefusedSteer(botId, text);
+  const restored = restoreDraft && !canSendAnyway && restoreRefusedSteer(box, text);
   const where = restored ? " Your text is back in the message box." : "";
   notifyRefused(botId, messageId, refusal, `${gateRefusalNotice(refusal)}${where}`, `${GATE_NOTICE_ID_PREFIX}steer:${botId}`);
 }

@@ -286,6 +286,8 @@ export const HUB_RULES = new RuleTable()
     "POST /api/playground/:id/open",
     "GET /api/playground/:id/content",
     "GET /api/playground/:id/versions",
+    "GET /api/playground/:id/saved",
+    "POST /api/playground/:id/saved",
     "GET /api/playground/:id/preview",
     "POST /api/playground/:id/close",
     "POST /api/playground/:id/state",

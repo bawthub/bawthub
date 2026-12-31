@@ -49,7 +49,7 @@ irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | ie
 - **Disk space:** the normal install, with voice and agent tools, takes about 31 GB. Chat and bots alone take about 12 GB. The download can take from a few minutes to an hour, depending on your connection.
 - **A model for your first bot:** a Claude or ChatGPT subscription, a provider API key, or a local model through Ollama or llama.cpp, which you set up yourself.
 
-On a new install, bots can't use the computer it runs on until you allow it in BawtHub. If you do, they can run commands and use Docker there as you; on Windows, they currently get full administrator rights on the PC. The installer checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
+Your bots work in a space of their own from the start, with files, a command line and the internet. On a new install they can't use the computer it runs on, or anything on your home network, until you allow it in BawtHub. If you do, they can run commands and use Docker there as you; on Windows, they currently get full administrator rights on the PC. The installer checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
 
 [Installing, updating and removing](docs/INSTALL.md) has the settings and advanced options.
 
@@ -105,7 +105,7 @@ When a bot gets slow or expensive, see what is taking up the room: tools, skills
 
 Agents run commands without asking unless you say otherwise. Set rules for the ones you care about: allow a command, block it or make the bot ask first. Requests show up in the chat, the bell and on Home, where you approve or deny them.
 
-The rules cover the shell of bots running on Claude Code. They do not cover Codex's own shell, and they are not a sandbox.
+The rules cover the shell of bots running on Claude Code. They do not cover Codex's own shell, and they are not a sandbox. [How BawtHub protects your computer and your keys](docs/SECURITY_DESIGN.md) says what bots can reach, how it works and what it doesn't protect.
 
 ## What stays on your computer, and what doesn't
 
@@ -123,6 +123,7 @@ The rules cover the shell of bots running on Claude Code. They do not cover Code
 - [Installing, updating and removing](docs/INSTALL.md)
 - [User guide](docs/USER_GUIDE.md)
 - [Privacy and outside services](docs/PRIVACY.md)
+- [How BawtHub protects your computer and your keys](docs/SECURITY_DESIGN.md)
 - [Deployment guide](deploy/README.md)
 - [YouTube](https://www.youtube.com/@bawthubbots)
 

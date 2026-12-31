@@ -46,7 +46,8 @@ export function useChatSenders({
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const sentFromLocation = `${pathname}?${searchParams.toString()}`;
+  // A side pane changes conversation without the address changing.
+  const sentFromLocation = `${pathname}?${searchParams.toString()}#${sessionId ?? ""}`;
   const latestLocationRef = useMirrorRef(sentFromLocation);
   const mountedRef = useRef(true);
   useEffect(() => {

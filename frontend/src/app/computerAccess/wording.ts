@@ -13,10 +13,10 @@ const INSTALLER = "the account that installed BawtHub";
 
 /**
  * What access off leaves alone. This and `uses` follow what llm-bawt refuses
- * then (agent_bridge/computer_lock.py). Bots may still run programs somewhere
- * walled off, so `uses` always says where.
+ * then (agent_bridge/computer_lock.py). Bots still run programs in their walled
+ * off workspace, so `uses` always says where.
  */
-export const STILL_WORKS = "Chat, calls, web search, memory, task tracking and Playground";
+export const STILL_WORKS = "Chat, calls, web search, memory, task tracking, Playground, and files and commands in the bots’ own workspace";
 
 /** The computer by name, or in words that hold on any device this is read on. */
 function computerOf(host: ComputerHost | undefined): string {

@@ -60,28 +60,27 @@ export default function AvatarPinNotice({ avatar, botSlug, botName, bots, nameOf
   /** The open avatar list has the same buttons, so this one hides meanwhile. */
   listOpen: boolean;
 }) {
-  const { trying, pin, defaultPath, undoTo } = avatar;
+  const { trying, pin, defaultPath } = avatar;
   let title: ReactNode;
   let detail = "";
   let actions: Action[] = [];
   if (avatar.noteClosed) return null;
-  if (trying && pin) {
+  if (trying) {
     title = `${nameOf(trying)} · Just for now`;
-    detail = `${nameOf(pin)} returns when you switch bots or close the avatar.`;
+    detail = `${nameOf(pin ?? defaultPath)} returns when you switch bots or close the avatar.`;
     // Keep never moves: a second tap on "Just for now" must not save anything.
-    actions = [
+    actions = !pin ? [
+      { label: `Pin to ${botName}`, onClick: () => avatar.pinTo(trying), pin: true },
+      { label: "Set default", onClick: () => avatar.setDefault(trying) },
+    ] : [
       { label: `Keep for ${botName}`, onClick: () => avatar.pinTo(trying), main: !avatar.settled },
       avatar.settled ? { label: `Back to ${nameOf(pin)}`, onClick: avatar.back } : { label: "Just for now", onClick: avatar.settle },
     ];
   } else if (avatar.justPinned && pin) {
     title = <><Pin aria-hidden className="h-4 w-4 shrink-0" />{nameOf(pin)} pinned to {botName}</>;
-  } else if (undoTo) {
+  } else if (avatar.justDefault) {
     title = `${nameOf(defaultPath)} · Default`;
     detail = `Shared by ${nameList(avatarWearers(defaultPath, bots, avatar.pins, defaultPath, botSlug).map((b) => b.name))}.`;
-    actions = [
-      { label: `Pin to ${botName}`, onClick: () => avatar.pinTo(defaultPath), pin: true },
-      { label: "Undo default", onClick: avatar.undo },
-    ];
   } else return null;
 
   const note = DESKTOP_AVATAR ? (

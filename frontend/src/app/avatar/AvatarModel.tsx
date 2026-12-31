@@ -172,6 +172,8 @@ export interface AvatarModelProps {
   /** Who asked for activeClipName: the reply classifier (a signal) or a person (plays). */
   activeClipSource?: ClipRequestSource;
   onClipComplete?: () => void;
+  /** activeClipName began to play, or this body can't play it. */
+  onClipStarted?: (name: string, started: boolean) => void;
   armSpaceOffset?: number;
   boneMappingOverride?: Map<string, string> | null;
   morphTargetOverride?: { mouthOpen?: string; blink?: string } | null;
@@ -226,7 +228,7 @@ function useSpeech(
 
 /** Clips through the mixer, then speech over them: FBX and GLB bodies. */
 function useClipBody(modelType: "fbx" | "glb", setup: ModelSetup, props: AvatarModelProps): void {
-  const { animationClips, activeClipName, onClipComplete } = props;
+  const { animationClips, activeClipName, onClipComplete, onClipStarted } = props;
   const { mixerRef, actionsRef } = setup;
   const { activeClipNameRef } = useAnimations({
     animationClips,
@@ -238,6 +240,7 @@ function useClipBody(modelType: "fbx" | "glb", setup: ModelSetup, props: AvatarM
     meshMapVersion: setup.meshMapVersion,
     activeClipName,
     onClipComplete,
+    onClipStarted,
   });
   useSpeech(modelType, setup, props, { mixerRef, actionsRef, activeClipNameRef });
 }
@@ -369,7 +372,7 @@ function useWarmShaders(model: THREE.Object3D, looksReady: boolean): void {
 
 function VrmModel(props: AvatarModelProps) {
   const {
-    modelPath, meshVisibility, activeClipName, activeClipSource = "user", onClipComplete,
+    modelPath, meshVisibility, activeClipName, activeClipSource = "user", onClipComplete, onClipStarted,
     conversation, poseDriver, viewSaved,
   } = props;
   const gl = useThree((s) => s.gl);
@@ -393,6 +396,8 @@ function VrmModel(props: AvatarModelProps) {
   React.useEffect(() => { activeClipSourceRef.current = activeClipSource; });
   const onClipCompleteRef = React.useRef(onClipComplete);
   React.useEffect(() => { onClipCompleteRef.current = onClipComplete; });
+  const onClipStartedRef = React.useRef(onClipStarted);
+  React.useEffect(() => { onClipStartedRef.current = onClipStarted; });
   // TASK-3511: pose mode and saved pose animations drive this model's bones.
   React.useEffect(() => {
     poseDriver?.bind(vrm);
@@ -403,13 +408,16 @@ function VrmModel(props: AvatarModelProps) {
   React.useEffect(() => {
     if (!poseDriver || !poseClip) return;
     poseDriver.play(poseClip, () => onClipCompleteRef.current?.());
+    onClipStartedRef.current?.(poseClip, true);
     return () => poseDriver.stop();
   }, [poseDriver, poseClip]);
   const motionClipName = poseClip ? null : activeClipName;
   React.useEffect(() => {
     if (!motionSettled || !motionClipName) return;
     const done = () => onClipCompleteRef.current?.();
-    if (!creatureRef.current?.request(motionClipName, activeClipSourceRef.current, done)) queueMicrotask(done);
+    const started = creatureRef.current?.request(motionClipName, activeClipSourceRef.current, done) ?? false;
+    onClipStartedRef.current?.(motionClipName, started);
+    if (!started) queueMicrotask(done);
   }, [motionSettled, creatureRef, motionClipName]);
 
   useSpeech("vrm", setup, props, { vrm, creatureRef, conversationRef, pose: poseDriver });

@@ -26,6 +26,7 @@ test("relayWindowFrame dispatches owned frames and ignores the rest", () => {
 });
 
 const RELAYED: [name: string, event: string, frame: { _type: string }][] = [
+  ["avatar_animation is relayed with its request (TASK-4985)", "app:avatar-animation", { _type: "avatar_animation", request_id: "r1", name: "Wave" } as { _type: string }],
   ["coming_up_changed is relayed with its list (TASK-4086)", "app:coming-up-changed", { _type: "coming_up_changed", items: [] } as { _type: string }],
   ["companion_memory is relayed with its rows (TASK-4090)", "app:companion-memory-changed", { _type: "companion_memory", memories: [] } as { _type: string }],
   ["services_changed is relayed with its rows (TASK-3210)", "app:services-changed", { _type: "services_changed", services: { services: [] } } as { _type: string }],

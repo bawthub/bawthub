@@ -153,6 +153,8 @@ async function replay(reader: Reader, queuedLines: number) {
       watched: watched ? Math.round(watched.rect.top - box().top) : null });
   };
   const phase = async (name: string, change: () => void, frames = 12) => {
+    // A watched line is held to where it was before the first change: the frame after one can come before its correction (TASK-4978).
+    if (watching && samples.every(s => s.watched === null)) sample('before the first change');
     change();
     for (let i = 0; i < frames; i++) { await frame(); sample(name); }
   };

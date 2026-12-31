@@ -37,6 +37,7 @@ export interface AppEvents {
 
   // Server frames, as received.
   "app:auth-settings-changed": unknown;
+  "app:avatar-animation": unknown;
   "app:avatar-clip-tuning-changed": unknown;
   "app:avatar-model-changed": unknown;
   "app:avatar-preset-changed": unknown;
@@ -60,6 +61,7 @@ export interface AppEvents {
   "app:notification-changed": unknown;
   "app:ollama-pulls-changed": unknown;
   "app:ops-jobs-live": unknown;
+  "app:playground-saved": unknown;
   "app:prompt-schedule-changed": unknown;
   "app:provider-usage": unknown;
   "app:search-settings-changed": unknown;

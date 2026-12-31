@@ -30,6 +30,8 @@ export type AddableVoice = {
   detail: string;
   audition: AuditionSource;
   added: boolean;
+  /** Saved, but switched off in voice pickers (TASK-4958). Never also `added`. */
+  hidden?: boolean;
   /** Browse facets (TASK-2993): speaker gender and accent when known, and
    *  the library section (emotion/style) for grouped libraries. */
   gender?: VoiceGender;
@@ -40,21 +42,25 @@ export type AddableVoice = {
    *  library, local clone); shown so Added counts every saved voice. */
   | { provider: AddProvider; saved: { id: string; path?: string } });
 
-/** Rows whose voice is already saved but missing from every catalog row. */
+/**
+ * Saved voices with no catalog row of their own. A row stands for one saved
+ * voice, so a second one on the same recording gets its own row; pass the ones
+ * a catalog row should stand for first.
+ */
 export function savedOnlyRows(
   rows: readonly AddableVoice[],
-  saved: readonly { provider: AddProvider; id: string; name: string; path?: string }[],
+  saved: readonly { provider: AddProvider; id: string; name: string; path?: string; enabled?: boolean }[],
 ): AddableVoice[] {
-  const have = new Set(rows.filter((r) => r.added).map((r) => "saved" in r ? `${r.provider}:${r.saved.id}`
+  const have = new Set(rows.filter((r) => r.added || r.hidden).map((r) => "saved" in r ? `${r.provider}:${r.saved.id}`
     : r.provider === "moshi" ? `moshi:path:${r.entry.path}`
       : r.provider === "azure" ? `azure:${r.azure.id}`
         : r.provider === "grok" ? `grok:${r.grok.id}` : `pocket:pocket:${pocketVoiceId(r.entry)}`));
   return saved
-    .filter((v) => !have.has(v.provider === "moshi" && v.path ? `moshi:path:${v.path}` : `${v.provider}:${v.id}`))
+    .filter((v) => !have.delete(v.provider === "moshi" && v.path ? `moshi:path:${v.path}` : `${v.provider}:${v.id}`))
     .map((v) => ({
       key: `saved:${v.provider}:${v.id}`, provider: v.provider, label: v.name || v.id,
       detail: "", saved: { id: v.id, path: v.path },
-      audition: { kind: "listed", voice: v.id }, added: true,
+      audition: { kind: "listed", voice: v.id }, ...(v.enabled === false ? { added: false, hidden: true } : { added: true }),
     }));
 }
 
@@ -146,7 +152,7 @@ export function filterAddableVoices(
     && (!gender || row.gender === gender)
     && (!accent || row.accent === accent)
     && (!style || row.style === style)
-    && (!addedOnly || row.added)
+    && (!addedOnly || row.added || row.hidden)
     && (!q || `${row.label} ${row.detail} ${row.key}`.toLowerCase().includes(q)));
 }
 
@@ -189,9 +195,9 @@ export function findDisabledVoice(row: AddableVoice, providers: CuratedProviders
   return "saved" in row ? null : curatedVoice(row, providers, false);
 }
 
-/** The saved voice behind an added row: its own ID, name and config. */
+/** The saved voice behind an added or hidden row: its own ID, name and config. */
 export function findSavedVoice(row: AddableVoice, providers: CuratedProviders): CuratedVoice | null {
-  return row.added ? curatedVoice(row, providers, true) : null;
+  return row.added || row.hidden ? curatedVoice(row, providers, row.added) : null;
 }
 
 function curatedVoice(row: AddableVoice, providers: CuratedProviders, enabled: boolean): CuratedVoice | null {

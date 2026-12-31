@@ -14,8 +14,8 @@ mock.module("./chat/voice/useSpeakToggle", { namedExports: { useSpeakToggle: () 
 mock.module("./avatar/useMotionRecorder", { namedExports: { saveMotionRecordingFromUi: () => {}, SAVE_MOTION_HOTKEY: "" } });
 
 const worn = (over: object = {}) => ({
-  path: "/one.vrm", pins: {}, pin: null, defaultPath: "/one.vrm", trying: null, settled: false, undoTo: null, justPinned: false, noteClosed: false, closeNote() {},
-  choose() {}, settle() {}, back() {}, undo() {}, pinTo() {}, unpin() {}, forget: () => null, ...over,
+  path: "/one.vrm", pins: {}, pin: null, defaultPath: "/one.vrm", trying: null, settled: false, justPinned: false, justDefault: false, noteClosed: false, closeNote() {},
+  choose() {}, settle() {}, back() {}, setDefault() {}, pinTo() {}, unpin() {}, forget: () => null, ...over,
 });
 
 test("the avatar name opens the list and closes it again; a press elsewhere closes it too", async () => {
@@ -78,7 +78,7 @@ test("the list says who wears what, and pins or unpins this bot's avatar (TASK-4
   };
 
   let at = await open({}, "/one.vrm");
-  assert.match(at.host.textContent!, /Choosing here changes the default for every unpinned bot/);
+  assert.match(at.host.textContent!, /Default: One\. Try another without changing the default\./);
   assert.match(at.card("One"), /Default.*ADA.*BOB\+1 more/);
   assert.match(at.card("Two"), /Not assigned/);
   assert.ok(!at.host.querySelector('[aria-label="Pinned"]'));

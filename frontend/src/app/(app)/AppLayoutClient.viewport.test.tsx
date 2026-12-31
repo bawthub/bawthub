@@ -27,6 +27,7 @@ mock.module("../VoiceCallContext", { namedExports: { VoiceCallProvider: Wrapper,
 mock.module("../chat/stream/ChatStreamContext", { namedExports: { ChatStreamProvider: Wrapper } });
 mock.module("../spotlight/SpotlightContext", { namedExports: { SpotlightProvider: Wrapper } });
 mock.module("../notifications/NotificationHost", { defaultExport: () => null });
+mock.module("../avatar/SwitchRefusedToast", { defaultExport: () => null });
 mock.module("../chat/WorkspaceSplitLayout", { defaultExport: Wrapper });
 mock.module("../useChatFollowsCall", { namedExports: { useChatFollowsCall: () => {} } });
 mock.module("./(fullscreen)/_botShell/useBotRouteState", { namedExports: { useBotRouteState: () => "valid" } });

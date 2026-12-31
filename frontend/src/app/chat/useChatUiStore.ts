@@ -20,9 +20,12 @@
  * snark's slice; codex's draft, attachments, and scroll position remain
  * untouched, waiting for the next visit.
  *
+ * TASK-4998: a conversation opened on its own has its own box, keyed by
+ * `chatBoxKey`. The bot's ordinary chat keeps the bare slug.
+ *
  * Persistence:
  *   - `draft`, `scrollOffset`, `stickToBottom` are persisted to localStorage
- *     so a reload restores them.
+ *     so a reload restores them. A private conversation's box never is.
  *   - `images` can't go to localStorage (it holds no `File`), so this store
  *     writes it out empty. For chats, `savedAttachments.ts` keeps the unsent
  *     files in IndexedDB under the same key and puts them back after a reload.
@@ -33,7 +36,26 @@ import { create } from "zustand";
 import { persist, createJSONStorage, type StateStorage } from "zustand/middleware";
 import { bindingHolds, messageUnder, type DraftBinding } from "@/lib/slashCommands";
 import type { ImageAttachment } from "./useImageAttachments";
+import { isPrivateSession, notePrivateSession } from "./threads/privateSessions";
 import type { TimelineRange } from "./timeline/timelineRange";
+
+const THREAD_MARK = "#thread:";
+
+/** The message box of one conversation; no thread is the bot's ordinary chat. */
+export const chatBoxKey = (botId: string, threadId?: string | null): string =>
+  threadId ? `${botId}${THREAD_MARK}${threadId}` : botId;
+
+/** The box of a conversation known to be private, so nothing in it is ever saved. */
+export function privateBoxKey(botId: string, threadId: string | null): string {
+  notePrivateSession({ private: true, session_id: threadId });
+  return chatBoxKey(botId, threadId);
+}
+
+/** Whether a reload may find this box again: not a private one, nor an empty one of an opened conversation. */
+function keepsBox(key: string, draft: string): boolean {
+  const at = key.indexOf(THREAD_MARK);
+  return at < 0 || (!!draft && !isPrivateSession(key.slice(at + THREAD_MARK.length)));
+}
 
 /**
  * Bot identifier — the slug as held in the URL. Accepted as plain `string`
@@ -67,6 +89,9 @@ interface ChatUiStore {
 
   // Image attachments ------------------------------------------------------
   setImages(bot: Bot, updater: (prev: ImageAttachment[]) => ImageAttachment[]): void;
+
+  /** Forget everything unsent in this box: its chat is over. */
+  clearBox(bot: Bot): void;
 
   // Scroll position --------------------------------------------------------
   setScrollOffset(bot: Bot, offset: number): void;
@@ -172,6 +197,13 @@ export const useChatUiStore = create<ChatUiStore>()(
           return withBot(s, bot, { images: updater(current.images) });
         }),
 
+      clearBox: (bot) => set((s) => {
+        if (!s.byBot[bot]) return s;
+        const { [bot]: gone, ...byBot } = s.byBot;
+        for (const { previewUrl } of gone.images) if (previewUrl) URL.revokeObjectURL(previewUrl);
+        return { byBot };
+      }),
+
       setScrollOffset: (bot, scrollOffset) =>
         set((s) => withBot(s, bot, { scrollOffset })),
 
@@ -190,7 +222,7 @@ export const useChatUiStore = create<ChatUiStore>()(
       // their attachments through savedAttachments.ts instead.
       partialize: (state) => ({
         byBot: Object.fromEntries(
-          Object.entries(state.byBot).map(([bot, s]) => [
+          Object.entries(state.byBot).filter(([key, s]) => keepsBox(key, s.draft)).map(([bot, s]) => [
             bot,
             {
               draft: s.draft,

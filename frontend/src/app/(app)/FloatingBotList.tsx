@@ -37,6 +37,8 @@ import { useIsWide, useSplitLayout, useSplitView } from "../chat/useSplitView";
 import { assignMain } from "../chat/splitPanes";
 import { useAvatarChatSide } from "../chat/workspaceChatPane";
 import { isAvatarRoute, switchPinBesideAvatar } from "../avatar/avatarPane";
+import { pickBot } from "../avatar/overlayBotPick";
+import { useVoiceCallControls } from "../voiceCallControls";
 import { usePreferences } from "@/lib/preferences";
 import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { runAppAction } from "../appActions/appActionStore";
@@ -125,7 +127,10 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   const pathname = usePathname();
   // Match the composer even before saved preferences finish loading.
   const routeBotSlug = chatRouteBot(pathname ?? "");
-  const selectedBot = useAppStore((s) => routeBotSlug ?? s.selectedBot);
+  const onAvatar = isAvatarRoute(pathname ?? "");
+  // The avatar page shows the call's bot, whoever its address names (TASK-4991).
+  const avatarCallBot = useVoiceCallControls((s) => (onAvatar && s.controls?.inCall ? s.controls.callBot : null));
+  const selectedBot = useAppStore((s) => avatarCallBot ?? routeBotSlug ?? s.selectedBot);
   const selectedUser = useAppStore((s) => s.selectedUser);
   const setSelectedBot = useSetSelectedBot();
   const prefs = usePreferences();
@@ -363,23 +368,26 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   // Navigate to a bot's chat. Surface preservation (stay on /voice, /avatar,
   // else /chat) + the last-bot pref live in the shared `useNavigateToBot` — the
   // one canonical URL writer — so this no longer hand-rolls the path (TASK-498
-  // cleanup). `keepSplit` preserves the MANUAL right pane; default clears it so
+  // cleanup). `splitPanes` sets the MANUAL panes; default clears them so
   // a plain bot-bar click returns to single-pane (consistent gesture). While a
   // pin is active the pinned bot keeps its pane, so a plain click just
   // re-points the URL — the layout derives fullscreen-vs-split from the pin.
-  // The tooltip's "Left" control passes keepSplit=true to swap the left pane
+  // The tooltip's "Left" control passes them to swap the left pane
   // WITHOUT closing a manual split (TASK-155).
   const navigate = useNavigateToBot();
   const navigateToBot = useCallback(
-    (slug: string, keepSplit = false) => {
-      markBotRead(slug);
-      setSelectedBot(slug);
+    (picked: string, splitPanes?: string[]) => {
       setQuickChat(null);
-      if (!keepSplit) clearExtraPanes();
-      if (isAvatarRoute(pathname)) switchPinBesideAvatar(slug);
-      navigate(slug as BotSlug);
+      pickBot(pathname, picked, (slug) => {
+        markBotRead(slug);
+        setSelectedBot(slug);
+        if (splitPanes) setExtraPanes(splitPanes);
+        else clearExtraPanes();
+        if (onAvatar) switchPinBesideAvatar(slug);
+        navigate(slug as BotSlug);
+      });
     },
-    [markBotRead, navigate, setSelectedBot, clearExtraPanes, pathname],
+    [markBotRead, navigate, setSelectedBot, setExtraPanes, clearExtraPanes, pathname, onAvatar],
   );
   const handleBotClick = useCallback((slug: string) => navigateToBot(slug), [navigateToBot]);
 
@@ -414,10 +422,9 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   // screen silently disappears. Never the same bot twice. (TASK-155, TASK-969)
   const handleAssignLeft = useCallback(
     (slug: string) => {
-      setExtraPanes(assignMain(extraPanes, routeBotSlug ?? null, slug));
-      navigateToBot(slug, true);
+      navigateToBot(slug, assignMain(extraPanes, routeBotSlug ?? null, slug));
     },
-    [routeBotSlug, extraPanes, setExtraPanes, navigateToBot],
+    [routeBotSlug, extraPanes, navigateToBot],
   );
 
   // Panes on screen, mirroring useChatSplitState: pinned bot, URL bot, extras.
@@ -435,7 +442,6 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   // TASK-3654: on /avatar, extra panes live on the chat side beside the avatar
   // (WorkspaceSplitLayout), so the card reads that side's panes and room.
   const avatarSide = useAvatarChatSide(pathname ?? "");
-  const onAvatar = isAvatarRoute(pathname ?? "");
 
   // Choosing an orientation for a bot that already has a pane in the other
   // one switches the layout instead of closing the pane.

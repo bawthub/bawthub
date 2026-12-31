@@ -1566,6 +1566,17 @@ export TENANT_SECRET_FILES_DIR
 # removes them with the rest of the state directory.
 SOURCE_CHECKOUTS_DIR="${BAWTHUB_SOURCE_CHECKOUTS_DIR:-${TENANT_STATE_DIR:-$HOME/.local/share/bawthub/$TENANT_NAME}/source}"
 export SOURCE_CHECKOUTS_DIR
+
+# TASK-4939: public addresses the bots' workspace refuses, besides the one the
+# internet sees (which it looks up itself): those on this computer's own network
+# cards, plus any the manifest lists.
+BAWT_WORKSPACE_REFUSED="$({ ip -4 -o addr show 2>/dev/null || ifconfig 2>/dev/null || true; } | python3 -I -c '
+import ipaddress, re, sys
+listed = {ipaddress.IPv4Address(part) for part in sys.argv[1].replace(",", " ").split()}
+own = {ipaddress.IPv4Address(found) for found in re.findall(r"\binet (?:addr:)?([0-9.]+)", sys.stdin.read())}
+print(" ".join(map(str, sorted(listed | {address for address in own if address.is_global}))))
+' "${BAWT_WORKSPACE_REFUSED:-}" 2>/dev/null)" || die "BAWT_WORKSPACE_REFUSED must be IPv4 addresses, separated by spaces or commas"
+export BAWT_WORKSPACE_REFUSED
 SOURCE_REPO_BAWTHUB="${BAWTHUB_SOURCE_REPO:-https://github.com/bawthub/bawthub.git}"
 SOURCE_REPO_LLM_BAWT="${LLM_BAWT_SOURCE_REPO:-https://github.com/bawthub/llm-bawt.git}"
 SOURCE_SHA_RE='^[0-9a-f]{40}$'
@@ -2753,7 +2764,7 @@ report_core_failure() {
   [[ "${BAWTHUB_FIRST_INSTALL:-0}" == 1 ]] || return 1
   local svc ids status health restarts code failed=() stuck=()
   for svc in "${core_services[@]}"; do
-    case "$svc" in postgres|redis|app|frontend|agent-bridge) ;; *) continue ;; esac
+    case "$svc" in postgres|redis|app|frontend|agent-bridge|workspace) ;; *) continue ;; esac
     ids="$(compose ps -aq "$svc" 2>/dev/null | head -n 1)"
     [[ -n "$ids" ]] || continue
     IFS='|' read -r status health restarts code < <(docker inspect --format \
@@ -3205,8 +3216,8 @@ PY
     # a no-op here; the restart still picks up a code-only worktree push.
     # DEV_RELOAD_PYTHON=0 (a frontend-only push) skips the restart; changed
     # config, such as newly enabling the dev frontend, still recreates them.
-    compose up -d --no-deps app agent-bridge
-    [[ "${DEV_RELOAD_PYTHON:-1}" == "0" ]] || compose restart app agent-bridge
+    compose up -d --no-deps app agent-bridge workspace
+    [[ "${DEV_RELOAD_PYTHON:-1}" == "0" ]] || compose restart app agent-bridge workspace
     "$0" verify
     ;;
   verify)

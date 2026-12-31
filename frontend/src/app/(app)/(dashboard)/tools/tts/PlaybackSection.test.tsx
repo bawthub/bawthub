@@ -6,7 +6,6 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { useDefaultSpeed } from "./defaultSpeed";
 import PlaybackSection from "./PlaybackSection";
-import { SectionCardOpen } from "./SectionCard";
 import { createTtsSettingsApi, type PlaybackSettings } from "./ttsSettingsApi";
 
 const settings: PlaybackSettings = { chat_output_gain: 1.25, speech_speed: 1 };
@@ -24,7 +23,7 @@ test("the site's speed is a draft until saved, then every Default follows it", a
   const root = createRoot(host);
   const api = createTtsSettingsApi("http://voice.test");
   await act(async () => root.render(
-    <SectionCardOpen.Provider value><PlaybackSection section={{ settings, defaults: settings }} api={api} /><Site /></SectionCardOpen.Provider>,
+    <><PlaybackSection section={{ settings, defaults: settings }} api={api} /><Site /></>,
   ));
   const slider = document.querySelector<HTMLInputElement>("#default-speech-speed")!;
   await act(async () => {

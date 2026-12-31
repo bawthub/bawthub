@@ -19,6 +19,7 @@ const catalog: { names: string[] } = JSON.parse(readFileSync(new URL("./mcpCatal
 // entry needs a reason; a bespoke renderer later replaces the entry.
 const genericFields: Readonly<Record<string, string>> = {
   admin_change: "Whether it worked, and BawtHub's own answer, read as labels.",
+  avatar_animation: "Whether the move played, or the moves to pick from, read as labels.",
   avatar_preset: "The avatar, preset name and choices read fine as labels.",
   bots_grant_set: "Audit acknowledgement; the requested patch matters more than a before/after.",
   bots_profile_patch: "Audit acknowledgement; the requested patch matters more than a before/after.",

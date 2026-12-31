@@ -15,6 +15,7 @@ import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useSetSelectedBot } from "./useSetSelectedBot";
 import { useNavigateToBot } from "./useNavigateToBot";
 import { useSplitView } from "./chat/useSplitView";
+import { pickBot } from "./avatar/overlayBotPick";
 import type { BotSlug } from "@/lib/botSlug";
 import { useHiddenBots } from "@/lib/hiddenBots";
 
@@ -83,9 +84,8 @@ function BotDropdown({
   const selectedBotData = bots.find((b) => b.slug === selectedBot) ?? null;
   const selectedBotName = selectedBotData?.name || selectedBot || "Select bot";
 
-  const onBotChange = useCallback((botId: string) => {
+  const showBot = useCallback((botId: string) => {
     setSelectedBot(botId);
-    setOpen(false);
     // Selecting from the pinned pane transfers the pin in place. The URL bot
     // remains the other pane, so the split stays open instead of collapsing or
     // swapping sides. Other chat pickers keep the normal URL-driven navigation.
@@ -101,6 +101,10 @@ function BotDropdown({
       navigate(botId as BotSlug);
     }
   }, [setSelectedBot, pathname, pinnedBot, selectedBot, setPinnedBot, clearExtraPanes, navigate]);
+  const onBotChange = (botId: string) => {
+    setOpen(false);
+    pickBot(pathname, botId, showBot);
+  };
 
   // Single flat list in the shared botbar order — no Chatbots/Agents split.
   // Reordering therefore spans the whole roster (matches the botbar), and we

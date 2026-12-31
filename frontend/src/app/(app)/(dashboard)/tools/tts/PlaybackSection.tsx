@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { SaveControls, SectionCard } from "./SectionCard";
+import { SaveState, SectionCard } from "./SectionCard";
 import type { PlaybackSettings, ProviderSection, TtsSettingsApi } from "./ttsSettingsApi";
 import { useSettingsDraft } from "./useSettingsDraft";
 
@@ -49,7 +49,7 @@ export default function PlaybackSection({ section, api, onSaved }: {
     <SectionCard
       title="Playback"
       description="How fast and how loud bots speak. No restart."
-      actions={<SaveControls label="Playback settings" dirty={s.dirty} status={s.status} onSave={() => void s.save()} onDiscard={s.discard} />}
+      actions={<SaveState dirty={s.dirty} status={s.status} />}
     >
       <div className="space-y-3">
         <Level id="default-speech-speed" label="Default speech speed" shown={`${speed}×`} value={speed} min={0.8} max={1.5}

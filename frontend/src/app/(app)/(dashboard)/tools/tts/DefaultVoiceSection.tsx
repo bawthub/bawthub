@@ -66,7 +66,6 @@ export default function DefaultVoiceSection({ backendServerUrl }: { backendServe
     <SectionCard
       title="Default voice"
       description="Global: the voice any bot without its own voice speaks with in chat. A bot's own voice (Bots page) wins."
-      defaultOpen
     >
       <label className="block">
         <span className="text-caption text-white/50">Voice</span>

@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
@@ -26,6 +27,8 @@ VOLUMES = [
     "skill-sources",
     "bridge-dev",
     "bridge-claude",
+    "workspace-files",
+    "workspace-state",
 ]
 
 DOCKER = r"""#!/usr/bin/env python3
@@ -237,6 +240,18 @@ class Backup(BackupHarness):
             {p.name for p in (self.stub / "dbs").iterdir()},
             {"llm_bawt", "bawthub_frontend"},
         )
+
+    def test_what_was_attached_in_a_private_chat_is_left_out(self):
+        for name in ("private-claude-0a1b", "9f8e"):
+            sent = self.volume("workspace-files") / ".sent" / name
+            sent.mkdir(parents=True)
+            (sent / "a.txt").write_text("hi")
+        self.ok("run")
+        [backup] = self.backups()
+        with tarfile.open(backup / "volume-workspace-files.tar.gz") as archive:
+            names = archive.getnames()
+        self.assertIn("./.sent/9f8e/a.txt", names)
+        self.assertEqual([n for n in names if "private" in n], [])
 
     def test_second_copy_over_ssh_keeps_the_newest_and_only_removes_backups(self):
         self.ok("on", "--to", "alex@nas:backups", "--keep", "2")
@@ -496,6 +511,7 @@ class Coverage(unittest.TestCase):
         "api-key-web": "made again on start",
         "api-key-voice": "made again on start",
         "bridge-ssh": "opens this computer only",
+        "workspace-link": "made again on start",
     }
 
     def test_every_volume_of_an_install_is_saved_or_left_out_on_purpose(self):

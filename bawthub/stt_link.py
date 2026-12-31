@@ -48,8 +48,10 @@ STT_DEAF_MAX_SEC = 60.0
 # rest of a last word, and what is said while it is being read, stay under it.
 STT_UNHEARD_SEC = 1.5
 # This much of it in the middle of a turn gets one while the caller still talks.
-# Trying in vain is cheap there, so it waits less: their words stand still.
-STT_STALL_SEC = 1.0
+# A long word ("deteriorations") gives nothing until it is over: in 14 minutes of
+# clear reading, 30 waits passed 1 s and none 2 s (TASK-4990). A try in vain
+# takes a second slot, which another call may need.
+STT_STALL_SEC = 2.0
 # TASK-4875: with no turn started, this much is enough once the caller stops: any
 # word would have come by then. "Did anything fail so far?" is 1.4 s of sound.
 UNHEARD_SHORT_SEC = 0.4
@@ -134,10 +136,14 @@ class SttLink:
         self._retried_after = -1  # the call's word count at the last retry
         self._retried_sec = 0.0  # when that was, on the input clock
         # Speech at the caller's level, before any word started their turn: when
-        # it began and last sounded (input clock), how much, and at which word.
+        # it began and last sounded (input clock), how much, at which word, and
+        # when it became enough to act on without waiting for a pause.
         self._unheard: tuple[float, float, float] | None = None
+        self._unheard_enough_sec = math.inf
         self._unheard_watch: tuple[int, int] = (0, 0)
-        # When a silent stretch of a turn was last judged (input clock).
+        # When a silent stretch of a turn grew long enough, and when one was last
+        # judged (input clock).
+        self._stall_enough_sec: float | None = None
         self._stall_judged_sec = -math.inf
         # True while the old STT closes and the new one starts.
         self.swapping = False
@@ -234,20 +240,26 @@ class SttLink:
         else:
             loud = gate.peak_db(now, now) >= threshold
         start, last, spoken = self._unheard or (now, now, 0.0)
-        if now - last > UNHEARD_GAP_SEC:
+        if self._unheard is None or now - last > UNHEARD_GAP_SEC:
             start, last, spoken = now, now, 0.0
+            self._unheard_enough_sec = math.inf
         if loud:
             spoken += n_samples / call.input_sample_rate
-            self._unheard = (start, now, spoken)
-            # TASK-4758: someone who talks on, as after cutting a reply off,
-            # doesn't wait for their first pause. One try until a word is heard.
-            due = spoken >= STT_UNHEARD_SEC and call.words_heard != self._retried_after
             last = now
-        else:
-            due = (
-                spoken >= UNHEARD_SHORT_SEC
-                and now - last >= MIN_SILENCE_BEFORE_PAUSE_SEC
-            )
+            self._unheard = (start, last, spoken)
+            if spoken >= STT_UNHEARD_SEC:
+                self._unheard_enough_sec = min(self._unheard_enough_sec, now)
+        answered = self.answered_sec(stt)
+        # TASK-4758: someone who talks on, as after cutting a reply off, doesn't
+        # wait for their first pause. One try until a word is heard.
+        due = (
+            answered >= self._unheard_enough_sec
+            and call.words_heard != self._retried_after
+        ) or (
+            spoken >= UNHEARD_SHORT_SEC
+            and now - last >= MIN_SILENCE_BEFORE_PAUSE_SEC
+            and answered >= last
+        )
         if due:
             self._unheard = None
             self.reconnect_task = asyncio.create_task(
@@ -262,8 +274,13 @@ class SttLink:
         """
         call = self._call
         now = call.audio_received_sec()
+        if self.unheard_sec(stt) < STT_STALL_SEC:
+            self._stall_enough_sec = None
+            return
+        if self._stall_enough_sec is None:
+            self._stall_enough_sec = now
         if (
-            self.unheard_sec(stt) < STT_STALL_SEC
+            self.answered_sec(stt) < self._stall_enough_sec
             or now - self._stall_judged_sec < STT_STALL_SEC
             or call.words_heard == self._retried_after  # already tried
             or call.chatbot.conversation_state() != "user_speaking"
@@ -424,6 +441,17 @@ class SttLink:
     def _words_seen(self, stt: SpeechToText) -> tuple[int, int]:
         return id(stt), stt.received_words - self._reread_count
 
+    def answered_sec(self, stt: SpeechToText) -> float:
+        """Up to when (input clock) the recognizer has given what words it heard.
+
+        TASK-4990: it is always a little behind the mic, and far behind when
+        saved sound arrives at once, as from a speaker woken by name. Sound it
+        hasn't got to yet is no sign that it went silent.
+        """
+        call = self._call
+        behind = stt.sent_samples / call.input_sample_rate - stt.current_time
+        return call.audio_received_sec() - behind
+
     def unheard_sec(self, stt: SpeechToText) -> float:
         """Seconds of audible mic audio since the recognizer's last word."""
         if self._words_seen(stt) != self._deaf_watch:
@@ -463,7 +491,7 @@ class SttLink:
             self._call.input_peak_rms,
             stt.received_words,
             step_age,
-            stt.sent_samples / self._call.input_sample_rate - stt.current_time,
+            self._call.audio_received_sec() - self.answered_sec(stt),
             self.loop_stage,
         )
         self._audible_without_words_sec = 0.0

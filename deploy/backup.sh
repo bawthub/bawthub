@@ -25,7 +25,7 @@ export LC_ALL=C COPYFILE_DISABLE=1
 SCHEMA="bawthub.backup/v1"
 # Every volume in deploy/compose is listed here or in tests/test_backup.py with
 # the reason it is left out.
-VOLUMES="frontend-storage app-media avatar-assets skill-sources bridge-dev bridge-claude"
+VOLUMES="frontend-storage app-media avatar-assets skill-sources bridge-dev bridge-claude workspace-files workspace-state"
 STAMP_GLOB='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z'
 KEY_RE='^[A-Za-z0-9_-]{43}=$'
 MARK=".bawthub-backups"
@@ -334,7 +334,8 @@ make_backup() { # PARENT; sets NAME and KIB
     say "Saving $volume"
     rc=0
     # 1 = a file changed while it was read, normal while bots work.
-    in_volume "$volume" ro tar --numeric-owner --exclude=./.bawthub-restore -C /data -czf - . </dev/null > "$WORK/volume-$volume.tar.gz" || rc=$?
+    # .sent/private-*: what was attached in a private chat, deleted when that chat ends.
+    in_volume "$volume" ro tar --numeric-owner --exclude=./.bawthub-restore --exclude='./.sent/private-*' -C /data -czf - . </dev/null > "$WORK/volume-$volume.tar.gz" || rc=$?
     (( rc <= 1 )) || die "could not save $volume"
     gzip -t "$WORK/volume-$volume.tar.gz" || die "could not save $volume"
     kept="$kept${kept:+,}\"$volume\""

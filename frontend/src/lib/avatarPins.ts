@@ -2,8 +2,8 @@
  * TASK-4741: which avatar a bot wears.
  *
  * A bot can have its own avatar pinned (`ACCOUNT_PREF_KEYS.avatarPins`, bot
- * slug → model path); every other bot wears the user's default. Trying another
- * avatar on a pinned bot is only "for now" (avatarForNow.ts) until it's kept.
+ * slug → model path); every other bot wears the user's default. Picking
+ * another is only "for now" (avatarForNow.ts) until it's pinned or made the default.
  *
  * Plain module: server code imports it too.
  */

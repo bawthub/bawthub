@@ -57,7 +57,7 @@ async def test_the_words_on_screen_go_on_soon_after_the_recognizer_goes_silent(
         frames = len(MISSED.split()) * FRAMES_PER_WORD
         await call.until(lambda: call.recognizer.calls == 2, "a fresh recognizer")
         said = (frames - call.unsaid_frames()) * FRAME_TIME_SEC
-        assert said < 2.0
+        assert said < 3.0
         await call.event("response.audio.done")
         assert call.bots.heard == [f"{HEARD} {MISSED}"]
         assert call.recognizer.calls == 2
@@ -272,6 +272,47 @@ async def test_only_the_callers_unheard_voice_gets_a_fresh_recognizer(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("heard", ["", "find the"], ids=["woken by name", "mid-turn"])
+async def test_sound_the_recognizer_has_not_got_to_yet_is_not_a_stall(
+    monkeypatch: pytest.MonkeyPatch, heard: str
+) -> None:
+    """TASK-4990: a speaker woken by name sends its saved sound all at once."""
+    handler, stt = BawtHubHandler(), Recognizer()
+    async with handler.quest_manager:
+        await connect(monkeypatch, handler, stt, Recognizer())
+        del handler.stt_link.watch_deafness  # the real one, which counts the sound
+        if heard:
+            handler.chatbot.chat_history = [{"role": "user", "content": heard}]
+        for number in range(40):  # 3.2 s
+            stt.behind_sec = number * FRAME_TIME_SEC
+            await talk(handler, number, 1)
+        assert handler.stt_link.reconnect_task is None
+        stt.behind_sec = 0.5  # it has read all that, and gave no word
+        await talk(handler, 40, 1)
+        await reconnected(handler)
+        assert connections() == 2
+        await handler.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_a_long_word_in_the_middle_of_a_turn_is_not_a_stall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4990: the longest one measured gave nothing for 1.84 s."""
+    handler, stt = BawtHubHandler(), Recognizer()
+    async with handler.quest_manager:
+        await connect(monkeypatch, handler, stt, Recognizer())
+        del handler.stt_link.watch_deafness  # the real one, which counts the sound
+        handler.chatbot.chat_history = [{"role": "user", "content": "find the"}]
+        for number in range(3):
+            await talk(handler, number * 23, 23)  # 1.84 s
+            stt.received_words += 1
+        assert handler.stt_link.reconnect_task is None
+        assert connections() == 1
+        await handler.cleanup()
+
+
+@pytest.mark.asyncio
 async def test_one_noise_does_not_use_up_the_only_fresh_recognizer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -446,6 +487,7 @@ class Recognizer:
         self.sent = asyncio.Event()
         self.read = asyncio.Event()  # the call is done with every word
         self.closes_after: int | None = None
+        self.behind_sec = 0.0  # sound it was sent but hasn't got to
 
     @property
     def sent_samples(self) -> int:
@@ -453,7 +495,7 @@ class Recognizer:
 
     @property
     def current_time(self) -> float:
-        return self.sent_samples / SAMPLE_RATE
+        return self.sent_samples / SAMPLE_RATE - self.behind_sec
 
     async def send_audio(self, audio: np.ndarray) -> None:
         if len(self.audio) == self.closes_after:

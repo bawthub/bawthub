@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useContext, useState } from "react";
+import { PaneRouteContext } from "@/lib/paneRoute";
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import { useSelectedThread } from "../threads/useSelectedThread";
 
@@ -11,9 +12,10 @@ export function isUrlChatPane(pathname: string, botId: string, routeBot: string)
 /** Route/thread ownership and anchors are one navigation concern, not pane-body logic. */
 export function useChatPaneNavigation({ botId, routeBot, userId }: { botId: string; routeBot: string; userId: string }) {
   const pathname = usePathname();
-  const routeThread = useSelectedThread();
+  const thread = useSelectedThread();
+  const inSidePane = useContext(PaneRouteContext) !== null;
   const isUrlPane = isUrlChatPane(pathname, botId, routeBot);
-  const selectedThread = isUrlPane ? routeThread : null;
+  const selectedThread = isUrlPane || inSidePane ? thread : null;
   const anchor = usePaneAnchor({
     scope: JSON.stringify([userId, botId, selectedThread]), ownsUrl: isUrlPane,
   });

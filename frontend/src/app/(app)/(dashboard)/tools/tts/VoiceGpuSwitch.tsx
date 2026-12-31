@@ -71,7 +71,10 @@ export default function VoiceGpuSwitch({ onVoiceBack }: { onVoiceBack: () => voi
   // Voice owns the GPU; an asleep or waking TTS (TASK-1678) wakes on use, nothing to switch.
   const voiceOwns = status && (status.owner === "voice" || status.owner === "asleep")
     && (status.phase === "idle" || status.phase.startsWith("tts_"));
-  if (!status || !hasGpuArbiter(status) || voiceOwns) return null;
+  if (!status || !hasGpuArbiter(status)) return null;
+  if (voiceOwns) return (
+    <p className="text-caption text-white/65">{status.owner === "asleep" ? "Voice is asleep and takes the GPU back on its next use." : "GPU in use by voice."}</p>
+  );
 
   const progress = switchProgressLabel(status);
   const rendering = !!status.model?.active;

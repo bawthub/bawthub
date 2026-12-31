@@ -16,7 +16,7 @@ import { useSelectedThread } from "../threads/useSelectedThread";
 import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from "../threads/currentDisplayedThread";
 import { dispatchUnifiedEvent } from "../useUnifiedEventStream";
 import { useQueuedSteers } from "../turns/queuedSteers";
-import { getChatDraft, useChatUiStore } from "../useChatUiStore";
+import { chatBoxKey, getChatDraft, useChatUiStore } from "../useChatUiStore";
 import { emitAppEvent } from "@/lib/appEvents";
 
 // Offline, mounted hook integration: no mocked send, resolver, serialization,
@@ -39,6 +39,7 @@ const bot = "session-continuity-owner";
 const sibling = "session-continuity-sibling";
 const viewer = "fixture-viewer";
 const archivedUrl = `/chat/${bot}/${A}`;
+const boxA = chatBoxKey(bot, A);
 const noop = () => {};
 const flush = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)); }); };
 type Body = { botId: string; user: string; session_id?: string; user_message_id: string; assistant_message_id: string; messages: { role: string; content: string }[] };
@@ -195,7 +196,7 @@ async function mount(panes = [bot], url = archivedUrl, roster?: { slug: string; 
     const sender = useChatSenders({ selectedBot, selectedUser: viewer, sessionId, isAgentBot: rosterAgent,
       steerCapabilities: ["next"], injectUserPrefix: false, ttsMode: false, isTouchDevice: true,
       imageAttach: { hasImages: false, images: [] } as unknown as UseSendMessageArgs["imageAttach"],
-      chatStream: stream, setInputValue: value => useChatUiStore.getState().setDraft(selectedBot, value), setIsLoading: noop,
+      chatStream: stream, setInputValue: value => useChatUiStore.getState().setDraft(chatBoxKey(selectedBot, sessionId), value), setIsLoading: noop,
       side: { sessionId: null, imageAttach: { hasImages: false, images: [] } as unknown as UseSendMessageArgs["imageAttach"], setInputValue: noop } });
     const history = useChatHistory({ selectedBot, selectedUser: viewer, sessionId, anchorMessageId: null,
       anyBotStreamActive: stream.getStreamsForBot(selectedBot).some(s => s.status === "streaming"),
@@ -222,8 +223,7 @@ function reset() {
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {}, liveChangedFilesByBot: {}, pendingQuestionsByBot: {}, pendingApprovalsByBot: {} });
   __resetCurrentDisplayedThreadForTests();
   useQueuedSteers.setState({ messages: {} });
-  useChatUiStore.getState().setDraft(bot, "");
-  useChatUiStore.getState().setDraft(sibling, "");
+  useChatUiStore.setState({ byBot: {} });
 }
 async function send(ui: Awaited<ReturnType<typeof mount>>, text: string, selectedBot = bot, continuous = false) {
   await act(async () => { await (continuous ? ui.apis.get(selectedBot)!.sender.sendContinuous : ui.apis.get(selectedBot)!.sender.send)(text); });
@@ -363,12 +363,12 @@ for (const uncertain of [false, true]) {
     else server.failLookup();
     const ui = await mount();
     try {
-      useChatUiStore.getState().setDraft(bot, "original unsent composer text");
+      useChatUiStore.getState().setDraft(boxA, "original unsent composer text");
       await act(async () => { await ui.apis.get(bot)!.sender.send(); });
       await flush();
       assert.equal(server.chats.length, 0);
       assert.equal(server.steers.length, uncertain ? 1 : 0);
-      assert.equal(getChatDraft(bot), uncertain ? "" : "original unsent composer text");
+      assert.equal(getChatDraft(boxA), uncertain ? "" : "original unsent composer text");
       assert.deepEqual(server.unexpected, []);
     } finally { await ui.dispose(); }
   });
@@ -377,11 +377,11 @@ for (const uncertain of [false, true]) {
 test("definite refusal preserves a newer draft and retains the older unsent text", async t => {
   reset(); const server = fakeServer(t, A); server.failLookup(); const ui = await mount();
   try {
-    useChatUiStore.getState().setDraft(bot, "older text submitted");
-    server.beforeLookup(() => useChatUiStore.getState().setDraft(bot, "newer draft typed during lookup"));
+    useChatUiStore.getState().setDraft(boxA, "older text submitted");
+    server.beforeLookup(() => useChatUiStore.getState().setDraft(boxA, "newer draft typed during lookup"));
     await act(async () => { await ui.apis.get(bot)!.sender.send(); });
     await flush();
-    assert.equal(getChatDraft(bot), "newer draft typed during lookup");
+    assert.equal(getChatDraft(boxA), "newer draft typed during lookup");
     assert.ok(useChatStore.getState().getBotState(bot).messages.some(m => m.content.includes("Not sent:\nolder text submitted")));
     assert.equal(server.chats.length, 0); assert.equal(server.steers.length, 0);
   } finally { await ui.dispose(); }
@@ -437,11 +437,11 @@ for (const [status, detail, refused] of [
     const ui = await mount();
     try {
       const text = "retain this when not admitted";
-      useChatUiStore.getState().setDraft(bot, text);
+      useChatUiStore.getState().setDraft(boxA, text);
       await act(async () => { await ui.apis.get(bot)!.sender.send(); }); await flush();
       assert.deepEqual(server.chats.map(body => body.session_id), [A]);
       assert.equal(server.steers.length, 0);
-      assert.equal(getChatDraft(bot), refused ? text : "");
+      assert.equal(getChatDraft(boxA), refused ? text : "");
       if (refused) {
         const stream = ui.apis.get(bot)!.stream.getStreamsForBot(bot)[0];
         assert.match(stream.error ?? "", /open a conversation you can access/i);

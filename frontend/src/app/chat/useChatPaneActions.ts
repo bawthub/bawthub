@@ -70,7 +70,7 @@ export function useChatPaneActions(args: ChatPaneActionsArgs): { actions: ChatAc
   const [voicePicks] = usePreference<Record<string, string>>(ACCOUNT_PREF_KEYS.voiceOverrides, NO_OVERRIDES);
   const speak = useSpeakToggle(botId);
   const memoryApplies = useWorkingMemoryApplies(args.isAgentBot);
-  const openSchedule = useScheduleShortcut(botId, userId);
+  const openSchedule = useScheduleShortcut(botId, userId, args.draftKey);
   const call = useChatCall(botId, args.callBlocked);
   const onSide = !!side?.active && side.lane === "side";
 

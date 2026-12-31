@@ -94,6 +94,11 @@ export function useTtsRestart(backendServerUrl: string) {
   const uncertain = !error && operation?.status === "uncertain";
   return {
     ttsUp,
+    /** Read health and any running restart again. */
+    refresh: reconcile,
+    /** The latest restart, running or finished, so a caller can tell a newer one. */
+    operationId: operation?.id ?? null,
+    completed: operation?.status === "completed",
     busy,
     uncertain,
     restart,

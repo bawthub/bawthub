@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Blend, Loader2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { AddableVoice } from "@/app/voiceCatalog/addableVoices";
@@ -21,6 +21,10 @@ export type ManageVoice = {
   onLeave?: () => void;
   managed: ManagedVoice;
   favorite: { on: boolean; onToggle: () => void };
+  /** The voice's other settings, opened under the row. */
+  details?: () => ReactNode;
+  /** Something wrong with the saved voice itself, shown without opening anything. */
+  problem?: string | null;
 };
 
 /**
@@ -60,7 +64,7 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
   onAdd: (mode: AddMode) => void;
   /** Already added: switch this bot to it. Absent: no bot to switch (Add only). */
   onUse?: () => void;
-  /** Star, Rename, Delete and Edit mix; set on added rows. */
+  /** Star, Rename, Delete, Edit mix and details; set on saved rows. */
   manage?: ManageVoice;
   panel: VoicePanel;
   onPanel: (panel: VoicePanel) => void;
@@ -69,12 +73,13 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
   const [consent, setConsent] = useState(false);
   const isClone = row.provider === "pocket";
   const start = (mode: AddMode) => startAdd(mode, {
-    isClone, consenting, engage: onEngage, openConsent: () => setConsenting(true), add: onAdd,
+    // A hidden clone was allowed when it was saved; showing it again copies nothing.
+    isClone: isClone && !row.hidden, consenting, engage: onEngage, openConsent: () => setConsenting(true), add: onAdd,
   });
   // TASK-3017: actions keep one line; the name column gives way (truncates) first.
   const button = "min-h-8 pointer-coarse:min-h-11 shrink-0 whitespace-nowrap rounded-md border px-2 text-caption transition-colors disabled:opacity-40";
 
-  const own = row.added ? manage : undefined;
+  const own = row.added || row.hidden ? manage : undefined;
   const actions = row.added ? onUse && !unavailable && (
     <button type="button" disabled={busy} onClick={onUse}
       className={`${button} ml-1 border-emerald-300/30 text-emerald-200 hover:bg-emerald-500/15`}>
@@ -86,7 +91,7 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
         className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>
         {busy && !onUse ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add"}
       </button>
-      {onUse && (
+      {onUse && !(row.hidden && unavailable) && (
         <button type="button" disabled={busy} onClick={() => start("use")}
           className={`${button} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add & use"}
@@ -98,7 +103,7 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
   return (
     <VoiceRow compact data-voice-key={row.key} name={row.label} hint={row.key} provider={row.provider} selected={selected}
       panel={panel} onPanel={(next) => { if (next) onEngage(); onPanel(next); }}
-      subline={<>{row.added && <span className="text-emerald-200/80">Added · </span>}{unavailable ? <span className="text-amber-200/85">{unavailable}</span> : <>{isClone ? "Pocket clone" : providerLabel(row.provider)}{row.detail ? ` · ${row.detail}` : ""}</>}</>}
+      subline={<>{row.added && <span className="text-emerald-200/80">Added · </span>}{row.hidden && <span className="text-white/80">Hidden · </span>}{unavailable ? <span className="text-amber-200/85">{unavailable}</span> : <>{isClone ? "Pocket clone" : providerLabel(row.provider)}{row.detail ? ` · ${row.detail}` : ""}</>}</>}
       play={{ state: loading ? "loading" : playing ? "playing" : "idle", onToggle: onPlay, available: !unavailable, error: auditionError }}
       favorite={own?.favorite}
       extra={own?.mixHref && (
@@ -107,7 +112,8 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
           <Blend aria-hidden="true" className="h-4 w-4" />
         </Link>
       )}
-      managed={own?.managed} deleteBlocked={own?.deleteBlocked} trailing={actions}>
+      managed={own?.managed} deleteBlocked={own?.deleteBlocked} details={own?.details} trailing={actions}>
+      {own?.problem && <p role="status" className="px-2 pb-1.5 text-caption text-amber-200">{own.problem}</p>}
       {consenting && !row.added && isClone && "entry" in row && (
         <div className="space-y-1.5 px-2.5 pb-2">
           <PocketConsent checked={consent} onChange={setConsent} source={referenceSource(row.entry)} />

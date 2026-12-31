@@ -152,6 +152,25 @@ async function locateCheckout(root: string, recorded: string, gitDir: string): P
 }
 
 /**
+ * Registers one linked checkout of the repository at `parentAbs`, for a caller
+ * that knows its folder and can't count on discovery having run. Returns the
+ * folder to run Git in, or null when it isn't this repository's checkout.
+ */
+export async function openWorktree(parentAbs: string, checkout: string): Promise<string | null> {
+  const real = await fs.realpath(checkout).catch(() => null);
+  const common = await commonGitDir(parentAbs);
+  const pointer = real && (await readLine(path.join(real, ".git")))?.replace(/^gitdir:\s*/, "");
+  if (!real || !common || !pointer) return null;
+  const gitDir = path.join(common, "worktrees", path.basename(pointer));
+  const recordedGit = await readLine(path.join(gitDir, "gitdir"));
+  // Both must name each other: a registration's name can be used again.
+  if (!recordedGit || path.basename(path.dirname(recordedGit)) !== path.basename(real)
+    || registrationKey(path.resolve(real, pointer)) !== registrationKey(gitDir)) return null;
+  registerCheckout(real, gitDir);
+  return real;
+}
+
+/**
  * Linked worktrees of one tracked repository, minus its main checkout and any
  * path in `excludeRealPaths` (e.g. a worktree tracked on its own). Each one is
  * registered with `checkoutGit`, so Git can open it here.

@@ -145,6 +145,8 @@ const GESTURE_OUT = 0.55;
 /** Gesture's share of the upper body at full weight (weight 3 over base 1 = 75 %). */
 const GESTURE_WEIGHT = 3;
 const MIN_GESTURE_GAP = 1.6;
+/** How long the reply's own cue for a gesture someone just asked for is skipped (TASK-4985). */
+const ASKED_GESTURE_HOLD = 20;
 
 const _q = new THREE.Quaternion();
 const _undo = new THREE.Quaternion();
@@ -221,6 +223,7 @@ export class CreatureMotion {
   private cueIndex = 0;
   private spokenSeconds = 0;
   private lastTag: GestureTag | null = null;
+  private asked: { tag: GestureTag; at: number } | null = null;
 
   // speech beats
   private readonly nod = new Spring(9);
@@ -604,7 +607,9 @@ export class CreatureMotion {
       const clip = name.replace(/ /g, "_"); // gestureNames() lists clips with spaces
       if (this.upper.has(clip)) return this.playGesture(clip, onDone);
       const tag = gestureFor(name);
-      return tag ? this.playGesture(tag, onDone) : false;
+      if (!tag || !this.playGesture(tag, onDone)) return false;
+      this.asked = { tag, at: this.clock };
+      return true;
     }
     const tag = gestureFor(name);
     if (!tag) return false;
@@ -772,6 +777,8 @@ export class CreatureMotion {
         // Skip a stale cue (the voice ran past it) and repeats too close together.
         if (cue.word < spokenWord - 6) continue;
         if (now - this.lastGestureAt < MIN_GESTURE_GAP && cue.tag === this.lastTag) continue;
+        // Asked to wave, then "Hi!": one wave, not two.
+        if (cue.tag === this.asked?.tag && now - this.asked.at < ASKED_GESTURE_HOLD) continue;
         // The selector picks the clip: the cue, the reply's classifier pick and
         // what just played (list items alternate because a repeat scores lower).
         this.chooseGesture(cue.tag, this.replyClassifier, undefined, { word: String(cue.word) });

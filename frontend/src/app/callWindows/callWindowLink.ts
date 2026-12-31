@@ -262,14 +262,15 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
     const words = Object.fromEntries(
       Object.keys(NO_WORDS).filter((key) => key in state).map((key) => [key, state[key as keyof SharedCall]]),
     ) as Partial<Pick<SharedCall, keyof typeof NO_WORDS>>;
+    // First: it says whose message box the words below may join.
+    if ("callThread" in state) {
+      sentSettings = { ...sentSettings, callThread: state.callThread ?? null };
+      store.setState({ callThread: state.callThread ?? null });
+    }
     // After Edit the composer in this window owns the caller's words.
     if (shown && words.pendingSubmit && callComposerFinal(shown.bot, words.pendingSubmit.text)) {
       command("cancel_pending");
       words.pendingSubmit = null;
-    }
-    if ("callThread" in state) {
-      sentSettings = { ...sentSettings, callThread: state.callThread ?? null };
-      store.setState({ callThread: state.callThread ?? null });
     }
     if ("speaker" in state) store.setState({ speaker: state.speaker ?? null });
     store.setState(words);

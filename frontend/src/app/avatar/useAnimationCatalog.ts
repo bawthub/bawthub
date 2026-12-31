@@ -9,6 +9,7 @@ export interface AnimationChoice {
 
 const EMPTY: AnimationChoice[] = [];
 let catalog = EMPTY;
+let disabled: ReadonlySet<string> = new Set();
 let pending: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 const snapshot = () => catalog;
@@ -27,6 +28,7 @@ export function refreshAnimationCatalog(): Promise<void> {
       const rows: (AnimationChoice & { enabled: boolean })[] = await response.json();
       catalog = rows.filter((row) => row.enabled)
         .map(({ name, description }) => ({ name, description }));
+      disabled = new Set(rows.filter((row) => !row.enabled).map((row) => row.name));
     } catch {
       // Animation selection is optional; catalog outages must not block chat.
       catalog = EMPTY;
@@ -35,6 +37,9 @@ export function refreshAnimationCatalog(): Promise<void> {
   })().finally(() => { pending = null; });
   return pending;
 }
+
+/** Triggers the user switched off, as last read with the catalog. */
+export const disabledAnimations = (): ReadonlySet<string> => disabled;
 
 /** The 3D avatar's trigger catalog while it is visible; `visible` is the request's avatar_visible flag. */
 export function useAvatarAnimations(visible: boolean): { visible: boolean; animations: AnimationChoice[] } {

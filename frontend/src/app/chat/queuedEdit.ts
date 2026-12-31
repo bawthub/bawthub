@@ -28,6 +28,7 @@ import { AppStillDownError, holdSend, type HeldSend } from "./stream/appDownHold
 import { showHeldSend } from "./stream/useResendRegistrations";
 import { getCurrentDisplayedThread } from "./threads/currentDisplayedThread";
 import { useChatStore } from "./useChatStore";
+import { chatBoxKey } from "./useChatUiStore";
 import { joinsSettled } from "./stream/sendJoin";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 
@@ -187,7 +188,7 @@ async function takeBack(key: string): Promise<void> {
     return;
   }
   useQueuedEdits.getState().close(key);
-  appendToDraft(botId, added);
+  appendToDraft(chatBoxKey(botId, edit.sessionId), added);
   notify.warning(`Couldn't take that message back, so it may still be sent as it was.${added ? " What you added is in the message box." : ""}`, { source: "chat" });
 }
 
@@ -275,7 +276,7 @@ export function keepOriginalQueued(key: string): void {
   if (!edit || edit.phase !== "editing") return;
   const changed = edit.text.trim() === edit.original.trim() ? "" : addition(edit);
   if (changed) {
-    appendToDraft(edit.botId, changed);
+    appendToDraft(chatBoxKey(edit.botId, edit.sessionId), changed);
     notify.info("Your changes are in the message box.", { source: "chat" });
   }
   if (!edit.original.trim() && !edit.attachments.length) return useQueuedEdits.getState().close(key);

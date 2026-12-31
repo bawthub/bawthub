@@ -9,8 +9,8 @@ import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { useAppStore } from "@/lib/useAppStore";
 import { DEFAULT_AVATAR_MODEL, useAvatarStore } from "../useAvatarStore";
 
-/** How long "pinned to X" stays up. */
-const PINNED_NOTE_MS = 6000;
+/** How long "pinned to X" and "X · Default" stay up. */
+const SAVED_NOTE_MS = 6000;
 /** "Back to X" takes the place of "Just for now": a repeat this soon is the same press again. */
 const REPEAT_MS = 700;
 
@@ -21,23 +21,24 @@ export interface BotAvatar {
   /** The avatar pinned to this bot, or null. */
   pin: string | null;
   defaultPath: string;
-  /** Worn instead of the pin, just for now. */
+  /** Worn instead of the pin or the default, just for now. */
   trying: string | null;
   /** "Just for now" was chosen for `trying`, so the notice stops asking. */
   settled: boolean;
-  /** The default before this view changed it. */
-  undoTo: string | null;
   /** Just pinned here. */
   justPinned: boolean;
+  /** Just made the default here. */
+  justDefault: boolean;
   /** The notice about `trying` was closed or faded; what's worn stays as it is. */
   noteClosed: boolean;
   closeNote: () => void;
-  /** Someone picked `path`: a pinned bot tries it on, otherwise it becomes the default. */
+  /** Someone picked `path`: worn just for now, nothing saved (TASK-4992). */
   choose: (path: string) => void;
   settle: () => void;
   /** Take the pinned avatar back. A repeat of the press that settled it doesn't. */
   back: () => void;
-  undo: () => void;
+  /** Make `path` everyone's default. */
+  setDefault: (path: string) => void;
   pinTo: (path: string) => void;
   unpin: () => void;
   /** `path` is gone from this install. Returns what to show instead, if anything. */
@@ -61,7 +62,8 @@ export function useBotAvatar(bot: string): BotAvatar {
   const forNow = useAvatarForNow((s) => s.byBot[bot]);
   const wear = useAvatarForNow((s) => s.wear);
   const end = useAvatarForNow((s) => s.end);
-  const trying = pin && forNow && forNow !== pin ? forNow : null;
+  const usual = pin ?? defaultPath;
+  const trying = forNow && forNow !== usual ? forNow : null;
 
   // One this install doesn't list may have been added since: look once more,
   // then the next choice stands in. The saved choice stays as it was picked.
@@ -77,14 +79,13 @@ export function useBotAvatar(bot: string): BotAvatar {
 
   const [settledFor, setSettledFor] = useState<string | null>(null);
   const settledAt = useRef(-Infinity);
-  const [changed, setChanged] = useState<{ from: string; to: string } | null>(null);
-  const [pinnedNow, setPinnedNow] = useState<string | null>(null);
+  const [savedNow, setSavedNow] = useState<{ as: "pin" | "default"; path: string } | null>(null);
   const [closedFor, setClosedFor] = useState<string | null>(null);
-  const clearNotes = useCallback(() => { setSettledFor(null); setChanged(null); setPinnedNow(null); setClosedFor(null); }, []);
-  const closeNote = useCallback(() => { setClosedFor(trying); setChanged(null); }, [trying]);
+  const clearNotes = useCallback(() => { setSettledFor(null); setSavedNow(null); setClosedFor(null); }, []);
+  const closeNote = useCallback(() => setClosedFor(trying), [trying]);
 
-  // Trying ends, and Undo goes, when the view moves to another bot or closes.
-  // Hiding the desktop avatar closes it too.
+  // Trying ends when the view moves to another bot or closes. Hiding the
+  // desktop avatar closes it too.
   useEffect(() => () => { end(bot); clearNotes(); }, [bot, end, clearNotes]);
   const hidden = useAvatarHidden() === true;
   useEffect(() => {
@@ -92,48 +93,51 @@ export function useBotAvatar(bot: string): BotAvatar {
     queueMicrotask(() => { end(bot); clearNotes(); });
   }, [hidden, bot, end, clearNotes]);
   useEffect(() => {
-    if (!pinnedNow) return;
-    const timer = setTimeout(() => setPinnedNow(null), PINNED_NOTE_MS);
+    if (!savedNow) return;
+    const timer = setTimeout(() => setSavedNow(null), SAVED_NOTE_MS);
     return () => clearTimeout(timer);
-  }, [pinnedNow]);
+  }, [savedNow]);
 
-  // The bot changed its own avatar while it has one pinned.
+  const choose = useCallback((next: string) => {
+    setSavedNow(null);
+    setClosedFor(null);
+    if (next !== trying) setSettledFor(null);
+    // Back on the usual one, nothing is being tried: a later change of the default is followed.
+    if (next === usual) end(bot);
+    else wear(bot, next);
+  }, [bot, trying, usual, end, wear]);
+
+  // The bot changed its own avatar.
   useEffect(() => onAppEvent("app:avatar-model-changed", (detail) => {
     const change = parseAvatarModelChanged(detail);
-    if (change?.scope !== "now" || change.bot !== bot || !pin || hidden) return;
+    if (change?.scope !== "now" || change.bot !== bot || hidden) return;
     setSettledFor(null);
-    setClosedFor(null);
-    wear(bot, change.modelPath);
-  }), [bot, pin, hidden, wear]);
+    choose(change.modelPath);
+  }), [bot, hidden, choose]);
 
   const saveDefault = useCallback((next: string) => {
     setStoredDefault(next);
     set(AVATAR_MODEL_PREF_KEY, next);
   }, [set, setStoredDefault]);
-  const choose = useCallback((next: string) => {
-    setPinnedNow(null);
-    setClosedFor(null);
-    if (pin) {
-      if (next !== trying) setSettledFor(null);
-      wear(bot, next);
-      return;
-    }
-    if (next !== defaultPath) setChanged({ from: defaultPath, to: next });
+  const setDefault = useCallback((next: string) => {
+    clearNotes();
     saveDefault(next);
-  }, [bot, pin, trying, defaultPath, saveDefault, wear]);
+    end(bot);
+    setSavedNow({ as: "default", path: next });
+  }, [bot, clearNotes, end, saveDefault]);
   const savePin = useCallback((next: string | null) => {
     clearNotes();
     setEntry(ACCOUNT_PREF_KEYS.avatarPins, bot, next);
     end(bot);
-    setPinnedNow(next);
+    setSavedNow(next ? { as: "pin", path: next } : null);
   }, [bot, clearNotes, end, setEntry]);
 
   return {
     path, pins, pin, defaultPath, trying, choose,
     settled: trying !== null && settledFor === trying,
+    justPinned: !trying && pin !== null && savedNow?.as === "pin" && savedNow.path === pin,
     // Not once the default was changed again somewhere else.
-    undoTo: !pin && changed?.to === defaultPath ? changed.from : null,
-    justPinned: !trying && pin !== null && pinnedNow === pin,
+    justDefault: !trying && !pin && savedNow?.as === "default" && savedNow.path === defaultPath,
     noteClosed: trying !== null && closedFor === trying,
     closeNote,
     settle: () => { settledAt.current = performance.now(); setSettledFor(trying); },
@@ -142,7 +146,7 @@ export function useBotAvatar(bot: string): BotAvatar {
       if (now - settledAt.current < REPEAT_MS) settledAt.current = now;
       else end(bot);
     },
-    undo: () => { if (changed) saveDefault(changed.from); setChanged(null); },
+    setDefault,
     pinTo: savePin,
     unpin: () => savePin(null),
     forget: (gone) => {

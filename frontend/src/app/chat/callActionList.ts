@@ -15,6 +15,8 @@ import { cycleActiveBot } from "../appActions/botCycle";
 import { callComposerTakeBack } from "../callComposer";
 import { hangUpAfterGoodbye } from "../callHangUpAfterGoodbye";
 import { effectiveLayout, resolvePanes } from "./splitPanes";
+import { getCurrentDisplayedThread } from "./threads/currentDisplayedThread";
+import { chatBoxKey } from "./useChatUiStore";
 import { chatAreaSize, SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import { stopAllPlayback } from "./voice/stopAllPlayback";
 
@@ -77,7 +79,8 @@ const ACTIONS: Readonly<Record<string, (ctx: CallActionContext) => CallActionAns
   },
   write_message: ({ bot, text }) => {
     if (!text.trim()) return not("Say what to write.");
-    callComposerTakeBack(bot, text);
+    // The conversation in front of them: this also runs with no call on.
+    callComposerTakeBack(bot, text, chatBoxKey(bot, getCurrentDisplayedThread(bot)));
     return done("It's in your message box, after anything already there. It is not sent: the user sends it.");
   },
   next_bot: step(1),

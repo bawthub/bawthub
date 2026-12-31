@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { applyNotificationChange, createFeedLedger, FEED_LEDGER_MAX_EVENTS, installFeedRefreshTriggers, type FeedRow, type FeedSnapshot, type NotificationChangedEvent } from "./feedRefreshTriggers";
+import { applyNotificationChange, createFeedLedger, FEED_LEDGER_MAX_EVENTS, installFeedRefreshTriggers, parseNotificationChanged, type FeedRow, type FeedSnapshot, type NotificationChangedEvent } from "./feedRefreshTriggers";
 
 const row = (id: string, createdAt: string, extra: Partial<FeedRow> = {}): FeedRow => ({
   id, botId: "bot-a", turnId: `t-${id}`, title: id, body: null, createdAt, readAt: null, ...extra,
@@ -139,4 +139,14 @@ test("TASK-3183: the bell neither polls nor reloads per event or on open", () =>
   assert.equal(feed.match(/reloadNotificationFeed\(queryClient\)/g)?.length, 1, "and so does the resync");
   assert.equal(feed.match(/invalidateQueries\(\{ queryKey: \[FEED_KEY, event\.user_id\] \}\)/g)?.length, 1,
     "plus a ledger that can't reproduce the feed (a reload event or overflow)");
+});
+
+test("TASK-4997: a deleted row leaves the open bell, even when its event beats an older one", () => {
+  const ledger = createFeedLedger(25);
+  ledger.read({ items: [row("gone", "2026-01-01T00:00:00Z"), row("kept", "2026-01-02T00:00:00Z")], unreadByBot: counts(2), asOf: 1_000 });
+  const event = parseNotificationChanged({ ...change({ at: 3_000, unread_by_bot: counts(1) }), removed: ["gone"] })!;
+  assert.deepEqual(ledger.event(event)!.items.map((r) => r.id), ["kept"]);
+  const feed = ledger.event(change({ at: 2_000, items: [row("gone", "2026-01-01T00:00:00Z")], unread_by_bot: counts(2) }))!;
+  assert.deepEqual(feed.items.map((r) => r.id), ["kept"]);
+  assert.deepEqual(feed.unreadByBot, counts(1));
 });

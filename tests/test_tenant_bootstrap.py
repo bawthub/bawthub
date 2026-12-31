@@ -440,9 +440,9 @@ class BootstrapTests(unittest.TestCase):
         ]
         self.assertEqual(len(calls), 2)
         self.assertEqual(
-            calls[0][-5:], ["up", "-d", "--no-deps", "app", "agent-bridge"]
+            calls[0][-6:], ["up", "-d", "--no-deps", "app", "agent-bridge", "workspace"]
         )
-        self.assertEqual(calls[1][-3:], ["restart", "app", "agent-bridge"])
+        self.assertEqual(calls[1][-4:], ["restart", "app", "agent-bridge", "workspace"])
         self.calls.unlink()
         self.env["DEV_DEPS_CHANGED"] = "1"
         result = self.run_bootstrap(manifest, "dev-reload")
@@ -455,9 +455,9 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertIn("sync", calls[0])
         self.assertEqual(
-            calls[1][-5:], ["up", "-d", "--no-deps", "app", "agent-bridge"]
+            calls[1][-6:], ["up", "-d", "--no-deps", "app", "agent-bridge", "workspace"]
         )
-        self.assertEqual(calls[2][-3:], ["restart", "app", "agent-bridge"])
+        self.assertEqual(calls[2][-4:], ["restart", "app", "agent-bridge", "workspace"])
         self.calls.unlink()
         self.assertNotEqual(self.run_bootstrap(self.BASE, "dev-reload").returncode, 0)
 
@@ -692,7 +692,7 @@ class BootstrapTests(unittest.TestCase):
         calls = changing_calls()
         self.assertEqual(calls[0][-5:], ["up", "-d", "--no-deps", "--wait", "frontend"])
         self.assertEqual(
-            calls[1][-5:], ["up", "-d", "--no-deps", "app", "agent-bridge"]
+            calls[1][-6:], ["up", "-d", "--no-deps", "app", "agent-bridge", "workspace"]
         )
         self.assertFalse(any("restart" in c for c in calls))  # frontend-only push
         self.assertFalse(any("scripts/dev-deps-sync.sh" in c for c in calls))
@@ -723,7 +723,9 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = changing_calls()
         self.assertTrue(any("scripts/dev-deps-sync.sh" in c for c in calls))
-        self.assertEqual(calls[-1][-3:], ["restart", "app", "agent-bridge"])
+        self.assertEqual(
+            calls[-1][-4:], ["restart", "app", "agent-bridge", "workspace"]
+        )
         self.calls.unlink()
         self.env["DEV_FRONTEND_CHANGED"] = "yes"
         self.assertNotEqual(self.run_bootstrap(manifest, "dev-reload").returncode, 0)

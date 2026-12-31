@@ -9,6 +9,8 @@
  * Browsers offer locks only on https and localhost. Without them a tab can't
  * see the others, and each one ends the conversation as if it were alone.
  */
+import { notePrivateSession } from "./privateSessions";
+
 const KEY = "bawthub:private-threads";
 const lockName = (threadId: string) => `${KEY}:${threadId}`;
 
@@ -29,6 +31,7 @@ function write(ids: string[]): void {
 export const tabIsInPrivateThread = (threadId: string): boolean => read().includes(threadId);
 
 export function enterPrivateThread(threadId: string): void {
+  notePrivateSession({ private: true, session_id: threadId });
   if (!tabIsInPrivateThread(threadId)) write([...read(), threadId]);
 }
 

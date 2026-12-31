@@ -21,8 +21,10 @@ test("the body carries only fields the batch route declares", () => {
   assert.deepEqual(body.targets, { all_agents: true });
   assert.deepEqual(Object.keys(body).sort(), [
     "author_entity_id", "author_entity_type", "idempotency_key", "message", "metadata", "mode",
-    "sender_bot_id", "session_policy", "targets",
+    "session_policy", "targets",
   ]);
+  // TASK-5005: a placeholder sender is refused as a hidden bot for anyone who isn't an admin.
+  assert.equal("sender_bot_id" in body, false);
   for (const forbidden of ["lane", "target_run", "control", "target_bot_id", "prefer_steer", "reply_mode"]) {
     assert.equal(forbidden in body, false, forbidden);
   }
@@ -68,8 +70,8 @@ test("an all-refused 422 body still parses its refusals", () => {
   assert.equal(parseFanoutResult(null).deliveries.length, 0);
 });
 
-test("whole-request errors are worded, and a missing route degrades cleanly", () => {
-  assert.match(fanoutErrorMessage(404, { detail: "Not Found" }), /isn't available on this server yet/);
+test("whole-request errors are worded, and a refusal gives the server's reason", () => {
+  assert.equal(fanoutErrorMessage(404, { detail: "Bot 'amy' not found" }), "Send failed (404): Bot 'amy' not found");
   assert.match(fanoutErrorMessage(429, { detail: { error: "fanout_busy" } }), /still going out/);
   assert.match(fanoutErrorMessage(429, { detail: { error: "fanout_rate_limited" } }), /Too many/);
   assert.equal(fanoutErrorMessage(422, { detail: { error: "no_targets", detail: "Matched none" } }), "Send failed (422): Matched none");

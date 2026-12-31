@@ -52,6 +52,7 @@ import { useThreadSwitcherControl } from "./useThreadSwitcherControl";
 import { useComposerPrivateChat } from "./threads/useStartPrivateChat";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
 import { useComposerMediaTiles } from "./useComposerMediaTiles";
+import { laneKey } from "./sideChat/sideChatStore";
 import type { SideChatView } from "./sideChat/useSideChat";
 import { LANE_NAME } from "./sideChat/lanes";
 
@@ -218,7 +219,7 @@ function Composer(props: ComposerProps): React.ReactElement {
 
   // Draft subscription — deliberately HERE and not in ChatUI (see header
   // comment). Keystrokes re-render only this memoized subtree.
-  const draftKey = side?.key ?? selectedBot;
+  const draftKey = laneKey(selectedBot, side?.lane ?? "main", sessionId);
   const [inputValue, setInputValue] = useChatDraft(draftKey);
   const continuity = useContinuitySetting(selectedBot);
   // `/msg` / `/m` (TASK-1524) takes precedence over custom slash commands.
@@ -647,7 +648,7 @@ function Composer(props: ComposerProps): React.ReactElement {
             {/* Dictation mic (TASK-1003), same gate as the streaming voice. */}
             {showCallControls && !call && (
               // Keyed by chat: switching ends a running dictation, so late words can't land in the other draft.
-              <ComposerDictationButton key={onSide ? "side" : "main"} textareaRef={textareaRef} botId={selectedBot} userId={selectedUser} sessionId={onSide ? side?.side?.session_id : sessionId}
+              <ComposerDictationButton key={draftKey} textareaRef={textareaRef} botId={selectedBot} userId={selectedUser} sessionId={onSide ? side?.side?.session_id : sessionId}
                 onAutoSend={autoSend.send} onAutoSendChange={autoSend.setSession} />
             )}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}

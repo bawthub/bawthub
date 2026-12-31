@@ -187,7 +187,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
   const labelled = ({ name, path }: { name: string; path: string }) =>
     path === avatar.pin ? `${name} · Pinned` : path === avatar.defaultPath ? `${name} · Default` : name;
   /** What picking one does, said before it's picked. */
-  const pickEffect = avatar.pin ? `Just for now on ${botName}` : "Changes every unpinned bot";
+  const pickEffect = `Just for now on ${botName}`;
   const nameOf = (path: string) => models.find((m) => m.path === path)?.name ?? "it";
   const divider = <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />;
 
@@ -234,7 +234,8 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
             {models.length > 0 && (
               <BarPicker label="Avatar" value={modelPath}
                 options={models.map((m) => ({ value: m.path, label: labelled(m), group: pickEffect, wrap: true }))}
-                onChange={(path) => { if (path !== modelPath) onModel(path); }} />
+                // Picking the one it wears brings the notice, with Set default, back.
+                onChange={onModel} />
             )}
             {presets.length > 0 && (
               <BarPicker label="Preset" value={activePresetId ?? ""}
@@ -343,8 +344,8 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
                     key={m.path}
                     role="menuitemradio"
                     aria-checked={current}
-                    style={{ ...item, cursor: current ? "default" : "pointer" }}
-                    onClick={() => { if (!current) onModel(m.path); }}
+                    style={item}
+                    onClick={() => onModel(m.path)}
                   >
                     {current ? "✓ " : "\u00a0\u00a0\u00a0"}{labelled(m)}
                   </div>

@@ -40,13 +40,18 @@ const ORDER: readonly AddProvider[] = ["moshi", "pocket", "azure", "grok"];
 
 export const PROVIDER_LABEL: Record<AddProvider, string> = { moshi: "Moshi", pocket: "Pocket clones", azure: "Azure", grok: "Grok" };
 
-/** Each provider card's second line: what its tools hold. */
-export const PROVIDER_HINTS: Record<AddProvider, string> = { moshi: "Tuning & mixer", pocket: "Cloning & settings", azure: "Speech defaults", grok: "Latency & text" };
-
 /** What a caller adds per provider: the card's hint and the section's tools. */
 export type ProviderExtras = Partial<Record<AddProvider, { hint?: string; tools?: ReactNode }>>;
 
-export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack, backLabel = "Back to voices", useWith, extras = {}, focusProvider = null, onOpenCloning, shared, onLeave }: {
+/** What the page adds to its saved voices (TASK-4958). With it, hidden voices are listed too. */
+export type VoiceDetailsSource = {
+  problem: (provider: AddProvider, savedId: string) => string | null;
+  /** `guard`: the open editor's own "may I close?", asked before anything replaces it. `onDirty`: it has unsaved changes, so its row stays listed. */
+  render: (provider: AddProvider, savedId: string, guard: DetailsGuard, onDirty: (dirty: boolean) => void) => ReactNode;
+};
+export type DetailsGuard = { current: (() => Promise<boolean>) | null };
+
+export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack, backLabel = "Back to voices", useWith, extras = {}, details, onOpenCloning, shared, onLeave }: {
   backendServerUrl: string;
   /** Called after a save; `use` asks the caller to switch its bot to it. */
   onAdded: (added: AddedVoice, use: boolean) => Promise<void>;
@@ -58,27 +63,41 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
   /** Who "Add & use" switches (a bot picker on the page, the bot's name in the menu). */
   useWith?: ReactNode;
   extras?: ProviderExtras;
+  details?: VoiceDetailsSource;
   /** Already on the Voices page: open its cloning settings instead of following the link. */
   onOpenCloning?: () => void;
   /** The page's saved TTS config, so its settings windows and these rows stay one. */
   shared?: SharedTtsConfig;
   /** Before a row's link leaves for another page (the menu closes itself). */
   onLeave?: () => void;
-  /** Scroll to this provider's voices on open. */
-  focusProvider?: AddProvider | null;
 }) {
-  const { rows, pocketIds, loadingBy, failedBy, azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, pocketNeedsCloning, unavailable, needs, sourcesKnown, add, registerPocket, savedOf, refresh, addedCount } = useAddVoice(backendServerUrl, shared);
+  const { rows, markHidden, pocketIds, loadingBy, failedBy, azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, pocketNeedsCloning, unavailable, needs, sourcesKnown, add, registerPocket, savedOf, refresh, addedCount, hiddenCount } = useAddVoice(backendServerUrl, shared, { showHidden: !!details });
   const { voices: catalog, reloadVoices } = useVoiceCatalog(backendServerUrl);
   const reload = useCallback(() => Promise.all([reloadVoices(), refresh()]), [reloadVoices, refresh]);
   const manage = useVoiceManagement(backendServerUrl, catalog, reload);
   const favorites = useVoiceFavorites();
   const panels = useVoicePanels();
+  const detailsGuard = useRef<(() => Promise<boolean>) | null>(null);
+  const [detailsDirty, setDetailsDirty] = useState(false);
+  // By saved voice, so a panel stays with it when it moves to another row (hidden, or a new path).
+  const panelKey = (row: AddableVoice) => {
+    const saved = savedOf(row);
+    return saved ? `${row.provider}:${saved.id}` : row.key;
+  };
+  const panelOf = (row: AddableVoice) => {
+    const { panel, onPanel } = panels.of(panelKey(row));
+    return { panel, onPanel: (next: typeof panel) => {
+      const mayClose = detailsGuard.current;
+      if (!mayClose) onPanel(next);
+      else void mayClose().then((ok) => { if (ok) onPanel(next); });
+    } };
+  };
   // TASK-2658: offer only sources this install can run; `unavailable` says why
   // the rest are missing. Nothing until the install's status has loaded.
   const pocketShown = pocketOn || pocketNeedsCloning;
   const offeredKey = !sourcesKnown ? "" : [moshiOn && "moshi", pocketShown && "pocket", azureOn && "azure", grokOn && "grok"].filter(Boolean).join();
   // A source that's off still lists its saved voices, so they can be renamed or removed.
-  const providerKey = !sourcesKnown ? "" : ORDER.filter((p) => offeredKey.split(",").includes(p) || addedCount[p] > 0).join();
+  const providerKey = !sourcesKnown ? "" : ORDER.filter((p) => offeredKey.split(",").includes(p) || addedCount[p] + (hiddenCount?.[p] ?? 0) > 0).join();
   const providers = useMemo(() => providerKey.split(",").filter(Boolean) as AddProvider[], [providerKey]);
   // Pocket clones come from Kyutai's online samples or the local library (TASK-2133).
   const [pocketSource, setPocketSource] = useState<"kyutai" | "local">("kyutai");
@@ -96,11 +115,11 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
   const sourceRows = useMemo(() => {
     const on = offeredKey.split(",");
     const all = !localMode ? rows
-      : [...rows.filter((row) => row.provider !== "pocket"), ...local.entries.map((e) => pocketCloneRow(e, pocketIds))];
+      : [...rows.filter((row) => row.provider !== "pocket"), ...local.entries.map((e) => markHidden(pocketCloneRow(e, pocketIds)))];
     // An added voice goes by its saved name, so a rename shows (and is found) here.
-    return all.filter((row) => row.added || on.includes(row.provider))
+    return all.filter((row) => row.added || row.hidden || on.includes(row.provider))
       .map((row) => { const name = savedOf(row)?.name; return name && name !== row.label ? { ...row, label: name } : row; });
-  }, [localMode, local.entries, pocketIds, rows, offeredKey, savedOf]);
+  }, [localMode, local.entries, pocketIds, markHidden, rows, offeredKey, savedOf]);
   const offered = useMemo(() => providers.flatMap((p) => filterAddableVoices(sourceRows, { provider: p, query: "" })),
     [sourceRows, providers]);
   // Facet menus list what the offered rows have, before facet filters.
@@ -135,11 +154,6 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
       ?.querySelector(`[data-voice-key="${CSS.escape(scan.selectedKey)}"]`)
       ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [scan.scanning, scan.selectedKey]);
-  const focusReady = !!focusProvider && providers.includes(focusProvider);
-  useEffect(() => {
-    if (!focusReady || !focusProvider) return;
-    requestAnimationFrame(() => rootRef.current?.querySelector(`[data-voice-provider="${focusProvider}"]`)?.scrollIntoView({ block: "start" }));
-  }, [focusReady, focusProvider]);
   // A source that stops being offered takes its Scan and preview with it.
   const lastOffered = useRef(offeredKey);
   useEffect(() => {
@@ -176,14 +190,22 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
       mixHref: config.mix?.length ? `/voice/voices/mixer?mix=${encodeURIComponent(saved.id)}` : undefined,
       onLeave,
       managed: voiceActions(manage, voice, saved.id),
+      details: details && (() => details.render(row.provider, saved.id, detailsGuard, setDetailsDirty)),
+      problem: details?.problem(row.provider, saved.id),
     };
   };
 
   const anyLoading = providers.some((p) => loadingBy[p]);
+  // "0 voices" above a row kept for its unsaved details would be wrong; "0 matches" isn't.
+  const narrowed = !!query.trim() || Object.values(facets).some(Boolean);
+  const countLabel = (n: number) => narrowed ? `${n} match${n === 1 ? "" : "es"}` : `${n} voice${n === 1 ? "" : "s"}`;
   const sectionBody = (p: AddProvider) => {
     const list = byProvider[p] ?? [];
     const count = visible[p] ?? BATCH;
     const shown = visibleAddableVoices(list, count, scan.selectedKey);
+    // Unsaved details live in their row: it leads the list when a filter or a shorter list would drop it.
+    const editing = detailsDirty && sourceRows.find((row) => row.provider === p && panels.of(panelKey(row)).panel === "details");
+    if (editing && !shown.some((row) => row.key === editing.key)) shown.unshift(editing);
     // TASK-2664: no dead upload form; point at turning cloning on.
     const turnOnCloning = p === "pocket" && pocketNeedsCloning && (
         <div data-pocket-turn-on-cloning="" className="space-y-2 px-2 py-4 text-label text-white/70">
@@ -211,7 +233,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
         <p className="flex items-center gap-2 px-2 py-4 text-label text-white/50">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading voices…
         </p>
-      ) : list.length === 0 ? (
+      ) : shown.length === 0 ? (
         pocketLocal ? (
           local.available && !local.error && !local.loading && (
             <p className="px-2 py-3 text-label text-white/45">
@@ -242,7 +264,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
                 onEngage={() => { if (scan.scanning) scan.stopScan(); }}
                 onAdd={(mode) => onAdd(row, mode)}
                 manage={manageOf(row)}
-                {...panels.of(row.key)}
+                {...panelOf(row)}
                 onUse={onUse ? () => void run(row, () => onUse(row)) : undefined}
               />
             ))}
@@ -291,7 +313,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h3 className="text-body font-semibold">Add voice</h3>
           <span className="flex-1 whitespace-nowrap text-caption text-white/60">
-            {!sourcesKnown ? (errors.length ? "" : "Loading…") : `${filtered.length} voice${filtered.length === 1 ? "" : "s"}`}{anyLoading && sourcesKnown ? " · loading more" : ""}
+            {!sourcesKnown ? (errors.length ? "" : "Loading…") : countLabel(filtered.length)}{anyLoading && sourcesKnown ? " · loading more" : ""}
           </span>
           {useWith}
           <button
@@ -382,7 +404,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
           <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-white/10 px-1 pb-1.5">
             <h3 className="text-body font-semibold">{PROVIDER_LABEL[p]}</h3>
             <span className="flex-1 whitespace-nowrap text-caption text-white/55">
-              {loadingBy[p] ? "loading" : `${(byProvider[p] ?? []).length} voice${(byProvider[p] ?? []).length === 1 ? "" : "s"}`}
+              {loadingBy[p] ? "loading" : countLabel((byProvider[p] ?? []).length)}
             </span>
             <span className="flex flex-wrap items-center gap-1.5">
               {p === "pocket" && pocketOn && (

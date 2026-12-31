@@ -3,9 +3,9 @@
  * TASK-4510: it also changes which avatar is shown.
  *
  * The avatar is the one pinned to the bot, else the user's default (the
- * `avatar-model-path` preference). Changing the default saves and publishes what
- * the avatar menu does, so open viewers on every device follow; a pinned bot
- * wears another one just for now, with nothing saved (TASK-4741). Applying a preset stores what a
+ * `avatar-model-path` preference). The bot wears another one just for now, with
+ * nothing saved (TASK-4992); asked for the default, it saves and publishes what
+ * "Set default" does, so open viewers on every device follow. Applying a preset stores what a
  * Presets-panel pick stores and publishes `avatar_preset_changed` so an open
  * viewer applies it live; the viewer keeps the user's locked settings (locks
  * live on the device) and saves the result.
@@ -100,22 +100,23 @@ const PUBLISH = { model: publishAvatarModelChanged, preset: publishAvatarPresetC
 
 /** Change the avatar, put a preset on, or both. Both names are checked before anything is saved. */
 export async function changeBotAvatar(
-  user: string, bot: string, change: { avatar?: unknown; preset?: unknown },
+  user: string, bot: string, change: { avatar?: unknown; preset?: unknown; setDefault?: unknown },
   db: Db = prisma, publish: typeof PUBLISH = PUBLISH, listModels = listAvatarModels,
 ) {
   const { avatar, preset: presetName } = change;
+  const setDefault = change.setDefault === true;
+  if (setDefault && avatar === undefined) throw new AvatarPresetError("Setting the default needs avatar=<name>", 400);
   if (avatar === undefined && presetName === undefined) throw new AvatarPresetError("avatar or preset (a name) is required", 400);
   const models = listModels();
   const chosen = avatar === undefined ? null : pickByName(models, avatar, "avatar");
   const pin = await pinnedModel(db, user, bot, models);
-  const modelPath = chosen?.path ?? pin ?? await defaultModel(db, user);
+  const usual = pin ?? await defaultModel(db, user);
+  const modelPath = chosen?.path ?? usual;
   if (!modelPath) throw new AvatarPresetError("The user hasn't picked an avatar yet: pass avatar=<name> too.", 404);
   const presets = await db.avatarSettingsPreset.findMany({ where: { modelPath }, orderBy: { sortOrder: "asc" } });
   const preset = presetName === undefined ? null : pickByName(presets, presetName, "preset");
 
-  if (chosen && pin) {
-    await publish.model(user, modelPath, { scope: "now", bot });
-  } else if (chosen) {
+  if (chosen && setDefault) {
     const value = JSON.stringify(modelPath);
     await writeInOrder(user, undefined, [AVATAR_MODEL_PREF_KEY], async () => {
       await db.userPreference.upsert({
@@ -127,6 +128,8 @@ export async function changeBotAvatar(
       await publish.model(user, modelPath);
     });
   }
+  // Also after a new default: a view trying another one on goes to it. A pin stays on.
+  if (chosen && !(setDefault && pin)) await publish.model(user, modelPath, { scope: "now", bot });
   if (preset) {
     const row = presetRow(preset);
     // Same shape a Presets-panel pick saves: preset mesh over the current
@@ -141,7 +144,7 @@ export async function changeBotAvatar(
   }
   return {
     avatar: chosen?.name ?? avatarName(models, modelPath),
-    ...(pin && modelPath !== pin ? { just_for_now: true } : {}),
+    ...(chosen && !setDefault && modelPath !== usual ? { just_for_now: true } : {}),
     ...(preset ? { applied: preset.name } : {}),
     presets: presets.map((p) => p.name),
   };

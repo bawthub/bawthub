@@ -1,9 +1,9 @@
 import { create } from "zustand";
 
 /**
- * TASK-4741: another avatar on a pinned bot, "just for now". Held by this
- * window and never saved: it ends when the avatar view moves to another bot or
- * closes. A bot that changes its own avatar while pinned sets this too.
+ * TASK-4741: an avatar picked for a bot, "just for now". Held by this window
+ * and never saved: it ends when the avatar view moves to another bot or
+ * closes. A bot that changes its own avatar sets this too.
  */
 interface AvatarForNow {
   byBot: Readonly<Record<string, string>>;

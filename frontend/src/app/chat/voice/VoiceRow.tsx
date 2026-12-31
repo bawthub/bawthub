@@ -7,7 +7,7 @@
  * can't do there; picking the voice stays separate from the actions.
  */
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
-import { Check, Gauge, Loader2, Pencil, Play, Square, Star, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Gauge, Loader2, Pencil, Play, Square, Star, Trash2 } from "lucide-react";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { defaultSpeedLabel } from "@/lib/ui/SpeedRange";
 import { useDefaultSpeed } from "@/app/(app)/(dashboard)/tools/tts/defaultSpeed";
@@ -23,7 +23,7 @@ const TOUCH = "min-h-11 min-w-11";
 export const voiceIconButton = (compact = false) =>
   `flex shrink-0 items-center justify-center rounded-lg disabled:opacity-40 ${FOCUS} ${compact ? COMPACT : TOUCH}`;
 
-export type VoicePanel = "rename" | "delete" | "speed" | null;
+export type VoicePanel = "rename" | "delete" | "speed" | "details" | null;
 export type VoicePlay = { state: VoicePreviewState; onToggle: () => void; available?: boolean; error?: string | null };
 
 /** A picker's shared preview as one row's Play. */
@@ -78,6 +78,8 @@ interface VoiceRowProps extends Omit<HTMLAttributes<HTMLElement>, "onSelect"> {
   /** Why Delete can't go ahead, shown when it's tapped; null when it can. */
   deleteBlocked?: string | null;
   provider?: string;
+  /** Everything else about a saved voice, opened under the row (the Voices page). */
+  details?: () => ReactNode;
   /** Text buttons after the icons (Use, Make default). */
   trailing?: ReactNode;
   compact?: boolean;
@@ -88,7 +90,7 @@ interface VoiceRowProps extends Omit<HTMLAttributes<HTMLElement>, "onSelect"> {
 
 export default function VoiceRow({
   as: Tag = "li", name, spokenName = name, subline, detail, hint, selected = false, onSelect, leading, play, favorite, extra, managed,
-  deleteBlocked = null, provider = "", trailing, compact = false, panel = null, onPanel = () => {}, children, className = "", ...rest
+  deleteBlocked = null, provider = "", details, trailing, compact = false, panel = null, onPanel = () => {}, children, className = "", ...rest
 }: VoiceRowProps) {
   const root = useRef<HTMLElement | null>(null);
   useOverlayEscape(!!panel, () => onPanel(null), { within: root });
@@ -189,6 +191,13 @@ export default function VoiceRow({
                 <Trash2 aria-hidden="true" className="h-4 w-4" />
               </button>
             )}
+            {details && (
+              <button type="button" data-voice-action="details" aria-expanded={panel === "details"}
+                onClick={() => onPanel(panel === "details" ? null : "details")}
+                aria-label={`Voice details of ${spokenName}`} title="Voice details" className={`${icon} text-white/70 hover:text-cyan-200`}>
+                <ChevronDown aria-hidden="true" className={`h-4 w-4 transition-transform motion-reduce:transition-none ${panel === "details" ? "rotate-180" : ""}`} />
+              </button>
+            )}
             {trailing}
           </div>
         </div>
@@ -202,6 +211,9 @@ export default function VoiceRow({
         <DeleteVoicePanel name={name} savedId={managed.savedId} provider={provider} blocked={deleteBlocked} onDelete={managed.onDelete} onClose={() => onPanel(null)} />
       )}
       {children}
+      {panel === "details" && details && (
+        <div role="group" aria-label={`Details of ${name}`} className="space-y-3 border-t border-white/10 px-2.5 py-2.5">{details()}</div>
+      )}
     </Tag>
   );
 }

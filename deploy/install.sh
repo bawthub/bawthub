@@ -422,7 +422,7 @@ usage() {
   printf '%s\n' '             --port NUMBER --service-port NUMBER --mcp-port NUMBER --preview-port NUMBER'
   printf '%s\n' '             --lan-address HOST --access signin|trusted-lan'
   printf '%s\n' '             --bot-inspection on|off (owner-authorized Tasks screenshots; needs signin)'
-  printf '%s\n' '             --host-access on|off (bots get a shell and Docker on this computer; default on)'
+  printf '%s\n' '             --host-access on|off (a login on this computer for bots; default on)'
   printf '%s\n' '  install/configure: --managed-https [--https-port PORT] (free BawtHub name; a first install'
   printf '%s\n' '             in a terminal asks, --no-managed-https skips the question; with no terminal'
   printf '%s\n' '             there is no name unless --managed-https or --name asks for one).'
@@ -1348,7 +1348,7 @@ check_fresh_project() {
     die "Could not check whether another installation is using $DIR."
   while IFS='|' read -r name project configs workdir; do
     case "$name" in
-      "$tenant"-app|"$tenant"-frontend|"$tenant"-redis|"$tenant"-postgres|"$tenant"-agent-bridge|"$tenant"-embed|"$tenant"-docconv|"$tenant"-ops-reconciler|"$tenant"-playwright-mcp|"$tenant"-crawl4ai)
+      "$tenant"-app|"$tenant"-frontend|"$tenant"-redis|"$tenant"-postgres|"$tenant"-agent-bridge|"$tenant"-workspace|"$tenant"-embed|"$tenant"-docconv|"$tenant"-ops-reconciler|"$tenant"-playwright-mcp|"$tenant"-crawl4ai)
         die "Container $name already exists. Choose a different --tenant-name." ;;
     esac
     [[ -n "$project" ]] || continue
@@ -2236,6 +2236,7 @@ refused_address() {
   fi
 }
 refused_note() {
+  local env_file="${env_file:-${TENANT_ENV:-$DIR/deploy/tenant.env}}" # unset for `open`
   [[ -n "$REFUSED" ]] || return 0
   if [[ "$REFUSED" == '?' ]]; then printf '\n  The free HTTPS address was not set up.\n'
   else printf '\n  The address you asked for, "%s", was not set up.\n' "$REFUSED"; fi
@@ -3924,7 +3925,7 @@ finish() {
         fi
         printf '  To stop that, run this installer with: configure --host-access off\n' ;;
       off)
-        printf "  Your bots can't use this computer until you allow it in BawtHub.\n"
+        printf "  Your bots work in a space of their own. They can't use this computer until you allow it in BawtHub.\n"
         printf '  To remove their login too, run this installer with: configure --host-access off\n' ;;
       *)
         printf '  Your bots can use this computer only while BawtHub allows it.\n'

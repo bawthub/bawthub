@@ -9,7 +9,7 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { MemoryRouter, useLocation } from "react-router-dom";
 
 let busy = new Set<string>();
-const call = { isInCall: false, callBot: null };
+const call: { isInCall: boolean; callBot: string | null } = { isInCall: false, callBot: null };
 mock.module("./chat/stream/useStreamingBotIds", { namedExports: { useStreamingBotIds: () => busy } });
 mock.module("./VoiceCallContext", { namedExports: { useVoiceCall: () => call, useOptionalVoiceCall: () => call } });
 // The bar's other tenants have their own tests.
@@ -131,4 +131,33 @@ test("in a chat, Chat goes round the bots that are working; from another page it
   const chatHref = link("Chat").getAttribute("href");
   await click("Chat");
   assert.equal(path, chatHref);
+});
+
+test("on the avatar page during a call, Switch bot asks the call to move and still names its bot", async () => {
+  const { useVoiceCallControls } = await import("./voiceCallControls");
+  const asked: string[] = [];
+  Object.assign(call, { isInCall: true, callBot: "alpha" });
+  useVoiceCallControls.setState({ controls: { inCall: true, callBot: "alpha", switchBot: (bot: string) => { asked.push(bot); } } as never });
+  const press = async (find: (el: HTMLElement) => boolean) => {
+    const el = [...document.querySelectorAll<HTMLElement>("[data-menu-item], button")].find(find);
+    assert.ok(el);
+    await act(async () => el.click());
+  };
+  const switcher = () => press((el) => /Switch bot/.test(`${el.textContent} ${el.getAttribute("aria-label")}`));
+  const named = () => document.querySelector('[aria-label="Switch bot"] [aria-current="true"]')?.textContent;
+  try {
+    await openAt("/avatar/alpha");
+    await act(async () => {
+      link("Chat").dispatchEvent(new win.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as unknown as Event);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    await switcher();
+    await press((el) => !!el.closest('[aria-label="Switch bot"]') && /beta/.test(el.textContent ?? ""));
+    assert.deepEqual([asked, path], [["beta"], "/avatar/alpha"]);
+    await switcher();
+    assert.match(named() ?? "", /alpha/);
+  } finally {
+    Object.assign(call, { isInCall: false, callBot: null });
+    useVoiceCallControls.setState({ controls: null });
+  }
 });

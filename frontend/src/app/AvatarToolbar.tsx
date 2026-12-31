@@ -232,7 +232,7 @@ function ModelPickerDropdown({
             </button>
           </div>
           <p className="text-label leading-snug text-slate-300">
-            {pin ? `Pinned: ${nameOf(pin)}. Try another without changing the default.` : "Choosing here changes the default for every unpinned bot."}
+            {pin ? `Pinned: ${nameOf(pin)}.` : `Default: ${nameOf(defaultPath)}.`} Try another without changing the default.
           </p>
         </div>
         <input

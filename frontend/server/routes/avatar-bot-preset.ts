@@ -4,7 +4,8 @@
  * user and bot.
  *
  * - GET  /internal/avatar-preset?user=&bot=: the avatars, the one shown, its presets and the active one.
- * - POST /internal/avatar-preset?user=&bot= {avatar?, preset?}: change the avatar, apply a preset, by name.
+ * - POST /internal/avatar-preset?user=&bot= {avatar?, preset?, setDefault?}: change the avatar (just for now,
+ *   or the user's default), apply a preset, by name.
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
@@ -42,9 +43,9 @@ internalAvatarBotPresetRoutes.get("/internal/avatar-preset", async (c) => {
 internalAvatarBotPresetRoutes.post("/internal/avatar-preset", async (c) => {
   const who = caller(c);
   if (!who) return c.json({ error: "user and bot are required" }, 400);
-  const body = await c.req.json().catch(() => null) as { avatar?: unknown; preset?: unknown } | null;
+  const body = await c.req.json().catch(() => null) as { avatar?: unknown; preset?: unknown; setDefault?: unknown } | null;
   try {
-    return c.json(await changeBotAvatar(who.user, who.bot, { avatar: body?.avatar, preset: body?.preset }));
+    return c.json(await changeBotAvatar(who.user, who.bot, { avatar: body?.avatar, preset: body?.preset, setDefault: body?.setDefault }));
   } catch (err) {
     const { body: error, status } = failure(err);
     return c.json(error, status);

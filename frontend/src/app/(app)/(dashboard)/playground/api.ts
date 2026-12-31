@@ -11,6 +11,7 @@ import { SCREEN_ESCAPE, SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTa
 import { CAPTURE_REQUEST } from "@/lib/pageCapture/listener";
 import type { PlaygroundCardState } from "@/lib/playgroundCardState";
 import { failureInWords, RequestError } from "@/lib/requestError";
+import { frameStorage, type FrameStorageConfig } from "./frameStorage";
 import { frameBridge, watchHistory, watchReach, type FrameBridgeConfig } from "./frameBridge";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
@@ -236,6 +237,20 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
   const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach});})();`;
   const first = `<script>(${watchHistory})(function(){parent.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});</script>`;
   return `${html.replace(PAGE_START, (start) => start + first)}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
+}
+
+/** Frame to viewer: it is listening for what changes in its saved data. */
+export const STORAGE_READY = "playground:storage-ready";
+/** Frame to viewer: the page saved one key, or removed it. */
+export const STORAGE_SAVE = "playground:storage-save";
+/** Viewer to frame: keys another window or device changed. */
+export const STORAGE_CHANGED = "playground:storage-changed";
+
+/** The page with a `localStorage` that keeps `saved` (TASK-4926), there before its own scripts run. */
+export function withFrameStorage(html: string, saved: [string, string][], limit: number): string {
+  const config: FrameStorageConfig = { saved, limit, ready: STORAGE_READY, save: STORAGE_SAVE, changed: STORAGE_CHANGED };
+  const script = `<script>(${frameStorage})(${JSON.stringify(config).replace(/</g, "\\u003c")});</script>`;
+  return html.replace(PAGE_START, (start) => start + script);
 }
 
 export const MEDIA_REQUEST = "playground:media-request";

@@ -12,7 +12,7 @@ test("UI repository requests are authored by the selected user", () => {
     metadata: { source: "repos-workspace" },
   });
 
-  assert.equal(delivery.sender_bot_id, "unknown");
+  assert.equal("sender_bot_id" in delivery, false); // TASK-5005
   assert.equal(delivery.author_entity_type, "user");
   assert.equal(delivery.author_entity_id, "operator");
   assert.equal(delivery.target_bot_id, "snark");

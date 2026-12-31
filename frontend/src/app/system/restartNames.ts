@@ -25,6 +25,7 @@ const SERVICE_NAMES: Readonly<Record<string, RestartTarget>> = {
   app: CHAT,
   "claude-code-bridge": AGENTS,
   "agent-bridge": AGENTS,
+  workspace: { name: "bots' workspace", article: true },
   "codex-bridge": { name: "Codex bots", article: true, plural: true },
   "local-model-bridge": { name: "local models", plural: true },
   redis: { name: "bot message relay (Redis)", article: true, carriesChat: true },

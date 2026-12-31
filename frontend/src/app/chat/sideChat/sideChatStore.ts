@@ -10,7 +10,7 @@ import { apiError } from "@/lib/apiClient";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { Message } from "../messageTypes";
-import { useChatUiStore } from "../useChatUiStore";
+import { chatBoxKey, useChatUiStore } from "../useChatUiStore";
 import { RequestError } from "@/lib/requestError";
 import { isSideRefusalCode, SIDE_REFUSAL_TEXT, type ChatLane } from "./lanes";
 
@@ -131,8 +131,9 @@ export const useSideChats = create<SideChatState>()(persist((set) => ({
 
 // ---- Lanes ------------------------------------------------------------------
 
-/** The draft, attachments and submit lock of one chat. Main keeps the bot's own key. */
-export const laneKey = (botId: string, lane: ChatLane): string => (lane === "side" ? `${botId}#side` : botId);
+/** The draft and attachments of one chat: the side, or Main or the conversation opened there. */
+export const laneKey = (botId: string, lane: ChatLane, threadId?: string | null): string =>
+  (lane === "side" ? `${botId}#side` : chatBoxKey(botId, threadId));
 
 export const isSideTurn = (turnId: string | null | undefined): boolean =>
   !!turnId && !!useSideChats.getState().sideTurns[turnId];

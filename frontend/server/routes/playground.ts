@@ -12,6 +12,8 @@
  *   POST /api/playground/:id/open        mark opened, mint the view token
  *   GET  /api/playground/:id/content     bytes/text, with ?token= (and ?version= for an earlier one)
  *   GET  /api/playground/:id/versions    earlier versions' metadata (TASK-3487)
+ *   GET  /api/playground/:id/saved       what the page saved for itself (TASK-4926)
+ *   POST /api/playground/:id/saved       {client, batches: [{seq, changes}]}: save some of its keys
  *   GET  /api/playground/:id/preview     card preview; never opens (TASK-2195)
  *   POST /api/playground/:id/close       no-op kept for old clients (TASK-2195)
  *   POST /api/playground/:id/state       {action}: read/unread/archive/unarchive/trash/restore
@@ -20,6 +22,7 @@
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../lib/env";
 import { LLM_TIMEOUT_MS, llmFetch, logLlmFailure } from "../lib/llmFetch";
 import { boundUser } from "../lib/identity/requestUser";
@@ -41,6 +44,9 @@ const CONTENT_HEADERS = [
 
 const VIEWS = new Set(["inbox", "archive", "trash", "all"]);
 const ACTIONS = new Set(["read", "unread", "archive", "unarchive", "trash", "restore"]);
+
+/** The backend keeps 1,000,000 characters a page, each up to six bytes as JSON. */
+const savedLimit = bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ detail: "too_big" }, 413) });
 
 type Upstream = { path: string; method?: "GET" | "POST"; query?: Record<string, string>; body?: unknown };
 
@@ -189,6 +195,41 @@ playgroundRoutes.get("/api/playground/:id/versions", async (c) => {
   if (id instanceof Response) return id;
   try {
     return await json(await upstream(c, user, { path: `/${id}/versions` }));
+  } catch (error) {
+    return unavailable(c, error);
+  }
+});
+
+/** TASK-4926: a page's own data. The viewer calls these for the page, which has no sign-in. */
+playgroundRoutes.get("/api/playground/:id/saved", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/saved` }));
+  } catch (error) {
+    return unavailable(c, error);
+  }
+});
+
+function isSavedBatch(batch: unknown): boolean {
+  const { seq, changes } = (batch ?? {}) as { seq?: unknown; changes?: unknown };
+  return Number.isSafeInteger(seq) && !!changes && typeof changes === "object" && !Array.isArray(changes) &&
+    Object.values(changes).every((value) => value === null || typeof value === "string");
+}
+
+playgroundRoutes.post("/api/playground/:id/saved", savedLimit, async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  const { client, batches } = (await c.req.json().catch(() => null)) ?? {};
+  if (typeof client !== "string" || !Array.isArray(batches) || !batches.every(isSavedBatch)) {
+    return c.json({ detail: "invalid_changes" }, 400);
+  }
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/saved`, method: "POST", body: { client, batches } }));
   } catch (error) {
     return unavailable(c, error);
   }

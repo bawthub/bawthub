@@ -16,7 +16,8 @@
  * for typo'd/hand-edited URLs.
  */
 
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
+import { PaneRouteContext } from "@/lib/paneRoute";
 import { useParams } from "@/lib/routing";
 
 const UUID_RE =
@@ -30,15 +31,18 @@ export function isThreadIdShaped(value: string): boolean {
 
 /**
  * Selected thread id for the current route, or null (continuous mode).
- * Safe on non-thread routes (no `:thread` param → null).
+ * Safe on non-thread routes (no `:thread` param → null). Inside a side pane it
+ * is that pane's own conversation, never the address's (usePaneRoute).
  */
 export function useSelectedThread(): string | null {
   const params = useParams<{ thread?: string | string[] }>();
-  return useMemo(() => {
+  const pane = useContext(PaneRouteContext);
+  const routeThread = useMemo(() => {
     const raw = Array.isArray(params?.thread) ? params.thread[0] : params?.thread;
     if (!raw) return null;
     // React Router already decodes params; decoding again throws on a literal %.
     const decoded = raw.trim();
     return isThreadIdShaped(decoded) ? decoded : null;
   }, [params]);
+  return pane ? pane.thread : routeThread;
 }

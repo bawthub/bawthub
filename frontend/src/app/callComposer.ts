@@ -9,6 +9,7 @@
  * on its own, until the caller sends or clears the draft, or the call ends.
  * Exactly one owner at a time: the server before Edit, the composer after.
  */
+import { callBox } from "./callBox";
 import { appendToDraft } from "./chat/appendToDraft";
 import { queuedEditHears, queuedEditHearsDropped } from "./chat/queuedEdit";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
@@ -25,8 +26,6 @@ function setHeld(bot: string | null) {
   held = bot;
   if (useCallComposerHeld.getState().bot !== bot) useCallComposerHeld.setState({ bot });
 }
-
-const setDraft = (bot: string, text: string) => useChatUiStore.getState().setDraft(bot, text);
 
 /** True while the composer owns the caller's words for [bot]. */
 export function callComposerHolds(bot: string | null | undefined): boolean {
@@ -45,7 +44,7 @@ export function callComposerFinal(bot: string, text: string): boolean {
   // TASK-4094: the keyword sends the draft too, once the caller of this has
   // dropped the server's copy of the utterance.
   const said = sendOnKeyword ? takeEndKeyword(text, sendKeyword) : { text, matched: false };
-  appendToDraft(bot, said.text);
+  appendToDraft(callBox(bot), said.text);
   if (said.matched) queueMicrotask(() => void callComposerSendDraft());
   return true;
 }
@@ -64,7 +63,7 @@ export function callComposerEdit(): string | null {
   const pending = state.pendingSubmit;
   const bot = controls?.callBot;
   if (!controls || !bot || !pending || !controls.cancelPending()) return null;
-  appendToDraft(bot, pending.text);
+  appendToDraft(callBox(bot), pending.text);
   setHeld(bot);
   return bot;
 }
@@ -84,7 +83,7 @@ export function startCallComposer(): () => void {
     if ((s.controls?.callBot ?? null) !== (prev.controls?.callBot ?? null)) resetCallComposer();
   });
   const offDraft = useChatUiStore.subscribe((s) => {
-    if (held) callComposerDraftChanged(held, s.byBot[held]?.draft ?? "");
+    if (held) callComposerDraftChanged(held, s.byBot[callBox(held)]?.draft ?? "");
   });
   return () => {
     offCall();
@@ -97,9 +96,10 @@ export function startCallComposer(): () => void {
 function callComposerSendDraft(): boolean {
   const bot = held;
   const controls = useVoiceCallControls.getState().controls;
-  const text = bot ? getChatDraft(bot).trim() : "";
+  const box = bot ? callBox(bot) : "";
+  const text = getChatDraft(box).trim();
   if (!bot || !text || !controls?.sendText(text)) return false;
-  setDraft(bot, "");
+  useChatUiStore.getState().setDraft(box, "");
   return true;
 }
 
@@ -122,7 +122,7 @@ export function callComposerKeepOnHangUp(): string | null {
   return bot;
 }
 
-/** Words that never went out: into the bot's message box (TASK-4239). */
-export function callComposerTakeBack(bot: string, text: string): void {
-  if (!queuedEditHears(bot, text, { finish: false })) appendToDraft(bot, text);
+/** Words that never went out: into the message box of the call's conversation, or `box` (TASK-4239). */
+export function callComposerTakeBack(bot: string, text: string, box = callBox(bot)): void {
+  if (!queuedEditHears(bot, text, { finish: false })) appendToDraft(box, text);
 }

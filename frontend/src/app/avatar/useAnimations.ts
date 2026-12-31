@@ -14,6 +14,7 @@ interface UseAnimationsArgs {
   meshMapVersion: number;
   activeClipName?: string | null;
   onClipComplete?: () => void;
+  onClipStarted?: (name: string, started: boolean) => void;
 }
 
 /** Dep key so clips that arrive after the rig is ready still get loaded. */
@@ -31,11 +32,14 @@ export function useAnimations({
   meshMapVersion,
   activeClipName,
   onClipComplete,
+  onClipStarted,
 }: UseAnimationsArgs) {
   const activeClipNameRef = useRef<string | null>(null);
   const pendingClipRef = useRef<string | null>(null);
   const onClipCompleteRef = useRef(onClipComplete);
   useEffect(() => { onClipCompleteRef.current = onClipComplete; }, [onClipComplete]);
+  const onClipStartedRef = useRef(onClipStarted);
+  useEffect(() => { onClipStartedRef.current = onClipStarted; }, [onClipStarted]);
 
   // ─── Load external FBX animation clips ────────────────────────────────────
   // useEffectEvent captures the latest animationClips / mixerRef refs
@@ -99,6 +103,7 @@ export function useAnimations({
             }
             activeClipNameRef.current = name;
             pendingClipRef.current = null;
+            onClipStartedRef.current?.(name, true);
 
             const mixer = mixerRef.current;
             if (mixer) {
@@ -150,6 +155,7 @@ export function useAnimations({
       }
       pendingClipRef.current = null;
       activeClipNameRef.current = activeClipName ?? null;
+      if (activeClipName) onClipStartedRef.current?.(activeClipName, true);
 
       // Notify caller when this one-shot animation finishes
       const mixer = mixerRef.current;

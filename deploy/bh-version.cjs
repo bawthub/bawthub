@@ -11,6 +11,7 @@ const services = {
   postgres: ['PostgreSQL'],
   redis: ['Redis'],
   'agent-bridge': ['Agent bridge', 'AGENT_BRIDGE_IMAGE_REF'],
+  workspace: ['Bot workspace', 'AGENT_BRIDGE_IMAGE_REF'],
   'ops-reconciler': ['Background operations', 'APP_IMAGE_REF'],
   embed: ['Embeddings', 'EMBED_IMAGE'],
   'local-model-bridge': ['Embeddings', 'EMBED_IMAGE'],

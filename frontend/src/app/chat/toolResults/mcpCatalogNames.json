@@ -7,6 +7,7 @@
     "agent_context_health",
     "agent_context_reset",
     "attachment_get",
+    "avatar_animation",
     "avatar_preset",
     "bots_deliveries_list",
     "bots_delivery_cancel",

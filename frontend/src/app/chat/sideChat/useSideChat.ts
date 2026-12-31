@@ -15,7 +15,7 @@ export interface SideChatView {
   active: boolean;
   side: SideChat | null;
   lane: ChatLane;
-  /** Draft, attachment and submit-lock key of the chat being written to. */
+  /** Submit-lock key of the chat being written to: Side has its own, everything else shares the bot's. */
   key: string;
   starting: boolean;
   /** The chat being written to has a reply running, or a Stop on its way. */

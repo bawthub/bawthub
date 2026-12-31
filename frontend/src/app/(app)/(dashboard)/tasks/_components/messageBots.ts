@@ -80,8 +80,9 @@ export function buildFanoutRequest(input: FanoutInput) {
   // idempotent, but an edited message, target set or mode is a new batch, never
   // a replay of the old rows or a 409 batch_conflict.
   const content = JSON.stringify([userId, message, targets, input.mode]);
+  // No sender_bot_id: a person sends this, and any name there is checked as a
+  // bot the person must be allowed to see (TASK-5005).
   return {
-    sender_bot_id: "unknown",
     author_entity_type: "user" as const,
     author_entity_id: userId,
     message,
@@ -309,9 +310,6 @@ async function settleRounds(
 
 /** A whole-request failure, worded for the dialog. */
 export function fanoutErrorMessage(status: number, payload: unknown): string {
-  if (status === 404 || status === 405) {
-    return "Messaging several bots isn't available on this server yet. It arrives with the next llm-bawt restart.";
-  }
   const body = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
   const detail = body.detail;
   const error = detail && typeof detail === "object" ? str((detail as Record<string, unknown>).error) : null;

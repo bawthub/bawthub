@@ -190,10 +190,12 @@ test("a freeze alone shows the strip with its row last; jobs arriving keep it mo
     assert.ok(toggle);
     await act(async () => toggle.click());
     assert.equal(strip.lastElementChild?.hasAttribute("data-system-freeze-row"), true, "row stays at the bottom when open");
+    assert.match(toggle.className, /bg-\[#6b5306\]/, "the jobs header is yellow while every bot is frozen (TASK-4971)");
 
     await act(async () => client.setQueryData(["system-freeze"], { frozen: false, supported: true, maxTtlSeconds: 43200, canManage: false, freezes: [] }));
     assert.ok(host.querySelector("[data-system-freeze-row]") === null);
     assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip);
+    assert.doesNotMatch(toggle.className, /6b5306/, "a test run alone is not");
   } finally {
     await act(async () => root.unmount());
     host.remove(); client.clear();

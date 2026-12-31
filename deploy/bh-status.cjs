@@ -7,7 +7,7 @@ const docker = async (...args) => (await run("docker", args, { timeout: 7500, ma
 
 const groups = {
   Core: { frontend: "Web UI", app: "BawtHub API", postgres: "Database", redis: "Redis", embed: "Embeddings" },
-  Agents: { "agent-bridge": "Agent bridge", "ops-reconciler": "Background operations" },
+  Agents: { "agent-bridge": "Agent bridge", workspace: "Bot workspace", "ops-reconciler": "Background operations" },
   Voice: { "voice-backend": "Voice API", "cpu-stt": "Speech recognition (CPU)", "pocket-tts": "Text-to-speech (Pocket)" },
   Tools: { "playwright-mcp": "Browser automation", crawl4ai: "Web crawler" },
 };
@@ -98,7 +98,7 @@ async function main([project, context, ...ids]) {
     const services = new Set(rows.map((row) => row[1]));
     const dockerHost = process.env.DOCKER_HOST || await docker("context", "inspect", context, "--format", "{{.Endpoints.docker.Host}}").catch(() => "");
     const results = await Promise.all(rows.map((row) => check(row, services.has("cpu-stt"))));
-    const missing = ["frontend", "app", "agent-bridge", "redis"].filter((service) => !services.has(service));
+    const missing = ["frontend", "app", "agent-bridge", "workspace", "redis"].filter((service) => !services.has(service));
     const running = results.filter((r) => r.running).length;
     const issues = results.filter((r) => r.attention || (running > 0 && ["Stopped", "Not started"].includes(r.status))).length + missing.length;
     const starting = results.filter((r) => r.starting).length;

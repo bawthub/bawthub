@@ -378,3 +378,37 @@ test("minimized, the strip shows running bots as faces and counts the rest", asy
     emptyIds.clear();
   }
 });
+
+test("on the avatar page during a call, the bar asks the call to move and keeps the ring on its bot", async () => {
+  const { useAppStore } = await import("@/lib/useAppStore");
+  const { useVoiceCallControls } = await import("../voiceCallControls");
+  const previous = useAppStore.getState().selectedBot;
+  const previouslyHidden = hidden.splice(0);
+  const asked: string[] = [];
+  const ring = () => [...document.querySelectorAll('[data-bot-slug] [aria-label$=", selected"]')]
+    .map((el) => el.closest("[data-bot-slug]")?.getAttribute("data-bot-slug"));
+  const pick = async (slug: string) => {
+    const button = document.querySelector<HTMLButtonElement>(`[data-bot-slug="${slug}"] > button`);
+    assert.ok(button);
+    await act(async () => { button.click(); });
+  };
+  win.localStorage.setItem("floating-bots-expanded", "true");
+  try {
+    useAppStore.getState().setSelectedBot("bot_b"); // the page's address names bot_b; the call is with bot_a
+    useVoiceCallControls.setState({ controls: { inCall: true, callBot: "bot_a", switchBot: (bot: string) => { asked.push(bot); } } as never });
+    await render({}, false, undefined, false, "/avatar/bot_b");
+    assert.deepEqual(ring(), ["bot_a"]);
+    await act(async () => { useAppStore.getState().setSelectedBot("bot_a"); });
+    await pick("bot_b");
+    assert.deepEqual([asked, ring(), useAppStore.getState().selectedBot], [["bot_b"], ["bot_a"], "bot_a"]);
+    await act(async () => { useVoiceCallControls.setState({ controls: null }); });
+    await pick("bot_b");
+    assert.deepEqual([asked, ring()], [["bot_b"], ["bot_b"]]);
+  } finally {
+    hidden.push(...previouslyHidden);
+    await act(async () => {
+      useVoiceCallControls.setState({ controls: null });
+      useAppStore.getState().setSelectedBot(previous);
+    });
+  }
+});

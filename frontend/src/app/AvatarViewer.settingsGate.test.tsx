@@ -209,7 +209,7 @@ test("waits for the saved avatar, follows a new one without saving it, and holds
   await act(async () => loader!.onPickModel("/models/B.vrm"));
   await settle();
   assert.equal(drawn.at(-1)!.modelPath, "/models/B.vrm");
-  assert.deepEqual(saved, ["/models/B.vrm"], "picking another avatar saves it");
+  assert.deepEqual(saved, [], "picking another avatar saves nothing (TASK-4992)");
   await act(async () => again.unmount());
   assert.equal(localStorage.getItem("bawthub-avatar-loading"), null, "closing the viewer clears the mark");
 });
@@ -442,14 +442,31 @@ test("a pinned bot wears its own avatar; another is just for now until kept (TAS
   assert.match(host.textContent!, /C pinned to ada/);
 
   await bot("bob");
+  const before = store;
   await pick(B);
-  assert.equal(store["avatar-model-path"], B, "an unpinned bot changes the default");
+  assert.equal(shown(), B, "worn at once");
+  assert.match(host.textContent!, /B · Just for now.*A returns when you switch bots/);
+  assert.deepEqual(slots(), ["Pin to bob", "Set default"]);
   await close();
-  assert.deepEqual([noted(), shown(), store["avatar-model-path"]], [false, B, B], "closing keeps the new default");
+  assert.deepEqual([noted(), shown()], [false, B]);
+  await pick(B);
+  assert.equal(noted(), true, "picked again: Set default is offered again");
+  await bot("cyd");
+  assert.equal(shown(), A);
+  await bot("bob");
+  assert.equal(shown(), A, "switching bots ended it");
+  assert.equal(store, before, "no pick on an unpinned bot sends a save (TASK-4992)");
+  await pick(B);
+  await press("Set default");
+  assert.deepEqual([shown(), store["avatar-model-path"]], [B, B]);
+  assert.match(host.textContent!, /B · Default/);
+  assert.deepEqual(slots(), [], "only says so");
+  // Back on the default, nothing is being tried: a default set elsewhere is followed.
   await pick(A);
   await pick(B);
-  await press("Undo default");
-  assert.deepEqual([shown(), store["avatar-model-path"]], [A, A]);
+  store = { ...store, "avatar-model-path": A };
+  await render();
+  assert.equal(shown(), A);
   await pick(B);
   await press("Pin to bob");
   assert.deepEqual(store["avatar-bot-pins"], { ada: C, bob: B });
@@ -465,6 +482,16 @@ test("a pinned bot wears its own avatar; another is just for now until kept (TAS
   assert.equal(shown(), C);
   assert.match(host.textContent!, /B returns when you switch bots/);
 
+  // The same for a bot with none pinned.
+  const saved = store;
+  await bot("cyd");
+  await ask("cyd", C);
+  assert.equal(shown(), C);
+  assert.deepEqual(slots(), ["Pin to cyd", "Set default"]);
+  assert.equal(store, saved);
+  await bot("bob");
+  await ask("bob", C);
+
   // The pinned avatar is deleted: the bot goes back to the default.
   await press("Just for now");
   await later();
@@ -478,7 +505,7 @@ test("a pinned bot wears its own avatar; another is just for now until kept (TAS
   await act(async () => root.unmount());
 });
 
-test("the just-for-now and default notices go by themselves, wait under a pointer, and close at once (TASK-4741)", async (t) => {
+test("the just-for-now notices go by themselves, wait under a pointer, and close at once (TASK-4741)", async (t) => {
   const { default: AvatarPinNotice } = await import("./avatar/AvatarPinNotice");
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div");
@@ -490,15 +517,15 @@ test("the just-for-now and default notices go by themselves, wait under a pointe
   const closeNote = () => { closed++; };
   const show = async (over: object, listOpen = false) => {
     closed = 0;
-    const avatar = { path: "C", pins: {}, pin: null, defaultPath: "C", trying: null, settled: false, undoTo: null, justPinned: false, noteClosed: false,
-      closeNote, choose() {}, settle() {}, back() {}, undo() { assert.fail("undone"); }, pinTo() { assert.fail("pinned"); }, unpin() {}, forget: () => null, ...over };
+    const avatar = { path: "C", pins: {}, pin: null, defaultPath: "C", trying: null, settled: false, justPinned: false, justDefault: false, noteClosed: false,
+      closeNote, choose() {}, settle() {}, back() {}, setDefault() { assert.fail("made the default"); }, pinTo() { assert.fail("pinned"); }, unpin() {}, forget: () => null, ...over };
     await act(async () => root.render(<AvatarPinNotice avatar={avatar} botSlug="ada" botName="Ada" bots={[]} nameOf={(path) => path} listOpen={listOpen} />));
   };
   const wait = async (ms: number) => { await act(async () => t.mock.timers.tick(ms)); };
   const pointer = async (type: string) => {
     await act(async () => { host.querySelector("[role=status]")!.dispatchEvent(new window.PointerEvent(type, { bubbles: true }) as never); });
   };
-  const kinds: [string, object, object][] = [["default", { undoTo: "A" }, { undoTo: "A", defaultPath: "D" }], ["for now", { trying: "C", pin: "B" }, { trying: "D", pin: "B" }]];
+  const kinds: [string, object, object][] = [["unpinned", { trying: "C", defaultPath: "B" }, { trying: "D", defaultPath: "B" }], ["pinned", { trying: "C", pin: "B" }, { trying: "D", pin: "B" }]];
   for (const [name, over, next] of kinds) {
     await show(over);
     await wait(7000);

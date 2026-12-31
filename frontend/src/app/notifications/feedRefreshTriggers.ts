@@ -33,6 +33,8 @@ export interface NotificationChangedEvent {
   items: FeedRow[];
   read: NotificationReadScope | null;
   unread_by_bot: UnreadByBot;
+  /** Ids of rows that were deleted. */
+  removed?: string[];
   /** A changed row was too long to carry: reload the feed. */
   reload?: boolean;
 }
@@ -46,6 +48,7 @@ export function parseNotificationChanged(detail: unknown): NotificationChangedEv
   return {
     _type: "notification_changed", user_id: raw.user_id, at: raw.at, items, read: raw.read ?? null,
     unread_by_bot: raw.unread_by_bot, reload: raw.reload === true,
+    removed: Array.isArray(raw.removed) ? raw.removed.filter((id) => typeof id === "string") : [],
   };
 }
 
@@ -63,8 +66,8 @@ function readScopeMatches(row: FeedRow, read: NotificationReadScope): boolean {
 
 /**
  * Write one `notification_changed` event onto a feed (TASK-3183): upsert its
- * rows (newest first, the read's page size), stamp a mark-read and take the
- * server's unread aggregate. Ordering is the ledger's job (createFeedLedger).
+ * rows (newest first, the read's page size), drop deleted ones, stamp a
+ * mark-read and take the server's unread aggregate. Ordering is the ledger's job (createFeedLedger).
  */
 export function applyNotificationChange<Row extends FeedRow>(
   feed: FeedSnapshot<Row>,
@@ -73,6 +76,7 @@ export function applyNotificationChange<Row extends FeedRow>(
 ): FeedSnapshot<Row> {
   const byId = new Map(feed.items.map((row) => [row.id, row]));
   for (const row of event.items) byId.set(row.id, { ...byId.get(row.id), ...row } as Row);
+  for (const id of event.removed ?? []) byId.delete(id);
   let items = [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // An updated row older than the page stays out, as the read would leave it.
   items = items.slice(0, Math.max(limit, feed.items.length));

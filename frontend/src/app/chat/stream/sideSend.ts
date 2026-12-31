@@ -58,12 +58,13 @@ const NOTICE_MS = 15_000;
  */
 export async function giveBackUnlessArrived(
   message: Parameters<typeof unansweredSendArrived>[0],
-  { box, boxName = "the message box", reason = "The connection dropped.", putBack, takeOut, withdraw }: {
-    box: string; boxName?: string; reason?: string; putBack: () => void; takeOut: () => boolean; withdraw: () => void;
+  { submitKey, boxName = "the message box", reason = "The connection dropped.", putBack, takeOut, withdraw }: {
+    /** The box's submit lock. */
+    submitKey: string; boxName?: string; reason?: string; putBack: () => void; takeOut: () => boolean; withdraw: () => void;
   },
 ): Promise<void> {
   const notice = { source: "chat", dedupeKey: `unanswered-send:${message.botId}` };
-  const release = acquireComposerSubmit(box);
+  const release = acquireComposerSubmit(submitKey);
   putBack();
   try {
     if (await unansweredSendArrived(message)) { // its reply shows as usual

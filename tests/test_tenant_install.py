@@ -2512,6 +2512,24 @@ esac
         self.assertIn("STATE=stopped\n", stopped.stdout)
         self.assertIn("SETUP=\n", stopped.stdout)
 
+    def test_open_repeats_a_refused_address_and_reads_the_settings(self):
+        # TASK-4893: it printed "env_file: unbound variable" into the note, and
+        # said the microphone was unavailable whatever address was in use.
+        env = self.installed()
+        settings = self.env_file.read_text()
+        for domain in ("", "hub.example.test"):
+            with self.subTest(domain=domain):
+                self.env_file.write_text(f"{settings}\nHTTPS_DOMAIN={domain}\n")
+                (self.env_file.parent / ".lan-name.refused").write_text(
+                    f"sample\nThe name is taken.\n{domain}\n"
+                )
+                ran = self.run_install("open", **env)
+                self.assertEqual(ran.returncode, 0, ran.stderr)
+                self.assertIn('"sample", was not set up', ran.stdout)
+                self.assertNotIn("unbound", ran.stderr)
+                note = "you can't use the microphone"
+                self.assertEqual(note in ran.stdout, not domain)
+
     def test_an_address_that_does_not_answer_here_opens_localhost_and_says_why(self):
         env = self.installed("pending", FAKE_ORIGIN="https://hub.example.test")
         curl = self.bin / "curl"
@@ -3232,7 +3250,7 @@ esac
     def test_the_summary_says_whether_bots_can_use_this_computer(self):
         # TASK-4384: the closing text follows the setting BawtHub reports.
         lines = {
-            "off": "Your bots can't use this computer until you allow it in BawtHub.",
+            "off": "They can't use this computer until you allow it in BawtHub.",
             "on": "Your bots can run commands and Docker on this computer as you.",
             "": "Your bots can use this computer only while BawtHub allows it.",
         }

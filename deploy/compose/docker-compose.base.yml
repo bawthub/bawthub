@@ -348,7 +348,14 @@ services:
       - GIT_CONFIG_VALUE_3=/home/bridge/dev/bawthub
       - GIT_CONFIG_KEY_4=safe.directory
       - GIT_CONFIG_VALUE_4=/home/bridge/dev/llm-bawt
+      # Turns without computer access run in the workspace service. The bridge
+      # makes this secret on its first start; the workspace proves itself with it.
+      - BAWT_WORKSPACE_SECRET_FILE=/run/bawt-workspace/secret
+    networks: [default, workspace]
     volumes:
+      - workspace-link:/run/bawt-workspace
+      # What the bots make there, for turns with computer access.
+      - workspace-files:/workspace
       # Harness/session state only (sessions, settings.json); never credentials.
       - bridge-claude:/home/bridge/.claude
       # Agent workspace (Repos clones land here).
@@ -385,6 +392,48 @@ services:
       start_period: 300s
     restart: unless-stopped
 
+  # Where bots work while computer access is off (TASK-4939): a full shell, files
+  # and the internet, but not this computer, its network or any saved login. The
+  # root process sets routing rules inside this container, then runs each bot as
+  # its own user without capabilities. Those rules are what keeps bots in, so this
+  # service gets no host mount, no published port, no token volume and no other
+  # network. Whatever isn't listed here can't be reached from it.
+  workspace:
+    image: ${AGENT_BRIDGE_IMAGE_REF:?set published ghcr.io/bawthub/agent-bridge@sha256 digest}
+    logging: *logging
+    container_name: ${TENANT_NAME:-bawthub}-workspace
+    dns_search: ["."]
+    networks: [workspace]
+    command: ["python", "-m", "agent_bridge.bot_workspace.supervisor"]
+    user: "0"
+    init: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, KILL, CHOWN, DAC_OVERRIDE, FOWNER, FSETID]
+    environment:
+      - BAWT_WORKSPACE_BRIDGE=agent-bridge
+      - BAWT_WORKSPACE_DOOR_PORT=8790
+      - BAWT_WORKSPACE_SECRET_FILE=/run/bawt-workspace/secret
+      # Public addresses to refuse besides the one this network is seen as.
+      - BAWT_WORKSPACE_REFUSED=${BAWT_WORKSPACE_REFUSED:-}
+      - CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills
+      - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current
+    volumes:
+      - workspace-link:/run/bawt-workspace:ro
+      - workspace-files:/workspace
+      # The bots' home folders, and which user number belongs to whom.
+      - workspace-state:/var/lib/bawt-workspace
+      - skill-sources:/var/lib/bawthub/skill-sources:ro
+    depends_on:
+      agent-bridge:
+        condition: service_started
+    # Also how it follows a bridge that came back with another address.
+    restart: unless-stopped
+
+
+networks:
+  # Only the bridge and the bots' workspace. The name sorts after "default"
+  # because Docker takes a container's outgoing route from the first.
+  workspace:
 
 volumes:
   # TASK-3094: avatar models, photos and names (frontend writes and serves).
@@ -409,3 +458,7 @@ volumes:
   bridge-claude:
   bridge-dev:
   bridge-ssh:
+  # TASK-4939: the bots' own files and homes, and the secret both sides share.
+  workspace-files:
+  workspace-state:
+  workspace-link:

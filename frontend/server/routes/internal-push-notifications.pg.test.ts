@@ -67,3 +67,20 @@ test("a new version of an approved Playground item adds no entry and puts its li
   assert.deepEqual((await readActiveLookAt("test-user")).items.map((item) => item.text), ["Approve this"]);
   assert.equal(await prisma.botReplyNotification.count({ where: { turnId: `playground-${artifactId}` } }), 0);
 });
+
+test("removing Playground items removes only that user's entries for them", { skip }, async () => {
+  const [gone, kept] = ["pg_01JABCDEFGHJKMNPQRSTVWXYZ1", "pg_01JABCDEFGHJKMNPQRSTVWXYZ2"];
+  const post = (path: string, body: Record<string, unknown>) => app.request(`/internal/notifications/playground${path}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  for (const [userId, artifactId] of [["test-user", gone], ["test-user", kept], ["other-user", gone]]) {
+    assert.equal((await post("", { artifactId, botId: "nova", userId, title: "Nova", message: "Sunset" })).status, 200);
+  }
+  const removal = { userId: "test-user", artifactIds: [gone] };
+  assert.deepEqual(await (await post("/remove", removal)).json(), { ok: true, removed: 1 });
+  assert.deepEqual(await (await post("/remove", removal)).json(), { ok: true, removed: 0 });
+  const rows = await prisma.botReplyNotification.findMany({ where: { turnId: { in: [gone, kept].map((id) => `playground-${id}`) } } });
+  assert.deepEqual(rows.map((row) => [row.entityId, row.turnId]).sort(),
+    [["other-user", `playground-${gone}`], ["test-user", `playground-${kept}`]]);
+  assert.equal((await post("/remove", { userId: "test-user", artifactIds: [] })).status, 400);
+});

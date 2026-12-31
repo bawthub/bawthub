@@ -22,7 +22,7 @@ import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useChatVoiceControls } from "../useChatVoiceControls";
 import { useBackendServerUrl } from "../../useBackendServerUrl";
 import { pickerVoiceId, type AddableVoice } from "@/app/voiceCatalog/addableVoices";
-import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "./VoiceBrowser";
+import VoiceBrowser, { TOOL_BUTTON, type ProviderExtras } from "./VoiceBrowser";
 import { Settings2 } from "lucide-react";
 import { useHoldMenuLayout } from "../AnchoredChatActionsPanel";
 import { addedFromRow, type AddedVoice } from "./useAddVoice";
@@ -219,10 +219,10 @@ function menuToolLinks(onClose?: () => void): ProviderExtras {
     </Link>
   );
   return {
-    moshi: { hint: PROVIDER_HINTS.moshi, tools: <>{tool("/voice/voices/mixer", "Mixer", false)}{tool("/voice/voices?tool=moshi", "Tune Moshi")}</> },
-    pocket: { hint: PROVIDER_HINTS.pocket, tools: tool("/voice/voices?tool=pocket", "Settings") },
-    azure: { hint: PROVIDER_HINTS.azure, tools: tool("/voice/voices?tool=azure", "Settings") },
-    grok: { hint: PROVIDER_HINTS.grok, tools: tool("/voice/voices?tool=grok", "Settings") },
+    moshi: { hint: "Tuning & mixer", tools: <>{tool("/voice/voices/mixer", "Mixer", false)}{tool("/voice/voices?tool=moshi", "Settings")}</> },
+    pocket: { hint: "Cloning & settings", tools: tool("/voice/voices?tool=pocket", "Settings") },
+    azure: { hint: "Speech defaults", tools: tool("/voice/voices?tool=azure", "Settings") },
+    grok: { hint: "Latency & text", tools: tool("/voice/voices?tool=grok", "Settings") },
   };
 }
 

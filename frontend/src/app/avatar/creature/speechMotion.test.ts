@@ -316,3 +316,23 @@ test("an edited clip swaps into the gesture playing it and plays as posed, witho
   assert.equal(motion.nowPlaying()?.clipId, "Idle_4");
   assert.ok(leftUpperArm.quaternion.angleTo(new THREE.Quaternion(...posed)) < 0.02);
 });
+
+test("an asked-for gesture isn't repeated by the reply's own words (TASK-4985)", () => {
+  const heard = (asked: string | null) => {
+    const { motion } = rig(true);
+    const inner = motion as unknown as { chooseGesture: (cue: string | null, ...rest: unknown[]) => boolean };
+    const cues: (string | null)[] = [];
+    inner.chooseGesture = (cue) => { cues.push(cue); return true; };
+    if (asked) assert.equal(motion.request(asked, "user"), true);
+    cues.length = 0;
+    motion.setReply("r1", "Hello there! It is good to see you.", true);
+    motion.setState("talking");
+    const camera = new THREE.PerspectiveCamera();
+    for (let i = 0; i < 120; i++) motion.update({ camera, delta: 1 / 60, speaking: true, open: 1, energy: 1 });
+    motion.dispose();
+    return cues;
+  };
+  assert.ok(heard(null).includes("wave"), "the greeting waves by itself");
+  assert.ok(heard("Agree").includes("wave"), "another gesture doesn't stop it");
+  assert.ok(!heard("Wave").includes("wave"));
+});

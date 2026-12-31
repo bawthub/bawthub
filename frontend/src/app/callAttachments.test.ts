@@ -4,7 +4,7 @@ import { PAGE_ID } from "./callWindows/pageId";
 import { emitCallAttachmentEvent, startCallAttachments } from "./callAttachments";
 import { splitClaimed, uploadAttachmentsForSend, type ImageAttachment } from "./chat/useImageAttachments";
 import { useChatStore } from "./chat/useChatStore";
-import { useChatUiStore } from "./chat/useChatUiStore";
+import { chatBoxKey, useChatUiStore } from "./chat/useChatUiStore";
 import { notify } from "@/lib/notifications/notify";
 import { useVoiceCallControls } from "./voiceCallControls";
 
@@ -67,21 +67,28 @@ it("reports what was in the box when the call started and what is added later", 
   assert.equal(reports.find((r) => r.status === "ready")?.attachment_id, "asset-a.png");
 });
 
-it("uploads for the conversation the call is in, and again when it turns private", async () => {
-  const a = image("a.png");
+it("takes the attachments of the conversation the call is in, and only the private box's once it turns private", async () => {
+  const a = image("a.png"), b = image("b.png");
   const kept = { source: "chat_upload" as const, targetBot: BOT, entityId: "sam" };
+  const privateBox = chatBoxKey(BOT, "private-1");
   try {
     attach(a);
+    useChatUiStore.getState().setImages(privateBox, () => [b]);
     start();
     await flush();
-    stop?.();
+    assert.deepEqual(uploads, ["a.png"]);
     useVoiceCallControls.setState({ callThread: "private-1" });
-    start(); // the call starts over in the private conversation
     await flush();
+    assert.deepEqual(statuses("a.png"), ["uploading", "ready", "removed"]);
+    assert.deepEqual(statuses("b.png"), ["uploading", "ready"]);
     assert.deepEqual(uploadThreads, [null, "private-1"]);
-    await uploadAttachmentsForSend([a], { ...kept, sessionId: "private-1" });
+    assert.deepEqual(box(), ["a.png"], "still waiting in the ordinary chat");
+    await uploadAttachmentsForSend([b], { ...kept, sessionId: "private-1" });
     assert.equal(uploads.length, 2, "typing in that conversation reuses its upload");
-  } finally { useVoiceCallControls.setState({ callThread: null }); }
+  } finally {
+    useVoiceCallControls.setState({ callThread: null });
+    useChatUiStore.getState().clearBox(privateBox);
+  }
 });
 
 it("empties the box of what went, and shows it on the spoken message", async () => {

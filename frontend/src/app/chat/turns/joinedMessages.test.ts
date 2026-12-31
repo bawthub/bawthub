@@ -91,6 +91,14 @@ test("waiting messages from one bot are one bubble from the first frame; other s
   assert.deepEqual(composeJoined(rows()).map((m) => m.id), ["m1", "m4", "m5", "m6", "m7"], "order is kept, so a sender's later one doesn't jump the queue");
 });
 
+test("TASK-4978: a reload joins them in the order they were sent, though the server lists the newest first", async () => {
+  const sent = (id: string, minute: number) => ({ delivery_id: `d-${id}`, status: "QUEUED", target_bot_id: BOT, user_message_id: id, wait_reason: WAIT,
+    created_at: `2026-12-30T10:0${minute}:00.000Z`, held_message: { message_id: id, user_id: USER, session_id: null, text: `Message from bot 'rook': ${id}`,
+      author: { entity_type: "bot", entity_id: "rook", display_name: "rook", status: "canonical" }, join_key: "TASK-1:" } });
+  await hydrateOrdinaryQueuedDeliveries(BOT, USER, (async () => Response.json({ deliveries: [sent("m3", 3), sent("m2", 2), sent("m1", 1)] })) as typeof fetch);
+  assert.deepEqual(drawn(), ["Message from bot 'rook': m1\n\nm2\n\nm3"]);
+});
+
 test("TASK-4967: a new message never goes into a hidden one", () => {
   fromBot("m1", "rook", "QUEUED");
   useOrdinaryQueuedDeliveries.getState().hide(["m1"]);

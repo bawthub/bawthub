@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { readGit } from "./git";
+import { openWorktree } from "./repoWorktrees";
 
 export type SnapshotEvidenceInput = {
   id: string;
@@ -206,7 +207,9 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       // A live task worktree shares the object store: its branch commits prove
       // the edit was committed there even before that branch reaches canonical.
       if (!await missing(worktree)) {
-        const tip = await git(worktree, ["rev-parse", "--verify", "HEAD"]).then((out) => out.toString().trim(), () => "");
+        // Its `.git` file can name a path only the bots' container has.
+        const checkout = await openWorktree(root, worktree);
+        const tip = checkout ? await git(checkout, ["rev-parse", "--verify", "HEAD"]).then((out) => out.toString().trim(), () => "") : "";
         const branchCommit = /^[a-f0-9]{40,64}$/.test(tip) ? await findCommit(await history(tip)) : null;
         if (branchCommit) {
           return { ...unknown, state: "committed", reason: "snapshot_in_worktree_branch", commit_hash: branchCommit };

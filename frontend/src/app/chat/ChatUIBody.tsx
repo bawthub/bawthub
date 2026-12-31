@@ -10,7 +10,7 @@ import { useIdentityColorMapState } from "@/lib/useIdentityColors";
 import { useChatStream, useChatStreamActions } from "./stream/ChatStreamContext";
 import { useChatDialogState } from "./useChatDialogState";
 import { useChatBotState } from "./useChatBotState";
-import { useChatDraftSetter } from "./useChatUiStore";
+import { chatBoxKey, useChatDraftSetter } from "./useChatUiStore";
 import { useActiveBot } from "@/app/useSelectedBot";
 import { AnchorModeProvider } from "./AnchorContext";
 import { ChatPaneBotContext } from "./chatPaneBot";
@@ -162,7 +162,8 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // subscription re-renders the entire chat tree per character (~1.3s INP).
   // ChatUI only ever clears it (setter, no subscription) and reads it
   // point-in-time inside handleSend via getChatDraft().
-  const setInputValue = useChatDraftSetter(selectedBot);
+  const boxKey = chatBoxKey(selectedBot, selectedThread);
+  const setInputValue = useChatDraftSetter(boxKey);
   // A send in progress that no stream or turn shows yet; useTurnActive adds the rest.
   const [isLoading, setIsLoading] = useState(false);
   // isLoadingHistory / isLoadingOlder / historyPrimed moved into
@@ -182,10 +183,10 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // (chat.tts_output_instructions). It replaces the separate TTS-prefix toggle.
   const { enabled: ttsMode } = useChatVoicePrefs(selectedBot);
 
-  // Image attachments — keyed by `selectedBot` so attaching an image to codex
-  // does not show on snark after a bot switch.
-  const imageAttach = useImageAttachments(selectedBot, { allowFiles: true });
-  useSavedAttachments(selectedBot, selectedUser, { threadId: selectedThread ?? null, isPrivate: privateThread });
+  // Image attachments — keyed by the box, so attaching an image here does not
+  // show in another bot or another of this bot's conversations.
+  const imageAttach = useImageAttachments(boxKey, { allowFiles: true });
+  useSavedAttachments(boxKey, selectedUser, { threadId: selectedThread ?? null, isPrivate: privateThread });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Bot metadata from shared react-query cache (no extra fetch). Continuity /

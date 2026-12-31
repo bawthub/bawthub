@@ -73,8 +73,8 @@ export default function ChatModesPanel<B extends PanelBot>({
   const [query, setQuery] = useState("");
   const noBotsMessage = useBotListMessage("No bots available");
   const t = toneOf(tone, "emerald");
-  // During a call the avatar page keeps the call's bot; a switch made there
-  // still names who Messages, History and Turn Log open.
+  // A switch made here names who Messages, History and Turn Log open. On the
+  // avatar page the name follows the bot showing: a call may not move (TASK-4991).
   const [picked, setPicked] = useState<string | null>(null);
   const bot = bots.find((b) => b.slug === (picked ?? botSlug)) ?? bots[0] ?? null;
   const slug = bot?.slug ?? null;
@@ -126,7 +126,7 @@ export default function ChatModesPanel<B extends PanelBot>({
                   type="button"
                   data-menu-item=""
                   aria-current={active ? "true" : undefined}
-                  onClick={() => { setPicked(b.slug); onSelectBot(b.slug); setSwitching(false); setQuery(""); }}
+                  onClick={() => { if (current !== "avatar") setPicked(b.slug); onSelectBot(b.slug); setSwitching(false); setQuery(""); }}
                   style={rowStyle(active)}
                   className={`${rowClass(active)} w-full text-left`}
                 >

@@ -58,7 +58,8 @@ export function followRenamedBots(bots: readonly RoutableBot[]): void {
     useSplitView.setState({ pinnedBot, extraPanes, autopilotOff });
   }
 
-  const byBot = movedKeys(useChatUiStore.getState().byBot, current);
+  // A side chat's or an opened conversation's box is the bot's ID, "#" and which one.
+  const byBot = movedKeys(useChatUiStore.getState().byBot, (key) => key.replace(/^[^#]+/, current));
   if (byBot) useChatUiStore.setState({ byBot });
   const mutedByBot = movedKeys(useSpeakerMuteStore.getState().mutedByBot, current);
   if (mutedByBot) useSpeakerMuteStore.setState({ mutedByBot });

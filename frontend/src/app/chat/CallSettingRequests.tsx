@@ -11,6 +11,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { onAppEvent } from "@/lib/appEvents";
+import { answerBotRequest, isBotRequest, isFresh, type BotRequest } from "@/lib/botRequest";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { usePreference } from "@/lib/preferences";
 import { useBots, visibleBots } from "@/lib/useBots";
@@ -18,7 +19,6 @@ import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useSpotlight } from "../spotlight/SpotlightContext";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { useVoiceCallControls } from "../voiceCallControls";
-import { isFresh } from "./autopilot";
 import { runCallAction } from "./callActionList";
 import { answerCallSetting, type CallSettingContext, type EarlierValues } from "./callSettingList";
 import { readEffort } from "./ReasoningEffortControl";
@@ -28,17 +28,11 @@ import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { voiceOwnSpeed } from "./voice/useRenameVoice";
 import { useVoiceFavorites } from "./voice/voiceTags";
 
-interface CallRequest {
-  request_id: string;
-  bot_id: string;
-  ts: number;
-  expires_in: number;
-}
-interface CallSettingEvent extends CallRequest {
+interface CallSettingEvent extends BotRequest {
   setting?: string | null;
   value?: string | null;
 }
-interface CallActionEvent extends CallRequest {
+interface CallActionEvent extends BotRequest {
   action: string;
   text?: string | null;
   /** The bot's turn has a saved message of the user's own. */
@@ -46,11 +40,6 @@ interface CallActionEvent extends CallRequest {
   /** Only the window that sent this message acts; none: the window on the call. */
   message_id?: string | null;
 }
-
-const isCallRequest = (value: unknown): value is CallRequest => {
-  const v = value as Partial<CallRequest> | null;
-  return !!v && typeof v.request_id === "string" && typeof v.bot_id === "string";
-};
 
 const SEEN_LIMIT = 50;
 /** Kept across calls in this window, so "put it back" still works after a redial. */
@@ -63,20 +52,6 @@ const callWith = (bot: string) => {
   const call = useVoiceCallControls.getState().localControls;
   return call?.inCall && call.callBot === bot ? call : null;
 };
-
-/** True only when the server took it: a request the tool gave up on changes nothing. */
-async function report(event: CallRequest, body: { claimed: true } | { answer: unknown }): Promise<boolean> {
-  try {
-    const response = await fetch(`/api/chat/proxy/v1/ui/call-setting/${encodeURIComponent(event.request_id)}/answer`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ bot_id: event.bot_id, ...body }),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
 
 export default function CallSettingRequests() {
   const queryClient = useQueryClient();
@@ -125,15 +100,15 @@ export default function CallSettingRequests() {
     return answerCallSetting(event, ctx, earlier);
   };
 
-  const run = async <E extends CallRequest>(event: E, isHere: boolean, carryOut: (event: E) => unknown) => {
-    if (!isHere || !isFresh(event, Date.now()) || !(await report(event, { claimed: true }))) return;
+  const run = async <E extends BotRequest>(event: E, isHere: boolean, carryOut: (event: E) => unknown) => {
+    if (!isHere || !isFresh(event, Date.now()) || !(await answerBotRequest(event, { claimed: true }))) return;
     const answer = await Promise.resolve().then(() => carryOut(event))
       .catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
-    await report(event, { answer });
+    await answerBotRequest(event, { answer });
   };
 
   const receive = useEffectEvent((detail: unknown, kind: "action" | "setting") => {
-    if (!isCallRequest(detail) || seen.current.includes(detail.request_id)) return;
+    if (!isBotRequest(detail) || seen.current.includes(detail.request_id)) return;
     seen.current = [...seen.current.slice(1 - SEEN_LIMIT), detail.request_id];
     queue.current = queue.current.then(() => {
       const onCall = !!callWith(detail.bot_id);

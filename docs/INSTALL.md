@@ -70,13 +70,17 @@ Other useful options:
 
 ### What bots can reach
 
+**Bots work in a space of their own from the start.** There they can make files, run commands, install packages and use the internet. They can't reach your computer, your router, other devices at home or your saved logins from it. One exception: for up to a minute after your internet provider changes your home's public address, they could reach what your router already opens to the internet. If your home has more than one public address, list the others as `BAWT_WORKSPACE_REFUSED` in `~/bawthub/deploy/tenant.env`. We've tested this on Linux and Windows 11, but [not on a Mac](SECURITY_DESIGN.md#what-isnt-protected).
+
 **On a new install, bots can't use the computer you install on until an admin allows it in BawtHub.** The installer only prepares a login for them. BawtHub asks when a bot first needs it, and you can change your answer any time in **Settings > Computer access**. If you allow it, they can run commands and use Docker as your user. That lets them look after BawtHub and work on your projects, but it also means they can change anything you can. A bot tricked by a web page or a repo could then get at your saved API keys and logins. **On Windows, it currently also gives them full administrator rights on the PC, without Windows asking you.** Installs from before this choice existed have it on; the installer says so when it finishes, and BawtHub asks once whether to keep it. To leave the login out entirely, add `--host-access off` when you install, or remove it later:
 
 ```bash
 bash ~/bawthub/deploy/install.sh configure --host-access off
 ```
 
-That keeps bots off the computer. A bot can still show you a live preview of BawtHub from its own workspace. The preview has its own limited access to the database, without passwords or sign-in data.
+That removes the login only. Turn **Settings > Computer access** off too: while it's on, bots can still reach your home network without the login. [How BawtHub protects your computer and your keys](SECURITY_DESIGN.md) covers the design and its limits.
+
+With computer access on, a bot can still show you a live preview of BawtHub even without that login. The preview has its own limited access to the database, without passwords or sign-in data.
 
 ## The free HTTPS address
 

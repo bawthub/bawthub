@@ -177,6 +177,28 @@ test("the old /api/chat/playground path is gone, not proxied to llm-bawt", async
   }
 });
 
+test("what a page saves is read and written as the signed-in user, and only as text", async () => {
+  const path = `/api/playground/${ID}/saved`;
+  const read = await call(path, {}, () => Response.json({ version: 1, data: { ella: "1" } }));
+  assert.deepEqual(await read.response.json(), { version: 1, data: { ella: "1" } });
+  assert.equal(read.seen[0].url.searchParams.get("user"), "test-user");
+
+  const save = (body: unknown) => call(path, { method: "POST", body: JSON.stringify(body) }, () => Response.json({ version: 2 }));
+  const batch = { seq: 3, changes: { ella: "1", sam: null } };
+  const body = { client: "phone", batches: [batch] };
+  const saved = await save({ ...body, user: "someone-else" });
+  assert.equal(saved.response.status, 200);
+  assert.equal(saved.seen[0].url.pathname, `/v1/playground/${ID}/saved`);
+  assert.equal(saved.seen[0].url.searchParams.get("user"), "test-user");
+  assert.deepEqual(JSON.parse(String(saved.seen[0].init?.body)), body);
+  for (const bad of [null, { client: "phone" }, ...[null, { ...batch, seq: "3" }, { ...batch, changes: ["x"] }, { ...batch, changes: { ella: 1 } }].map((one) => ({ ...body, batches: [one] }))]) {
+    const refused = await save(bad);
+    assert.equal(refused.response.status, 400);
+    assert.equal(refused.seen.length, 0);
+  }
+  assert.equal((await save({ ...body, batches: [{ seq: 3, changes: { big: "x".repeat(9_000_000) } }] })).response.status, 413);
+});
+
 test("the bell entry is fixed to the Playground page and keyed by artifact", () => {
   const parsed = parsePlaygroundNotification({ artifactId: ID, botId: "vex", userId: "test-user",
     title: "Vex sent you an artifact", message: "Sunset", link: "https://evil.example" });

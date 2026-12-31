@@ -145,6 +145,7 @@ class FakeSTT:
         self.pause_prediction = SimpleNamespace(value=0.0)  # "someone is talking"
         self.send_audio = AsyncMock()
         self.received_words = 0
+        self.sent_samples, self.current_time = 0, 0.0
 
     def __aiter__(self):
         async def gen():

@@ -44,6 +44,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["coming_up_changed", "app:coming-up-changed"],
   // TASK-4090: what a bot remembers about one user changed, with the rows and the update's state.
   ["companion_memory", "app:companion-memory-changed"],
+  // TASK-4985: a bot plays a move on its avatar, or asks which it has (useBotMoves).
+  ["avatar_animation", "app:avatar-animation"],
   // TASK-3460: a bot put a saved preset on the user's avatar (AvatarViewer).
   ["avatar_preset_changed", "app:avatar-preset-changed"],
   // TASK-3889: the user picked another avatar, maybe on another device (preferences store).
@@ -64,6 +66,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["media_library_changed", "app:media-library-changed"],
   // TASK-4127: the picture and video models or their defaults changed, with the whole library.
   ["media_models_changed", "app:media-models-changed"],
+  // TASK-4926: a Playground page saved something, with the keys that changed (savedPage).
+  ["playground_saved", "app:playground-saved"],
   // TASK-4701: the web search settings were saved or a source was tested, with the settings.
   ["search_settings_changed", "app:search-settings-changed"],
   // TASK-4777: remote access moved on a step, with what is set up (Settings › Phone app).

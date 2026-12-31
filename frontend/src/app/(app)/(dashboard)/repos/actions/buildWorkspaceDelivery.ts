@@ -20,8 +20,9 @@ export function buildWorkspaceDelivery(input: WorkspaceDeliveryInput) {
   if (!userId) throw new Error("A user is required for a UI-initiated repository request");
   if (!targetBotId) throw new Error("A target bot is required for a repository request");
 
+  // No sender_bot_id: a person sends this, and any name there is checked as a
+  // bot the person must be allowed to see (TASK-5005).
   return {
-    sender_bot_id: "unknown",
     author_entity_type: "user" as const,
     author_entity_id: userId,
     target_bot_id: targetBotId,

@@ -1,6 +1,6 @@
 # Privacy and outside services
 
-BawtHub runs on your own computer. This page lists what we know leaves it: who gets it, what they get, and how to turn it off.
+BawtHub runs on your own computer. This page lists what we know leaves it: who gets it, what they get, and how to turn it off. For what bots can reach on it, see [How BawtHub protects your computer and your keys](SECURITY_DESIGN.md).
 
 ## The short version
 
@@ -93,7 +93,7 @@ These happen without you connecting anything.
 ### Pictures and Playground pages
 
 - **Who:** any site named in a bot's reply, a task or a Playground page.
-- **What is sent:** your browser loads the picture straight from that site. A Playground page is a small web page written by a bot. It can load files from other sites, and can send them anything that's in the page itself. It can't read your BawtHub sign-in or chats.
+- **What is sent:** your browser loads the picture straight from that site. A Playground page is a small web page written by a bot. It can load files from other sites, and can send them anything that's in the page itself, including what you typed or ticked in it. What a page saves is kept in your BawtHub, separately for each page, until you delete that page forever. It can't read your BawtHub sign-in, your chats or another page's data.
 - **When:** the picture comes into view, or you open the page.
 - **What they can see:** the web address that was asked for, and your browser type. A web address can itself contain text.
 - **Turn it off:** there's no switch.

@@ -39,6 +39,7 @@ import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
 import ArtifactPopupHost from "../chat/ArtifactPopupHost";
 import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { useChatFollowsCall } from "../useChatFollowsCall";
+import SwitchRefusedToast from "../avatar/SwitchRefusedToast";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
 import { useFocusSurface } from "../chat/stream/focusRegistry";
 import {
@@ -366,6 +367,7 @@ export default function AppLayout({
                   DB-backed bell above; dies on reload. */}
               {/* TASK-3300: the desktop avatar window shows no toasts or relay pills. */}
               {!DESKTOP_AVATAR && <NotificationHost />}
+              {!DESKTOP_AVATAR && <SwitchRefusedToast />}
             </SpotlightProvider>
           </ChatStreamProvider>
         </VoiceCapabilityProvider>

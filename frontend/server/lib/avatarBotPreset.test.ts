@@ -84,15 +84,32 @@ describe("bot avatar presets (TASK-3460)", () => {
 });
 
 describe("changing the avatar by name (TASK-4510)", () => {
-  it("saves the choice and tells open viewers, matching a name as it is spoken", async () => {
+  it("wears it just for now and saves nothing, matching a name as it is spoken (TASK-4992)", async () => {
     for (const [said, path] of [["moss fox", "/models/sample.vrm"], ["Night-Owl", "/models/owl/owl.vrm"], ["robot (glb)", "/models/robot/robot.glb"]]) {
       const { db, savePref } = fakeDb(SHOWN);
       const publish = publisher();
-      await changeBotAvatar("u", "b", { avatar: said }, db, publish, models);
-      assert.equal(savePref.mock.calls[0].arguments[0].update.value, JSON.stringify(path), said);
-      assert.deepEqual(publish.model.mock.calls[0].arguments, ["u", path], said);
+      const out = await changeBotAvatar("u", "b", { avatar: said }, db, publish, models);
+      assert.equal(savePref.mock.callCount(), 0, said);
+      assert.deepEqual(publish.model.mock.calls.map((call) => call.arguments), [["u", path, { scope: "now", bot: "b" }]], said);
+      assert.equal(out.just_for_now, path === "/models/sample.vrm" ? undefined : true, said);
       assert.equal(publish.preset.mock.callCount(), 0);
     }
+  });
+
+  it("saves the default only when asked for it, and leaves a pinned bot in its own (TASK-4992)", async () => {
+    const owl = "/models/owl/owl.vrm";
+    for (const [pins, told] of [
+      [undefined, [["u", owl], ["u", owl, { scope: "now", bot: "b" }]]],
+      [{ b: "/models/sample.vrm" }, [["u", owl]]],
+    ] as const) {
+      const { db, savePref } = fakeDb({ ...SHOWN, pins });
+      const publish = publisher();
+      const out = await changeBotAvatar("u", "b", { avatar: "night owl", setDefault: true }, db, publish, models);
+      assert.equal(savePref.mock.calls[0].arguments[0].update.value, JSON.stringify(owl));
+      assert.deepEqual(publish.model.mock.calls.map((call) => call.arguments), told);
+      assert.equal(out.just_for_now, undefined);
+    }
+    await assert.rejects(changeBotAvatar("u", "b", { preset: "Dress", setDefault: true }, fakeDb(SHOWN).db, publisher(), models), /needs avatar/);
   });
 
   it("puts on a preset of the new avatar in the same change", async () => {

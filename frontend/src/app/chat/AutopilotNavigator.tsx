@@ -12,7 +12,6 @@ import { wasSentHere } from "./voice/speakerClaims";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import {
   ackUiNavigate,
-  isFresh,
   isUiNavigateEvent,
   runAutopilot,
   showsArtifactPopup,
@@ -20,6 +19,7 @@ import {
   type AutopilotView,
 } from "./autopilot";
 import { onAppEvent } from "@/lib/appEvents";
+import { isFresh } from "@/lib/botRequest";
 
 const SEEN_LIMIT = 50;
 /** How long an in-place popup may take to reach the URL. */

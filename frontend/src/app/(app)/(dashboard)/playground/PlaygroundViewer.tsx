@@ -29,8 +29,8 @@ import { useHasTouch } from "@/app/chat/viewport/useTouchDevice";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
-  LINK_MESSAGE, MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, checkArtifactFile, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
-  isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withMediaBridge,
+  LINK_MESSAGE, MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, STORAGE_CHANGED, STORAGE_READY, STORAGE_SAVE, checkArtifactFile, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
+  isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withFrameStorage, withMediaBridge,
   withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
 import { approvalOf, approverName, useApprovals } from "./approveArtifact";
@@ -40,6 +40,8 @@ import { closeTopOverlay } from "@/lib/ui/overlayStack";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
+import type { SavedChange } from "./frameStorage";
+import { MAX_SAVED_CHARS, useSavedPage, type SavedPage } from "./savedPage";
 import { useAppStyledHtml } from "./useAppStyledHtml";
 import { useCopyScreenshot } from "./useCopyScreenshot";
 import { useOpenFrameLink } from "./useOpenFrameLink";
@@ -253,9 +255,9 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
           {/* Only the page waits out of sight: while it loads, or when it can't, that shows (TASK-4731). */}
           <div ref={zoomBox} className={`${fillsViewer(artifact.kind) ? "h-full" : ""} ${ready ? "" : "[&_iframe]:opacity-0"}`}>
             {older
-              ? <ArtifactBody key={older.revision} kind={older.kind} src={versionSrc(src, older.revision)} revision={1}
+              ? <ArtifactBody key={older.revision} id={artifact.id} earlier kind={older.kind} src={versionSrc(src, older.revision)} revision={1}
                   title={artifact.title} filename={older.filename} />
-              : <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />}
+              : <ArtifactBody id={artifact.id} kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />}
           </div>
         </div>
         {full && !shown && keepsGestures && (
@@ -434,14 +436,17 @@ function useViewerBox(anchor: () => HTMLElement | null): ViewerBox | null {
   return box;
 }
 
-function ArtifactBody({ kind, src: contentPath, revision, title, filename }: {
+function ArtifactBody({ id, earlier = false, kind, src: contentPath, revision, title, filename }: {
+  id: string;
+  /** An earlier version: it sees what the page saved, but never changes it. */
+  earlier?: boolean;
   kind: OpenedArtifact["artifact"]["kind"];
   src: string;
   revision: number;
   title: string;
   filename: string | null;
 }) {
-  if (isTextKind(kind)) return <TextBody kind={kind} src={contentPath} revision={revision} title={title} />;
+  if (isTextKind(kind)) return <TextBody id={id} earlier={earlier} kind={kind} src={contentPath} revision={revision} title={title} />;
   const src = revisionSrc(contentPath, revision);
   switch (kind) {
     case "image":
@@ -518,7 +523,9 @@ function MediaBody({ kind, src, title }: { kind: "image" | "video" | "audio"; sr
   );
 }
 
-function TextBody({ kind, src, revision, title }: {
+function TextBody({ id, earlier, kind, src, revision, title }: {
+  id: string;
+  earlier: boolean;
   kind: TextKind;
   src: string;
   revision: number;
@@ -526,6 +533,7 @@ function TextBody({ kind, src, revision, title }: {
 }) {
   const [state, setState] = useState<{ text: string } | { deleted: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const saved = useSavedPage(kind === "html" ? id : null);
   useEffect(() => {
     // A revision refetches in place: the previous text stays up until the new
     // text arrives, so the scroll container keeps its position.
@@ -544,14 +552,23 @@ function TextBody({ kind, src, revision, title }: {
     return state.deleted ? <LoadFailed message={DELETED} />
       : <LoadFailed onRetry={() => { setState(null); setAttempt((n) => n + 1); }} />;
   }
-  return <ArtifactText kind={kind} text={state.text} title={title} />;
+  // Never without its saved data: it would look empty, and save that over the real thing.
+  if (saved.failed) return <LoadFailed onRetry={saved.retry} />;
+  if (kind === "html" && !saved.page) return <BodyLoading />;
+  return <ArtifactText kind={kind} text={state.text} title={title} saved={saved.page} earlier={earlier} />;
 }
 
 export type TextKind = "html" | "markdown" | "text";
 
+type SavedData = {
+  /** What the page saved (TASK-4926); without it, it starts empty and nothing is kept. */
+  saved?: SavedPage | null;
+  earlier?: boolean;
+};
+
 /** A page, document or text once its content is here; PlaygroundPicture draws the same. */
-export function ArtifactText({ kind, text, title }: { kind: TextKind; text: string; title: string }) {
-  if (kind === "html") return <StyledHtmlFrame html={text} title={title} />;
+export function ArtifactText({ kind, text, title, ...data }: { kind: TextKind; text: string; title: string } & SavedData) {
+  if (kind === "html") return <StyledHtmlFrame html={text} title={title} {...data} />;
   if (kind === "markdown") {
     return <div className="pg-doc px-4 py-4"><RichMarkdown content={text} /></div>;
   }
@@ -559,7 +576,7 @@ export function ArtifactText({ kind, text, title }: { kind: TextKind; text: stri
 }
 
 /** Opt-in app styles (TASK-3550) wait for the stylesheet; plain artifacts go straight in. */
-function StyledHtmlFrame({ html, title }: { html: string; title: string }) {
+function StyledHtmlFrame({ html, title, ...data }: { html: string; title: string } & SavedData) {
   // The frame's own width, not the window's: beside a pinned chat it can be phone-wide on a desktop.
   const box = useRef<HTMLDivElement>(null);
   const [phone, setPhone] = useState(false);
@@ -577,14 +594,15 @@ function StyledHtmlFrame({ html, title }: { html: string; title: string }) {
     <div ref={box} className="h-full w-full">
       {styled === null
         ? <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-white/50" /></div>
-        : <HtmlFrame html={styled} title={title} />}
+        : <HtmlFrame html={styled} title={title} {...data} />}
     </div>
   );
 }
 
-function frameDocument(html: string, scroll: FrameScroll | null): { doc: string; paths: Set<string> } {
+function frameDocument(html: string, scroll: FrameScroll | null, saved: SavedPage | null): { doc: string; paths: Set<string> } {
   const bridged = withMediaBridge(html);
-  return { doc: withScrollBridge(bridged.html, scroll) + CAPTURE_LISTENER, paths: bridged.paths };
+  const page = withFrameStorage(withScrollBridge(bridged.html, scroll), [...saved?.values ?? []], MAX_SAVED_CHARS);
+  return { doc: page + CAPTURE_LISTENER, paths: bridged.paths };
 }
 
 /**
@@ -592,15 +610,40 @@ function frameDocument(html: string, scroll: FrameScroll | null): { doc: string;
  * scripts but can't reach the app's origin, cookies or storage. The frame
  * reports its scroll position, so a revision's new document opens where the
  * reader was. Embedded uploads reach it through the viewer (withMediaBridge),
- * limited to the upload paths its own HTML names.
+ * limited to the upload paths its own HTML names. What it saves goes through the
+ * viewer too, which keeps it under the item the frame was opened for.
  */
-function HtmlFrame({ html, title }: { html: string; title: string }) {
+function HtmlFrame({ html, title, saved = null, earlier = false }: { html: string; title: string } & SavedData) {
   const frame = useRef<HTMLIFrameElement>(null);
   const scroll = useRef<FrameScroll | null>(null);
   const media = useRef(new Map<string, Promise<Blob | null>>());
   const allowed = useRef<Set<string>>(new Set());
   const openLink = useOpenFrameLink();
   const followed = useEffectEvent((href: string) => openLink(href, frame.current));
+  useEffect(() => {
+    if (!saved || earlier) return;
+    // How many of the page's own changes had arrived when another was sent to it.
+    let heard = 0;
+    const post = (changes: SavedChange[], whole: boolean) =>
+      frame.current?.contentWindow?.postMessage({ type: STORAGE_CHANGED, changes, whole, heard }, "*");
+    const tell = (changes: SavedChange[]) => post(changes, false);
+    const onMessage = (event: MessageEvent) => {
+      if (!event.source || event.source !== frame.current?.contentWindow) return;
+      const data = event.data as { type?: unknown; key?: unknown; value?: unknown; count?: unknown } | null;
+      if (data?.type === STORAGE_READY) {
+        heard = 0;
+        // Anything that changed while the page was loading.
+        post([...saved.values], true);
+      } else if (data?.type === STORAGE_SAVE && typeof data.key === "string" && typeof data.count === "number"
+        && (data.value === null || typeof data.value === "string")) {
+        heard = data.count;
+        saved.change(data.key, data.value, tell);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    const stop = saved.listen(tell);
+    return () => { window.removeEventListener("message", onMessage); stop(); };
+  }, [saved, earlier]);
   useEffect(() => {
     const controller = new AbortController();
     const onMessage = (event: MessageEvent) => {
@@ -633,13 +676,13 @@ function HtmlFrame({ html, title }: { html: string; title: string }) {
     };
   }, []);
   // Read the last reported position when the document changes, not on every render.
-  const [framed, setFramed] = useState(() => ({ ...frameDocument(html, null), load: 0 }));
+  const [framed, setFramed] = useState(() => ({ ...frameDocument(html, null, saved), load: 0 }));
   const shown = useRef(html);
   useEffect(() => {
     if (shown.current === html) return;
     shown.current = html;
-    setFramed((was) => ({ ...frameDocument(html, scroll.current), load: was.load + 1 }));
-  }, [html]);
+    setFramed((was) => ({ ...frameDocument(html, scroll.current, saved), load: was.load + 1 }));
+  }, [html, saved]);
   // Layout effect: the allow-list is in place before the new frame's script can ask.
   useLayoutEffect(() => {
     allowed.current = framed.paths;

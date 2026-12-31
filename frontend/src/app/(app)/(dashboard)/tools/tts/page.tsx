@@ -8,40 +8,37 @@ import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useBots } from "@/lib/useBots";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { Select, Notice } from "@/lib/ui";
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import LoadError from "../_components/LoadError";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import SectionHeader from "../settings/_components/SectionHeader";
-import AzureSection from "./AzureSection";
-import GrokSection from "./GrokSection";
-import MoshiSection from "./MoshiSection";
 import DefaultVoiceSection from "./DefaultVoiceSection";
 import DictationSection from "./DictationSection";
 import PlaybackSection from "./PlaybackSection";
-import PocketSection from "./PocketSection";
+import EngineSettings, { type EngineStatus } from "./EngineSettings";
 import TtsPlayground from "./TtsPlayground";
-import VoiceGpuSwitch from "./VoiceGpuSwitch";
+import VoiceDetails, { saveVoicePart, voiceProblem } from "./VoiceDetails";
 import type { AzureCatalogVoice } from "@/app/voiceCatalog/azureCatalog";
 import type { AddProvider } from "@/app/voiceCatalog/addableVoices";
-import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "@/app/chat/voice/VoiceBrowser";
+import VoiceBrowser, { TOOL_BUTTON, type VoiceDetailsSource } from "@/app/chat/voice/VoiceBrowser";
 import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
 import VoiceToolDialog from "./VoiceToolDialog";
-import { requestedTool, type VoiceTool } from "./voiceTools";
+import { requestedTool, tabOf, windowOf, type EngineTab, type VoiceWindow } from "./voiceTools";
 import PageBotUse, { type SwitchBotVoice } from "./PageBotUse";
-import { createTtsSettingsApi, type PlaybackSettings, type TtsConfig } from "./ttsSettingsApi";
+import { createTtsSettingsApi, type PlaybackSettings, type PocketWorkerVoice, type TtsConfig, type TtsVoice, type VoicesChange } from "./ttsSettingsApi";
 import { readCapabilities, type Capabilities } from "./capabilities";
 import { useTtsRestart } from "./useTtsRestart";
 import { useVoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
-import type { VoicesChange } from "./voiceRows";
-import { addSources, addedFromRow } from "@/app/chat/voice/useAddVoice";
-import { VoiceCloningSection } from "@/app/voiceCloning/VoiceCloningPanel";
+import { addedFromRow } from "@/app/chat/voice/useAddVoice";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 // Voices (TASK-946 TTS admin, TASK-3711 library first): the voice browser is
-// the page; studio, playback, engine/GPU and each provider's settings open as
-// dialogs from the header and provider sections, saving via /v1/tts/admin.
+// the page and holds each voice's own settings; studio, playback and Engine
+// settings (every provider, a tab each: TASK-4958) open as windows over it,
+// saving via /v1/tts/admin.
 
 type ProviderStatus = { name: string; configured: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown } };
 
@@ -60,23 +57,34 @@ export default function VoicesPage() {
   const [azureCatalog, setAzureCatalog] = useState<AzureCatalogVoice[] | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
-  // TASK-3711: which tool dialog is open. The address can ask for one, also
-  // while the page is already on screen (TASK-4957). Closing it or choosing
-  // another clears that request, so the same link works again.
+  // Which window is open, and Engine settings' tab. The address can ask for
+  // one, also while the page is already on screen (TASK-4957). Closing it or
+  // choosing another clears that request, so the same link works again.
   const [searchParams, setSearchParams] = useSearchParams();
   const asked = requestedTool(searchParams, useLocation().hash);
-  const [tool, setToolState] = useState(asked);
+  const [tool, setToolState] = useState<VoiceWindow | null>(asked && windowOf(asked));
+  const [tab, setTabState] = useState<EngineTab>(tabOf(asked) ?? "moshi");
+  // The engine's status row: null opens it only when something needs attention.
+  const [showStatus, setShowStatus] = useState<boolean | null>(asked === "engine" ? true : null);
   const [lastAsked, setLastAsked] = useState(asked);
   if (asked !== lastAsked) {
     setLastAsked(asked);
-    if (asked) setToolState(asked);
+    if (asked) {
+      setToolState(windowOf(asked));
+      setTabState(tabOf(asked) ?? tab);
+      if (asked === "engine") setShowStatus(true);
+    }
   }
-  const setTool = useCallback((next: VoiceTool | null) => {
-    setToolState(next);
+  const clearRequest = useCallback(() => {
     // Setting the params drops the hash too.
     if (asked) { const copy = new URLSearchParams(searchParams); copy.delete("tool"); setSearchParams(copy, { replace: true }); }
   }, [asked, searchParams, setSearchParams]);
-  const [focusProvider, setFocusProvider] = useState<AddProvider | null>(null);
+  const setTool = useCallback((next: VoiceWindow | null) => {
+    setToolState(next);
+    setShowStatus(null);
+    clearRequest();
+  }, [clearRequest]);
+  const setTab = (next: EngineTab) => { setTabState(next); clearRequest(); };
   const isAdmin = useIsAdmin();
   const { bots } = useBots();
   const botIcon = useBotIcon();
@@ -87,6 +95,9 @@ export default function VoicesPage() {
 
   const preview = useVoiceAudition(backendServerUrl);
   const restart = useTtsRestart(backendServerUrl);
+  // Moshi settings were saved and no restart begun since then has finished.
+  const [restartOwed, setRestartOwed] = useState<{ since: string | null } | null>(null);
+  if (restartOwed && restart.completed && restart.operationId !== restartOwed.since) setRestartOwed(null);
   const { reloadVoices } = useVoiceCatalog(backendServerUrl);
 
   // Reads can overlap (mount, voice_cloning changes, resync); only the
@@ -147,38 +158,60 @@ export default function VoicesPage() {
     });
   }, []);
 
-  // After a rename or delete: fresh voices only, so unsaved settings stay put.
-  const onReloadVoices = useCallback(async () => {
-    const fresh = await api.getConfig();
-    for (const provider of ["moshi", "pocket", "azure", "grok"] as const) {
-      const voices = fresh.providers[provider]?.voices;
-      if (voices) onVoicesChange(provider, () => voices as never);
-    }
-  }, [api, onVoicesChange]);
-
-  // Keep the page snapshot current so the playground follows the saved gain.
-  const onPlaybackSaved = useCallback((settings: PlaybackSettings) => {
-    setConfig((prev) => prev && {
-      ...prev,
-      providers: { ...prev.providers, playback: { ...prev.providers.playback, settings } },
+  // Keep the page's copy current: other windows, rows and previews read it.
+  const onSettingsSaved = useCallback((provider: EngineTab | "playback", settings: object) => {
+    setConfig((prev) => {
+      const section = prev?.providers[provider];
+      return prev && section ? { ...prev, providers: { ...prev.providers, [provider]: { ...section, settings } } } : prev;
     });
   }, []);
+  const onPlaybackSaved = useCallback((settings: PlaybackSettings) => onSettingsSaved("playback", settings), [onSettingsSaved]);
 
-  // A voice row's studio button: swap its settings dialog for the studio.
+  // Whether each saved clone is ready to speak. Null: not known.
+  // Only an admin is sent the settings.
+  const pocket = isAdmin ? config?.providers.pocket : undefined;
+  const pocketOn = !!pocket?.settings.enabled;
+  const pocketVoices = pocket?.voices;
+  const [pocketWorker, setPocketWorker] = useState<PocketWorkerVoice[] | null>(null);
+  useEffect(() => {
+    if (!pocketOn || !pocketVoices?.length) return;
+    let current = true;
+    api.pocketWorkerVoices().then((read) => { if (current) setPocketWorker(read.voices); })
+      .catch(() => { if (current) setPocketWorker(null); });
+    return () => { current = false; };
+  }, [api, pocketOn, pocketVoices]);
+
+  // A voice's own studio button.
   const openInStudio = useCallback((voiceId: string) => {
     setStudioVoiceId(voiceId);
     setTool("studio");
   }, [setTool]);
 
-  const engineState = restart.busy ? "restarting" : restart.uncertain ? "restart unconfirmed" : restart.ttsUp === null ? "checking" : restart.ttsUp ? "running" : "down";
+  const refreshAll = () => { restart.refresh(); void load(); };
+  const askRestart = async () => {
+    if (await confirmAction({
+      title: "Restart the speech engine?", description: "Speech stops briefly for everyone, including any call.", confirmLabel: "Restart", tone: "warn",
+    })) await restart.restart();
+  };
+  // An idle Moshi is off on purpose and starts on its next use (TASK-1678).
+  const power = providers?.find((p) => p.name === "moshi")?.extras?.power;
+  const asleep = restart.ttsUp === false && typeof power === "string" && power !== "awake";
+  const [label, tone]: [string, EngineStatus["tone"]] = restart.busy ? ["Engine restarting", "wait"]
+    : restart.uncertain ? ["Restart unconfirmed", "bad"]
+      : restart.ttsUp === null ? ["Checking the engine", "wait"]
+        : restart.ttsUp ? ["Engine running", "ok"]
+          : asleep ? [power === "waking" ? "Engine starting" : "Engine asleep, starts on next use", "ok"] : ["Engine down", "bad"];
+  const status: EngineStatus = {
+    label, tone, trouble: tone === "bad" || !!restartOwed || !!restart.message,
+    restarting: restart.busy, restartNeeded: !!restartOwed, message: restart.message,
+    restartConfigured: !!capabilities?.restart_configured,
+    refreshing: loading, onRefresh: refreshAll, onRestart: () => void askRestart(),
+  };
   useToolsPageControls("/voice/voices", !isAdmin ? {} : {
-    status: {
-      label: `TTS ${restart.busy ? "restarting" : restart.uncertain ? "restart unconfirmed" : restart.ttsUp === null ? "checking" : restart.ttsUp ? "healthy" : "down"}`,
-      className: restart.busy ? "text-cyan-100" : restart.uncertain ? "text-amber-100" : restart.ttsUp === null ? "text-white/65" : restart.ttsUp ? "text-emerald-100" : "text-rose-100",
-    },
+    status: { label, className: { ok: "text-emerald-100", wait: "text-cyan-100", bad: "text-amber-100" }[tone] },
     actions: [
-      { label: "Refresh TTS", Icon: RefreshCw, onClick: () => void load(), busy: loading, disabled: loading || !backendServerUrl },
-      { label: "Restart TTS", Icon: RotateCw, onClick: () => void restart.restart(),
+      { label: "Refresh TTS", Icon: RefreshCw, onClick: refreshAll, busy: loading, disabled: loading || !backendServerUrl },
+      { label: "Restart TTS", Icon: RotateCw, onClick: () => void askRestart(),
         disabled: restart.busy || !config || !capabilities?.restart_configured, busy: restart.busy },
     ],
   });
@@ -199,29 +232,25 @@ export default function VoicesPage() {
   // Dictation doesn't need the speech engine, so its switch stays when that is down.
   if (!config || !capabilities) return <div className="flex flex-col gap-3"><DictationSection />{failed}</div>;
 
-  const configured = (name: string) => !!providers?.some((p) => p.name === name && p.configured);
-  // TASK-2658: what this install can run. Nothing Moshi or clone-related is
-  // offered while the first status read is pending; a finished but unusable
-  // read (providers null) keeps everything offered.
-  const sources = addSources(providers, true);
-  const moshiOn = providersRead && sources.moshiOn;
-  const pocketCloning = providersRead && sources.pocketCloneOn;
-  // A section's own "Add voice" now means: close its dialog, show its voices.
-  const browseTo = (provider: AddProvider) => { setTool(null); setFocusProvider(provider); };
-  const sectionProps = { api, backendServerUrl, onReloadVoices, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: browseTo };
+  // Not known when the status read gave no usable answer: then nothing is called missing.
+  const isSetUp = (name: EngineTab) => !providersRead ? null : providers === null || providers.some((p) => p.name === name && p.configured);
   const addedTotal = (["moshi", "pocket", "azure", "grok"] as const)
     .reduce((n, p) => n + (config.providers[p]?.voices.filter((v) => v.enabled).length ?? 0), 0);
-  const tool$ = (key: VoiceTool, label: string, icon = true) => (
-    <button type="button" onClick={() => setTool(key)} className={TOOL_BUTTON}>
-      {icon && <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />}{label}
-    </button>
-  );
-  const extras: ProviderExtras = {
-    moshi: { hint: PROVIDER_HINTS.moshi, tools: <>
-      <Link to="/voice/voices/mixer" className={TOOL_BUTTON}>Mixer</Link>{tool$("moshi", "Tune Moshi")}</> },
-    pocket: { hint: PROVIDER_HINTS.pocket, tools: config.providers.pocket ? tool$("pocket", "Settings") : null },
-    azure: { hint: PROVIDER_HINTS.azure, tools: configured("azure") ? tool$("azure", "Settings") : null },
-    grok: { hint: PROVIDER_HINTS.grok, tools: configured("grok") ? tool$("grok", "Settings") : null },
+  const voiceOf = (provider: AddProvider, id: string) =>
+    (config.providers[provider]?.voices as TtsVoice[] | undefined)?.find((v) => v.id === id);
+  const details: VoiceDetailsSource = {
+    problem: (provider, id) => { const voice = voiceOf(provider, id); return voice ? voiceProblem(provider, voice, pocketOn ? pocketWorker : null) : null; },
+    render: (provider, id, guard, onDirty) => {
+      const voice = voiceOf(provider, id);
+      return voice && <VoiceDetails key={`${provider}:${id}`} provider={provider} voice={voice} guardRef={guard} onDirty={onDirty} audition={preview}
+        pocketWorker={pocketOn ? pocketWorker : null} onStudio={() => openInStudio(id)}
+        azure={{ settings: config.providers.azure.settings, meta: azureCatalog?.find((v) => v.id === id) }}
+        onSave={async (part) => {
+          const saved = await saveVoicePart(api, provider, id, part);
+          onVoicesChange(provider, (voices) => voices.map((v) => (v.id === id ? saved as typeof v : v)));
+          await reloadVoices().catch(() => null); // chat's voice list follows
+        }} />;
+    },
   };
   const header = (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -229,20 +258,24 @@ export default function VoicesPage() {
       <span className="flex-1 whitespace-nowrap text-caption text-white/55">{addedTotal} added</span>
       <span className="flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => setTool("studio")} className={TOOL_BUTTON}><AudioLines aria-hidden="true" className="h-3.5 w-3.5" />Speech Studio</button>
-        {tool$("playback", "Playback", false)}
-        {tool$("engine", "Engine & GPU", false)}
+        <button type="button" onClick={() => setTool("playback")} className={TOOL_BUTTON}>Playback</button>
+        <button type="button" onClick={() => setTool("engine")} aria-haspopup="dialog" className={`${TOOL_BUTTON} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
+          <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Engine settings
+        </button>
       </span>
     </header>
   );
 
   return (
-    <ToolsPageShell header={header}>
+    <ToolsPageShell header={header} mainClassName="flex flex-col gap-3">
       {failed}
-      {restart.message && <p role="alert" className={`text-caption ${restart.uncertain ? "text-amber-200" : "text-rose-300"}`}>{restart.message}</p>}
+      {restart.message && tool !== "engine" && <p role="alert" className={`text-caption ${restart.uncertain ? "text-amber-200" : "text-rose-300"}`}>{restart.message}</p>}
 
       <DictationSection />
       {useWithSlug && <PageBotUse slug={useWithSlug} onReady={onBotUseReady} />}
-      <VoiceBrowser backendServerUrl={backendServerUrl} extras={extras} focusProvider={focusProvider} onOpenCloning={() => setTool("pocket")}
+      <VoiceBrowser backendServerUrl={backendServerUrl} details={details}
+        extras={{ moshi: { tools: <Link to="/voice/voices/mixer" className={TOOL_BUTTON}>Mixer</Link> } }}
+        onOpenCloning={() => { setTabState("pocket"); setTool("engine"); }}
         shared={{ config, setConfig, providers, providersRead }}
         onAdded={async (added, use) => {
           await reloadVoices(); // chat's voice list picks it up too
@@ -273,37 +306,10 @@ export default function VoicesPage() {
         </VoiceToolDialog>
       )}
       {tool === "engine" && (
-        <VoiceToolDialog tool={tool} title="Engine & GPU" onClose={() => setTool(null)}>
-          <section className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3 text-body">
-            <span className="flex-[1_1_12rem] text-white/80">Speech engine: {engineState}</span>
-            <button type="button" className={TOOL_BUTTON} disabled={loading} onClick={() => void load()}><RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />Refresh status</button>
-            <button type="button" className={TOOL_BUTTON} disabled={restart.busy || !capabilities.restart_configured} onClick={() => void restart.restart()}><RotateCw aria-hidden="true" className="h-3.5 w-3.5" />Restart speech engine</button>
-          </section>
-          {!capabilities.restart_configured && (
-            <Notice tone="warning" size="sm">The backend has no llm-bawt service token, so this page cannot restart the TTS engine. Restarts go through llm-bawt&apos;s GPU handoff.</Notice>
-          )}
-          <VoiceGpuSwitch onVoiceBack={() => window.location.reload()} />
-        </VoiceToolDialog>
-      )}
-      {tool === "moshi" && (
-        <VoiceToolDialog tool={tool} title="Moshi tuning" size="editor" onClose={() => setTool(null)}>
-          <MoshiSection section={config.providers.moshi} fields={config.moshi_fields} available={providersRead ? moshiOn : null} {...sectionProps} />
-        </VoiceToolDialog>
-      )}
-      {tool === "pocket" && config.providers.pocket && (
-        <VoiceToolDialog tool={tool} title="Pocket settings" size="editor" onClose={() => setTool(null)}>
-          <VoiceCloningSection />
-          <PocketSection section={config.providers.pocket} cloning={providersRead ? pocketCloning : null} {...sectionProps} />
-        </VoiceToolDialog>
-      )}
-      {tool === "azure" && (
-        <VoiceToolDialog tool={tool} title="Azure settings" size="editor" onClose={() => setTool(null)}>
-          <AzureSection section={config.providers.azure} catalog={azureCatalog} {...sectionProps} />
-        </VoiceToolDialog>
-      )}
-      {tool === "grok" && (
-        <VoiceToolDialog tool={tool} title="Grok settings" size="editor" onClose={() => setTool(null)}>
-          <GrokSection section={config.providers.grok} api={api} />
+        <VoiceToolDialog tool={tool} title="Engine settings" size="editor" onClose={() => setTool(null)}>
+          <EngineSettings config={config} api={api} tab={tab} onTab={setTab} isSetUp={isSetUp}
+            status={status} showStatus={showStatus} onShowStatus={setShowStatus}
+            onSaved={onSettingsSaved} onRestartRequired={() => setRestartOwed({ since: restart.operationId })} />
         </VoiceToolDialog>
       )}
     </ToolsPageShell>

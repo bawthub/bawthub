@@ -17,6 +17,8 @@
 import { useEffect } from "react";
 import { notify } from "@/lib/notifications/notify";
 import { endCallInThread, showPrivateThread, useVoiceCallControls } from "../../voiceCallControls";
+import { chatBoxKey, useChatUiStore } from "../useChatUiStore";
+import { notePrivateSession } from "./privateSessions";
 import { endUnlessOpen, leavePrivateThread, lockPrivateThread, tabIsInPrivateThread } from "./privateTab";
 import { threadScopeKey, useThreadStore } from "./useThreadStore";
 
@@ -54,7 +56,10 @@ export function holdPrivateThread(threadId: string, end: End, graceMs = PRIVATE_
 export function usePrivateThreadEnd(botId: string, userId: string | null, threadId: string | null): boolean {
   const scope = threadScopeKey(botId, userId);
   const seen = useThreadStore((s) => !!threadId && !!s.threadsByBot[scope]?.some((t) => t.id === threadId && t.private));
-  if (threadId && (seen || tabIsInPrivateThread(threadId))) latched.add(threadId);
+  if (threadId && (seen || tabIsInPrivateThread(threadId))) {
+    latched.add(threadId);
+    notePrivateSession({ private: true, session_id: threadId }); // so its message box is never saved
+  }
   const privateId = threadId && latched.has(threadId) ? threadId : null;
   const deleteThread = useThreadStore((s) => s.deleteThread);
   useEffect(() => {
@@ -62,6 +67,8 @@ export function usePrivateThreadEnd(botId: string, userId: string | null, thread
     const hidden = showPrivateThread(botId, privateId);
     const release = holdPrivateThread(privateId, () => {
       if (endCallInThread(privateId)) notify.info("Your call ended with the private conversation.", { source: "voice" });
+      // After the call, which leaves its unsent words in this box.
+      useChatUiStore.getState().clearBox(chatBoxKey(botId, privateId));
       void endUnlessOpen(privateId, () => deleteThread(botId, userId, privateId));
     });
     return () => { hidden(); release(); };

@@ -77,7 +77,10 @@ export type SharedTtsConfig = {
 
 /** TASK-3711: every source this install can run loads at once; the browser
  *  shows them grouped by provider. */
-export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) {
+export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig, { showHidden = false }: {
+  /** List saved voices that are switched off in pickers too, marked `hidden`. */
+  showHidden?: boolean;
+} = {}) {
   const api = useMemo(() => createTtsSettingsApi(backendServerUrl), [backendServerUrl]);
   const [ownConfig, setOwnConfig] = useState<TtsConfig | null>(null);
   const config = shared?.config ?? ownConfig;
@@ -142,33 +145,35 @@ export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) 
       pocketIds: new Set(on(config.providers.pocket?.voices ?? []).map((v) => v.id)),
     };
   }, [config]);
+  const markHidden = useCallback((row: AddableVoice): AddableVoice =>
+    showHidden && config && !row.added && findDisabledVoice(row, config.providers) ? { ...row, hidden: true } : row, [showHidden, config]);
   const rows = useMemo<AddableVoice[]>(() => {
     if (!existing || !config) return [];
-    const built = buildAddableVoices(library.libraries, library.azureVoices, { pocketOn, existing, grokVoices: grokVoices ?? [] });
-    const on = <T extends { enabled: boolean }>(list: T[]) => list.filter((v) => v.enabled);
+    const built = buildAddableVoices(library.libraries, library.azureVoices, { pocketOn, existing, grokVoices: grokVoices ?? [] }).map(markHidden);
+    const { moshi, pocket, azure, grok } = config.providers;
     const saved = [
-      ...on(config.providers.moshi.voices).map((v) => ({ provider: "moshi" as const, id: v.id, name: v.name, path: v.config.path_on_server })),
-      ...on(config.providers.pocket?.voices ?? []).map((v) => ({ provider: "pocket" as const, id: v.id, name: v.name })),
-      ...on(config.providers.azure.voices).map((v) => ({ provider: "azure" as const, id: v.id, name: v.name })),
-      ...on(config.providers.grok.voices).map((v) => ({ provider: "grok" as const, id: v.id, name: v.name })),
+      ...moshi.voices.map((v) => ({ provider: "moshi" as const, id: v.id, name: v.name, path: v.config.path_on_server, enabled: v.enabled })),
+      ...([["pocket", pocket?.voices ?? []], ["azure", azure.voices], ["grok", grok.voices]] as const)
+        .flatMap(([provider, voices]) => voices.map((v) => ({ provider, id: v.id, name: v.name, enabled: v.enabled }))),
     ];
-    return [...built, ...savedOnlyRows(built, saved)];
-  }, [existing, config, library.libraries, library.azureVoices, pocketOn, grokVoices]);
+    // Shown voices first: one of those is what a shared catalog row stands for.
+    const listed = [...saved.filter((v) => v.enabled), ...(showHidden ? saved.filter((v) => !v.enabled) : [])];
+    return [...built, ...savedOnlyRows(built, listed)];
+  }, [existing, config, library.libraries, library.azureVoices, pocketOn, grokVoices, markHidden, showHidden]);
   /** Local library recordings (TASK-2133) as Pocket clone rows. */
   const pocketIds = useMemo(() => existing?.pocketIds ?? new Set<string>(), [existing]);
 
   /** Curate the voice; resolves to what the picker should look for. */
   const add = useCallback(async (row: AddableVoice): Promise<AddedVoice> => {
-    if ("saved" in row) return addedFromRow(row);
     let added: AddedVoice;
-    const stale = config ? findDisabledVoice(row, config.providers) : null;
+    const stale = config ? (row.hidden ? findSavedVoice : findDisabledVoice)(row, config.providers) : null;
     if (stale) {
       // Re-enable the curated entry as stored; a Pocket clone can't be re-registered under its id.
       const provider = row.provider, voice = stale;
       await api.putVoice(provider, voice.id, { name: voice.name, enabled: true, config: voice.config });
-      added = row.provider === "moshi"
-        ? { provider, id: voice.id, path: row.entry.path }
-        : { provider, id: voice.id };
+      added = { provider, id: voice.id, path: (voice.config as { path_on_server?: string }).path_on_server };
+    } else if ("saved" in row) {
+      return addedFromRow(row);
     } else if (row.provider === "azure") {
       await api.putVoice("azure", row.azure.id, { name: row.azure.name || row.azure.id, enabled: true, config: {} });
       added = { provider: "azure", id: row.azure.id };
@@ -211,7 +216,14 @@ export function useAddVoice(backendServerUrl: string, shared?: SharedTtsConfig) 
   };
   const errors = [configError, library.azureError, grokError, ...Object.values(library.libraryErrors)].filter(Boolean) as string[];
   // `pocketOn` here means Pocket can copy a voice: every Pocket row in this sheet is a clone.
-  return { rows, pocketIds, loadingBy, failedBy, azureLoading: library.azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, unavailable, needs, sourcesKnown: !!config && providersRead, add, registerPocket, savedOf, refresh, pocketNeedsCloning: pocketEnabled && !pocketOn && providers !== null,
+  const counted = (on: boolean): Record<AddProvider, number> => {
+    const count = (list: { enabled: boolean }[] = []) => list.filter((v) => v.enabled === on).length;
+    const p = config?.providers;
+    return { moshi: count(p?.moshi.voices), pocket: count(p?.pocket?.voices), azure: count(p?.azure.voices), grok: count(p?.grok.voices) };
+  };
+  return { rows, markHidden, pocketIds, loadingBy, failedBy, azureLoading: library.azureLoading, errors, moshiOn, azureOn, grokOn, pocketOn, unavailable, needs, sourcesKnown: !!config && providersRead, add, registerPocket, savedOf, refresh, pocketNeedsCloning: pocketEnabled && !pocketOn && providers !== null,
     /** Curated voices per provider (enabled), for the page's "N added". */
-    addedCount: { moshi: existing?.moshiPaths.size ?? 0, pocket: existing?.pocketIds.size ?? 0, azure: existing?.azureIds.size ?? 0, grok: existing?.grokIds.size ?? 0 } as Record<AddProvider, number> };
+    addedCount: counted(true),
+    /** Saved but switched off in pickers; none unless `showHidden`. */
+    hiddenCount: showHidden ? counted(false) : null };
 }

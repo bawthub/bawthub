@@ -157,6 +157,33 @@ test("a live task worktree's own branch commit counts as committed", async (t) =
   assert.equal(result.reason, "snapshot_in_worktree_branch");
 });
 
+test("a worktree made under another mount is read with nothing discovered first", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const worktreesAbs = path.join(path.dirname(repos[0].abs), ".worktrees");
+  const name = ".wt-backend-bot-TASK-7";
+  const dir = path.join(worktreesAbs, name);
+  git(repos[0].abs, "worktree", "add", "-q", "-b", "task-7", dir);
+  const wired = repos.map((repo) => ({ ...repo, worktreeName: repo.id, worktreesAbs,
+    worktreeRoots: ["/bridge/dev/.worktrees"] }));
+  await writeFile(path.join(dir, "file.txt"), "branch\n");
+  git(dir, "commit", "-qam", "on branch");
+  const commit = git(dir, "rev-parse", "HEAD");
+  const registration = path.basename(git(dir, "rev-parse", "--absolute-git-dir"));
+  const gitDir = path.join(repos[0].abs, ".git", "worktrees", registration);
+  await writeFile(path.join(dir, ".git"), `gitdir: /not-mounted-here/backend/.git/worktrees/${registration}\n`);
+  const at = { path: `/bridge/dev/.worktrees/${name}/file.txt` };
+  // The registration was used again for another folder: not this checkout's commit.
+  await writeFile(path.join(gitDir, "gitdir"), "/not-mounted-here/.worktrees/.wt-backend-other/.git\n");
+  assert.equal((await verifySnapshot(snapshot(0, "branch\n", at), wired)).state, "unknown");
+  await writeFile(path.join(gitDir, "gitdir"), `/not-mounted-here/.worktrees/${name}/.git\n`);
+  const committed = await verifySnapshot(snapshot(0, "branch\n", at), wired);
+  assert.equal(committed.reason, "snapshot_in_worktree_branch");
+  assert.equal(committed.commit_hash, commit);
+  // An edit made there since then is not committed.
+  await writeFile(path.join(dir, "file.txt"), "dirty\n");
+  assert.equal((await verifySnapshot(snapshot(0, "dirty\n", { ...at, git_head_sha: commit }), wired)).state, "unknown");
+});
+
 test("commit first, record later: committed in the shared checkout and a live worktree", async (t) => {
   const { repos, snapshot } = await fixture(t);
   const abs = repos[0].abs;

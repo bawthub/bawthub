@@ -1,4 +1,5 @@
 import { desktopChooseBot } from "@/lib/desktopMode";
+import { isAvatarRoute } from "./avatarPane";
 import { forgetRefusal, refuseSwitch, useVoiceCallControls, type SwitchRefused } from "../voiceCallControls";
 
 /**
@@ -15,6 +16,32 @@ export function pickOverlayBot(bot: string, show: (bot: string) => void = deskto
   } else if (!ending && (startRequested || controls?.isStarting)) {
     refuseSwitch(bot, "connecting");
   } else show(bot);
+}
+
+let picked: string | null = null;
+
+/**
+ * TASK-4991: a bot picked in the browser. The avatar page always shows the
+ * call's bot, so there a pick moves the call as in the desktop window; `show`
+ * runs only when nothing has to move first. Any other page just shows the bot.
+ */
+export function pickBot(pathname: string, bot: string, show: (bot: string) => void): void {
+  if (!isAvatarRoute(pathname)) {
+    show(bot);
+    return;
+  }
+  picked = bot;
+  pickOverlayBot(bot, (b) => {
+    picked = null;
+    show(b);
+  });
+}
+
+/** The call moved to `bot`: whether that was picked by hand here. Asked once per move. */
+export function takePickedBot(bot: string): boolean {
+  const byHand = picked === bot;
+  picked = null;
+  return byHand;
 }
 
 export function switchRefusedText({ reason }: SwitchRefused, name: string, onCall: string): string {

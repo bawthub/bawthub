@@ -312,7 +312,7 @@ export function QuickBotChat({
         // again by itself: the server may have taken it before it failed.
         if (giveBackRefused(failure)) return;
         await giveBackUnlessArrived(message, {
-          box: draftScope, boxName, putBack, withdraw,
+          submitKey: draftScope, boxName, putBack, withdraw,
           reason: chatPostUnconfirmed(failure) ? undefined
             : `The server had a problem (${failure instanceof Error ? failure.message : String(failure)}).`,
           takeOut: () => { for (const { id } of posted) imageAttach.removeImage(id); return takeOutOfDraft(draftScope, content); },
