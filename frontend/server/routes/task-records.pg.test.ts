@@ -88,6 +88,23 @@ test("a write says what it expects, and the card tells when it entered its statu
   assert.deepEqual([card.title, card.statusSince], ["Water", onBoard?.statusSince]);
 });
 
+test("TASK-5026: naming the worker as coordinator is refused with the reason, on a new card and an old one", { skip }, async () => {
+  const plain = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ settings: [], bots: [{ slug: "worker", capabilities: ["coordinate"] }] })) as typeof fetch;
+  try {
+    const refused = [409, "worker does the work on this card, so another bot has to coordinate it"];
+    const made = await ask("POST", "tasks", { title: "Rake", agentBotId: "worker", coordinatorBotId: "worker" });
+    assert.deepEqual([made.status, made.body.error], refused);
+    const { rows } = await db!.raw.query(`SELECT 1 FROM "AgentTask" WHERE "title"='Rake'`);
+    assert.equal(rows.length, 0);
+    const card = await ask("POST", "tasks", { title: "Mow", agentBotId: "worker" });
+    const edited = await ask("PATCH", `tasks/${card.body.id}`, { coordinatorBotId: "worker" });
+    assert.deepEqual([edited.status, edited.body.error], refused);
+  } finally {
+    globalThis.fetch = plain;
+  }
+});
+
 test("attaching a design spec approves that version in the Playground, once its card stops asking", { skip }, async () => {
   const pg = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
   const approvals: string[] = [];

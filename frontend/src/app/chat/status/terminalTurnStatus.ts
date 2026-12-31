@@ -11,7 +11,7 @@ import type { TurnActivity } from "../reasoning/turnActivity";
 import { isAskUserQuestionCall } from "../toolIdentity";
 import type {
   ReasoningDeltaEvent, TextDeltaEvent, ToolApprovalRequiredEvent, ToolAwaitResultEvent, ToolEndEvent,
-  ToolExecutingEvent, ToolStartEvent, UpstreamStatusEvent,
+  ToolExecutingEvent, ToolStartEvent, ToolWithdrawnEvent, UpstreamStatusEvent,
 } from "../unifiedEventTypes";
 import { composerTurnStatus, type ComposerTurnTone } from "./composerTurnStatus";
 import type { LiveUpstreamStatus } from "./liveUpstreamStatus";
@@ -27,7 +27,7 @@ interface EndEvent {
 }
 
 export type TerminalTurnEvent =
-  | ToolStartEvent | ToolExecutingEvent | ToolEndEvent | UpstreamStatusEvent | TextDeltaEvent | ReasoningDeltaEvent
+  | ToolStartEvent | ToolExecutingEvent | ToolEndEvent | ToolWithdrawnEvent | UpstreamStatusEvent | TextDeltaEvent | ReasoningDeltaEvent
   | ToolApprovalRequiredEvent | ToolAwaitResultEvent | EndEvent;
 
 interface Turn {
@@ -63,9 +63,13 @@ export function trackTurnStatus() {
     return turn;
   };
 
-  const onTool = (turn: Turn, event: ToolStartEvent | ToolExecutingEvent | ToolEndEvent) => {
+  const onTool = (turn: Turn, event: ToolStartEvent | ToolExecutingEvent | ToolEndEvent | ToolWithdrawnEvent) => {
     const at = turn.calls.findIndex((call) => event.tool_use_id && call.toolUseId ? call.toolUseId === event.tool_use_id : call.callId === event.call_id);
     const call = turn.calls[at];
+    if (event.event === "tool_withdrawn") {
+      if (call?.argsSeq !== undefined) turn.calls.splice(at, 1);
+      return;
+    }
     const when = new Date(event.ts * 1000).toISOString();
     if (event.event === "tool_executing") {
       if (call && !call.executingAt) turn.calls[at] = { ...call, executingAt: when };

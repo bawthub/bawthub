@@ -453,13 +453,13 @@ function Composer(props: ComposerProps): React.ReactElement {
         <DirectMessageBar dm={dm} />
         {props.sideStrip}
         {/* The bar docked above the panel: changed files and agents at the
-            latest message, navigation while reading history, else nothing. Its root must stay the
+            latest message, navigation while reading history, then the queue. The last one's root must stay the
             panel's previous sibling: the square top edge keys off `+`, not
             `:has()` (TASK-3277, see noGroupHas.test.ts). */}
         {props.navigation}
         <div
           data-call-light={call?.light}
-          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl [[data-chat-navigator]+&]:rounded-t-none [[data-changed-files-dock]+&]:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
+          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl [[data-chat-navigator]+&]:rounded-t-none [[data-changed-files-dock]+&]:rounded-t-none [[data-queue-dock]+&]:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
             hasPendingQuestion
               ? "border-amber-400/20 opacity-60 focus-within:opacity-100"
               : "border-[var(--border-default)]"

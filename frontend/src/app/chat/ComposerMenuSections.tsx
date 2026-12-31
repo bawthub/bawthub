@@ -57,10 +57,11 @@ export function ComposerMenuTabs({ idBase, sections, value, onChange }: {
 const ROW = "flex min-h-11 w-full items-center gap-2.5 border-t border-white/5 px-3 first:border-t-0";
 
 /** A setting that is on or off: plain label, visible switch. */
-export function MenuSwitchRow({ icon: Icon, label, hint, checked, onChange, disabled, title }: {
+export function MenuSwitchRow({ icon: Icon, label, hint, warning, checked, onChange, disabled, title }: {
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   hint?: string;
+  warning?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
@@ -73,6 +74,7 @@ export function MenuSwitchRow({ icon: Icon, label, hint, checked, onChange, disa
       <label htmlFor={id} className="min-w-0 flex-1 py-1.5 text-caption text-white/85">
         {label}
         {hint && <span className="block leading-snug text-white/45">{hint}</span>}
+        {warning && <span className="block leading-snug text-amber-300/90">{warning}</span>}
       </label>
       <Switch id={id} on={checked} disabled={disabled} onChange={onChange} className="mx-1 disabled:opacity-100" />
     </div>

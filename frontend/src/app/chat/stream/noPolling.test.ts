@@ -64,6 +64,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/tasks/taskContext/useTaskConversationContext.ts": "one bounded retry of a partial read, not a poll",
   },
   wakeListener: {
+    "app/(app)/(dashboard)/playground/frameBridge.ts": "UI: inside a Playground page's own frame, holds a focus that comes mid-press until the click lands; reads no data",
     "app/(app)/(dashboard)/repos/api.ts": "transport: the workspace EventSource closes while hidden and reopens on return",
     "app/(app)/(dashboard)/tools/campus/CampusScene.tsx": "UI: pause the 3D scene while hidden",
     "app/AvatarViewer.tsx": "UI: pause avatar rendering while hidden",

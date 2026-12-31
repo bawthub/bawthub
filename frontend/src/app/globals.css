@@ -15,9 +15,11 @@
    picks one, never the window's: from 640px the avatar has its own column;
    narrower, it sits with the name above the bubble. Message rows use
    `wide-chat:` where they would use `sm:`. The call's words over a page and in
-   their own window have no transcript around them and keep the column. */
+   their own window have no transcript around them and keep the column. The
+   queue dock's buttons follow the dock's own width. */
 @custom-variant wide-chat {
   @container messages (width >= 640px) { @slot; }
+  @container queue (width >= 651px) { @slot; }
   :is(.call-words, .call-fol) & { @slot; }
 }
 /* TASK-4259: a user message keeps its avatar column on phones as well, where the
@@ -554,7 +556,7 @@ select optgroup {
   to { opacity: 1; transform: none; }
 }
 
-/* The messages slide under the docked bar (navigation or changed files) while
+/* The messages slide under the docked bar (navigation, changed files or the closed queue) while
    it is the first visible row; useBottomStack measures it. Keep the original
    scroll range by adding the same space back inside the transcript; its final
    message clears the glass and the composer stays in place. */
@@ -591,6 +593,7 @@ html[data-typing-short="chat"] {
   & [data-composer-stack] > :not([data-composer-root]),
   & [data-changed-files-dock],
   & [data-chat-navigator],
+  & [data-queue-dock],
   & .composer-glass-panel > [role="note"],
   & [data-composer-turn-slot] > button,
   & [data-last-row] :is([data-turn-receipt], [data-user-receipt]),

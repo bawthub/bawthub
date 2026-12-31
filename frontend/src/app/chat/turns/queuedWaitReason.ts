@@ -31,7 +31,7 @@ const STEER_REFUSAL_WHY: Record<string, string> = {
   queued_send_ahead: "behind your earlier queued message",
 };
 
-/** The label of a message going into the running turn, the user's own or not. */
+/** The label of the user's message going into the running turn. */
 export const STEERING_LABEL = "Queued · delivers after current step";
 
 /** The inline label. Unknown (an older app) keeps the turn wording. */
@@ -51,18 +51,23 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
   return `Queued · sends when ${botName}'s turn ends`;
 }
 
-/** One label for neighbours that wait for the same thing (TASK-4268). */
-export function queuedRunLabel(label: string, count: number): string {
-  return count > 1 ? label.replace(/^(Queued|Held)/, (state) => `${count} ${state.toLowerCase()}`) : label;
+/** When a message in the queue dock goes, in a few words (TASK-5029). */
+export function queueTiming(reason: WaitReason | null, { steering, busy, operation }: { steering: boolean; busy: boolean; operation?: string }): string {
+  if (steering) return "After current step";
+  if (reason?.kind === "live_call") return "After call";
+  if (reason?.kind === "system_hold") {
+    if (reason.gate === "user_stop") return "Paused after Stop";
+    if (reason.gate === "quiesce") return `After ${operation ?? "restart"}`;
+    return reason.gate === "freeze" ? "System frozen" : "Held by the system";
+  }
+  return reason || busy ? "After current turn" : "Waiting to start";
 }
 
 /** What Send now says and costs. Without a system hold it joins the bot's running
  * turn (TASK-3718) or starts one, so it promises neither. Past a hold it goes
- * anyway (TASK-1749), which only the user's own message may: any other isn't
- * offered it (null, TASK-4824). */
-export function sendNowCopy(reason: WaitReason | null, fromOther = false): { label: string; cost?: string } | null {
+ * anyway (TASK-1749), which only the user's own message may. */
+export function sendNowCopy(reason: WaitReason | null): { label: string; cost?: string } {
   if (reason?.kind !== "system_hold") return { label: "Send now" };
-  if (fromOther) return null;
   return reason.gate === "quiesce"
     ? { label: "Send now · restart waits", cost: "Send now: the restart waits for this turn" }
     : { label: "Send now · runs during hold", cost: "Send now: this turn runs while the system is held" };

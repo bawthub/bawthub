@@ -38,9 +38,9 @@ function page(body: string, scroll: FrameScroll | null = null) {
   const parent = { postMessage: (message: Message) => { said.push(message); } };
   const script = [...withScrollBridge("", scroll).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((found) => found[1]).join("\n");
   const history = new History((state) => window.dispatchEvent(Object.assign(new window.Event("popstate"), { state })));
-  const names = ["history", "History", "window", "document", "parent", "addEventListener", "getComputedStyle", "requestAnimationFrame", "ResizeObserver", "Element", "URL", "__name"];
+  const names = ["history", "History", "window", "document", "parent", "addEventListener", "getComputedStyle", "requestAnimationFrame", "ResizeObserver", "Element", "URL", "FocusEvent", "__name"];
   new Function(...names, script)(history, History, window, document, parent, window.addEventListener.bind(window), window.getComputedStyle.bind(window),
-    (run: () => void) => run(), undefined, window.Element, URL, (fn: unknown) => fn); // __name: added by the test loader
+    (run: () => void) => run(), undefined, window.Element, URL, window.FocusEvent, (fn: unknown) => fn); // __name: added by the test loader
   const press = (selector: string) => {
     const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
     document.querySelector(selector)!.dispatchEvent(event);
@@ -56,6 +56,30 @@ function page(body: string, scroll: FrameScroll | null = null) {
     picked: () => said.filter((m) => m.type === SCROLL_MESSAGE).at(-1)?.picked,
     pressed: () => document.querySelector("[aria-pressed=true]")?.textContent };
 }
+
+test("a page that redraws on focus does so after the press that gave it focus, not during it (TASK-4926)", async () => {
+  const { window, press } = page(`<button>Tick</button>`);
+  const seen: string[] = [];
+  window.addEventListener("focus", () => seen.push("redraw"));
+  window.document.addEventListener("click", () => seen.push("click"));
+  const fire = (type: string) => window.dispatchEvent(type === "focus" || type === "blur" ? new window.FocusEvent(type) : new window.Event(type));
+  const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+  // A mouse's focus comes before the button is let go, a finger's after.
+  for (const order of [["pointerdown", "focus", "pointerup"], ["pointerdown", "pointerup", "focus"]]) {
+    order.forEach(fire);
+    press("button");
+    await settle();
+    assert.deepEqual(seen.splice(0), ["click", "redraw"]);
+  }
+  fire("focus"); // by itself: at once
+  assert.deepEqual(seen.splice(0), ["redraw"]);
+  ["pointerdown", "focus", "pointercancel"].forEach(fire); // became a scroll: no click to wait for
+  await settle();
+  assert.deepEqual(seen.splice(0), ["redraw"]);
+  ["pointerdown", "focus", "blur", "pointercancel"].forEach(fire);
+  await settle();
+  assert.deepEqual(seen, []);
+});
 
 test("links in a page are handed to the viewer; jumps and links the page handles are not (TASK-4276)", () => {
   const { press, links } = page(`<a id="app" href="/tasks"><b>Tasks</b></a><a id="tab" target="_blank" href="https://example.org/a">Site</a>
@@ -129,8 +153,8 @@ test("the page never sees the mark on its steps, and its own back button leading
 /** A mockup's screen: runs its script, and passes what it says to `hear`. */
 function screen(hear: (data: unknown) => void) {
   const window = new Window();
-  new Function("document", "parent", "addEventListener", SCREEN_SCRIPT.replace(/<\/?script>/g, ""))(
-    window.document, { postMessage: hear }, window.addEventListener.bind(window));
+  new Function("document", "parent", "addEventListener", "__name", SCREEN_SCRIPT.replace(/<\/?script>/g, ""))(
+    window.document, { postMessage: hear }, window.addEventListener.bind(window), (fn: unknown) => fn);
   const key = async (name: string) => {
     window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
     await new Promise((done) => setTimeout(done, 5));

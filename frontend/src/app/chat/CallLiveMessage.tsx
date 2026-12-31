@@ -1,6 +1,7 @@
 /**
  * TASK-3044: everything about one utterance lives in the call's chat, as the
- * last item of the call bot's transcript (design: TASK-3029 prototype).
+ * last item of the call bot's transcript, above any messages waiting for the
+ * next turn (design: TASK-3029 prototype).
  *
  * While the caller speaks, their words form as their next message where it
  * will land, with Start over and Send now under it. During the review countdown the bubble
@@ -50,6 +51,8 @@ export interface LastUserMessage {
   content: string;
   /** The viewer's own message, not a bot relay or delivery. */
   self?: boolean;
+  /** Waiting for the bot's next turn, so not the utterance unless its words match. */
+  held?: boolean;
 }
 
 const SENT_PHASES = new Set(["waiting_llm", "streaming_text", "speaking_tts"]);
@@ -133,7 +136,8 @@ export function sentLanded(slot: LiveSlot, lastUser: LastUserMessage | null): bo
   if (slot.after && lastUser.id === slot.after.id) return false;
   // Sent by this call: the server cleans the words before saving them, so the
   // next own row is this utterance even when its text differs from the raw words.
-  if (slot.kind === "sent") return !!slot.after || norm(lastUser.content) === norm(slot.text);
+  // Not one queued while the caller spoke: the words would be gone until theirs lands (TASK-5020).
+  if (slot.kind === "sent") return (!!slot.after && !lastUser.held) || norm(lastUser.content) === norm(slot.text);
   const text = norm(slot.text);
   return !!text && norm(lastUser.content) === text;
 }
@@ -143,15 +147,17 @@ export function sentLanded(slot: LiveSlot, lastUser: LastUserMessage | null): bo
  * (TASK-3081): an utterance spoken mid-reply is saved as an interrupt and the
  * projected list moves it inside the reply, so it would never count as landed.
  * `self`: the viewer's own row, never a bot relay or delivery; a row with no
- * author yet still has to match the submitted words.
+ * author yet still has to match the submitted words. `waiting`: the rows held
+ * for the bot's next turn.
  */
 export function newestUserMessage(
   messages: readonly { id?: string; role: string; content?: string | null; author?: MessageAuthor | null }[],
   viewer: string | null | undefined,
+  waiting: readonly { id?: string }[] = [],
 ): LastUserMessage | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.role === "user") return { id: m.id ?? String(i), content: m.content ?? "", self: !m.author || isMessageAuthorSelf(m.author, viewer) };
+    if (m.role === "user") return { id: m.id ?? String(i), content: m.content ?? "", self: !m.author || isMessageAuthorSelf(m.author, viewer), held: !!m.id && waiting.some((row) => row.id === m.id) };
   }
   return null;
 }

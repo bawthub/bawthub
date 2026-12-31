@@ -6,16 +6,16 @@ import { useAvatarPreCall } from "./preCall";
 
 /**
  * Starts a call with a chat's bot, from the call button or the /call command.
- * `onPressed` hears true at once and false when the start has begun, to show
- * the tap before the start's own work holds up the screen.
+ * `startPressed` is set at once, to show the tap before the start's own work
+ * holds up the screen, and so a bot picked meanwhile knows a call is coming.
  */
-export function startCall(botId: string | null, by: string, onPressed?: (pressed: boolean) => void): void {
+export function startCall(botId: string | null, by: string): void {
   if (refuseMissedMicTap(by, botId)) return;
   // The avatar window has no chat menu, so its call button opens the pre-call view.
   if (DESKTOP_AVATAR && botId) return useAvatarPreCall.setState({ bot: botId });
-  onPressed?.(true);
+  useVoiceCallControls.setState({ startPressed: true });
   afterPaint(() => startWithTransition(() => {
-    onPressed?.(false);
+    useVoiceCallControls.setState({ startPressed: false });
     useVoiceCallControls.getState().requestStart(botId, by);
   }));
 }

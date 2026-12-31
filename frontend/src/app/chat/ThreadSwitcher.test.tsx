@@ -11,6 +11,10 @@ import ThreadSwitcher from "./ThreadSwitcher";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { useThreadStore } from "./threads/useThreadStore";
 
+Object.assign(globalThis, {
+  requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
+});
+
 const ROW = { id: "00000000-0000-4000-8000-000000000001", bot_id: "scout", status: "archived", started_at: "2026-01-01T00:00:00Z",
   ended_at: null, archived_at: null, session_metadata: { title: "Trip plans", title_source: "user" } };
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
@@ -37,6 +41,17 @@ async function open(t: TestContext, list: boolean) {
   await settle();
   return server;
 }
+
+test("the bot picker opens outside the window, which would cut it off, and Escape closes only the picker (TASK-5014)", async (t) => {
+  await open(t, true);
+  const picker = () => document.getElementById("conversation-bot-picker");
+  await press(/^Browse conversations by bot/);
+  assert.ok(picker());
+  assert.ok(picker()!.closest('[role="dialog"]') === null);
+  await act(async () => { document.body.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event); });
+  assert.ok(picker() === null);
+  assert.match(text(), /Trip plans/);
+});
 
 test("a refused rename keeps the typed name; saving it again clears the message", async (t) => {
   const server = await open(t, true);

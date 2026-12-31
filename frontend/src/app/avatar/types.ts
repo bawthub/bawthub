@@ -12,6 +12,8 @@ export interface Preset {
   body?: BodyExtent;
   /** Automatic Upper only: the head that must stay in view while a phone's keyboard is open (TASK-4606). */
   head?: HeadExtent;
+  /** Automatic Upper and Face only: what must stay in view above the open conversation sheet (TASK-5009). */
+  aboveSheet?: HeadExtent;
 }
 
 /** The top of the head, hair included, and its chin; `frontZ` and `fov` as in BodyExtent. */

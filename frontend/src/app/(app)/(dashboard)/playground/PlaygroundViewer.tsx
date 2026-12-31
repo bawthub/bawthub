@@ -29,7 +29,7 @@ import { useHasTouch } from "@/app/chat/viewport/useTouchDevice";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
-  LINK_MESSAGE, MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, STORAGE_CHANGED, STORAGE_READY, STORAGE_SAVE, checkArtifactFile, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
+  FIT_MESSAGE, LINK_MESSAGE, MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, STORAGE_CHANGED, STORAGE_READY, STORAGE_SAVE, checkArtifactFile, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
   isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withFrameStorage, withMediaBridge,
   withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
@@ -115,13 +115,15 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
   }, []);
   const botIcon = useBotIcon();
   // Pinch zoom (TASK-3106): documents, text and images zoom inside the viewer;
-  // web pages, PDFs and media keep their own handling.
+  // a web page does it inside its own frame (frameZoom), and says so here.
   const zoomable = artifact.kind === "markdown" || artifact.kind === "text" || artifact.kind === "image";
   const scroller = useRef<HTMLDivElement>(null);
   const zoomBox = useRef<HTMLDivElement>(null);
   const bars = useRef<HTMLDivElement>(null);
   const description = useRef<HTMLDivElement>(null);
   const { zoom, reset: resetZoom } = usePinchZoom(scroller, zoomBox, { enabled: zoomable, fill: artifact.kind === "image" });
+
+  const fitPage = () => zoomBox.current?.querySelector("iframe")?.contentWindow?.postMessage({ type: FIT_MESSAGE }, "*");
 
   const screenshot = useCopyScreenshot(zoomBox, older?.kind ?? artifact.kind, artifact.title);
 
@@ -170,7 +172,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
   useQuietBotMessages(full);
 
   const kind = older?.kind ?? artifact.kind;
-  const { shown, ready, silent, hide, show } = useViewerBars({
+  const { shown, ready, silent, pageZoomed, hide, show } = useViewerBars({
     scroller, content: zoomBox, bars, description, full, frame: kind === "html", frozen: screenshot?.state === "working", onEscape: onFrameEscape,
   });
   // A PDF's own viewer, or another site a link led to, keeps every tap and scroll to itself,
@@ -211,9 +213,9 @@ export function PlaygroundViewer({ opened, senderName, onClosed, leavingRef, anc
               <VersionPicker artifact={artifact} viewing={older?.revision ?? revision} width={width}
                 onPick={(choice) => { setPicked(choice.latest ? null : choice); if (!full) show(true); }} />
             ) : null}
-            zoomed={zoom > 1} full={full} archived={archived} screenshot={screenshot}
+            zoomed={kind === "html" ? pageZoomed : zoom > 1} full={full} archived={archived} screenshot={screenshot}
             moreOpen={overlay === "more"} setMoreOpen={setMoreOpen}
-            onFit={resetZoom} onFull={() => setFull((on) => !on)} onAct={run} onClose={onClosed}
+            onFit={kind === "html" ? fitPage : resetZoom} onFull={() => setFull((on) => !on)} onAct={run} onClose={onClosed}
           />
           <header className="@container min-h-0 overflow-y-auto border-b border-white/10 px-3 py-2">
             <div className="flex min-w-0 items-start gap-2">
@@ -649,7 +651,7 @@ function HtmlFrame({ html, title, saved = null, earlier = false }: { html: strin
     const onMessage = (event: MessageEvent) => {
       const target = frame.current?.contentWindow;
       if (!target || event.source !== target) return;
-      const data = event.data as { type?: unknown; x?: unknown; y?: unknown; picked?: unknown; paths?: unknown; href?: unknown } | null;
+      const data = event.data as { type?: unknown; x?: unknown; y?: unknown; zoom?: unknown; picked?: unknown; paths?: unknown; href?: unknown } | null;
       if (data?.type === MEDIA_REQUEST && Array.isArray(data.paths)) {
         for (const path of data.paths) {
           if (typeof path !== "string" || !allowed.current.has(path)) continue;
@@ -667,7 +669,9 @@ function HtmlFrame({ html, title, saved = null, earlier = false }: { html: strin
       if (data?.type === LINK_MESSAGE && typeof data.href === "string") return followed(data.href);
       if (data?.type !== SCROLL_MESSAGE || typeof data.x !== "number" || typeof data.y !== "number") return;
       const picked = Array.isArray(data.picked) ? data.picked.filter((name) => typeof name === "string") : [];
-      scroll.current = { x: data.x, y: data.y, picked };
+      // A new document opens at its own size.
+      const zoom = typeof data.zoom === "number" ? data.zoom : 1;
+      scroll.current = { x: data.x / zoom, y: data.y / zoom, picked };
     };
     window.addEventListener("message", onMessage);
     return () => {

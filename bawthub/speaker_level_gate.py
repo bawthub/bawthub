@@ -83,6 +83,18 @@ class SpeakerLevelGate:
         self._word_levels: deque[float] = deque(maxlen=REFERENCE_WORDS)
         self._last_accept_sec: float | None = None
         self._frames: deque[tuple[float, float]] = deque()
+        self._relearning = False
+
+    def start_over(self) -> None:
+        """Forget old peaks but retain the background threshold until a match."""
+        self._frames.clear()
+        self._relearning = True
+
+    def matched_caller(self, sec: float) -> None:
+        if self._relearning and not self.no_sound(sec):
+            self._word_levels.clear()
+            self._last_accept_sec = None
+            self._relearning = False
 
     @property
     def enabled(self) -> bool:

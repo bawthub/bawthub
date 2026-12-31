@@ -21,14 +21,20 @@ const SHELL: Record<Device, string> = {
   desktop: ":root{--app-top-bar-height:49px;--app-nav-height:49px;--app-bot-rail-width:45px}",
 };
 const SHELL_BODY = "body:has(.app-primary-nav){padding-top:var(--app-nav-height);padding-right:var(--app-bot-rail-width)}body.app-page-background{background-attachment:fixed}";
+/** On a phone a screen fills the width, so a swipe that ends a panel has to carry on to the page around it. */
+const SWIPE_ON = "*{overscroll-behavior-y:auto!important}";
 
 /**
  * Below 900px, where the frames stack, the note keeps to two lines and the
  * states to one row that scrolls sideways, so the mockup starts near the top (TASK-4103).
  *
  * The frame's scale is width over device width. Safari gets `tan(atan2(…))` wrong unless the angle is a typed property.
+ *
+ * A mockup's own `html,body{height:100%;overflow:hidden}` is for its screens. It also reaches the page
+ * around them, which must still scroll or whatever is below the first screenful can't be reached (TASK-5027).
  */
 const CSS = `
+html:has(.bh-page),html:has(.bh-page) body{height:auto!important;max-height:none!important;overflow:visible!important}
 @property --bh-fit{syntax:"<angle>";inherits:false;initial-value:45deg}
 .bh-page{display:flex;flex-direction:column;gap:12px;padding:16px}
 .bh-page [data-bh-state][aria-pressed=true]{border-color:var(--focus-border);background:rgba(59,130,246,.3);color:#fff}
@@ -90,7 +96,7 @@ page.querySelectorAll('iframe[data-bh-device]').forEach(function(f){var next=f.c
 })})})})()`;
 
 const afterHead = (html: string) => html.slice(html.indexOf(FRAME_HEAD_END) + FRAME_HEAD_END.length);
-const withShell = (html: string, device: Device) => html.replace(FRAME_HEAD_END, () => `<style>${SHELL[device]}${SHELL_BODY}</style>${device === "phone" ? PHONE_BAR : ""}${SCREEN_SCRIPT}${CAPTURE_LISTENER}${FRAME_HEAD_END}`);
+const withShell = (html: string, device: Device) => html.replace(FRAME_HEAD_END, () => `<style>${SHELL[device]}${SHELL_BODY}${SWIPE_ON}</style>${device === "phone" ? PHONE_BAR : ""}${SCREEN_SCRIPT}${CAPTURE_LISTENER}${FRAME_HEAD_END}`);
 
 export function PageFrames({ title, note, only, states }: { title?: string; note?: string; only?: string; states: PageState[] }) {
   const devices = (Object.keys(DEVICES) as Device[]).filter((device) => !only || device === only);

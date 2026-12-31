@@ -151,9 +151,6 @@ test("scrolling inside a page never leaves the bars' room empty (TASK-4271)", ()
   assert.equal(inside(away, [[5, 1200]]).at, "away");
   assert.equal(inside(away, [[-10, 1200]]).at, "rest", "the page comes back down while the frame scrolls on");
   assert.equal(inside(away, [[-150, 900]]).at, "rest", "all of it, wherever the frame inside is");
-  // Built of panels: no room in the page, so scrolling a panel sends the bars away.
-  assert.equal(inside({ ...AT_TOP, turned: 0 }, [[0, 10]], 0).at, "rest");
-  assert.equal(inside({ ...AT_TOP, turned: 0 }, [[0, 40]], 0).at, "away");
 });
 
 test("in full screen the top is the page's own; only scrolling back brings the bars", () => {
@@ -170,10 +167,9 @@ test("the bars' room never resizes a page that scrolls, and full screen leaves n
   assert.deepEqual(barsRoom({ ...at, at: "over" }), { scroller: 0, frame: 150, cover: 90 });
   assert.deepEqual(barsRoom({ ...at, full: true, at: "away" }), { scroller: 0, frame: 0, cover: 0 });
   assert.deepEqual(barsRoom({ ...at, full: true, at: "over" }), { scroller: 0, frame: 0, cover: 90 });
-  // Built of panels: fitted below the bars, then given their place until the reader is back at the top.
+  // Built of panels: fitted below the bars, which stay (TASK-5027).
   assert.deepEqual(barsRoom({ ...at, tall: false }), { scroller: 150, frame: 0, cover: 0 });
-  assert.deepEqual(barsRoom({ ...at, tall: false, at: "away" }), { scroller: 0, frame: 0, cover: 0 });
-  assert.deepEqual(barsRoom({ ...at, tall: false, at: "over" }), { scroller: 0, frame: 0, cover: 90 });
+  assert.deepEqual(barsRoom({ ...at, tall: false, full: true, at: "away" }), { scroller: 0, frame: 0, cover: 0 });
   // A document scrolls in the viewer itself.
   const document = { ...at, framed: false, tall: false };
   assert.deepEqual(barsRoom(document), barsRoom({ ...document, at: "away" }));

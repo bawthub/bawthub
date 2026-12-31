@@ -110,8 +110,7 @@ function ThreadSwitcher({
     void hydrateThreads(viewBot, selectedUser, { force: true, init: failureShownByCaller() });
   }, [open, viewBot, selectedUser, hydrateThreads]);
 
-  // Escape and Back leave a rename or delete confirmation, then the bot menu, before the picker.
-  useOverlayEscape(open && botPickerOpen, () => setBotPickerOpen(false));
+  // Escape and Back leave a rename or delete confirmation before the picker.
   useOverlayEscape(open && !!(renamingId || deletingId), () => showStep(null));
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -177,7 +176,7 @@ function ThreadSwitcher({
             <ThreadBotPicker
               botId={viewBot}
               open={botPickerOpen}
-              onToggle={() => setBotPickerOpen((value) => !value)}
+              onOpenChange={setBotPickerOpen}
               onSelect={(botId) => {
                 setViewBotOverride(botId === selectedBot ? null : botId);
                 setBotPickerOpen(false);

@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useState, type RefObject } from "react";
 
-const BAR = "[data-chat-navigator], [data-changed-files-dock]";
+/** An open queue is a list to read: nothing shows through it (TASK-5029). */
+const BAR = "[data-chat-navigator], [data-changed-files-dock], [data-queue-dock]:not([data-open])";
 
 /** How far the message list slides under the docked bar: the bar's height
  *  while it is the first visible row above the composer, otherwise nothing

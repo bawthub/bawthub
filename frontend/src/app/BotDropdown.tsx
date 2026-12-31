@@ -15,6 +15,7 @@ import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useSetSelectedBot } from "./useSetSelectedBot";
 import { useNavigateToBot } from "./useNavigateToBot";
 import { useSplitView } from "./chat/useSplitView";
+import { isAvatarRoute, switchPinBesideAvatar } from "./avatar/avatarPane";
 import { pickBot } from "./avatar/overlayBotPick";
 import type { BotSlug } from "@/lib/botSlug";
 import { useHiddenBots } from "@/lib/hiddenBots";
@@ -86,6 +87,12 @@ function BotDropdown({
 
   const showBot = useCallback((botId: string) => {
     setSelectedBot(botId);
+    // The avatar page's address follows the pick, as from the bot bar (TASK-5013).
+    if (isAvatarRoute(pathname)) {
+      switchPinBesideAvatar(botId);
+      navigate(botId as BotSlug);
+      return;
+    }
     // Selecting from the pinned pane transfers the pin in place. The URL bot
     // remains the other pane, so the split stays open instead of collapsing or
     // swapping sides. Other chat pickers keep the normal URL-driven navigation.

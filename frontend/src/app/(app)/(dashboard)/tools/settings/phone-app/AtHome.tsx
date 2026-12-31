@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
+import type { AppBuild } from "@/app/nativeShell/appBuild";
 import { isAppleMobile } from "@/lib/notifications/webPush";
 import { Badge } from "@/lib/ui/Badge";
 import { Button } from "@/lib/ui/Button";
@@ -14,16 +15,6 @@ import { PHONE_ACCESS_COMMAND } from "../updates/updatesView";
  * install onto a phone on the same network. Shown in a browser; the installed
  * app shows its own version instead.
  */
-
-export interface AppBuild {
-  available: boolean;
-  versionName?: string;
-  versionCode?: number;
-  builtAt?: string;
-  size?: number;
-  /** The viewer has a live sign-in made on a phone. */
-  phoneSignedIn?: boolean;
-}
 
 export type Device = "iPhone" | "iPad" | "android" | "computer";
 

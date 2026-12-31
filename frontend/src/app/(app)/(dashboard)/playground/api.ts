@@ -7,12 +7,15 @@
  */
 import { timeAgo } from "@/lib/dates";
 import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
-import { SCREEN_ESCAPE, SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
+import { SCREEN_ESCAPE, SCREEN_PINCH, SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
 import { CAPTURE_REQUEST } from "@/lib/pageCapture/listener";
 import type { PlaygroundCardState } from "@/lib/playgroundCardState";
 import { failureInWords, RequestError } from "@/lib/requestError";
 import { frameStorage, type FrameStorageConfig } from "./frameStorage";
-import { frameBridge, watchHistory, watchReach, type FrameBridgeConfig } from "./frameBridge";
+import { focusAfterPress, frameBridge, watchHistory, watchReach, type FrameBridgeConfig } from "./frameBridge";
+import { frameZoom } from "./frameZoom";
+import { MAX_ZOOM } from "./usePinchZoom";
+import { watchPinch } from "@/app/mockupTags/watchPinch";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
 export type PlaygroundKind = (typeof PLAYGROUND_KINDS)[number];
@@ -211,6 +214,10 @@ export const SCROLL_MESSAGE = "playground:scroll";
 export const BARS_MESSAGE = "playground:bars";
 /** Frame to viewer: a `Reach`. */
 export const REACH_MESSAGE = "playground:reach";
+/** Viewer to frame: undo the zoom. */
+export const FIT_MESSAGE = "playground:fit";
+/** However long a page is, it stays big enough to see and pinch. */
+const MIN_PAGE_ZOOM = 0.1;
 /** Frame to viewer: the reader followed a link in the page. */
 export const LINK_MESSAGE = "playground:link";
 /** `picked`: the states chosen in a mockup's pages. */
@@ -222,8 +229,8 @@ const PAGE_START = /^(?:\s|<!--[\s\S]*?-->|<(?:!doctype|html|head)\b(?:"[^"]*"|'
 /**
  * An HTML artifact with `frameBridge` appended: it reports the scroll position
  * and restores `scroll` when the document loads, so a revision swapped in live
- * keeps the reader's place. `watchHistory` goes in the head, ahead of the
- * page's own scripts; neither precedes a doctype. The frame stays sandboxed.
+ * keeps the reader's place. `watchHistory` and `focusAfterPress` go in the head,
+ * ahead of the page's own scripts; nothing precedes a doctype. The frame stays sandboxed.
  *
  * Panels and a mockup's screens scroll while the page itself stays put
  * (TASK-4088), so how far down the reader is in one is reported beside it.
@@ -232,10 +239,10 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
   const at = (value: number | undefined) => (value && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
   const config: FrameBridgeConfig = {
     x: at(scroll?.x), y: at(scroll?.y), picked: scroll?.picked ?? [],
-    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, screenEscape: SCREEN_ESCAPE, capture: CAPTURE_REQUEST, link: LINK_MESSAGE,
+    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, screenEscape: SCREEN_ESCAPE, screenPinch: SCREEN_PINCH, fit: FIT_MESSAGE, zoom: { min: MIN_PAGE_ZOOM, max: MAX_ZOOM }, capture: CAPTURE_REQUEST, link: LINK_MESSAGE,
   };
-  const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach});})();`;
-  const first = `<script>(${watchHistory})(function(){parent.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});</script>`;
+  const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach},${watchPinch},${frameZoom});})();`;
+  const first = `<script>(${watchHistory})(function(){parent.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});(${focusAfterPress})();</script>`;
   return `${html.replace(PAGE_START, (start) => start + first)}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 

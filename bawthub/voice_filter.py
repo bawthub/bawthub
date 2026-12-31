@@ -267,6 +267,7 @@ class VoiceFilter:
         self.enabled = True
         self.user_id: str | None = None
         self.profile: VoiceProfile | None = None
+        self.matched_word_sec: float | None = None
         # True once a word in this call scores as clearly the caller.
         self.confirmed = False
         self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
@@ -537,6 +538,7 @@ class VoiceFilter:
         self, word_sec: float, sound_end: float | None = None
     ) -> bool:
         """Whether a word is the caller's; ``sound_end`` when silence followed it."""
+        self.matched_word_sec = None
         if sound_end is None:
             window = (word_sec - WORD_BEFORE_SEC, word_sec + WORD_AFTER_SEC)
         else:
@@ -565,6 +567,8 @@ class VoiceFilter:
                 "Ignoring another voice: score %.2f < %.2f", score, self.threshold
             )
             return False
+        if self.confirmed and score >= self.threshold:
+            self.matched_word_sec = word_sec
         logger.debug("Voice filter: word accepted (score %.2f)", score)
         return True
 

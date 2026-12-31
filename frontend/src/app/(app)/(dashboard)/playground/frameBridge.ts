@@ -2,9 +2,11 @@
  * What runs inside a Playground web page's sandboxed frame so the viewer around
  * it can float its bars over the page (TASK-4145) and keep the reader's place.
  *
- * `watchReach`, `watchHistory` and `frameBridge` are sent into the frame as source text, so
- * each must stay self-contained: no imports, nothing from this module's scope.
+ * `watchReach`, `watchHistory`, `focusAfterPress` and `frameBridge` are sent into the frame as
+ * source text, so each must stay self-contained: no imports, nothing from this module's scope.
  */
+import type { Pinch } from "@/app/mockupTags/watchPinch";
+import type { frameZoom } from "./frameZoom";
 
 /** Something the reader did that isn't a scroll: asked for the bars, pulled at the top, tapped the page, or pressed Escape. */
 export type Reach = "ask" | "pull" | "edge" | "page" | "escape";
@@ -109,6 +111,37 @@ export function watchHistory(back: () => void) {
   }, true);
 }
 
+/**
+ * The first press on a page also gives its window focus, between the press and
+ * its click. Many pages redraw themselves on `focus`, which replaces the button
+ * being pressed, so the click never comes and the first tap is lost (TASK-4926).
+ * A window focus during a press therefore waits until its click is done. Runs
+ * before the page's scripts, so its listener is first.
+ */
+export function focusAfterPress() {
+  let pressed = false;
+  let held = false;
+  let timer = 0;
+  const done = () => {
+    pressed = false;
+    if (!held) return;
+    held = false;
+    window.dispatchEvent(new FocusEvent("focus"));
+  };
+  const doneIn = (wait: number) => { window.clearTimeout(timer); timer = window.setTimeout(done, wait); };
+  addEventListener("pointerdown", () => { window.clearTimeout(timer); pressed = true; }, true);
+  // On a touch screen the focus and the click come after this. A drag has no click.
+  addEventListener("pointerup", () => doneIn(400), true);
+  addEventListener("pointercancel", () => doneIn(0), true);
+  addEventListener("click", () => { if (pressed) doneIn(0); }, true);
+  addEventListener("focus", (event) => {
+    if (event.target !== window || !pressed) return;
+    event.stopImmediatePropagation();
+    held = true;
+  }, true);
+  addEventListener("blur", (event) => { if (event.target === window) held = false; }, true);
+}
+
 export type FrameBridgeConfig = {
   /** Where the reader was, measured from the top of the page's own content. */
   x: number;
@@ -120,6 +153,10 @@ export type FrameBridgeConfig = {
   reach: string;
   screen: string;
   screenEscape: string;
+  screenPinch: string;
+  /** From the viewer: back to the page's own size. */
+  fit: string;
+  zoom: { min: number; max: number };
   capture: string;
   link: string;
 };
@@ -140,6 +177,8 @@ export function frameBridge(
   config: FrameBridgeConfig,
   watchInner: (send: (top: number) => void, own: boolean) => void,
   watchReaching: (area: Window, say: (what: string) => void) => unknown,
+  watchPinching: (send: (pinch: Pinch) => void) => void,
+  zooming: typeof frameZoom,
 ) {
   const page = document.documentElement;
   const basePad = parseFloat(getComputedStyle(page).paddingTop) || 0;
@@ -154,15 +193,20 @@ export function frameBridge(
   const jump = (left: number, top: number) => window.scrollTo({ left, top, behavior: "instant" });
   const restore = () => { if (config.x || config.y) jump(config.x, config.y + pad); };
   const picked = () => Array.from(document.querySelectorAll("[data-bh-state][aria-pressed=true]"), (el) => el.getAttribute("data-bh-state"));
-  const report = () => {
+  const scrollsWhole = () => {
     const own = getComputedStyle(page).overflowY;
     const overflow = own === "visible" && document.body ? getComputedStyle(document.body).overflowY : own;
+    return page.scrollHeight - window.innerHeight > 1 && !/hidden|clip/.test(overflow);
+  };
+  // Zoomed, any page can scroll. For the viewer it stays what it was, or its bars would move and resize it.
+  let whole = false;
+  const report = () => {
     const range = page.scrollHeight - window.innerHeight;
     const message = {
-      type: config.report, x: window.scrollX, inner, pad, picked: picked(),
+      type: config.report, x: window.scrollX, inner, pad, picked: picked(), zoom: zoom.value,
       // A bounce past either end isn't the reader scrolling back.
       y: Math.min(Math.max(0, window.scrollY), Math.max(0, range)) - pad,
-      tall: range > 1 && !/hidden|clip/.test(overflow),
+      tall: zoom.on ? whole : scrollsWhole(),
     };
     const text = JSON.stringify(message);
     if (text === sent) return;
@@ -172,7 +216,7 @@ export function frameBridge(
   const soon = () => {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; report(); });
+    requestAnimationFrame(() => { queued = false; zoom.draw(); report(); });
   };
 
   const own = (el: HTMLElement, name: string): Own => [name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)];
@@ -199,10 +243,15 @@ export function frameBridge(
       giveBack(el, ownEasing);
     }
   };
-  const clear = (cover: number) => {
+  /** Lets go of all of them; their easing is still off. */
+  const letGo = () => {
     const before = pinned;
     pinned = [];
     for (const { el, ownTop } of before) { stopEasing(el); giveBack(el, ownTop); }
+    return before;
+  };
+  const clear = (cover: number) => {
+    const before = letGo();
     scan(cover, before);
     for (const { el, ownEasing } of before) giveBack(el, ownEasing);
     covered = cover;
@@ -212,7 +261,8 @@ export function frameBridge(
   };
   const scan = (cover: number, before: typeof pinned) => {
     const reach = Math.max(cover, pad);
-    if (!reach || !document.body) return;
+    // On a zoomed page nothing sticks to the window.
+    if (!reach || !document.body || zoom.on) return;
     for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
       const style = getComputedStyle(el);
       const fixed = style.position === "fixed";
@@ -241,9 +291,25 @@ export function frameBridge(
       if (top > 0) jump(window.scrollX, Math.max(0, top + change));
     }
     clear(cover);
+    zoom.draw();
     sent = "";
     report();
   };
+
+  const zoom = zooming(config.zoom, () => pad, () => {
+    if (!zoom.on) clear(covered);
+    report();
+  });
+  const pinch = (to: Pinch) => {
+    if (to.phase === "start" && !zoom.on) {
+      whole = scrollsWhole();
+      for (const { el, ownEasing } of letGo()) giveBack(el, ownEasing);
+    }
+    zoom.pinch(to);
+  };
+  // The browser's own zoom would take the viewer's bars with it.
+  page.style.touchAction = "pan-x pan-y";
+  watchPinching(pinch);
 
   const within = (top: number) => { inner = top; report(); };
   watchInner(within, false);
@@ -256,10 +322,19 @@ export function frameBridge(
     if (event.source === parent) {
       if (data.type === config.bars && typeof data.pad === "number" && typeof data.cover === "number") makeRoom(data.pad, data.cover);
       // A picture of the page shows the page alone; the viewer asks for its room again afterwards.
-      else if (data.type === config.capture) makeRoom(0, 0);
-    } else if (Array.from(document.querySelectorAll("iframe")).some((frame) => frame.contentWindow === event.source)) {
+      else if (data.type === config.capture) { zoom.reset(); makeRoom(0, 0); }
+      else if (data.type === config.fit) zoom.reset();
+    } else {
+      const screen = Array.from(document.querySelectorAll("iframe")).find((frame) => frame.contentWindow === event.source);
+      if (!screen) return;
       if (data.type === config.screen && typeof data.y === "number") within(data.y);
       else if (data.type === config.screenEscape) escape();
+      else if (data.type === config.screenPinch) {
+        // The screen is drawn at a scale of its own.
+        const box = screen.getBoundingClientRect();
+        const scale = box.width / (screen.offsetWidth || 1);
+        pinch({ ...data.pinch, x: box.left + data.pinch.x * scale, y: box.top + data.pinch.y * scale });
+      }
     }
   });
   // The sandbox can open neither the app nor a new tab, so the viewer follows links (TASK-4276).

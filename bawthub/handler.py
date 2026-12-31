@@ -294,6 +294,8 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-3883: words spoken before this input-clock time were discarded by
         # Start over, however late the STT delivers them.
         self.start_over_sec = float("-inf")
+        # Only the first replacement after an explicit discard can be previewed.
+        self._quiet_retry: str | None = None
         # Reply playback runs in real time on the client, independent of mic
         # frames, so its estimate uses a monotonic clock (injectable in tests).
         self.playback_clock: Callable[[], float] = time.monotonic
@@ -812,6 +814,8 @@ class BawtHubHandler(AsyncStreamHandler):
             )
         else:
             logger.debug("Conversation phase: %s -> %s", self.phase, phase)
+        if phase != "listening":
+            self._quiet_retry = None
         self.phase = phase
         await self.output_queue.put(ora.BawtHubConversationState(state=phase))
 
@@ -1668,12 +1672,12 @@ class BawtHubHandler(AsyncStreamHandler):
         try:
             async for data in stt:
                 if isinstance(data, STTMarkerMessage):
-                    if data.id == self.stt_link.start_over_marker:
-                        self.stt_link.start_over_marker = None
+                    self.stt_link.finish_start_over(data.id)
                     continue
                 if isinstance(data, STTPartialMessage):
-                    if self.stt_link.start_over_marker is not None:
-                        continue  # Still guessing at the discarded speech.
+                    if self.stt_link.start_over_marker is not None or self._quiet_retry:
+                        # Don't overwrite a manual preview with an untimed guess.
+                        continue
                     # TASK-3527: display only; it never joins the turn.
                     await self.output_queue.put(
                         ora.BawtHubTranscriptionPartial(text=data.text)
@@ -1701,13 +1705,29 @@ class BawtHubHandler(AsyncStreamHandler):
                     if not text:
                         self.rejected_secs.append(word_input_sec)
                         continue
+                # Start over can land during speaker verification. A late word
+                # must not teach the fresh level gate the old mic volume.
+                if text and word_input_sec < self.start_over_sec:
+                    logger.info("Ignoring a word spoken before Start over")
+                    continue
+                if text:
+                    # A fresh timed result also ends the discarded guess if the
+                    # recognizer lost its marker echo. Time alone cannot do that.
+                    self.stt_link.forget_start_over_marker()
+                    if self.voice_filter.matched_word_sec == said_sec:
+                        self.speaker_gate.matched_caller(said_sec)
                 # TASK-4569: the bot's words may have come first in the result, so
                 # the level is judged where the caller's were said.
-                if text and not self.speaker_gate.accept_word(said_sec):
-                    gate = self.speaker_gate
-                    if gate.no_sound(said_sec):
-                        logger.info("Ignoring a word heard in silence")
-                    else:
+                gate = self.speaker_gate
+                accepted = not text or gate.accept_word(said_sec)
+                # Once a prefix needs confirmation, a louder suffix must never
+                # auto-send on its own ("don't" followed by "send it").
+                if text and (not accepted or self._quiet_retry):
+                    if not accepted:
+                        self.rejected_secs.append(said_sec)
+                        if gate.no_sound(said_sec):
+                            logger.info("Ignoring a word heard in silence")
+                            continue
                         logger.info(
                             "Ignoring quiet background word: level %.1f dB, "
                             "threshold %.1f dB (reference %.1f dB)",
@@ -1715,13 +1735,20 @@ class BawtHubHandler(AsyncStreamHandler):
                             gate.threshold_db(said_sec) or 0.0,
                             gate.reference_db or 0.0,
                         )
-                    self.rejected_secs.append(said_sec)
+                    if (
+                        self._quiet_retry is not None
+                        and self.phase == "listening"
+                        and not self.turn_in_flight
+                        and self.front is None
+                    ):
+                        self._quiet_retry = f"{self._quiet_retry} {text}".strip()
+                        await self.output_queue.put(
+                            ora.BawtHubTranscriptionPartial(text=self._quiet_retry)
+                        )
                     continue
-                # Checked after the awaits above: Start over can land meanwhile.
-                if text and word_input_sec < self.start_over_sec:
-                    logger.info("Ignoring a word spoken before Start over")
-                    continue
-                # So can Narrator, who hears the caller itself. Kept, the last words
+                if text:
+                    self._quiet_retry = None
+                # Narrator may have taken over during verification. The last words
                 # of a closing recognizer would go out with a later message.
                 if self.front is not None:
                     continue
@@ -2383,6 +2410,10 @@ class BawtHubHandler(AsyncStreamHandler):
         if self.turn_in_flight:
             logger.debug("force_response: turn already in flight, no-op")
             return
+        if self._quiet_retry and self.front is None:
+            preview, self._quiet_retry = self._quiet_retry, None
+            await self.receive_text_prompt(preview, attachments=False)
+            return
         # CPU words may all still be unfinalized. Flush first, then check for
         # actual speech before generating; preserve Moshi's existing gate.
         if (
@@ -2403,6 +2434,10 @@ class BawtHubHandler(AsyncStreamHandler):
 
         await self.stt_link.flush(self.stt_link.stt, mid_speech=True)
 
+    def begin_retry(self) -> None:
+        self.speaker_gate.start_over()
+        self._quiet_retry = ""
+
     async def start_over(self) -> None:
         """TASK-3883: drop everything heard so far and keep listening.
 
@@ -2415,6 +2450,8 @@ class BawtHubHandler(AsyncStreamHandler):
             return
         logger.info("Caller started over (phase=%s)", self.phase)
         self.start_over_sec = self.audio_received_sec() + START_OVER_MARGIN_SEC
+        self.begin_retry()
+
         self.review.stop_timer()
         # No turn is in flight, so this is only the cleanup before review.
         self.review.cancel_submit()

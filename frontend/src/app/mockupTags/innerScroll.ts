@@ -1,7 +1,11 @@
+import { watchPinch } from "./watchPinch";
+
 /** A mockup's screen to the page around it: how far down the reader is inside it (TASK-4088). */
 export const SCREEN_SCROLL = "bh-screen:scroll";
 /** And that Escape was pressed in it, which the page around it can't hear (TASK-4813). */
 export const SCREEN_ESCAPE = "bh-screen:escape";
+/** And a `Pinch` on it, which zooms the page around it (TASK-5027). */
+export const SCREEN_PINCH = "bh-screen:pinch";
 
 /**
  * Script source: `watchInner(send, own)` calls `send(top)` as the reader
@@ -19,6 +23,7 @@ export const WATCH_INNER_SCROLL = `function watchInner(send,own){var used=false,
 /** For a screen's own document. A new state starts at its top, so loading says so. */
 export const SCREEN_SCRIPT = `<script>(function(){${WATCH_INNER_SCROLL}`
   + `function send(y){parent.postMessage({type:${JSON.stringify(SCREEN_SCROLL)},y:y},"*")}watchInner(send,true);send(0);`
+  + `document.documentElement.style.touchAction="pan-x pan-y";(${watchPinch})(function(p){parent.postMessage({type:${JSON.stringify(SCREEN_PINCH)},pinch:p},"*")});`
   // This runs before the mockup's own scripts, so wait until they have had the key: one they handle is theirs.
   + `addEventListener("keydown",function(e){if(e.key==="Escape")setTimeout(function(){if(!e.defaultPrevented)parent.postMessage({type:${JSON.stringify(SCREEN_ESCAPE)}},"*")})});`
   // A drawn screen's links lead nowhere; followed, they would replace it with an error page (TASK-4276).

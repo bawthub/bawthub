@@ -4,9 +4,11 @@
  * Bots verify UI in a real browser, but must never hold an operator's
  * credential. Instead one dedicated, non-admin account ("browser-check") has
  * no password, passkey or linked account, so nobody can sign in as it. A
- * service caller (the bearer, on the internal port only) mints a short-lived
- * session for it, named after the requesting bot, and injects the returned
- * cookies into its browser.
+ * service caller (the bearer, on the internal port only) asks for a one-use
+ * link named after the requesting bot, and the browser that opens it gets a
+ * short-lived session as cookies. The bot is handed only the link: whatever a
+ * tool returns goes to the bot's model provider, and a session cookie must
+ * not (TASK-5023).
  *
  * Limits:
  * - The session lasts at most BROWSER_CHECK_TTL_S from creation. Better Auth
@@ -15,6 +17,7 @@
  *   regardless of expiresAt.
  * - The account is never admin and never an owner: the owner claim refuses
  *   this id, and minting refuses an account that somehow has the admin role.
+ * - Banning the account turns it off, for links already handed out too.
  * - Every mint is audited: the session's userAgent records the bot, and the
  *   server log names the bot, the session id and the expiry.
  */
@@ -22,12 +25,17 @@ import { makeSignature } from "better-auth/crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { AuthInstance } from "./instance";
 import { HOME_SESSION_AGENT } from "./homeNetwork";
+import { issueOneUseToken, spendOneUseToken } from "./oneUseToken";
 
 /** The product's own reserved account id, not deployment data. */
 export const BROWSER_CHECK_ENTITY_ID = "browser-check";
 const BROWSER_CHECK_EMAIL = "browser-check@bawthub.invalid";
 export const BROWSER_CHECK_TTL_S = 60 * 60;
 export const BROWSER_CHECK_AGENT_PREFIX = "browser-check:";
+export const BROWSER_CHECK_LINK_PATH = "/api/auth/browser-check";
+/** Long enough to write a check script and have it wait its turn. */
+export const BROWSER_CHECK_LINK_TTL_S = 5 * 60;
+const LINK_PURPOSE = "browser-check-link";
 /** userAgent of sessions minted by owner enroll links (ownerEnroll.ts). */
 export const ENROLL_SESSION_AGENT = "owner-enroll-link";
 
@@ -56,7 +64,7 @@ export function capShortSessionUpdate(
 }
 
 export class BrowserCheckError extends Error {
-  constructor(readonly status: 403 | 409, readonly code: string, message: string) {
+  constructor(readonly status: 400 | 403 | 409, readonly code: string, message: string) {
     super(message);
   }
 }
@@ -91,13 +99,8 @@ function sameSite(value: unknown): MintedCookie["sameSite"] {
   return v === "strict" ? "Strict" : v === "none" ? "None" : "Lax";
 }
 
-export async function mintBrowserCheckSession(
-  auth: AuthInstance,
-  db: Pick<PrismaClient, "authUser">,
-  botId: string,
-  log: (m: string) => void = console.log,
-  now: () => Date = () => new Date(),
-): Promise<BrowserCheckSession> {
+/** The account's row id, creating it on first use; refused when it is an admin or turned off. */
+async function browserCheckAccount(auth: AuthInstance, db: Pick<PrismaClient, "authUser">): Promise<string> {
   const ctx = await auth.$context;
   let user = await db.authUser.findUnique({ where: { entityId: BROWSER_CHECK_ENTITY_ID }, select: { id: true, role: true, banned: true } });
   if (!user) {
@@ -119,9 +122,46 @@ export async function mintBrowserCheckSession(
   }
   if (user.role === "admin") throw new BrowserCheckError(409, "browser_check_admin", "The browser-check account has the admin role; refusing to mint");
   if (user.banned) throw new BrowserCheckError(403, "browser_check_disabled", "The browser-check account is disabled");
+  return user.id;
+}
 
+/** A one-use link (path and query) that signs the browser opening it in as the browser-check account. */
+export async function issueBrowserCheckLink(
+  auth: AuthInstance,
+  db: Pick<PrismaClient, "authUser" | "authVerification">,
+  botId: string,
+  now: () => Date = () => new Date(),
+): Promise<{ entityId: string; path: string; linkExpiresAt: string }> {
+  await browserCheckAccount(auth, db);
+  // Links nobody opened are otherwise never removed.
+  await db.authVerification.deleteMany({ where: { identifier: { startsWith: `${LINK_PURPOSE}:` }, expiresAt: { lte: now() } } });
+  const expiresAt = new Date(now().valueOf() + BROWSER_CHECK_LINK_TTL_S * 1000);
+  const token = await issueOneUseToken(db, LINK_PURPOSE, expiresAt, botId);
+  return { entityId: BROWSER_CHECK_ENTITY_ID, path: `${BROWSER_CHECK_LINK_PATH}?t=${token}`, linkExpiresAt: expiresAt.toISOString() };
+}
+
+/** Spend a link for a session of the bot it was made for. */
+export async function redeemBrowserCheckLink(
+  auth: AuthInstance,
+  db: Pick<PrismaClient, "authUser" | "authVerification">,
+  token: string,
+  log?: (m: string) => void,
+): Promise<BrowserCheckSession> {
+  const link = await spendOneUseToken(db, LINK_PURPOSE, token, new Date());
+  if (!link) throw new BrowserCheckError(400, "invalid_link", "This sign-in link is not valid, expired, or was already used. Call browser_check_session for a new one.");
+  return mintBrowserCheckSession(auth, db, link.subject, log);
+}
+
+export async function mintBrowserCheckSession(
+  auth: AuthInstance,
+  db: Pick<PrismaClient, "authUser">,
+  botId: string,
+  log: (m: string) => void = console.log,
+  now: () => Date = () => new Date(),
+): Promise<BrowserCheckSession> {
+  const userId = await browserCheckAccount(auth, db);
   const expiresAt = new Date(now().valueOf() + BROWSER_CHECK_TTL_S * 1000);
-  const minted = await mintShortSession(auth, user.id, expiresAt, `${BROWSER_CHECK_AGENT_PREFIX}${botId}`);
+  const minted = await mintShortSession(auth, userId, expiresAt, `${BROWSER_CHECK_AGENT_PREFIX}${botId}`);
   log(`[auth] browser-check session ${minted.sessionId} minted for bot ${botId}, expires ${expiresAt.toISOString()}`);
   return { entityId: BROWSER_CHECK_ENTITY_ID, sessionId: minted.sessionId, expiresAt: expiresAt.toISOString(), cookies: minted.cookies };
 }

@@ -28,7 +28,13 @@ import {
   mintProxyOwnerSession,
   redeemEnrollLink,
 } from "../lib/auth/ownerEnroll";
-import type { MintedCookie } from "../lib/auth/browserCheck";
+import {
+  BROWSER_CHECK_ENTITY_ID,
+  BROWSER_CHECK_LINK_PATH,
+  BrowserCheckError,
+  redeemBrowserCheckLink,
+  type MintedCookie,
+} from "../lib/auth/browserCheck";
 import { identityHeadersTrusted, identityHeaderTrust } from "../lib/identity/headerTrust";
 import { IdentityLookupUnavailable, lookupEntityByEmail, resolveProxyIdentity } from "../middleware/auth";
 import { parseProxyEnrollVerifier, verifiedEnrollEmail } from "../lib/auth/proxyEnrollVerifier";
@@ -234,6 +240,27 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
       return withCookies(new Response(null, { status: 303, headers: { ...headers, Location: ENROLL_LANDING_PATH } }), minted.cookies);
     } catch (err) {
       if (err instanceof EnrollError) return c.text(err.message, 400, headers);
+      if (err instanceof AuthUnavailable) return unavailable();
+      throw err;
+    }
+  });
+
+  // One-use sign-in for a bot's test browser (browserCheck.ts). Plain text, so
+  // a script can sign in without loading the app. It never replaces a person's
+  // session: opened in a signed-in browser, it is refused and stays unspent.
+  routes.get(BROWSER_CHECK_LINK_PATH, async (c) => {
+    if (!runtime.deployment.sessions) return c.notFound();
+    const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+    const current = await runtime.sessionUser(c);
+    if (current.status === "unavailable") return unavailable();
+    if (current.status === "user" && current.user.entityId !== BROWSER_CHECK_ENTITY_ID) {
+      return c.text("This link is for a bot's test browser. You are already signed in here, so nothing was changed.", 409, headers);
+    }
+    try {
+      const minted = await redeemBrowserCheckLink(await runtime.getAuth(), deps().db, c.req.query("t") ?? "");
+      return withCookies(c.text(`Signed in as ${minted.entityId} until ${minted.expiresAt}. Now open the page you want to check.`, 200, headers), minted.cookies);
+    } catch (err) {
+      if (err instanceof BrowserCheckError) return c.text(err.message, err.status, headers);
       if (err instanceof AuthUnavailable) return unavailable();
       throw err;
     }

@@ -635,6 +635,10 @@ function trackTurnStatus() {
 	const onTool = (turn, event) => {
 		const at = turn.calls.findIndex((call) => event.tool_use_id && call.toolUseId ? call.toolUseId === event.tool_use_id : call.callId === event.call_id);
 		const call = turn.calls[at];
+		if (event.event === "tool_withdrawn") {
+			if (call?.argsSeq !== void 0) turn.calls.splice(at, 1);
+			return;
+		}
 		const when = (/* @__PURE__ */ new Date(event.ts * 1e3)).toISOString();
 		if (event.event === "tool_executing") {
 			if (call && !call.executingAt) turn.calls[at] = {

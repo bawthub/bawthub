@@ -1,5 +1,6 @@
 import { apiError } from "@/lib/apiClient";
 import { notify } from "@/lib/notifications/notify";
+import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { parseTakenBack, type TakeBackOutcome, type TakenBack } from "./cancelQueuedSteer";
 
 /** Ask the server to cancel exactly this durable delivery, and say what it
@@ -30,4 +31,11 @@ export async function cancelQueuedDelivery(deliveryId: string): Promise<boolean>
   if (outcome === "cancelled") return true;
   notify.warning(`Could not cancel queued delivery: ${detail}`, { source: "Chat" });
   return false;
+}
+
+/** Cancel a waiting message from its row. A successful request is not a
+ * cancellation receipt: the row goes with the server's event. */
+export async function cancelQueuedMessage(messageId: string, deliveryId: string): Promise<void> {
+  useOrdinaryQueuedDeliveries.getState().cancelling(messageId, deliveryId);
+  if (!await cancelQueuedDelivery(deliveryId)) useOrdinaryQueuedDeliveries.getState().retryCancel(messageId, deliveryId);
 }

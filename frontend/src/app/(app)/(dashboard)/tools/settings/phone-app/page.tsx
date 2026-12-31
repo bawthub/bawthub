@@ -1,6 +1,5 @@
 "use client";
 
-import { failureInWords } from "@/lib/requestError";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Loader2, Smartphone } from "lucide-react";
@@ -11,12 +10,13 @@ import SectionHeader from "../_components/SectionHeader";
 import AwayFromHome from "./AwayFromHome";
 import { phoneAddress } from "../updates/updatesView";
 import { useUpdatesView } from "../updates/useUpdatesView";
-import AtHome, { AppUnavailable, mainButton, type AppBuild } from "./AtHome";
+import AtHome, { AppUnavailable, mainButton } from "./AtHome";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { notify } from "@/lib/notifications/notify";
 import { Select } from "@/lib/ui";
 import { useBots } from "@/lib/useBots";
 import { hasCapability, inNativeShell, shellCall, shellInfo, type ShellInfo } from "@/lib/nativeShell";
+import { appBuildQuery, versusOffered, type AppBuild } from "@/app/nativeShell/appBuild";
 import { assistantBot } from "@/app/nativeShell/NativeShellBridge";
 import { writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
@@ -31,12 +31,6 @@ import { formatBytes } from "@/lib/format";
  * else updates with the server; a new download is only needed when the app
  * itself changes.
  */
-
-async function fetchBuild(): Promise<AppBuild> {
-  const res = await fetch("/api/shell/app", { credentials: "same-origin" });
-  if (!res.ok) throw failureInWords(res, new Error("Couldn't check the phone app."));
-  return (await res.json()) as AppBuild;
-}
 
 /** With an `id`, a link to `#id` scrolls to it, also from this page itself. */
 function Card({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
@@ -53,8 +47,7 @@ function Card({ id, title, children }: { id?: string; title: string; children: R
 export function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: ShellInfo }) {
   if (!build) return <p className="text-caption text-white/50">Checking…</p>;
   if (!build.available) return <AppUnavailable />;
-  // The app reports only its version name. Below 0: the phone's is older, so there is an update.
-  const versus = shell.appVersion.localeCompare(build.versionName ?? "", undefined, { numeric: true });
+  const versus = versusOffered(shell, build);
   const current = versus >= 0;
   return (
     <div className="flex flex-col gap-2">
@@ -261,7 +254,7 @@ export default function PhoneAppSettingsPage() {
   const [shell, setShell] = useState<ShellInfo | null | undefined>(() => (inNativeShell() ? undefined : null));
   const iphone = shell?.platform === "ios";
   // The download is the Android app.
-  const build = useQuery({ queryKey: ["shell-app-build"], queryFn: fetchBuild, enabled: shell !== undefined && !iphone });
+  const build = useQuery({ ...appBuildQuery, enabled: shell !== undefined && !iphone });
   const applePush = useQuery({ queryKey: ["apple-push"], queryFn: () => requestApi<ApplePushView>(APPLE_PUSH_API), retry: false });
   const updates = useUpdatesView();
   const address = phoneAddress(updates.data, window.location.origin);

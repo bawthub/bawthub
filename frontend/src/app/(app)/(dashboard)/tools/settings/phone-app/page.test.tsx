@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { UPDATES_KEY } from "../updates/useUpdatesView";
 import type { ShellCapability } from "@/lib/nativeShell";
-import AtHome, { deviceOf, type AppBuild, type Device } from "./AtHome";
+import AtHome, { deviceOf, type Device } from "./AtHome";
+import type { AppBuild } from "@/app/nativeShell/appBuild";
 import { DownloadCard } from "./page";
 
 const card = (phone: string, server: string, capabilities: ShellCapability[] = []) =>

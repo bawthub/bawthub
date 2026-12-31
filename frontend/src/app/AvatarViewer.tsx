@@ -54,7 +54,7 @@ export { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 // Import from refactored modules
 import type { Preset, ModelDiscovery, MaterialOverrides, AnimationClipConfig } from "./avatar/types";
 import { morphKeysFor, withMorphPreview } from "./avatar/morphPreview";
-import { FALLBACK_PRESETS, clearOfBars, coveredShare, mergeCameraPresets } from "./avatar/constants";
+import { FALLBACK_PRESETS, coveredShare, framingView, mergeCameraPresets } from "./avatar/constants";
 import { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 import { detectModelType } from "./avatar/utils";
 import {
@@ -97,7 +97,7 @@ import { usePendingQuestionsHydration } from "./chat/usePendingQuestionsHydratio
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
 
 const EMPTY_CAMERA_PRESETS: Preset[] = [];
-const UNCOVERED = { top: 0, bottom: 0, boxPx: 0, hint: null as number | null };
+const UNCOVERED = { top: 0, bottom: 0, boxPx: 0, sheet: false, hint: null as number | null };
 
 // Import warning suppression side-effect
 import "./avatar/constants";
@@ -294,6 +294,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const [covered, setCovered] = useState(UNCOVERED);
   /** The clip bar's row while it stays on screen in its usual place (TASK-4212). */
   const [clipRow, setClipRow] = useState<HTMLElement | null>(null);
+  /** The phone's open conversation sheet, which the camera keeps her above (TASK-5009). */
+  const [sheetEl, setSheetEl] = useState<HTMLDivElement | null>(null);
   const modelShift = panelOpen && studioSide ? STUDIO_SIDE_SHIFT : 0;
 
   // Loading state
@@ -516,9 +518,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       const middle = area.left + area.width / 2 - modelShift;
       // A bar that stops short of the model leaves her where she is.
       const under = row && row.left <= middle && row.right >= middle ? row.bottom - area.top : 0;
+      // Studio over the sheet leaves her framed as without it.
+      const sheet = sheetEl && !sheetCovered ? Math.max(0, area.bottom - sheetEl.getBoundingClientRect().top) : 0;
       const next = {
         ...coveredShare({
-          height: h, toolbar: toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, clipBar: under, box: box.offsetHeight,
+          height: h, toolbar: toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, clipBar: under, box: box.offsetHeight, sheet,
           typing: "softKeyboard" in page.dataset && !("typingShort" in page.dataset),
         }),
         boxPx: box.offsetHeight,
@@ -528,12 +532,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     measure();
     const ro = new ResizeObserver(measure);
     // The toolbar moves down by its padding, which only the border box shows.
-    for (const el of [root, toolbar, box, clipRow]) if (el) ro.observe(el, { box: "border-box" });
+    for (const el of [root, toolbar, box, clipRow, sheetEl]) if (el) ro.observe(el, { box: "border-box" });
     // AppLayoutClient marks the page while a phone's keyboard is open.
     const mo = new MutationObserver(measure);
     mo.observe(page, { attributeFilter: ["data-soft-keyboard", "data-typing-short"] });
     return () => { ro.disconnect(); mo.disconnect(); };
-  }, [pose.posing, clipRow, modelShift]);
+  }, [pose.posing, clipRow, modelShift, sheetEl, sheetCovered]);
 
   // Stop button: cancel the in-flight turn if one is streaming, and silence
   // any voice audio already playing.
@@ -598,7 +602,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     () => (pose.framing ? { ...activePreset, id: "pose-mode", ...pose.framing } : null),
     [activePreset, pose.framing],
   );
-  const clearView = useMemo(() => clearOfBars(activePreset, covered, covered.hint), [activePreset, covered]);
+  const clearView = useMemo(() => framingView(activePreset, presets, covered), [activePreset, presets, covered]);
   const cameraPreset = posedView ?? clearView;
 
   // ─── Settings persistence ─────────────────────────────────────────────────
@@ -1509,6 +1513,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             style={{ paddingRight: "calc(0.875rem + max(0px, var(--app-bot-rail-width, 0px) - max(0px, (100% - 40rem) / 2)))" }}
           >
             <AvatarSubtitles
+              key={activeBot} // the last bot's finished words go with it
               stream={activeReply}
               speaking={voiceSpeaking}
               voiceOn={voiceOffered && Boolean(selectedVoiceId) && (isInCall ? voiceTurnActive : speakResponses)}
@@ -1568,6 +1573,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         covered={sheetCovered}
         botSlug={activeBot}
         onClose={() => setConversationOpen(false)}
+        sheetRef={setSheetEl}
       />
       <AvatarControlPanel
         show={panelOpen}

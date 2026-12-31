@@ -220,6 +220,8 @@ interface VoiceCallControlsState {
   callSwitch: { id: string; bot: string } | null;
   /** Set by `refuseSwitch`, for a moment. */
   switchRefused: SwitchRefused | null;
+  /** Call was pressed; the request follows once the press is on screen (startCall). */
+  startPressed: boolean;
   startRequested: boolean;
   /** Bot of the pane that asked for the call; the call binds to it, not the primary pane. */
   requestedBot: string | null;
@@ -347,6 +349,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   speaker: null,
   callSwitch: null,
   switchRefused: null,
+  startPressed: false,
   startRequested: false,
   requestedBot: null,
   callThread: null,

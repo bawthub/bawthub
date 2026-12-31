@@ -1,5 +1,5 @@
 /** Task CRUD and step routes, registered in-place by the task router. */
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import type { Prisma } from "@prisma/client";
 import { resolveActor } from "../lib/agentActivity";
 import { resolveTaskId } from "../lib/taskLookup";
@@ -36,6 +36,14 @@ import { recordSpecApprovals } from "../lib/playgroundTasks";
 import {
   handoffAfterAssignment, markAssignment, markClaimedByAssignee, parseHold, type HandoffResult,
 } from "../lib/taskHandoff";
+
+/** The answer to a write the task rules refused, with their reason; any other error is thrown on. */
+function refusedWrite(c: Context<AppEnv>, err: unknown): Response {
+  if (err instanceof FocusConflictError) return c.json({ error: err.message, focused: err.focused }, 409);
+  if (err instanceof BugLockedError) return c.json({ error: err.message }, 403);
+  if (err instanceof TaskWriteConflictError) return c.json({ error: err.message }, 409);
+  throw err;
+}
 
 export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   // ═══════════════════════════════════════════════════════════════════════
@@ -202,7 +210,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // Audited as task.created with the write; createTask allocates the TASK-N
     // inside this transaction so concurrent creates cannot collide (TASK-2207).
     // Its project's updatedAt is bumped after the commit, before the publish.
-    const { created: task, mark } = await TaskUpdateHandler.run(createActor, async (ctx) => {
+    const result = await TaskUpdateHandler.run(createActor, async (ctx) => {
       const created = await ctx.createTask({
         title,
         description: description ?? null,
@@ -228,7 +236,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         taskId: created.id, projectId: created.projectId, fromBotId: null, toBotId: created.agentBotId, status: created.status,
       }, holdInput.hold, requestUser(c) ?? botTurnUser(c));
       return { created, mark };
-    });
+    }).catch((err: unknown) => ({ refused: refusedWrite(c, err) }));
+    if ("refused" in result) return result.refused;
+    const { created: task, mark } = result;
     const handoff = await handoffAfterAssignment(mark, task.id);
     const shown = await afterHandoff(task, handoff);
     await recordSpecApprovals(c, null, shown);
@@ -449,10 +459,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         return { ...result, mark };
       });
     } catch (err) {
-      if (err instanceof FocusConflictError) return c.json({ error: err.message, focused: err.focused }, 409);
-      if (err instanceof BugLockedError) return c.json({ error: err.message }, 403);
-      if (err instanceof TaskWriteConflictError) return c.json({ error: err.message }, 409);
-      throw err;
+      return refusedWrite(c, err);
     }
     const { task, mark } = patched;
     const handoff = await handoffAfterAssignment(mark, task.id);
@@ -476,8 +483,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     try {
       await TaskUpdateHandler.run(resolveActor(c), (ctx) => ctx.softDeleteTask(task.id));
     } catch (err) {
-      if (err instanceof BugLockedError) return c.json({ error: err.message }, 403);
-      throw err;
+      return refusedWrite(c, err);
     }
 
     return c.json({ ok: true });

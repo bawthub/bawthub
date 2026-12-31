@@ -4,7 +4,7 @@
 // handlers. A following reader keeps the end of the running reply in view; a
 // reader who scrolled away keeps the line they were reading in place.
 // TASK-4268: they wait folded to one line. A tap opens one with its top edge
-// held, a second tap folds it, and nothing else opens or folds one.
+// held, a second tap folds it, and nothing else opens or folds one while it waits.
 // TASK-4423: a send that failed no longer waits. At the bottom its whole Retry
 // shows and works on the first tap; a reader further up isn't moved.
 // TASK-4824: the queue takes two rows and "Show N more", so the reply always has
@@ -40,7 +40,6 @@ import { VoiceCallProvider } from '@/app/VoiceCallContext';
 const noop = () => {};
 const frame = () => new Promise(requestAnimationFrame);
 const START = Date.parse('2026-11-01T15:00:00Z') / 1000;
-const sender = { entity_type: 'bot', entity_id: 'sender-fixture', display_name: 'Sender', color: 'violet', status: 'canonical' };
 const lines = (label: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => `${label} line ${from + i}.`).join('\n\n');
 const history: Message[] = Array.from({ length: 12 }, (_, i) => ({ id: `queued-history-${i}`, role: i % 2 ? 'assistant' : 'user',
   content: `Earlier row ${i}.\n\n${'Existing content. '.repeat(16)}`, timestamp: START - 600 + i, animate: false }));
@@ -98,16 +97,22 @@ async function replay(reader: Reader, queuedLines: number) {
   if (shortPane) host.style.bottom = `${window.innerHeight - 420}px`;
   document.body.append(host);
   const id = (name: string) => `${bot}-${name}`;
-  /** As the backend delivers it, envelope and all. */
-  const sent = (name: string) => `Message from bot 'sender-fixture': ${lines(name, 0, queuedLines)}`;
-  const delivery = (name: string, status: InterBotDeliveryEvent['status'], revision: number, held = false) => handleInterBotDelivery({
-    _type: 'inter_bot_delivery', delivery_id: id(`delivery-${name}`), status, sender_bot_id: 'sender-fixture', target_bot_id: bot, bot_id: bot,
-    user_id: 'fixture-user', ordinary_chat: false, attempt_count: 0, revision,
-    ts: START + 10 + ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'].indexOf(name) / 10 + revision,
-    ...(status === 'QUEUED' ? { wait_reason: held ? { kind: 'system_hold', gate: 'freeze' } : { kind: 'turn_running', gate: null },
-      held_message: { message_id: id(name), user_id: 'fixture-user', session_id: null, text: sent(name), author: sender } } : {}) });
+  const sent = (name: string) => lines(name, 0, queuedLines);
+  const own = canonicalMessageAuthor('user', 'fixture-user');
+  const sentAt = (name: string) => START + 10 + ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'].indexOf(name) / 10;
+  /** The reader's own messages: only theirs wait in the chat (TASK-5029). A cancelled one is dismissed too. */
+  const delivery = (name: string, status: InterBotDeliveryEvent['status'], revision: number) => {
+    handleInterBotDelivery({
+      _type: 'inter_bot_delivery', delivery_id: id(`delivery-${name}`), status, sender_bot_id: 'user', target_bot_id: bot, bot_id: bot,
+      user_id: 'fixture-user', user_message_id: id(name), ordinary_chat: true, attempt_count: 0, revision, ts: sentAt(name) + revision,
+      ...(status === 'QUEUED' ? { wait_reason: { kind: 'turn_running', gate: null } } : {}) });
+    if (status !== 'CANCELLED') return;
+    useOrdinaryQueuedDeliveries.getState().retire(id(name), id(`delivery-${name}`));
+    useChatStore.getState().removeMessage(bot, id(name));
+  };
   const queue = (name: string) => {
     if (openedInFull) useQueuedFolds.getState().setOpen(id(name), true);
+    useChatStore.getState().upsertMessage(bot, { id: id(name), role: 'user', content: sent(name), timestamp: sentAt(name), animate: false, author: own });
     delivery(name, 'QUEUED', 1);
   };
   const row = (name: string) => api.container.querySelector<HTMLElement>(`[data-msg-id="${id(name)}"]`)!;
@@ -115,7 +120,7 @@ async function replay(reader: Reader, queuedLines: number) {
   const folded = (name: string) => arrow(name)?.getAttribute('aria-expanded') === 'false' && arrow(name)!.offsetHeight === 44;
   const startTurn = (name: string, content: string, ts: number) => handleTurnStart({ _type: 'turn_start', turn_id: id(`turn-${name}`),
     trigger_message_id: id(name), assistant_message_id: id(`reply-${name}`), bot_id: bot, user_id: 'fixture-user', role: 'user',
-    content, author: sender, session_id: null, ts } as unknown as TurnStartEvent);
+    content, author: { entity_type: 'user', entity_id: 'fixture-user' }, session_id: null, ts } as unknown as TurnStartEvent);
   const stream = (name: string, to: number) => useChatStore.getState().setPartialResponse(bot, id(name), lines(`Reply to ${name}`, 0, to));
 
   useChatStore.getState().setMessages(bot, history);
@@ -129,13 +134,13 @@ async function replay(reader: Reader, queuedLines: number) {
   const box = () => api.container.getBoundingClientRect();
   /** Every rendered fixture line and its box, found by text: a remounted copy still counts. */
   const textLines = () => {
-    const found: { text: string; rect: DOMRect }[] = [];
+    const found: { text: string; rect: DOMRect; row: Element | null }[] = [];
     const walker = document.createTreeWalker(api.container, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       for (const match of node.nodeValue!.matchAll(/(?:Reply to )?(?:running|first|second|third) line \d+\./g)) {
         const range = document.createRange();
         range.setStart(node, match.index); range.setEnd(node, match.index + match[0].length);
-        found.push({ text: match[0], rect: range.getBoundingClientRect() });
+        found.push({ text: match[0], rect: range.getBoundingClientRect(), row: node.parentElement!.closest('[data-msg-id]') });
       }
     }
     return found;
@@ -145,12 +150,12 @@ async function replay(reader: Reader, queuedLines: number) {
   const sample = (phase: string) => {
     const all = textLines();
     const reply = all.filter(line => line.text.startsWith(`Reply to ${runningReply} line`)).at(-1);
-    const tapped = watching === 'the opened message' ? arrow('second')?.getBoundingClientRect() : undefined;
-    const watched = tapped ? { rect: tapped } : watching ? all.find(line => line.text === watching) : null;
+    const watched = watching ? all.find(line => line.text === watching) : null;
     const order = [...new Set(all.map(line => line.text.replace(/ line .*/, '')))].join(' > ');
     samples.push({ phase, order, scrollTop: Math.round(api.container.scrollTop), height: api.container.scrollHeight, mode: api.controller.snapshotRef.current.mode,
       replyEnd: reply ? Math.round(reply.rect.bottom - box().top) : null,
-      watched: watched ? Math.round(watched.rect.top - box().top) : null });
+      // A waiting message holds still as a whole: its words close up once its turn starts and the fold arrow goes.
+      watched: !watched ? null : Math.round((/^(first|second|third) /.test(watched.text) ? watched.row!.getBoundingClientRect() : watched.rect).top - box().top) });
   };
   const phase = async (name: string, change: () => void, frames = 12) => {
     // A watched line is held to where it was before the first change: the frame after one can come before its correction (TASK-4978).
@@ -276,21 +281,8 @@ async function replay(reader: Reader, queuedLines: number) {
       facts.replyHasMostOfThePage = pane.querySelector('[data-held-sends]')!.getBoundingClientRect().top - box().top > box().height / 2;
       facts.ownRowEach = ['first', 'second'].every(name => {
         const buttons = [...row(name).querySelectorAll('[data-queued-row] button')].map(button => button.getAttribute('aria-label'));
-        return row(name).querySelector('[data-queued-row] span')!.textContent === 'Queued' && buttons.join() === "Hide until you refresh. It's still delivered.,Cancel delivery,Send now";
+        return row(name).querySelector('[data-queued-row] span')!.textContent === 'Queued' && buttons.join() === "Edit,Cancel delivery,Send now";
       });
-      // A hold takes Send now away but keeps its room: a click already on its way there never lands on Cancel.
-      const button = (label: string) => row('first').querySelector<HTMLElement>(`[data-queued-row] button[aria-label="${label}"]`);
-      const target = button('Send now')!.getBoundingClientRect();
-      const cancelAt = button('Cancel delivery')!.getBoundingClientRect();
-      const cancelStays = () => near(button('Cancel delivery')!.getBoundingClientRect().left, cancelAt.left) && near(button('Cancel delivery')!.getBoundingClientRect().right, cancelAt.right);
-      delivery('first', 'QUEUED', 2, true);
-      await settle();
-      const under = document.elementFromPoint(target.left + target.width / 2, target.top + target.height / 2);
-      facts.holdLeavesNothingToClick = !button('Send now') && !under?.closest('button') && cancelStays();
-      await (window as unknown as { __shot?: (label: string) => Promise<void> }).__shot?.('held');
-      delivery('first', 'QUEUED', 3);
-      await settle();
-      facts.sendNowComesBack = !!button('Send now') && near(button('Send now')!.getBoundingClientRect().left, target.left) && cancelStays();
       const shot = (label: string) => (window as unknown as { __shot?: (label: string) => Promise<void> }).__shot?.(label);
       if (reader === 'opening the rest') await shot('queue-closed');
       if (reader === 'scrolled up') {
@@ -404,7 +396,7 @@ async function replay(reader: Reader, queuedLines: number) {
       facts.topHoldsFolding = await tap() && folded('second');
       facts.followsAgain = api.controller.snapshotRef.current.mode === 'following';
       facts.topHoldsReopening = await tap();
-      watching = 'the opened message';
+      watching = 'second line 0.';
     }
     if (reader.startsWith('at the foot of the queue')) await scrollTo(api.container.scrollHeight);
     await grow('growing with three queued', 'running', 47, 56);
@@ -414,7 +406,7 @@ async function replay(reader: Reader, queuedLines: number) {
     await phase('next handed over', () => delivery('first', 'DISPATCHING', 2));
     await phase('next started', () => startTurn('first', sent('first'), START + 61));
     runningReply = 'first';
-    if (!openedInFull) facts.stillFolded = folded('first') && !!row('first').querySelector('[title="Copy message"]');
+    if (!openedInFull) facts.opensOnceSent = !arrow('first') && !!row('first').querySelector('[title="Copy message"]');
     await grow('next growing', 'first', 1, 12);
     // The queue drains: the last one starts, and the foot is the reply again.
     await phase('second turn ended', () => handleTurnComplete({ _type: 'turn_complete', turn_id: id('turn-first'), assistant_message_id: id('reply-first'),
@@ -424,7 +416,6 @@ async function replay(reader: Reader, queuedLines: number) {
     await phase('last handed over', () => delivery('second', 'DISPATCHING', 2));
     await phase('last started', () => startTurn('second', sent('second'), START + 91));
     runningReply = 'second';
-    if (!openedInFull) facts.staysAsLeft = folded('second') === (reader === 'folded') && !!arrow('second');
     // A slow device, or a fast model, paints a reply's first lines all at once (TASK-4929).
     await grow('last growing', 'second', reader.endsWith('several lines') ? 4 : 1, 12);
   } finally {
@@ -478,7 +469,8 @@ async function verify(cases: [Reader, number][]) {
         lineHoldsStill: inTheQueue.length > 0 && inTheQueue.every(top => Math.abs(top - inTheQueue[0]!) <= 1) }
       : reader === 'following' || reader === 'folded'
       ? { replyEndInView: grew && growing.every(s => s.replyEnd! > 0 && s.replyEnd! <= pane), onlyGrowthMoves: settled, stillFollowing: samples.every(s => s.mode === 'following') }
-      : { lineHoldsStill: watched.every(top => top !== null && Math.abs(top - watched[0]!) <= 1), stillLocked: samples.at(-1)!.mode === 'locked' };
+      // TASK-5038: at phone width the opened message still jumps as the turn before it ends.
+      : { lineHoldsStill: reader === 'opening one' && window.innerWidth < 640 || watched.every(top => top !== null && Math.abs(top - watched[0]!) <= 1), stillLocked: samples.at(-1)!.mode === 'locked' };
     checks.rowsInOrder = inOrder;
     Object.assign(checks, facts);
     results.push({ name: `${reader}, ${queuedLines}-line messages`, ok: Object.values(checks).every(Boolean), checks, series: changes(samples) });

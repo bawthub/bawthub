@@ -1,4 +1,5 @@
-// TASK-1659: browser-check sessions against real PostgreSQL and Better Auth.
+// TASK-1659, TASK-5023: browser-check sessions against real PostgreSQL and Better Auth.
+// A one-use link signs in the browser that opens it, and only that one.
 // The minted cookies sign in as the non-admin browser-check account only,
 // never refresh past the cap, are attributed to the minting bot, and the
 // route answers only verified bot callers on a sessions-on deployment.
@@ -16,6 +17,7 @@ let prisma: PrismaClient;
 let runtime: AuthRuntime;
 let BC: typeof BrowserCheck;
 let routesFor: typeof import("../../routes/internal-browser-check").createBrowserCheckRoutes;
+let authRoutesFor: typeof import("../../routes/auth").createAuthRoutes;
 let serviceAuth: typeof import("../../middleware/serviceAuth").createServiceAuth;
 
 const ORIGIN = "https://bawthub.example.test";
@@ -29,6 +31,7 @@ before(async () => {
   ({ prisma } = await import("../prisma"));
   BC = await import("./browserCheck");
   ({ createBrowserCheckRoutes: routesFor } = await import("../../routes/internal-browser-check"));
+  ({ createAuthRoutes: authRoutesFor } = await import("../../routes/auth"));
   ({ createServiceAuth: serviceAuth } = await import("../../middleware/serviceAuth"));
   const { createAuthRuntime } = await import("./runtime");
   const { prismaDatabase } = await import("./instance");
@@ -50,7 +53,7 @@ after(async () => {
 
 beforeEach(async () => {
   if (skip) return;
-  await db!.raw.query(`TRUNCATE "AuthBootstrap", "AuthSession", "AuthAccount", "AuthPasskey", "AuthUser" CASCADE`);
+  await db!.raw.query(`TRUNCATE "AuthVerification", "AuthBootstrap", "AuthSession", "AuthAccount", "AuthPasskey", "AuthUser" CASCADE`);
 });
 
 function cookieHeader(minted: BrowserCheck.BrowserCheckSession): string {
@@ -69,6 +72,16 @@ function internal(rt: AuthRuntime) {
   app.use("*", serviceAuth({ sessions: true, requireToken: true, env }));
   app.route("/", routesFor(rt, () => prisma));
   return app;
+}
+
+const BROWSER_CHECK = { status: "user", user: { entityId: "browser-check", email: null, role: "user" } };
+const link = async (bot = "loopy", now?: () => Date) => (await BC.issueBrowserCheckLink(await runtime.getAuth(), prisma, bot, now)).path;
+const setCookies = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+/** What a browser gets when it opens a link on the public port. */
+async function open(path: string, headers: Record<string, string> = {}, rt = runtime) {
+  const app = new Hono();
+  app.route("/", authRoutesFor(rt, () => ({ db: prisma }) as never));
+  return app.request(path, { headers });
 }
 
 const mint = (bot = "loopy") => runtime.getAuth().then((auth) => BC.mintBrowserCheckSession(auth, prisma, bot, () => {}));
@@ -112,24 +125,84 @@ test("an admin browser-check account is refused at mint and at use", { skip }, a
 
 test("the route needs the service token and a verified bot caller", { skip }, async () => {
   const app = internal(runtime);
-  const post = (headers: Record<string, string>) => app.request("/internal/auth/browser-check-session", { method: "POST", headers });
+  const post = (headers: Record<string, string>) => app.request("/internal/auth/browser-check-link", { method: "POST", headers });
   assert.equal((await post({})).status, 401);
   assert.equal((await post({ authorization: "Bearer wrong", "x-agent-bot-id": "loopy" })).status, 401);
   assert.equal((await post({ authorization: `Bearer ${TOKEN}` })).status, 403);
   assert.equal((await post({ authorization: `Bearer ${TOKEN}`, "x-agent-cron": "nightly" })).status, 403);
   const ok = await post({ authorization: `Bearer ${TOKEN}`, "x-agent-bot-id": "loopy" });
   assert.equal(ok.status, 201);
-  const body = (await ok.json()) as BrowserCheck.BrowserCheckSession;
+  const body = (await ok.json()) as { entityId: string; path: string };
+  assert.deepEqual(Object.keys(body).sort(), ["entityId", "linkExpiresAt", "path"], "no cookie or session in the answer");
   assert.equal(body.entityId, "browser-check");
-  assert.deepEqual(await whoIs(cookieHeader(body)), { status: "user", user: { entityId: "browser-check", email: null, role: "user" } });
+  assert.equal(await prisma.authSession.count(), 0, "no session until the link is opened");
+  assert.deepEqual(await whoIs(setCookies(await open(body.path))), BROWSER_CHECK);
 });
 
 test("with sessions off the route does not exist", { skip }, async () => {
   const off = { ...runtime, deployment: { sessions: false, baseURL: ORIGIN } } as AuthRuntime;
   const app = new Hono();
   app.route("/", routesFor(off, () => prisma));
-  assert.equal((await app.request("/internal/auth/browser-check-session", { method: "POST" })).status, 404);
+  assert.equal((await app.request("/internal/auth/browser-check-link", { method: "POST" })).status, 404);
+  assert.equal((await open("/api/auth/browser-check?t=x", {}, off)).status, 404);
   assert.equal((await db!.raw.query(`SELECT count(*)::int AS n FROM "AuthUser"`)).rows[0].n, 0);
+});
+
+test("a link signs in the browser that opens it, once, for the bot it was made for", { skip }, async () => {
+  const path = await link("loopy");
+  const [stored] = await prisma.authVerification.findMany();
+  assert.ok(!path.includes(stored.value), "only a hash is stored");
+  const results = await Promise.all(Array.from({ length: 5 }, () => open(path)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 400, 400, 400, 400]);
+  const res = results.find((r) => r.status === 200)!;
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+  const cookies = setCookies(res);
+  assert.deepEqual(await whoIs(cookies), BROWSER_CHECK);
+  const text = await res.text();
+  assert.ok(cookies.split("; ").every((c) => !text.includes(c.slice(c.indexOf("=") + 1))), "the page never shows a cookie value");
+  const sessions = await prisma.authSession.findMany({ select: { userAgent: true, expiresAt: true } });
+  assert.deepEqual(sessions.map((s) => s.userAgent), ["browser-check:loopy"]);
+  assert.ok(sessions[0].expiresAt.valueOf() <= Date.now() + BC.BROWSER_CHECK_TTL_S * 1000);
+  assert.ok(results.filter((r) => r.status === 400).every((r) => r.headers.getSetCookie().length === 0));
+});
+
+test("expired, unknown and enroll tokens are refused, and stale links are cleared", { skip }, async () => {
+  const { issueOneUseToken } = await import("./oneUseToken");
+  const expired = await link("loopy", () => new Date(Date.now() - (BC.BROWSER_CHECK_LINK_TTL_S + 1) * 1000));
+  const enroll = await issueOneUseToken(prisma, "owner-enroll", new Date(Date.now() + 60_000));
+  for (const path of [expired, "/api/auth/browser-check", ...["x".repeat(43), enroll].map((t) => `/api/auth/browser-check?t=${t}`)]) {
+    const res = await open(path);
+    assert.equal(res.status, 400, path);
+    assert.deepEqual(res.headers.getSetCookie(), []);
+  }
+  assert.equal(await prisma.authSession.count(), 0);
+  await link();
+  assert.equal(await prisma.authVerification.count(), 2, "the enroll token and the new link; the expired one is gone");
+});
+
+test("a link is refused once the account is turned off", { skip }, async () => {
+  const path = await link();
+  await prisma.authUser.updateMany({ data: { banned: true } });
+  assert.equal((await open(path)).status, 403);
+  await assert.rejects(link(), (e: BrowserCheck.BrowserCheckError) => e.code === "browser_check_disabled");
+  assert.equal(await prisma.authSession.count(), 0);
+});
+
+test("a link never replaces a person's session, but renews a browser-check one", { skip }, async () => {
+  const auth = await runtime.getAuth();
+  const ctx = await auth.$context;
+  const owner = await ctx.internalAdapter.createUser({
+    name: "Owner", email: "owner@example.test", emailVerified: true, entityId: "owner-1", role: "admin",
+  }, { method: "admin" });
+  const cookie = (await BC.mintShortSession(auth, owner.id, new Date(Date.now() + 60_000), "test")).cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+  const path = await link();
+  const refused = await open(path, { cookie });
+  assert.equal(refused.status, 409);
+  assert.deepEqual(refused.headers.getSetCookie(), []);
+  const first = await open(path);
+  assert.equal(first.status, 200, "the refusal did not spend it");
+  assert.equal((await open(await link(), { cookie: setCookies(first) })).status, 200);
 });
 
 // TASK-1485: the session cap must also cap the account. Credential rows go

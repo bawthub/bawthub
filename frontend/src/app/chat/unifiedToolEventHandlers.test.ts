@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { handleToolEnd, handleToolStart } from "./unifiedToolEventHandlers";
+import { handleToolEnd, handleToolStart, handleToolWithdrawn } from "./unifiedToolEventHandlers";
 import type { ToolEndEvent, ToolStartEvent } from "./unifiedEventTypes";
 import { withToolDraft } from "./toolDrafts";
 import { useChatStore } from "./useChatStore";
@@ -181,4 +181,24 @@ test("a stopped call keeps the newest text and rejects replayed drafts", () => {
   useChatStore.getState().resolvePendingActivity(BOT_ID);
   handleToolStart(draft(4, "c"));
   assert.deepEqual(shown(), [["interrupted", { command: "b".repeat(300) }]]);
+});
+
+test("a withdrawn call loses its row; one that started keeps it", () => {
+  // TASK-5024: a response that dies mid-call never sent the half-written one.
+  resetStore();
+  const draft = (id: string): ToolStartEvent => ({
+    ...start(`call-${id}`, `tool-${id}`, 1), pending: true, args_seq: 0, arguments: { command: "rm" }, exec_tracked: true,
+  });
+  const withdraw = (id: string) => handleToolWithdrawn({
+    _type: "tool_event", event: "tool_withdrawn", turn_id: "turn", bot_id: BOT_ID, tool_name: "Bash",
+    call_id: `call-${id}`, tool_use_id: `tool-${id}`, ts: 2,
+  });
+  const shown = () => Object.values(useChatStore.getState().getBotState(BOT_ID).activityByMessageId)
+    .flat().map((c) => c.callId);
+  handleToolStart(draft("x"));
+  handleToolStart(draft("y"));
+  handleToolStart(start("call-y", "tool-y", 2));
+  withdraw("x");
+  withdraw("y");
+  assert.deepEqual(shown(), ["call-y"]);
 });

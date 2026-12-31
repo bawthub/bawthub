@@ -1,7 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { clearOfBars, computeAutoPresets, coveredShare, poseBodyView } from "./constants";
+import { clearOfBars, computeAutoPresets, coveredShare, framingView, poseBodyView } from "./constants";
 import { ownView } from "./rememberedView";
 import type { Preset } from "./types";
 
@@ -118,6 +118,50 @@ for (const [name, size] of [["a person", [0.8, 2.6, 0.5]], ["a wide, deep creatu
     });
   }
 }
+
+// TASK-5009: the conversation sheet open on a phone, over the lower 62% of the page.
+for (const [name, size] of [["a person", [0.8, 2.6, 0.5]], ["a wide, deep creature", [2.4, 2.6, 2.2]]] as [string, [number, number, number]][]) {
+  for (const [width, height] of [[390, 844], [360, 640]]) {
+    it(`Full, Upper and Face keep ${name}'s face above the conversation sheet at ${width}, and only while it is open`, () => {
+      const px = { height, toolbar: 134, clipBar: 0, box: 95, typing: false };
+      const open = coveredShare({ ...px, sheet: height * 0.62 });
+      const closed = coveredShare(px);
+      const presets = presetsFor(size, width / height);
+      const head = presets[1].head!;
+      const tall = presets.map((preset) => {
+        const view = clearOfBars(preset, open, open.hint);
+        const camera = new THREE.PerspectiveCamera(FOV, width / height, 0.01, 100);
+        camera.position.set(...view.pos);
+        camera.updateMatrixWorld();
+        const at = (y: number) => (1 - new THREE.Vector3(0, y, head.frontZ).project(camera).y) / 2;
+        // A phone this short leaves almost no gap, so only the order of the three is checked there.
+        if (height > 700) {
+          assert.ok(at(head.crown) > open.top, `${preset.name} crown at ${at(head.crown)}`);
+          assert.ok(at(head.chin) < 1 - open.bottom, `${preset.name} chin at ${at(head.chin)}`);
+        }
+        assert.equal(view.pos[1], view.tgt[1], "level");
+        return at(head.chin) - at(head.crown);
+      });
+      assert.ok(tall[0] < tall[1] && tall[1] < tall[2], `closer from Full to Upper to Face: ${tall}`);
+      assert.equal(clearOfBars(presets[1], closed, closed.hint), presets[1]);
+      assert.equal(clearOfBars(presets[2], closed, closed.hint), presets[2]);
+    });
+  }
+}
+
+it("a saved Full, Upper or Face gives way to the automatic one only above the conversation sheet", () => {
+  const auto = presetsFor([0.8, 2.6, 0.5], 390 / 844);
+  const px = { height: 844, toolbar: 134, clipBar: 0, box: 95, typing: false };
+  const [closed, open] = [coveredShare(px), coveredShare({ ...px, sheet: 523 })];
+  for (const preset of auto) {
+    const saved: Preset = { id: "cam-1", name: ` ${preset.name.toUpperCase()}`, pos: [1, 2, 3], tgt: [0, 1, 0] };
+    assert.equal(framingView(saved, auto, closed), saved);
+    assert.deepEqual(framingView(saved, auto, open), framingView(preset, auto, open));
+  }
+  for (const own of [ownView([1, 2, 3], [0, 1, 0]), { id: "cam-2", name: "Side", pos: [3, 1, 0], tgt: [0, 1, 0] } as Preset]) {
+    assert.equal(framingView(own, auto, open), own);
+  }
+});
 
 it("Upper stays put while typing when nothing covers her head", () => {
   const upper = presetsFor([0.8, 2.6, 0.5], 1)[1];

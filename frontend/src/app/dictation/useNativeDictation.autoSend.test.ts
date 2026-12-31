@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { before, mock, test } from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
+import { FakeField } from "./fakeField.testing";
 import type { DictationEvent } from "./useNativeDictation";
 
 let emit: (e: DictationEvent) => void = () => {};
@@ -22,12 +23,7 @@ function dictate(draft = "") {
   calls.length = 0;
   let sent = 0;
   let api!: ReturnType<typeof useNativeDictation>;
-  const field = Object.assign(new EventTarget(), {
-    value: draft, selectionEnd: draft.length, disabled: false, readOnly: false, isConnected: true,
-    setRangeText(text: string, start: number, end: number) {
-      field.value = field.value.slice(0, start) + text + field.value.slice(end);
-    },
-  }) as unknown as HTMLTextAreaElement;
+  const field = new FakeField(draft).asField;
   function Capture() { api = useNativeDictation({ current: field }, undefined, () => { sent++; }); return null; }
   renderToString(createElement(Capture));
   api.toggle();
@@ -98,4 +94,31 @@ test("a draft that was already there is the user's to send in the phone app too"
   assert.doesNotMatch(String(calls[0][1]?.url), /auto/);
   done();
   assert.equal(sent(), 0);
+});
+
+for (const send of [false, true]) {
+  test(`the phone app: a deleted sentence stays deleted ${send ? "when sent while dictating" : "after the mic is stopped"} (TASK-5034)`, async () => {
+    const { api, field } = dictate("Note:");
+    assert.equal(field.value, "Note: move the panel.");
+    (field as unknown as FakeField).edit(" move the panel.");
+    emit({ state: "listening", text: "move the panel. Then" });
+    assert.equal(field.value, "Note:", "nothing is written under the user's hands");
+    const waits: Promise<void>[] = [];
+    if (send) field.dispatchEvent(new CustomEvent("bawthub:composer-submit", { detail: { waitFor: (p: Promise<void>) => waits.push(p) } }));
+    else api.stop();
+    emit({ state: "listening", text: "move the panel. Then stop." });
+    emit({ state: "final", text: "Move the panel, then stop." });
+    await Promise.all(waits);
+    assert.equal(field.value, "Note: Then stop.");
+  });
+}
+
+test("the phone app: a dropped connection doesn't undo the final wording", () => {
+  const { field } = dictate();
+  heard();
+  emit({ state: "listening", text: "move the panel." });
+  emit({ state: "listening", text: "move the panel. Now" });
+  assert.equal(field.value, "Move the panel. Now");
+  emit({ state: "final", text: "move the panel. Now" });
+  assert.equal(field.value, "Move the panel. Now");
 });

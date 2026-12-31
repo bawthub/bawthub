@@ -758,6 +758,10 @@ class SttLink:
         """A new STT connection never echoes a marker sent to an old one."""
         self.start_over_marker = None
 
+    def finish_start_over(self, marker: int) -> None:
+        if marker == self.start_over_marker:
+            self.start_over_marker = None
+
     async def end_live_guess(self) -> None:
         """Make a final-only STT finish the discarded speech now.
 
@@ -770,9 +774,9 @@ class SttLink:
             stt = self.stt  # A failed STT quest re-raises here.
             if stt is not None:
                 self.start_over_marker = self._start_over_count
-                await stt.send_marker(self.start_over_marker)
+                await asyncio.wait_for(stt.send_marker(self.start_over_marker), 1.0)
         except Exception:
-            self.start_over_marker = None
+            # Keep suppressing untimed guesses until a fresh timed word.
             logger.warning("Could not end the live guess", exc_info=True)
 
     async def send_frame(self, stt: SpeechToText, array: np.ndarray) -> bool:

@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { getPalette } from "@/lib/botColorUtils";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { useBots } from "@/lib/useBots";
@@ -9,14 +10,14 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 interface ThreadBotPickerProps {
   botId: string;
   open: boolean;
-  onToggle: () => void;
+  onOpenChange: (open: boolean) => void;
   onSelect: (botId: string) => void;
 }
 
 export default function ThreadBotPicker({
   botId,
   open,
-  onToggle,
+  onOpenChange,
   onSelect,
 }: ThreadBotPickerProps) {
   const { bots } = useBots();
@@ -25,12 +26,19 @@ export default function ThreadBotPicker({
   const orderedBots = useMemo(() => sortBySavedOrder(bots, botOrder), [bots, botOrder]);
   const activeBot = bots.find((bot) => bot.slug === botId);
   const activePalette = getPalette(colorMap, activeBot?.color);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  const [byKeyboard, setByKeyboard] = useState(false);
 
   return (
-    <div className="relative min-w-0 shrink-0">
+    <div className="min-w-0 shrink-0">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={onToggle}
+        onClick={(event) => {
+          setByKeyboard(event.detail === 0);
+          onOpenChange(!open);
+        }}
         aria-expanded={open}
         aria-controls="conversation-bot-picker"
         aria-label={`Browse conversations by bot. Showing ${activeBot?.name || botId}`}
@@ -51,11 +59,16 @@ export default function ThreadBotPicker({
         />
       </button>
 
-      {open ? (
-        <div
-          id="conversation-bot-picker"
-          className="absolute left-0 top-[calc(100%+0.25rem)] z-30 w-[min(20rem,calc(100vw-1.5rem))] rounded-xl border border-white/15 bg-slate-950/95 p-1.5 shadow-2xl"
-        >
+      {/* A popover on the page, not in the window: the window is as short as its
+          list and cut the picker off (TASK-5014). */}
+      <AnchoredPopover
+        open={open}
+        onClose={() => onOpenChange(false)}
+        anchorRef={triggerRef}
+        initialFocusRef={byKeyboard ? selectedRef : undefined}
+        className="w-[min(20rem,calc(100vw-1.5rem))] overscroll-contain rounded-xl border border-white/15 bg-slate-950/95 p-1.5 shadow-2xl"
+      >
+        <div id="conversation-bot-picker">
           <div className="px-2 pb-1 pt-0.5 text-caption font-semibold uppercase tracking-[0.12em] text-white/42">
             Browse conversations
           </div>
@@ -65,8 +78,12 @@ export default function ThreadBotPicker({
               return (
                 <button
                   key={bot.slug}
+                  ref={selected ? selectedRef : undefined}
                   type="button"
-                  onClick={() => onSelect(bot.slug)}
+                  onClick={() => {
+                    triggerRef.current?.focus({ preventScroll: true });
+                    onSelect(bot.slug);
+                  }}
                   aria-current={selected ? "true" : undefined}
                   className={`flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-center transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-violet-300/50 ${
                     selected
@@ -89,7 +106,7 @@ export default function ThreadBotPicker({
             })}
           </div>
         </div>
-      ) : null}
+      </AnchoredPopover>
     </div>
   );
 }

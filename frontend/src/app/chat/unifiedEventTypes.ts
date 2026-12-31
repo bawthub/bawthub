@@ -83,6 +83,19 @@ export interface ToolExecutingEvent {
   ts: number;
 }
 
+/** TASK-5024: a pending row's call will never start (the model's response failed
+ *  or was replaced before it was whole), so the row goes away. */
+export interface ToolWithdrawnEvent {
+  _type: "tool_event";
+  event: "tool_withdrawn";
+  turn_id: string;
+  bot_id: string;
+  tool_name: string;
+  call_id: string;
+  tool_use_id?: string | null;
+  ts: number;
+}
+
 export interface ToolEndEvent {
   _type: "tool_event";
   event: "tool_end";

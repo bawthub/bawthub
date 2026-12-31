@@ -16,8 +16,9 @@ import type { QueuedDelivery } from "./ordinaryQueuedDeliveries";
  * turn_start re-times it, its own time is when it was queued, which can be
  * before the turn that just ended.
  *
- * TASK-4004: messages from bots and the system wait here too, except one
- * going into the running turn, which already has its place inside that turn.
+ * TASK-5029: messages from bots and the system wait in the queue dock instead
+ * (queueDock/dockedMessages.ts), so `messages` never has one that waits. The
+ * user's own going into the running turn already has its place inside that turn.
  */
 export function splitHeldSends(
   messages: Message[], held: Record<string, QueuedDelivery>, botId: string,

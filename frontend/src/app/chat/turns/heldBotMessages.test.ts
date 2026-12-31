@@ -9,9 +9,10 @@ import { handleSteerMessage } from "../unifiedSteerMessageHandler";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { resolveRecentHistory } from "../history/rebaseRecentTail";
 import { useChatStore } from "../useChatStore";
-import { splitHeldSends } from "./heldRowsLast";
+import { dockedMessages } from "../queueDock/dockedMessages";
 import { hydrateOrdinaryQueuedDeliveries } from "./hydrateOrdinaryQueuedDeliveries";
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
+import { splitHeldSends } from "./heldRowsLast";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./startingQueuedTurns";
 
 Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
@@ -45,7 +46,7 @@ function reset() {
 const messages = () => useChatStore.getState().getBotState(BOT).messages;
 const row = () => messages().find((message) => message.id === MESSAGE);
 const entry = () => useOrdinaryQueuedDeliveries.getState().messages[MESSAGE];
-const tail = () => splitHeldSends(messages(), useOrdinaryQueuedDeliveries.getState().messages, BOT, new Set()).heldTail.map((m) => m.id);
+const docked = () => dockedMessages(messages(), useOrdinaryQueuedDeliveries.getState().messages, new Set(), BOT, new Set()).rows.map(({ message }) => message.id);
 
 function turnStart(ts = 300) {
   handleTurnStart({ _type: "turn_start", turn_id: "turn-2", trigger_message_id: MESSAGE, bot_id: BOT,
@@ -58,7 +59,7 @@ test("a queued bot message shows at once, below the running turn, and settles wh
   assert.equal(row()?.content, text);
   assert.equal(row()?.author?.displayName, "Sender");
   assert.deepEqual(entry()?.waitReason, TURN);
-  assert.deepEqual(tail(), [MESSAGE]);
+  assert.deepEqual(docked(), [MESSAGE]);
 
   handleInterBotDelivery(event("DISPATCHING"));
   assert.equal(entry(), undefined);
@@ -73,7 +74,7 @@ test("a queued bot message shows at once, below the running turn, and settles wh
 test("TASK-4542: a system message settles live in the chat, without a pill", () => {
   reset();
   handleInterBotDelivery(event("QUEUED", { sender_bot_id: "system" }));
-  assert.deepEqual(tail(), [MESSAGE]);
+  assert.deepEqual(docked(), [MESSAGE]);
   handleInterBotDelivery(event("DISPATCHING", { sender_bot_id: "system" }));
   turnStart();
   handleInterBotDelivery(event("DELIVERED", { sender_bot_id: "system", delivery_mode: "turn" }));
@@ -82,17 +83,46 @@ test("TASK-4542: a system message settles live in the chat, without a pill", () 
   assert.equal(useNotificationStore.getState().notifications.length, 0);
 });
 
-test("a steered bot message is labelled in its place inside the turn, until it goes in", () => {
+test("a steered bot message waits in the dock until it goes into the turn", () => {
   reset();
   handleInterBotDelivery(event("STEERING"));
   assert.equal(row(), undefined, "its saved copy brings the bubble");
   handleSteerMessage({ _type: "steer_message", bot_id: BOT, user_id: "operator", turn_id: "turn-1", message_id: MESSAGE,
     session_id: "s", content: text, author, interrupt_source_message_id: "prompt", interrupt_content_offset: 4, ts: 210 });
   assert.equal(entry()?.steering, true);
-  assert.deepEqual(tail(), []);
+  assert.deepEqual(docked(), [MESSAGE]);
   handleInterBotDelivery(event("DELIVERED", { delivery_mode: "steer" }));
+  assert.deepEqual(docked(), []);
   assert.equal(entry(), undefined);
   assert.ok(row());
+});
+
+test("the user's own from Message bots waits in the chat, live and after a reload", async () => {
+  // The batch send names no sender bot; only the author says it is the user's.
+  const mine = { ...held, text: "Status?", author: { entity_type: "user", entity_id: "operator", status: "canonical" } };
+  const chat = () => dockedMessages(messages(), useOrdinaryQueuedDeliveries.getState().messages, new Set(), BOT, new Set()).transcript;
+  const tail = () => splitHeldSends(chat(), useOrdinaryQueuedDeliveries.getState().messages, BOT, new Set()).heldTail.map(({ id }) => id);
+  reset();
+  handleInterBotDelivery(event("QUEUED", { sender_bot_id: "unknown", held_message: mine }));
+  handleInterBotDelivery(event("QUEUED", { delivery_id: "delivery-2", held_message: { ...held, message_id: "theirs" } }));
+  assert.deepEqual(docked(), ["theirs"]);
+  assert.deepEqual(tail(), [MESSAGE]);
+
+  reset();
+  const row = { target_bot_id: BOT, metadata: { source: "message-bots" }, author: mine.author, created_at: "2026-01-02T03:04:05Z",
+    delivery_id: DELIVERY, status: "QUEUED", user_message_id: MESSAGE, held_message: mine, wait_reason: TURN };
+  await hydrateOrdinaryQueuedDeliveries(BOT, "operator", (async () => Response.json({ deliveries: [row] })) as unknown as typeof fetch);
+  assert.deepEqual(docked(), []);
+  assert.deepEqual(tail(), [MESSAGE]);
+
+  // Going into the running reply, it keeps its place inside that reply.
+  reset();
+  handleInterBotDelivery(event("STEERING", { sender_bot_id: "unknown", held_message: mine }));
+  handleSteerMessage({ _type: "steer_message", bot_id: BOT, user_id: "operator", turn_id: "turn-1", message_id: MESSAGE,
+    session_id: "s", content: mine.text, author: mine.author, interrupt_source_message_id: "prompt", interrupt_content_offset: 4, ts: 210 });
+  assert.deepEqual(docked(), []);
+  assert.deepEqual(tail(), []);
+  assert.ok(chat().some(({ id }) => id === MESSAGE));
 });
 
 test("a queued message steered later moves to where the bot got it", () => {
@@ -167,7 +197,7 @@ for (const authoritativeTail of [true, false]) {
     assert.deepEqual(messages().map((m) => m.id), ["prompt", "ahead", MESSAGE, "after"]);
     assert.ok(!row()?.unsent);
     assert.equal(entry(), undefined);
-    assert.deepEqual(tail(), []);
+    assert.deepEqual(docked(), []);
   });
 }
 

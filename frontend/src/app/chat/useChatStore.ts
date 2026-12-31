@@ -222,6 +222,9 @@ interface ChatStore {
   /** Update a tool call by callId across all messages for a bot */
   updateToolCallByCallId: (botId: string, callId: string, update: Partial<ToolActivityCall>) => void;
 
+  /** Remove a tool call by callId: it was shown but never sent (TASK-5024). */
+  removeToolCall: (botId: string, callId: string) => void;
+
   /** Update a tool call by SDK tool_use id across all messages for a bot.
    *  Used by the TASK-305 `tool_preapproved` handler to flip the exact
    *  re-attempt card to pre-approved (the unified event carries tool_use_id,
@@ -556,6 +559,24 @@ function updateBot(
   const next = updater(current);
   return next === current ? state : { bots: { ...state.bots, [botId]: next } };
 }
+
+/** Swap the first tool call that matches for whatever `next` returns; an empty list removes it. */
+function replaceToolCall(
+  bot: BotChatState,
+  matches: (call: ToolActivityCall) => boolean,
+  next: (call: ToolActivityCall) => ToolActivityCall[],
+): BotChatState {
+  for (const [msgId, calls] of Object.entries(bot.activityByMessageId)) {
+    const idx = calls.findIndex(matches);
+    if (idx < 0) continue;
+    const updated = [...calls.slice(0, idx), ...next(calls[idx]), ...calls.slice(idx + 1)];
+    return { ...bot, activityByMessageId: { ...bot.activityByMessageId, [msgId]: updated } };
+  }
+  return bot;
+}
+
+const patchToolCall = (call: ToolActivityCall, update: Partial<ToolActivityCall>): ToolActivityCall =>
+  ({ ...call, ...update, resultMeta: mergeToolResultMeta(call.resultMeta, update.resultMeta) });
 
 // ---- Store ----------------------------------------------------------------
 
@@ -1052,44 +1073,13 @@ const _createStore = () => create<ChatStore>((set, get) => ({
     })),
 
   updateToolCallByCallId: (botId, callId, update) =>
-    set((s) => updateBot(s, botId, (bot) => {
-      for (const [msgId, calls] of Object.entries(bot.activityByMessageId)) {
-        const idx = calls.findIndex((c) => c.callId === callId);
-        if (idx >= 0) {
-          const updated = [...calls];
-          updated[idx] = {
-            ...updated[idx],
-            ...update,
-            resultMeta: mergeToolResultMeta(updated[idx].resultMeta, update.resultMeta),
-          };
-          return {
-            ...bot,
-            activityByMessageId: { ...bot.activityByMessageId, [msgId]: updated },
-          };
-        }
-      }
-      return bot;
-    })),
+    set((s) => updateBot(s, botId, (bot) => replaceToolCall(bot, (c) => c.callId === callId, (c) => [patchToolCall(c, update)]))),
+
+  removeToolCall: (botId, callId) =>
+    set((s) => updateBot(s, botId, (bot) => replaceToolCall(bot, (c) => c.callId === callId, () => []))),
 
   updateToolCallByToolUseId: (botId, toolUseId, update) =>
-    set((s) => updateBot(s, botId, (bot) => {
-      for (const [msgId, calls] of Object.entries(bot.activityByMessageId)) {
-        const idx = calls.findIndex((c) => c.toolUseId === toolUseId);
-        if (idx >= 0) {
-          const updated = [...calls];
-          updated[idx] = {
-            ...updated[idx],
-            ...update,
-            resultMeta: mergeToolResultMeta(updated[idx].resultMeta, update.resultMeta),
-          };
-          return {
-            ...bot,
-            activityByMessageId: { ...bot.activityByMessageId, [msgId]: updated },
-          };
-        }
-      }
-      return bot;
-    })),
+    set((s) => updateBot(s, botId, (bot) => replaceToolCall(bot, (c) => c.toolUseId === toolUseId, (c) => [patchToolCall(c, update)]))),
 
   upsertSubagent: (botId, toolUseId, info) =>
     set((s) => updateBot(s, botId, (bot) => {

@@ -215,7 +215,7 @@ export default function VoicePickerPanel({
     <>
       {/* Voice grid — the popup body is the one scroller. No top padding:
           rows would scroll through that gap above the sticky group header. */}
-      <div data-voice-list="" tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto px-2 outline-none pb-2${dense ? "" : " max-sm:overflow-visible"}`} style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 24rem), 30rem)" } : undefined}>
+      <div data-voice-list="" tabIndex={-1} className={`min-h-0 flex-1 overflow-y-auto px-2 outline-none pb-2${dense ? "" : " max-sm:overflow-visible"}`} style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 32rem), 30rem)" } : undefined}>
         {voicesLoading ? (
           <p className="py-10 text-center text-label text-white/50">Loading voices…</p>
         ) : voicesFailed ? (

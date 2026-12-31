@@ -7,50 +7,20 @@ import type { Message } from "../messageTypes";
 import { withoutSenderEnvelope } from "../threads/sessionLabel";
 import type { QueuedDelivery } from "./ordinaryQueuedDeliveries";
 
-/**
- * Waiting messages fold to one line (TASK-4268). In the queue below the reply
- * each has its own label and buttons (TASK-4824). Neighbours going into the
- * running turn at the same point share one label: each one's id maps to how many
- * its label speaks for, 0 when a later one carries it. A message that isn't in
- * the map isn't waiting.
- */
-export type QueuedRuns = ReadonlyMap<string, number>;
-
-const NONE: QueuedRuns = new Map();
-export const QueuedRunsContext = createContext<QueuedRuns>(NONE);
+/** The user's messages waiting in the chat, by id. Each folds to one line
+ *  (TASK-4268) with its own label and buttons (TASK-4824). */
+export const WaitingMessagesContext = createContext<ReadonlySet<string>>(new Set());
 
 export const hasAttachment = (message: Message) => !!message.attachments?.length || !!message.imageDataUrls?.some(Boolean);
 /** Draws no bubble, so it can't carry a label or take a place in the queue. */
 export const drawsNoBubble = (message: Message) => isHiddenPrompt(message) || !!parseApprovalContinuation(message.content);
 
-/** `timeline` is every message, the ones inside a reply included. `clicked` are
- *  the ones the user sent on with Send now, which say so themselves. */
-export function queuedRuns(timeline: Message[], heldTail: Message[], held: Record<string, QueuedDelivery>, botId: string,
-  clicked: Record<string, unknown> = {}): QueuedRuns {
-  const entryOf = (message: Message) => {
-    const entry = message.id ? held[message.id] : undefined;
-    return entry?.botId === botId ? entry : undefined;
-  };
-  const runs = new Map<string, number>();
-  for (const message of heldTail) {
-    const state = entryOf(message)?.state;
-    if ((state === "queued" || state === "cancelling") && !drawsNoBubble(message)) runs.set(message.id!, 1);
-  }
-  let run: Message[] = [];
-  const end = () => {
-    run.forEach((message, i) => runs.set(message.id!, i === run.length - 1 ? run.length : 0));
-    run = [];
-  };
-  for (const message of timeline) {
-    const steering = !!entryOf(message)?.steering;
-    if (steering && drawsNoBubble(message)) continue;
-    // One with an attachment is drawn in full.
-    if (!steering || hasAttachment(message) || message.id! in clicked) { end(); continue; }
-    if (run.length && run.at(-1)!.interruptContentOffset !== message.interruptContentOffset) end();
-    run.push(message);
-  }
-  end();
-  return runs.size ? runs : NONE;
+/** Which of the messages below the reply still wait; a failed or cancelled one doesn't. */
+export function waitingMessages(heldTail: Message[], held: Record<string, QueuedDelivery>): ReadonlySet<string> {
+  return new Set(heldTail.filter((message) => {
+    const state = held[message.id!]?.state;
+    return (state === "queued" || state === "cancelling") && !drawsNoBubble(message);
+  }).map((message) => message.id!));
 }
 
 /** Bounded: a long message only ever shows its start on the line. */

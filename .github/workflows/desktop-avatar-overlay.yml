@@ -3,6 +3,8 @@ name: desktop-avatar-overlay
 on:
   workflow_dispatch:
   push:
+    # Branches only: GitHub ignores `paths` for a tag, so each release tag would test the same commit again.
+    branches: ["**"]
     paths:
       - "desktop/avatar-overlay/**"
       - ".github/workflows/desktop-avatar-overlay.yml"

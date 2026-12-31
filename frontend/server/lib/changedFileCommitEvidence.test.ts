@@ -221,6 +221,33 @@ test("commit first, record later: committed in the shared checkout and a live wo
   assert.equal((await verifySnapshot({ ...shared, git_head_sha: "f".repeat(40) }, wired)).state, "unknown");
 });
 
+test("one turn edits and commits: the recorded HEAD is older than the commit", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const abs = repos[0].abs;
+  const worktreesAbs = path.join(path.dirname(abs), ".worktrees");
+  const dir = path.join(worktreesAbs, ".wt-backend-bot");
+  git(abs, "worktree", "add", "-q", "-b", "task-8", dir);
+  const wired = repos.map((repo) => ({ ...repo, worktreeName: repo.id, worktreesAbs,
+    worktreeRoots: ["/bridge/dev/.worktrees"] }));
+  const late = { git_head_sha: git(abs, "rev-parse", "HEAD"), created_at: new Date(Date.now() + 5000).toISOString() };
+  for (const [cwd, file] of [
+    [abs, snapshot(0, "new\n", late)],
+    [dir, snapshot(0, "new\n", { ...late, path: "/bridge/dev/.worktrees/.wt-backend-bot/file.txt" })],
+  ] as const) {
+    await writeFile(path.join(cwd, "file.txt"), "new\n");
+    assert.notEqual((await verifySnapshot(file, wired)).state, "committed");
+    git(cwd, "commit", "-qam", "same turn");
+    const result = await verifySnapshot(file, wired);
+    assert.equal(result.state, "committed");
+    assert.equal(result.commit_hash, git(cwd, "rev-parse", "HEAD"));
+    // Replaced by a later commit, then put back without committing.
+    await writeFile(path.join(cwd, "file.txt"), "other\n");
+    git(cwd, "commit", "-qam", "replaced");
+    await writeFile(path.join(cwd, "file.txt"), "new\n");
+    assert.notEqual((await verifySnapshot(file, wired)).state, "committed");
+  }
+});
+
 test("a recorded commit undone by a reset proves nothing", async (t) => {
   const { repos, snapshot } = await fixture(t);
   const abs = repos[0].abs;

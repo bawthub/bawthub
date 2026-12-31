@@ -13,8 +13,9 @@
  *
  * The room is padding on the viewer's own scroller, or inside the frame for a
  * web page that scrolls itself (`frameBridge`). A page that can't scroll as a
- * whole, like one built of panels, is fitted below the bars instead and takes
- * their place while the reader is away from its top.
+ * whole, like one built of panels, is fitted below the bars instead, and they
+ * stay: over it they would hide its top for good, and making room each time
+ * they came back would resize it under the reader's finger (TASK-5027).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { BARS_MESSAGE, REACH_MESSAGE, SCROLL_MESSAGE } from "./api";
@@ -83,13 +84,12 @@ export function placeBars({ at, slim: folded }: Bars, room: number, rest: number
 /**
  * Where the bars' room goes: on the scroller or inside the frame, or nowhere;
  * and how much of the frame they cover once its room has gone. `tall` is a
- * framed page that scrolls as a whole; one that doesn't starts below the bars
- * and gets their place once the reader has left the top.
+ * framed page that scrolls as a whole; one that doesn't stays below the bars.
  */
 export function barsRoom({ full, framed, tall, at, rest, slim }: {
   full: boolean; framed: boolean; tall: boolean; at: Bars["at"]; rest: number; slim: number;
 }) {
-  const scroller = full || (framed && (tall || at !== "rest")) ? 0 : rest;
+  const scroller = full || (framed && tall) ? 0 : rest;
   return { scroller, frame: tall && !full ? rest : 0, cover: framed && at === "over" ? slim : 0 };
 }
 
@@ -174,6 +174,8 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
   const [ready, setReady] = useState(!frame);
   // A page that says nothing: its own rules stop our script, or a link took the frame to another site.
   const [silent, setSilent] = useState(false);
+  // The reader has made the page bigger or smaller inside its frame.
+  const [pageZoomed, setPageZoomed] = useState(false);
   // `gone`: how far the reader has scrolled into the bars' room and past it.
   const live = useRef({ full, frozen, onEscape, tall: false, gone: 0, rest: 0, slim: 0, pad: 0, room: { pad: 0, cover: 0 } });
   useLayoutEffect(() => { Object.assign(live.current, { full, frozen, onEscape }); });
@@ -183,13 +185,15 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
     const { rest, slim, gone, tall, full } = live.current;
     if (!rest) return 0;
     const scrolls = !frame || tall;
-    const room = full || !(scrolls || state.at === "rest") ? 0 : Math.max(0, rest - (scrolls ? gone : 0));
+    const room = full ? 0 : Math.max(0, rest - (scrolls ? gone : 0));
     const { height, up } = placeBars(state, room, rest, slim);
     fit(bars, description, up, height < rest ? height - slim : null);
     return height - up;
   }, [bars, description, frame]);
 
-  const change = useCallback((next: Bars) => {
+  const change = useCallback((to: Bars) => {
+    const { full, tall } = live.current;
+    const next = frame && !tall && !full ? AT_REST : to;
     const was = now.current;
     now.current = next;
     // Both for where the reader is now, so only what the scroll doesn't explain is animated.
@@ -198,16 +202,16 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
     if (was.at === next.at) return;
     setAt(next.at);
     if (before !== after) slideBars(bars, after - before);
-  }, [bars, place]);
+  }, [bars, frame, place]);
   /** Not while one of their menus is open, which would go with them. */
   const hide = useCallback(() => {
     if (now.current.at !== "away" && !hasOpenMenu(bars)) change({ ...now.current, at: "away", slim: false });
   }, [bars, change]);
   const show = useCallback((atTop = false) => {
     if (atTop) live.current.gone = 0;
-    if (!live.current.full && live.current.gone <= 1 && (atTop || live.current.tall || !frame)) change({ ...now.current, at: "rest", slim: false });
+    if (!live.current.full && live.current.gone <= 1) change({ ...now.current, at: "rest", slim: false });
     else if (now.current.at === "away" || live.current.gone > 1) change({ ...now.current, at: "over", slim: false });
-  }, [change, frame]);
+  }, [change]);
 
   // Full screen opens on the page alone; leaving it brings the bars back.
   const wasFull = useRef(full);
@@ -236,7 +240,7 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
     return () => observer.disconnect();
   }, [bars, description, place]);
 
-  const room = barsRoom({ full, framed: frame, tall: !!tall, at: silent && !full ? "rest" : at, rest, slim });
+  const room = barsRoom({ full, framed: frame, tall: !!tall, at, rest, slim });
   const settled = useRef<{ pad: number; tall: boolean | null } | null>(null);
   /** Takes in where the viewer's own scroller stands. */
   const readScroller = useCallback(() => {
@@ -270,7 +274,7 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
       if (what === "escape") live.current.onEscape();
       else if (what === "ask") show();
       // Where the page can scroll, how far it scrolled says it better.
-      else if (what === "pull") { if (live.current.full || (frame && !live.current.tall)) show(); }
+      else if (what === "pull") { if (live.current.full) show(); }
       else if (!live.current.full) return;
       else if (what === "edge") show();
       else hide();
@@ -278,11 +282,12 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
     const onMessage = (event: MessageEvent) => {
       const page = outer.querySelector("iframe")?.contentWindow;
       if (!page || event.source !== page) return;
-      const data = event.data as { type?: unknown; y?: unknown; inner?: unknown; pad?: unknown; tall?: unknown; what?: unknown } | null;
+      const data = event.data as { type?: unknown; y?: unknown; inner?: unknown; pad?: unknown; zoom?: unknown; tall?: unknown; what?: unknown } | null;
       if (data?.type === REACH_MESSAGE) reach(data.what as Reach);
       if (data?.type !== SCROLL_MESSAGE || typeof data.y !== "number" || typeof data.pad !== "number") return;
       heard = true;
       setSilent(false);
+      setPageZoomed(typeof data.zoom === "number" && data.zoom !== 1);
       if (live.current.frozen) return;
       const inner = typeof data.inner === "number" ? data.inner : 0;
       setTall(data.tall === true);
@@ -297,6 +302,7 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
     let waiting: ReturnType<typeof setTimeout> | undefined;
     const onLoad = () => {
       heard = false;
+      setPageZoomed(false);
       tellFrame(outer, live.current.room);
       clearTimeout(waiting);
       waiting = setTimeout(() => {
@@ -321,5 +327,5 @@ export function useViewerBars({ scroller, content, bars, description, full, fram
     };
   }, [scroller, bars, frame, change, hide, show, readScroller]);
 
-  return { shown: at !== "away", ready, silent, hide, show };
+  return { shown: at !== "away", ready, silent, pageZoomed, hide, show };
 }

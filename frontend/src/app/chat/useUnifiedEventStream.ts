@@ -33,7 +33,7 @@ import { publishBalanceUpdate } from "./usage/balanceEvents";
 import { handleSessionResumed } from "./threads/sessionResumptionEvents";
 import { notePrivateSession } from "./threads/privateSessions";
 import { liveTurns } from "./turns/liveTurns";
-import { handleToolEnd, handleToolExecuting, handleToolStart, handleToolAwaitResult, handleLlmResponse } from "./unifiedToolEventHandlers";
+import { handleToolEnd, handleToolExecuting, handleToolStart, handleToolWithdrawn, handleToolAwaitResult, handleLlmResponse } from "./unifiedToolEventHandlers";
 import { handleInterBotDelivery } from "./unifiedInterBotDeliveryHandler";
 import { handleSteerMessage, type SteerMessageEvent } from "./unifiedSteerMessageHandler";
 import { handleToolApprovalRequired, handleApprovalResolved, handleToolApprovalPersistFailed, handleToolPreapproved } from "./unifiedApprovalHandlers";
@@ -45,6 +45,7 @@ import { relayWindowFrame } from "./stream/windowRelays";
 import type {
   ToolStartEvent,
   ToolExecutingEvent,
+  ToolWithdrawnEvent,
   ToolEndEvent,
   FileChangedEvent,
   TurnStartEvent,
@@ -68,23 +69,7 @@ import { emitAppEvent } from "@/lib/appEvents";
 
 // Event types live in ./unifiedEventTypes (extracted to keep this file within
 // the chat-module line budget). Re-exported so existing importers are unchanged.
-export type {
-  ToolStartEvent,
-  ToolExecutingEvent,
-  ToolEndEvent,
-  FileChangedEvent,
-  TurnStartEvent,
-  TurnCompleteEvent,
-  TurnUsageEvent,
-  SessionResetEvent,
-  ToolAwaitResultEvent,
-  ToolAwaitResolvedEvent,
-  QuestionAnsweredEvent,
-  TextDeltaEvent,
-  ToolApprovalRequiredEvent,
-  ApprovalResolvedEvent,
-  ToolPreapprovedEvent,
-} from "./unifiedEventTypes";
+export type * from "./unifiedEventTypes";
 
 export interface UseUnifiedEventStreamOptions {
   /** All bot IDs to subscribe to (multi-bot SSE). */
@@ -309,6 +294,7 @@ interface LiveHandlers {
   toolStart: (e: ToolStartEvent) => void;
   toolEnd: (e: ToolEndEvent) => void;
   toolExecuting: (e: ToolExecutingEvent) => void;
+  toolWithdrawn: (e: ToolWithdrawnEvent) => void;
   fileChanged: (e: FileChangedEvent) => void;
   turnStart: (e: TurnStartEvent) => void;
   turnComplete: (e: TurnCompleteEvent) => void;
@@ -336,6 +322,7 @@ const _liveHandlers: LiveHandlers =
     toolStart: () => {},
     toolEnd: () => {},
     toolExecuting: () => {},
+    toolWithdrawn: () => {},
     fileChanged: () => {},
     turnStart: () => {},
     turnComplete: () => {},
@@ -363,6 +350,7 @@ const _liveHandlers: LiveHandlers =
 _liveHandlers.toolStart = handleToolStart;
 _liveHandlers.toolEnd = handleToolEnd;
 _liveHandlers.toolExecuting = handleToolExecuting;
+_liveHandlers.toolWithdrawn = handleToolWithdrawn;
 _liveHandlers.fileChanged = handleFileChanged;
 _liveHandlers.turnStart = handleTurnStart;
 _liveHandlers.turnComplete = handleTurnComplete;
@@ -409,6 +397,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
       if (data.event === "tool_start") _liveHandlers.toolStart(data as ToolStartEvent);
       else if (data.event === "tool_end") _liveHandlers.toolEnd(data as ToolEndEvent);
       else if (data.event === "tool_executing") _liveHandlers.toolExecuting(data as ToolExecutingEvent);
+      else if (data.event === "tool_withdrawn") _liveHandlers.toolWithdrawn(data as ToolWithdrawnEvent);
     } else if (data?._type === "steer_lifecycle") {
       useQueuedSteers.getState().lifecycle(data);
       if (data.state === "cancelled" && data.proof === "stop_sweep" && data.bot_id && data.message_id) {

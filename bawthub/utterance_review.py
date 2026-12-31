@@ -676,4 +676,8 @@ class UtteranceReview:
             return
         self.stop_timer()
         logger.info("Utterance in review cancelled by the caller")
+        # Keyword review's Start over also arrives as cancel_pending. The
+        # recognizer already flushed; don't mask the next word with a margin.
+        self._call.start_over_sec = self._call.audio_received_sec()
+        self._call.begin_retry()
         await self._call.discard_user_turn()

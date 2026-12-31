@@ -152,6 +152,7 @@ export const BEFORE_SIGN_IN: Readonly<Record<string, string>> = {
   "DELETE /api/auth/personal-tokens/:id": "the session's own tokens",
   "GET /api/auth/enroll": "a one-use enrollment link",
   "POST /api/auth/enroll/proxy": "the proxy's own proof",
+  "GET /api/auth/browser-check": "a one-use link for a bot's test browser",
   "ALL /api/auth/*": "sign-in itself (Better Auth)",
   "GET /.well-known/oauth-authorization-server": "public OAuth metadata",
   "GET /.well-known/oauth-authorization-server/api/auth": "public OAuth metadata",

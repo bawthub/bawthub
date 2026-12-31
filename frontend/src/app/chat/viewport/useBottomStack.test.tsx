@@ -23,7 +23,7 @@ const top = (el: Element): number => {
 };
 Object.defineProperty(dom.Element.prototype, "getBoundingClientRect", { value(this: Element) { return { top: top(this), height: height(this) }; } });
 
-function Pane({ strip, bar }: { strip?: boolean; bar?: "navigator" | "files" }) {
+function Pane({ strip, bar }: { strip?: boolean; bar?: "navigator" | "files" | "queue" | "open queue" }) {
   const stack = useRef<HTMLDivElement>(null);
   const height = useBottomStack(stack);
   return <div id="pane" data-stack-height={height}><div ref={stack}>
@@ -31,6 +31,7 @@ function Pane({ strip, bar }: { strip?: boolean; bar?: "navigator" | "files" }) 
     <div><div>
       {bar === "navigator" && <div data-chat-navigator="" data-h="45" />}
       {bar === "files" && <div data-changed-files-dock="" data-h="47" />}
+      {bar?.endsWith("queue") && <div data-queue-dock="" data-open={bar === "open queue" ? "" : undefined} data-h="46" />}
       <div data-h="100" />
     </div></div>
   </div></div>;
@@ -50,6 +51,8 @@ test("messages slide under the docked bar only while it is the first row (TASK-4
   // Stop holds the queue: its strip lands on top of the bar and must stay clear.
   assert.deepEqual(show({ bar: "navigator", strip: true }), ["0px", "213"]);
   assert.deepEqual(show({ bar: "files" }), ["47px", "147"]);
+  assert.deepEqual(show({ bar: "queue" }), ["46px", "146"]);
+  assert.deepEqual(show({ bar: "open queue" }), ["0px", "146"], "an open queue is read, not looked through");
   assert.deepEqual(show({}), ["0px", "100"]);
 });
 

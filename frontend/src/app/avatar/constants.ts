@@ -36,6 +36,7 @@ export function mergeCameraPresets(procedural: Preset[], custom: Preset[]): Pres
 const HIP_FRACTION = 0.46;   // hip line ≈ 46% of height → bottom of hip→head crop
 const FACE_FRACTION = 0.82;  // jaw/chin ≈ 82% of height → bottom of face crop
 const FACE_COMPOSER_CLEARANCE = 0.18;  // Face crop extends this share of its height below the chin
+const SHEET_CHEST_HEADS = 0.6;  // Above the conversation sheet, Upper reaches this many head-heights below the chin
 const UPPER_CHEST_HEADS = 1.0;  // Upper crop reaches at least this many head-heights below the chin
 
 // Headroom above the head, as a fraction of model height. The precise skinned
@@ -116,15 +117,17 @@ function fitDistance(halfW: number, halfH: number, fov: number, aspect: number, 
   return Math.max(dForHeight, dForWidth);
 }
 
-/** Share of the canvas height covered at its top and bottom. */
-export interface CoveredShare { top: number; bottom: number }
+/** Share of the canvas height covered at its top and bottom; `sheet` while the conversation sheet is what covers the bottom. */
+export interface CoveredShare { top: number; bottom: number; sheet?: boolean }
 const FULL_PAD = 1.08;
 /** The body never gets less than this share of the canvas, however tall the bars grow. */
 const MIN_CLEAR = 0.3;
+/** The same above the conversation sheet, which leaves less than that on a phone (TASK-5009). */
+const MIN_CLEAR_SHEET = 0.15;
 
 /** How far a camera sits from a body's front, and at what height, to show it head to feet between the bars. */
-function fitBetweenBars({ minY, maxY, halfW, fov, aspect }: Omit<BodyExtent, "cx" | "frontZ">, { top, bottom }: CoveredShare) {
-  const clear = Math.max(MIN_CLEAR, 1 - top - bottom);
+function fitBetweenBars({ minY, maxY, halfW, fov, aspect }: Omit<BodyExtent, "cx" | "frontZ">, { top, bottom, sheet }: CoveredShare) {
+  const clear = Math.max(sheet ? MIN_CLEAR_SHEET : MIN_CLEAR, 1 - top - bottom);
   const distance = fitDistance(halfW, (maxY - minY) / 2 / clear, fov, aspect, FULL_PAD);
   // The gap's middle is (bottom - top) / 2 of the canvas height above its centre.
   const y = (minY + maxY) / 2 - (bottom - top) * distance * Math.tan((fov * Math.PI) / 360);
@@ -173,14 +176,16 @@ const HINT_PX = 28;
 /**
  * What the bars cover, from their sizes in px. `clipBar` is how far down the
  * clip bar reaches over the model while it stays on screen, else 0. `hint` is
- * set when Upper must make room too (see clearOfBars).
+ * set when Upper must make room too (see clearOfBars). `sheet` is how far up
+ * the open conversation sheet reaches, else 0.
  */
-export function coveredShare({ height, toolbar, clipBar, box, typing }: {
-  height: number; toolbar: number; clipBar: number; box: number; typing: boolean;
-}): CoveredShare & { hint: number | null } {
+export function coveredShare({ height, toolbar, clipBar, box, typing, sheet = 0 }: {
+  height: number; toolbar: number; clipBar: number; box: number; typing: boolean; sheet?: number;
+}): Required<CoveredShare> & { hint: number | null } {
   return {
     top: Math.max(toolbar, clipBar) / height,
-    bottom: box / height,
+    bottom: Math.max(box, sheet) / height,
+    sheet: sheet > box,
     hint: typing || clipBar > toolbar ? HINT_PX / height : null,
   };
 }
@@ -196,29 +201,47 @@ const MIN_HEAD = 0.15;
  * top bar, and gets smaller only when her chin would then be behind the message
  * box or the hint over it.
  */
-function headBelowBar(view: Preset, { crown, chin, frontZ, fov }: HeadExtent, covered: CoveredShare): Preset {
+function headBelowBar(view: Preset, head: HeadExtent, covered: CoveredShare): Preset {
+  const shown = shownAt(view, head);
+  if (0.5 - (head.crown - view.pos[1]) / shown >= covered.top + HEAD_GAP) return view;
+  return crownBelowBar(view, head, covered);
+}
+
+/** World height the canvas shows at her front. */
+const shownAt = (view: Preset, { frontZ, fov }: HeadExtent) => (view.pos[2] - frontZ) * 2 * Math.tan((fov * Math.PI) / 360);
+
+/** Crown just below the top bar, and smaller only when `chin` would then be covered. */
+function crownBelowBar(view: Preset, { crown, chin, frontZ, fov }: HeadExtent, covered: CoveredShare): Preset {
   const top = covered.top + HEAD_GAP;
   const clear = Math.max(MIN_HEAD, 1 - top - covered.bottom - HEAD_GAP);
-  // World height the canvas shows at her front.
-  const perDistance = 2 * Math.tan((fov * Math.PI) / 360);
-  const shown = (view.pos[2] - frontZ) * perDistance;
-  if (0.5 - (crown - view.pos[1]) / shown >= top) return view;
-  const height = Math.max(shown, (crown - chin) / clear);
+  const height = Math.max(shownAt(view, { crown, chin, frontZ, fov }), (crown - chin) / clear);
   const y = crown - (0.5 - top) * height;
-  return { ...view, pos: [view.pos[0], y, frontZ + height / perDistance], tgt: [view.tgt[0], y, view.tgt[2]] };
+  return { ...view, pos: [view.pos[0], y, frontZ + height / (2 * Math.tan((fov * Math.PI) / 360))], tgt: [view.tgt[0], y, view.tgt[2]] };
 }
 
 /**
  * Full refitted between the bars, and automatic Upper too when `hint` is given:
  * the share covered by the hint over the message box, while something besides
- * the toolbar takes her room. Every other view, saved or the user's own, comes
- * back as it is.
+ * the toolbar takes her room. Above the open conversation sheet, automatic Upper
+ * and Face both refit (TASK-5009). Every other view comes back as it is.
  */
 export function clearOfBars(preset: Preset, covered: CoveredShare, hint: number | null = null): Preset {
   if (preset.body) return { ...preset, ...fullBodyView(preset.body, covered) };
+  if (covered.sheet) return preset.aboveSheet ? crownBelowBar(preset, preset.aboveSheet, covered) : preset;
   return hint != null && preset.head
     ? headBelowBar(preset, preset.head, { top: covered.top, bottom: covered.bottom + hint })
     : preset;
+}
+
+/**
+ * The view for the framing the user is on. A saved angle that replaced Full,
+ * Upper or Face was set up for the whole canvas, so above the open conversation
+ * sheet the automatic framing of that name stands in for it (TASK-5009).
+ */
+export function framingView(active: Preset, auto: Preset[], covered: CoveredShare & { hint: number | null }): Preset {
+  const name = active.name.trim().toLowerCase();
+  const view = (covered.sheet && auto.find((p) => p.name.trim().toLowerCase() === name)) || active;
+  return clearOfBars(view, covered, covered.hint);
 }
 
 /**
@@ -300,8 +323,8 @@ export function computeAutoPresets(
 
   return [
     { id: "auto-full",  name: "Full Body",  ...fullBodyView(body, { top: 0, bottom: 0 }), body },
-    { id: "auto-upper", name: "Upper Body", pos: [cx, upperCenterY, upperZ], tgt: [cx, upperCenterY, 0], head: { crown: maxY, chin, frontZ, fov } },
-    { id: "auto-face",  name: "Face",       pos: [cx, faceCenterY, faceZ],   tgt: [cx, faceCenterY, 0] },
+    { id: "auto-upper", name: "Upper Body", pos: [cx, upperCenterY, upperZ], tgt: [cx, upperCenterY, 0], head: { crown: maxY, chin, frontZ, fov }, aboveSheet: { crown: maxY, chin: chin - (headTop - chin) * SHEET_CHEST_HEADS, frontZ, fov } },
+    { id: "auto-face",  name: "Face",       pos: [cx, faceCenterY, faceZ],   tgt: [cx, faceCenterY, 0], aboveSheet: { crown: maxY, chin: faceBottom, frontZ, fov } },
   ];
 }
 

@@ -24,6 +24,7 @@ import type { useContinuitySetting } from "./settings/useContinuitySetting";
 import { BotColorPicker } from "./BotColorPicker";
 import { COMPOSER_ICON_BUTTON, COMPOSER_ICON_BUTTON_OPEN } from "./composerRowStyles";
 import ChatVoiceRow from "./voice/ChatVoiceRow";
+import DictationMenuRow from "./voice/DictationMenuRow";
 import { ChatVoiceColumn } from "./voice/ChatVoiceSection";
 import AnchoredChatActionsPanel from "./AnchoredChatActionsPanel";
 import { ComposerMenuLayout, ComposerMenuStatusHeader } from "./ComposerMenuPanels";
@@ -430,6 +431,10 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
         const renderSection = (id: ComposerMenuSectionId, wide: boolean) => {
           if (id === "main") return mainSection(wide);
           return hasVoice ? <>
+            {/* TASK-5032: first, so the long voice list never hides it. */}
+            <MenuGroupHeading>Dictation</MenuGroupHeading>
+            <DictationMenuRow />
+            <MenuGroupHeading>Voice</MenuGroupHeading>
             {!wide && <MenuActionRow icon={Maximize2} label="Full-screen voice picker" popup
               onClick={() => { close(); runAppAction("voice", { chat: actions }); }} />}
             <ChatVoiceColumn selectedBot={selectedBot} dense={wide} />

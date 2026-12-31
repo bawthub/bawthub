@@ -5,8 +5,9 @@ import test, { afterEach, beforeEach, mock } from "node:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { forgetRefusal, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
+import { pickOverlayBot } from "../avatar/overlayBotPick";
 import ComposerCallButton from "./ComposerCallButton";
 import { useCallLight } from "./callLight";
 
@@ -76,6 +77,21 @@ test("fast double and triple taps hang up once and never call back; a later tap 
   assert.equal(button().getAttribute("aria-label"), "Starting call…", "the call button answers at once too");
   await wait(100);
   assert.equal(called(), true);
+});
+
+test("a bot picked on the avatar page straight after the call button waits for the call", async () => {
+  await act(async () => store.getState().setControls(null));
+  await wait(1600); // End's place is free again
+  await tap();
+  assert.equal(button().getAttribute("aria-label"), "Starting call…");
+  assert.equal(called(), false, "the press is still waiting to be drawn");
+  const shown: string[] = [];
+  await act(async () => pickOverlayBot("other-bot", (bot) => { shown.push(bot); }));
+  assert.deepEqual(shown, []);
+  assert.deepEqual(store.getState().switchRefused, { bot: "other-bot", reason: "connecting" });
+  await wait(100);
+  assert.deepEqual([called(), store.getState().requestedBot, store.getState().startPressed], [true, BOT, false]);
+  forgetRefusal(); // its timer is this test's
 });
 
 test("a call that ends by itself keeps End's place too, so a tap meant for it can't call", async () => {

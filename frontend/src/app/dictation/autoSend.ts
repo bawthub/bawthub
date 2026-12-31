@@ -15,14 +15,3 @@ export type AutoSendState = "listening" | "checking" | { seconds: number };
 export function canAutoSend(field: HTMLTextAreaElement): boolean {
   return field.value.trim() === "";
 }
-
-/**
- * Calls [onEdit] when the user changes the field themselves, so nothing they
- * are working on is sent for them. [isOurs] says the field still reads as
- * dictation left it; it is asked once our own write has finished.
- */
-export function watchEdits(field: HTMLTextAreaElement, isOurs: () => boolean, onEdit: () => void): () => void {
-  const onInput = () => queueMicrotask(() => { if (!isOurs()) onEdit(); });
-  field.addEventListener("input", onInput);
-  return () => field.removeEventListener("input", onInput);
-}

@@ -51,10 +51,10 @@ import { InFlightBubble } from "./InFlightBubble";
 import { ManualSpeakProvider } from "./useManualSpeak";
 import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { DeferredToolCards } from "./deferredToolCards";
-import { useChatStore, type Message, type MessageAttachment } from "./useChatStore";
-import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
+import type { Message, MessageAttachment } from "./useChatStore";
+import { useInFlightMessages } from "./turns/useInFlightMessages";
 import { QueuedTail } from "./QueuedTail";
-import { useHeldRows } from "./turns/useHeldRows"; import { QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns"; import { isSystemNotice } from "./turns/systemNotice";
+import { useHeldRows } from "./turns/useHeldRows"; import { useQueuedFolds, WaitingMessagesContext } from "./turns/queuedRuns"; import { isSystemNotice } from "./turns/systemNotice";
 import { getMessageStreamState, useStreamPhases, type MessageStreamState } from "./useMessageStreamState";
 import { formatMessageTimestamp } from "./chatTimestamps";
 import type { useChatStream } from "./stream/ChatStreamContext";
@@ -465,51 +465,17 @@ function MessageList(props: MessageListProps): React.ReactElement {
     highlightedMessageId,
   });
 
-  // Build the set of user-message IDs whose turns are actually in flight
-  // right now. Used to decide which AgentActivityRow gets the "pending" /
-  // auto-expand treatment. Previously we used `(isAgentBot && isStreaming)`
-  // as a proxy, but that flips every prior row's `pending` from false→true
-  // the instant the user submits a new message — re-firing
-  // AgentActivityRow's auto-expand effect and making historical tool calls
-  // "pop up" again.
-  //
-  // (TASK-flash-fix polish) useMemo the Set so its reference is stable
-  // across re-renders whose inputs didn't change. AgentActivityRow's
-  // `pending` prop is derived from `activeUserMessageIds.has(messageId)`,
-  // and while the boolean result is the same when inputs are stable, the
-  // Set object itself used to be rebuilt every render — which made it
-  // tempting (and dangerous) for any future memoization downstream to
-  // depend on Set identity. Cheap insurance.
-  const activeUserMessageIds = React.useMemo(() => {
-    const s = new Set<string>();
-    if (activeStreamingMessageId) s.add(activeStreamingMessageId);
-    if (isAgentBot) {
-      for (const [, userMsgId] of selectedBotPendingTurns) {
-        if (userMsgId) s.add(userMsgId);
-      }
-    }
-    return s;
-  }, [activeStreamingMessageId, isAgentBot, selectedBotPendingTurns]);
-  // In-flight presentation also covers a send whose queued receipt has ended
-  // its local stream but whose server turn_start hasn't landed yet, so the
-  // typing bubble stays in its slot instead of unmounting for ~300ms and
-  // shifting the list (TASK-2126). Stop/abort keeps using activeUserMessageIds.
-  const startingTurns = useStartingOrdinaryTurns((store) => store.messages);
-  const serverTurnCount = useChatStore((store) => (store.activeTurnsByBot[selectedBot] ?? []).length);
-  const inFlightUserMessageIds = React.useMemo(() => {
-    const starting = startingQueuedMessageIds(startingTurns, selectedBot, {
-      isAgentBot,
-      botBusy: activeUserMessageIds.size > 0 || serverTurnCount > 0,
-    });
-    if (starting.size === 0) return activeUserMessageIds;
-    return new Set([...activeUserMessageIds, ...starting]);
-  }, [activeUserMessageIds, startingTurns, selectedBot, isAgentBot, serverTurnCount]);
+  // Which turns are running decides which AgentActivityRow is "pending".
+  // Stop/abort keeps using the active ones; presentation also covers a send
+  // about to start.
+  const { active: activeUserMessageIds, inFlight: inFlightUserMessageIds, starting: startingTurns } = useInFlightMessages({
+    botId: selectedBot, isAgentBot, activeStreamingMessageId, pendingTurns: selectedBotPendingTurns });
   // TASK-3660: a send held for the next turn always shows below the live turn.
   // The live reply row is always the list's last row, so held sends render
   // after the list instead of between the running prompt and its reply.
   // TASK-3743: every agent send is queued for a moment. One that is starting
   // now isn't held: it keeps its row instead of leaving the list and returning.
-  const { messages: unheld, heldTail, runs, startedFromQueueId } = useHeldRows(timelineMessages, rawMessages, selectedBot, inFlightUserMessageIds, startingTurns);
+  const { messages: unheld, heldTail, waiting, startedFromQueueId } = useHeldRows(timelineMessages, selectedBot, inFlightUserMessageIds, startingTurns);
 
   // TASK-4696: Narrator's words sit under the reply they tell, saved or still being said.
   const { messages, lines: narration, hosts: narrationHosts, narrating, afterCaller } = useNarration(
@@ -582,7 +548,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // spoken while the bot is mid-reply is saved as an interrupt and renders
   // inside that reply; the projected list hides it, so the live bubble never
   // saw its row land and both showed until the call moved on.
-  const lastUserMessage = useMemo(() => newestUserMessage(rawMessages, selectedUser), [rawMessages, selectedUser]);
+  const lastUserMessage = useMemo(() => newestUserMessage(rawMessages, selectedUser, heldTail), [rawMessages, selectedUser, heldTail]);
   // The live bubble renders with the author and palette the sent message will
   // have: the viewer's last own message, else the viewer's profile, through
   // the same presentation the user row uses.
@@ -743,7 +709,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // ReplyReader goes last: it draws nothing, and the keystroke budget places
   // this list by its first element.
   return (
-    <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}><QueuedRunsContext.Provider value={runs}>
+    <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}><WaitingMessagesContext.Provider value={waiting}>
     <div
       ref={scrollContainerRef}
       tabIndex={0} aria-label="Conversation messages" data-composer-enter-background
@@ -1070,9 +1036,16 @@ function MessageList(props: MessageListProps): React.ReactElement {
           )}
 
           {dreams.after.map((dream) => <DreamLine key={dream.id} dream={dream} />)}
+          {/* TASK-5020: the caller's words form where their message will land, above the waiting ones. */}
+          {inCallHere && livePresentation && (
+            <CallLiveMessage botId={selectedBot} lastUser={lastUserMessage} author={livePresentation.author}
+              palette={livePresentation.palette} isOutgoing={livePresentation.isOutgoing} />
+          )}
+          {/* With the transcript's own gap this is the 22px between rows. */}
+          {afterCaller && <div className="pt-3.5 wide-chat:pt-2.5"><NarratorRow lines={[afterCaller]} author={selectedBotAuthor} /></div>}
           {/* TASK-3660: sends held for the next turn, below the running turn. */}
           {heldTail.length > 0 && (
-            <QueuedTail key={selectedBot} messages={heldTail} belowReply={!presentsLive} spaced={messages.length > 0}
+            <QueuedTail key={selectedBot} messages={heldTail} belowReply={!editorShown} spaced={messages.length > 0}
               renderMessage={(message) => (
                 <MessageItem
                   message={message}
@@ -1102,12 +1075,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
               isOutgoing={livePresentation.isOutgoing}
             />
           )}
-          {inCallHere && livePresentation && (
-            <CallLiveMessage botId={selectedBot} lastUser={lastUserMessage} author={livePresentation.author}
-              palette={livePresentation.palette} isOutgoing={livePresentation.isOutgoing} />
-          )}
-          {/* With the transcript's own gap this is the 22px between rows. */}
-          {afterCaller && <div className="pt-3.5 wide-chat:pt-2.5"><NarratorRow lines={[afterCaller]} author={selectedBotAuthor} /></div>}
           {/* TASK-3691: below the rows, so it adds at the bottom instead of pushing them. */}
           {activityError && (
             <div className="mx-auto max-w-2xl rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-caption text-amber-100/90">
@@ -1124,7 +1091,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
         </div>
       </div>
     </div>
-    </QueuedRunsContext.Provider><ReplyReader scope={scrollContainerRef} bot={selectedBot} /></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
+    </WaitingMessagesContext.Provider><ReplyReader scope={scrollContainerRef} bot={selectedBot} /></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
   );
 }
 

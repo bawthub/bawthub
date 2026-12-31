@@ -43,6 +43,12 @@ test("the terminal says what the composer chip says for the same turn", () => {
   }
 });
 
+test("a call withdrawn while it was being written leaves the line", () => {
+  const written = tool("a", "tool_start", { pending: true, args_seq: 0 });
+  assert.equal(after(tool("b", "tool_start"), written, tool("a", "tool_withdrawn", { arguments: undefined }))?.label,
+    after(tool("b", "tool_start"))?.label);
+});
+
 test("a running tool's clock starts when the server started it", () => {
   assert.equal(after(tool("a", "tool_start"))?.elapsed, "0:14");
   assert.equal(after(tool("a", "tool_start", { exec_tracked: true }), tool("a", "tool_executing", { ts: T + 10 }))?.elapsed, "0:04");

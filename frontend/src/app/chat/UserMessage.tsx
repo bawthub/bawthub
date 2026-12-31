@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useLayoutEffect, useState } from "react";
+import { useContext, useState } from "react";
 import { Check, Copy, Link2, Trash2 } from "lucide-react";
 import { MessageStopButton } from "./turns/MessageStopButton";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
@@ -21,9 +21,7 @@ import { bubbleStyle, getBubbleShapeClass, type BotColorPalette } from "./botCol
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import { formatMessageTimestamp } from "./chatTimestamps";
 import type { Message, MessageAttachment } from "./useChatStore";
-import { imageAttachments } from "./useChatStore";
-import AttachmentChip from "./AttachmentChip";
-import { AttachedImageButton } from "./AttachedImageButton";
+import { MessageAttachments } from "./MessageAttachments";
 import { claimEntryAnimation } from "./localAttachmentPreview";
 import { ScheduledMessageBadge } from "./ScheduledMessageBadge";
 import { ApproverNoticeCard } from "./ApproverNoticeCard";
@@ -33,7 +31,7 @@ import { useQueuedSteers } from "./turns/queuedSteers";
 import { SendNowOutcome, SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { QueuedMessageFold } from "./QueuedMessageFold";
-import { hasAttachment, QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns";
+import { hasAttachment, useQueuedFolds, WaitingMessagesContext } from "./turns/queuedRuns";
 import { useSendNowClick } from "./turns/sendNowClicks";
 import { isSystemNotice } from "./turns/systemNotice";
 import type { MessageStreamState } from "./useMessageStreamState";
@@ -90,15 +88,13 @@ export function UserMessage({
   // What Send now did, once the message is out of the queue (TASK-4824).
   const click = useSendNowClick(message.id);
   const sentOn = !ordinaryQueued && (click?.state === "sending" || click?.state === "sent") ? click : undefined;
-  // TASK-4268: a waiting message folds to one line. One from a bot or the system
-  // stays as it is once its turn starts; the user's own opens again. A notice from
-  // BawtHub always starts folded.
-  const run = useContext(QueuedRunsContext).get(message.id ?? "");
-  const waiting = run !== undefined;
+  // TASK-4268: a waiting message folds to one line, and opens again once its turn
+  // starts. One from a bot or the system comes from the queue dock as it was there
+  // (TASK-5029). A notice from BawtHub always starts folded.
+  const waiting = useContext(WaitingMessagesContext).has(message.id ?? "");
   const notice = isSystemNotice(message);
   const waited = useQueuedFolds((store) => !!message.id && message.id in store.open) && !isSelf;
   const folds = (waiting && !hasAttachment(message)) || waited || notice;
-  useLayoutEffect(() => { if (folds && waiting && !isSelf && message.id) useQueuedFolds.getState().waited(message.id); }, [folds, waiting, isSelf, message.id]);
   const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState))
     || (!!ordinaryQueued && ordinaryQueued.state !== "failed");
   const bubbleSize = useChatBubbleSizeClasses();
@@ -113,7 +109,7 @@ export function UserMessage({
           {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
           {sentOn && <SendNowOutcome click={sentOn} />}
           {isSelf && message.id && !sentOn && <QueuedSteerStatus messageId={message.id} message={message} onDelete={onDelete} placement="row" />}
-          {(isSelf || ordinaryQueued?.fromOther) && message.id && ordinaryQueued && run !== 0 && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} align={isOutgoing ? "end" : "start"} run={run} />}
+          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} waiting={waiting} />}
           {!waiting && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
             {isSelf && message.id && !sentOn && <QueuedSteerStatus messageId={message.id} placement="inline" />}
             {/* TASK-3062: same buttons and text style as the reply's receipt line. */}
@@ -195,43 +191,7 @@ export function UserMessage({
   const body = (<>
                 <ScheduledMessageBadge message={message} />
                 <ApproverNoticeCard message={message} />
-              {message.attachments && message.attachments.length > 0 ? (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {message.attachments.map((attachment, attachmentIndex) => {
-                    // TASK-847: file attachments render as chips; the
-                    // lightbox only ever sees the image subset.
-                    if (attachment.kind !== "image") {
-                      return <AttachmentChip key={`file-${attachmentIndex}`} attachment={attachment} uploading={message.uploading} />;
-                    }
-                    const attachments = imageAttachments(message.attachments);
-                    const index = attachments.indexOf(attachment);
-                    // TASK-3693: keyed by position, matching the optimistic
-                    // branch below, so the upload swap reuses the same <img>.
-                    return (
-                      <AttachedImageButton
-                        key={`image-${index}`}
-                        attachment={attachment}
-                        index={index}
-                        count={attachments.length}
-                        uploading={message.uploading}
-                        onOpen={() => onOpenLightbox?.(attachments, index)}
-                      />
-                    );
-                  })}
-                </div>
-              ) : message.imageDataUrls && message.imageDataUrls.some(Boolean) ? (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {message.imageDataUrls.filter(Boolean).map((url, index, urls) => (
-                    <AttachedImageButton
-                      key={`image-${index}`}
-                      attachment={{ assetId: `local:${index}`, kind: "image", mimeType: "image/*", urls: { original: url } }}
-                      index={index}
-                      count={urls.length}
-                      uploading={message.uploading}
-                    />
-                  ))}
-                </div>
-              ) : null}
+                <MessageAttachments message={message} onOpenLightbox={onOpenLightbox} />
                 {notice ? (
                   // The original, letter for letter: a notice carries JSON and instructions meant for the bot.
                   <div className={plainContentClass}>{message.content}</div>

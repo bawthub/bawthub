@@ -3,7 +3,6 @@
  * in the app-shell engine. TASK-3046: while it is live, the button grows into
  * the call capsule (Mute, time and menu, End).
  */
-import { useState } from "react";
 import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
@@ -41,6 +40,7 @@ export function useChatCall(botId: string | null, blocked: string | null) {
   // This chat's call keeps its place while it ends.
   const ending = useVoiceCallControls((s) => (s.ending && (!botId || s.ending.controls.callBot === botId) ? s.ending : null));
   const live = useVoiceCallControls((s) => s.controls);
+  const startPressed = useVoiceCallControls((s) => s.startPressed);
   const startRequested = useVoiceCallControls((s) => s.startRequested);
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const controls = ending?.controls ?? live;
@@ -51,7 +51,7 @@ export function useChatCall(botId: string | null, blocked: string | null) {
     ending, controls, inCall,
     // Any pending start (from any pane) shows as starting and blocks a second
     // request; requestStart is also first-wins in the store.
-    starting: startRequested || (!!controls?.isStarting && mine),
+    starting: startPressed || startRequested || (!!controls?.isStarting && mine),
     // A call on another pane's bot: this pane can't start one, and hang-up
     // lives on the floating bar (which falls back here if that pane closes).
     cannotCall: controls?.inCall && !mine ? "You're already in a call in another chat." : blocked,
@@ -64,10 +64,7 @@ export default function ComposerCallButton({ botId = null, blocked = null }: {
   /** Why a call can't start in this chat now; a call already running keeps its controls. */
   blocked?: string | null;
 }) {
-  const { ending, controls, inCall, cannotCall, shown, ...call } = useChatCall(botId, blocked);
-  /** Shows the tap before the start's own work, and the browser's snapshot for it, hold up the screen. */
-  const [pressed, setPressed] = useState(false);
-  const starting = pressed || call.starting;
+  const { ending, controls, inCall, starting, cannotCall, shown } = useChatCall(botId, blocked);
   if (controls && botId && shown) return <CallCapsule controls={controls} />;
   return (
     <ComposerCallButtonView
@@ -82,7 +79,7 @@ export default function ComposerCallButton({ botId = null, blocked = null }: {
         } else if (cannotCall) {
           sayCallBlocked(cannotCall);
         } else if (!starting) {
-          startCall(botId, "composer-button", setPressed);
+          startCall(botId, "composer-button");
         }
       }}
     />

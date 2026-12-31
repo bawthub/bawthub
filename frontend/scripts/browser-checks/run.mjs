@@ -16,7 +16,7 @@
 // or `checks`; append it to CHECKS, then
 //   make ci-browser-checks
 // `once` runs it at the first width only, for a check that sets its own widths
-// or measures no layout. `touch` makes the narrow one a touch screen.
+// or measures no layout. `viewports` gives it others than these. `touch` makes the ones narrower than a computer touch screens.
 // `plainHttp` opens the app as at a network address without https, where browsers take features away. registered.test.mjs fails on a file missing from CHECKS.
 //
 // Run: node scripts/browser-checks/run.mjs [name ...]   (no name = all)
@@ -34,14 +34,17 @@ const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const CHECKS = [
   { name: "sent-message-stays", module: "/src/app/chat/viewport/sentMessageStays.browser.tsx", run: "verifySentMessageStays" },
   { name: "queued-rows-stay", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyQueuedRowsStay", seconds: 70 },
+  { name: "queue-dock", module: "/src/app/chat/queueDock/queueDock.browser.tsx", run: "verifyQueueDock" },
   { name: "queue-reading", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyReadingTheQueue", seconds: 40 },
   { name: "divider-stays", module: "/src/app/chat/threads/dividerStays.browser.tsx", run: "verifyDividerStays", seconds: 15 },
   { name: "queued-edit-stays", module: "/src/app/chat/viewport/queuedEditStays.browser.tsx", run: "verifyQueuedEditStays", seconds: 65 },
   { name: "queued-send-joins", module: "/src/app/chat/viewport/queuedSendJoins.browser.tsx", run: "verifyQueuedSendJoins" },
+  { name: "call-words-stay", module: "/src/app/chat/viewport/callWordsStay.browser.tsx", run: "verifyCallWordsStay" },
   { name: "background-job-list", module: "/src/app/chat/backgroundJobList.browser.tsx", run: "verifyBackgroundJobList" },
   { name: "image-send-stays", module: "/src/app/chat/viewport/imageSendStays.browser.tsx", run: "verifyImageSendStays" },
   { name: "first-message-clears-bar", module: "/src/app/chat/viewport/firstMessageClearsBar.browser.tsx", run: "verifyFirstMessageClearsBar" },
   { name: "nothing-moves", module: "/src/app/chat/viewport/nothingMoves.browser.tsx", run: "verifyAllWidths", seconds: 35 },
+  { name: "one-line-bar", module: "/src/app/chat/changedFiles/oneLineBar.browser.tsx", run: "verifyOneLineBar", once: true },
   { name: "live-card-folds", module: "/src/app/chat/viewport/liveCardFolds.browser.tsx", run: "verifyLiveCardFolds", seconds: 115 },
   { name: "first-thought-stays", module: "/src/app/chat/viewport/firstThoughtStays.browser.tsx", run: "verifyFirstThoughtStays" },
   { name: "thought-marker", module: "/src/app/chat/viewport/thoughtMarker.browser.tsx", run: "verifyThoughtMarker", seconds: 42 },
@@ -80,6 +83,8 @@ const CHECKS = [
   { name: "load-older-stays", module: "/src/app/chat/viewport/loadOlderStays.browser.tsx", run: "verifyLoadOlderStays", touch: true, seconds: 70 },
   { name: "dictation-auto-send", module: "/src/app/dictation/dictationAutoSend.browser.tsx", run: "verifyDictationAutoSend", touch: true, seconds: 40 },
   { name: "open-whole-card", module: "/src/app/chat/viewport/openWholeCard.browser.tsx", run: "verifyOpenWholeCard", seconds: 60 },
+  { name: "playground-scroll-out", module: "/src/app/(app)/(dashboard)/playground/scrollOut.browser.tsx", run: "verifyScrollOut", touch: true, viewports: [{ width: 390, height: 844 }, { width: 833, height: 925 }], seconds: 25 },
+  { name: "playground-pinch-zoom", module: "/src/app/(app)/(dashboard)/playground/scrollOut.browser.tsx", run: "verifyPinchZoom", touch: true, viewports: [{ width: 390, height: 844 }, { width: 833, height: 925 }], seconds: 30 },
   { name: "reply-player", module: "/src/app/audioWorklet.browser.ts", run: "verifyReplyPlayer", once: true },
   { name: "reply-player-plain-http", module: "/src/app/audioWorklet.browser.ts", run: "verifyReplyPlayer", once: true, plainHttp: true },
 ];
@@ -109,9 +114,8 @@ const launch = () => chromium.launch({
   args: ["--no-sandbox", "--disable-dev-shm-usage", `--host-resolver-rules=MAP ${PLAIN_HTTP_HOST} 127.0.0.1`],
 });
 
-const queue = VIEWPORTS.flatMap((viewport) => selected
-  .filter((check) => !check.once || viewport === VIEWPORTS[0])
-  .map((check) => ({ check, viewport })))
+const queue = selected.flatMap((check) => (check.viewports ?? (check.once ? VIEWPORTS.slice(0, 1) : VIEWPORTS))
+  .map((viewport) => ({ check, viewport })))
   // The longest first, so none is left running alone at the end.
   .sort((a, b) => (b.check.seconds ?? 0) - (a.check.seconds ?? 0));
 const failures = [];
@@ -183,7 +187,7 @@ async function worker() {
 }
 
 async function runCheck(browser, { name, module, run, touch, plainHttp }, viewport) {
-  const phone = !!touch && viewport.width < 500;
+  const phone = !!touch && viewport.width < 1000;
   const page = await browser.newPage({ viewport, hasTouch: phone, isMobile: phone });
   // The real mouse, for checks where what is under a resting pointer matters.
   await page.exposeFunction("__movePointer", (x, y) => page.mouse.move(x, y));
@@ -199,6 +203,14 @@ async function runCheck(browser, { name, module, run, touch, plainHttp }, viewpo
     const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
     for (const [i, [x, y]] of points.entries()) await touch(i ? "touchMove" : "touchStart", [{ x, y }]);
     await touch("touchEnd", []);
+  });
+  // Two fingers `apart` pixels from each other around a middle, moving together to `to`.
+  await page.exposeFunction("__pinch", async ([x, y], apart, to) => {
+    for (let i = 0; i <= 12; i++) {
+      const half = (apart + ((to - apart) * i) / 12) / 2;
+      await cdp.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [{ x: x - half, y, id: 0 }, { x: x + half, y, id: 1 }] });
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   });
   // BROWSER_CHECK_SHOTS=<folder> keeps the pictures a check asks for.
   await page.exposeFunction("__shot", (label) => process.env.BROWSER_CHECK_SHOTS

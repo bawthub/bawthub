@@ -53,7 +53,7 @@ export function noteLiveTurnEvent(data: LiveFrame | null | undefined, now = Date
     case "tool_event": {
       const t = turnOf(bot, turn, now);
       const id = typeof data.call_id === "string" ? data.call_id : "?";
-      if (data.event === "tool_end") t.tools.delete(id);
+      if (data.event === "tool_end" || data.event === "tool_withdrawn") t.tools.delete(id);
       else if (data.event === "tool_start" || data.event === "tool_executing") {
         t.tools.add(id);
         t.writing = false;

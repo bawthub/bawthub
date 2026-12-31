@@ -9,11 +9,11 @@ import { forgetRefusal, refuseSwitch, useVoiceCallControls, type SwitchRefused }
  */
 export function pickOverlayBot(bot: string, show: (bot: string) => void = desktopChooseBot): void {
   forgetRefusal();
-  const { controls, startRequested, ending } = useVoiceCallControls.getState();
+  const { controls, startPressed, startRequested, ending } = useVoiceCallControls.getState();
   if (!ending && controls?.inCall) {
     if (bot === controls.callBot) show(bot);
     controls.switchBot(bot); // the call's own bot takes back an earlier pick
-  } else if (!ending && (startRequested || controls?.isStarting)) {
+  } else if (!ending && (startPressed || startRequested || controls?.isStarting)) {
     refuseSwitch(bot, "connecting");
   } else show(bot);
 }

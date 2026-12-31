@@ -3,17 +3,16 @@
 /**
  * Composer dictation in the phone app (TASK-2951): the app shell streams the
  * mic to the user's own server (`dictateStart`/`dictateStop`, `dictation`
- * events; TASK-3255), not to Android's speech recognizer. The words so far
- * show live at the caret and are replaced as the server revises them, until
- * the mic button or a send ends it. Same shape as useDictation.
+ * events; TASK-3255), not to Android's speech recognizer. Same shape as
+ * useDictation.
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { notify } from "@/lib/notifications/notify";
 import { onShellEvent, shellCall } from "@/lib/nativeShell";
-import { joinWord } from "./dictationText";
 import { useBackendServerUrl } from "../useBackendServerUrl";
-import { canAutoSend, watchEdits, type AutoSendState } from "./autoSend";
+import { canAutoSend, type AutoSendState } from "./autoSend";
+import { DictatedText } from "./dictatedText";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { gateDictationOnReadAloud } from "./readAloudGate";
 import { COMPOSER_SUBMIT_EVENT, SEND_FLUSH_MS, submitWaiter, type DictationStatus } from "./useDictation";
@@ -22,32 +21,15 @@ type Field = HTMLTextAreaElement;
 
 const STOP_TIMEOUT_MS = 8000;
 
-/**
- * Where this session's live words sit in the field (one composing region,
- * like an IME's), and which heard words the field already owns.
- */
-export interface DictatedSpan {
-  /** Where the dictated text starts, and how long it is now. */
-  start: number;
-  length: number;
-  /** Exactly what we last wrote there, to notice the user changing it. */
-  piece: string;
-  /**
-   * Heard words already handed to the field (sent, cleared or edited): every
-   * phrase before `phrase`, plus the first `words` words of that phrase.
-   */
-  used: { phrase: number; words: number };
-}
-interface Session extends DictatedSpan {
-  field: Field;
-  heard: boolean;
-  /** The recognizer's last report. */
-  last: Heard;
+interface Session {
+  text: DictatedText;
+  /** Every word heard so far, as the app last reported them. */
+  heard: string;
   unsubscribe: () => void;
   /** Settles a send waiting on this session (TASK-3252). */
   onEnd: () => void;
   /** TASK-4823: sends by itself after a pause, into the chat it began in. */
-  auto: { botId?: string; /** The field as we left it. */ shown: string; stopped: boolean;
+  auto: { botId?: string; stopped: boolean;
     /** When the final wording has been on screen long enough; null before it is. */
     reviewEnds: number | null;
     /** The app is done; only the rest of the countdown is left. */
@@ -55,11 +37,8 @@ interface Session extends DictatedSpan {
 }
 export interface DictationEvent {
   state?: "idle" | "listening" | "final" | "error";
-  /** Everything heard so far (older app builds send only this). */
+  /** Every word so far; with `reviewSeconds` or on `final`, the final wording of them. */
   text?: string;
-  /** Each finished phrase, once and in order, and the current phrase's live words. */
-  phrases?: string[];
-  partial?: string;
   error?: string;
   /** TASK-4823: a pause; the final wording is being read. */
   checking?: boolean;
@@ -67,63 +46,6 @@ export interface DictationEvent {
   reviewSeconds?: number;
   /** On `final`: send it now. */
   send?: boolean;
-}
-/** What the recognizer has heard, as finished phrases plus the live one. */
-export interface Heard {
-  phrases: string[];
-  partial: string;
-}
-export const NOTHING_HEARD: Heard = { phrases: [], partial: "" };
-/** An older app build sends only the running text: treat it as one live phrase. */
-export function heardFrom(e: DictationEvent): Heard {
-  return e.phrases ? { phrases: e.phrases, partial: e.partial ?? "" } : { phrases: [], partial: e.text ?? "" };
-}
-/** Replaces the live dictated text with [text]; returns its new length. */
-export function replaceDictated(field: Field, start: number, length: number, text: string): number {
-  const piece = text ? joinWord(field.value.slice(0, start).slice(-1), text) : "";
-  field.setRangeText(piece, start, start + length, "end");
-  // setRangeText bypasses React's value tracker; the input event updates the composer.
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-  return piece.length;
-}
-const words = (text: string) => text.trim().split(/\s+/).filter(Boolean);
-/** All heard words, as [phrase index, words] pieces in order (the live phrase last). */
-function pieces(h: Heard): string[][] {
-  return [...h.phrases, h.partial].map(words);
-}
-/** The heard words the field doesn't own yet. */
-function unowned(h: Heard, used: DictatedSpan["used"]): string {
-  return pieces(h)
-    .flatMap((w, i) => (i < used.phrase ? [] : i === used.phrase ? w.slice(used.words) : w))
-    .join(" ");
-}
-/**
- * Shows what the recognizer heard ([now]) in the field. The recognizer keeps
- * reporting earlier phrases, so once the user sends, clears or edits what we
- * wrote, the words heard up to then ([last]) become the field's: only words
- * heard after that are written, at the caret. Finished phrases are counted
- * by position, never by matching text, so a revision can't double them.
- */
-export function applyDictated(field: Field, span: DictatedSpan, now: Heard, last: Heard): void {
-  if (field.value.slice(span.start, span.start + span.length) !== span.piece) {
-    // TASK-3105 diagnostic: counts only, never words. Shows in logcat (chromium
-    // console) whether a composer rewrite is what drops the first words.
-    console.info("[dictation] field changed under dictation", {
-      valueLength: field.value.length,
-      start: span.start,
-      pieceLength: span.piece.length,
-      ownedWords: pieces(last).flat().length,
-      heardWords: pieces(now).flat().length,
-    });
-    span.used = { phrase: last.phrases.length, words: words(last.partial).length };
-    span.start = Math.min(field.selectionEnd ?? field.value.length, field.value.length);
-    span.length = 0;
-    span.piece = "";
-  }
-  const fresh = unowned(now, span.used);
-  if (!fresh && !span.length) return;
-  span.length = replaceDictated(field, span.start, span.length, fresh);
-  span.piece = field.value.slice(span.start, span.start + span.length);
 }
 const ERRORS: Record<string, string> = {
   permission: "microphone permission denied",
@@ -143,6 +65,7 @@ export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: Di
   const end = useCallback((session: Session, error?: string) => {
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
+    session.text.finish();
     session.onEnd();
     session.unsubscribe();
     setStatus("idle");
@@ -153,15 +76,14 @@ export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: Di
   const onEvent = useCallback((session: Session, e: DictationEvent) => {
     if (sessionRef.current !== session || session.auto?.held) return;
     if (e.state === "listening" || e.state === "final") {
-      const { auto, field } = session;
-      const untouched = auto !== null && !auto.stopped && field.isConnected && field.value === auto.shown;
+      const { auto, text } = session;
+      const untouched = auto !== null && !auto.stopped && text.untouched;
       if (auto && !untouched) auto.stopped = true;
-      if ((e.text || e.phrases?.length || e.partial) && session.field.isConnected) {
-        const now = heardFrom(e);
-        applyDictated(session.field, session, now, session.last);
-        session.last = now;
-        session.heard = true;
-        if (auto) auto.shown = field.value;
+      if (e.text && e.text !== session.heard) {
+        if (e.state === "listening" && !e.reviewSeconds && e.text.startsWith(session.heard)) {
+          text.words(e.text.slice(session.heard.length));
+          session.heard = e.text;
+        } else text.reword(e.text);
       }
       if (e.state === "listening") {
         setStatus((s) => (s === "connecting" ? "listening" : s));
@@ -175,7 +97,7 @@ export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: Di
           if (sessionRef.current !== session) return;
           end(session);
           // Whatever changed the field or the chat meanwhile keeps it as a draft.
-          const ours = field.isConnected && field.value === auto.shown && latestRef.current.chat?.botId === auto.botId;
+          const ours = text.untouched && latestRef.current.chat?.botId === auto.botId;
           if (ours) latestRef.current.onAutoSend?.();
         }, auto.reviewEnds - performance.now());
       } else end(session);
@@ -202,7 +124,11 @@ export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: Di
     if (sessionRef.current) return;
     const field = targetRef.current;
     if (!field || field.disabled || field.readOnly) return;
-    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", used: { phrase: 0, words: 0 }, last: NOTHING_HEARD, heard: false, unsubscribe: () => {}, onEnd: () => {}, auto: null };
+    const session: Session = {
+      // Nothing the user is working on is sent for them.
+      text: new DictatedText(field, () => { if (session.auto && !session.auto.stopped) stop(); }),
+      heard: "", unsubscribe: () => {}, onEnd: () => {}, auto: null,
+    };
     const offEvents = onShellEvent<DictationEvent>("dictation", (e) => onEvent(session, e));
     // The phone's recognizer has no echo cancellation against our own
     // speaker: read-aloud and dictation never overlap (TASK-3097).
@@ -234,15 +160,11 @@ export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: Di
       waitFor(flush);
     };
     field.addEventListener(COMPOSER_SUBMIT_EVENT, onSubmit);
-    let offEdits = () => {};
     if (latestRef.current.onAutoSend && canAutoSend(field)) {
-      const auto = { botId: chat?.botId, shown: field.value, stopped: false, reviewEnds: null, held: false };
-      session.auto = auto;
+      session.auto = { botId: chat?.botId, stopped: false, reviewEnds: null, held: false };
       setAutoSend("listening");
-      offEdits = watchEdits(field, () => field.value === auto.shown, () => { if (!auto.stopped) stop(); });
     }
     session.unsubscribe = () => {
-      offEdits();
       offEvents();
       offGate();
       field.removeEventListener(COMPOSER_SUBMIT_EVENT, onSubmit);

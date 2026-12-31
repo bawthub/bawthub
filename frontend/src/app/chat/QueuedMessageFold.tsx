@@ -35,7 +35,7 @@ function useFitsLine(line: RefObject<HTMLElement | null>, folded: boolean, oneLi
 
 /** What the folded line reads. `whole` when it is the message itself, so a line
  *  with room for it has nothing more to open. */
-function useFoldedLine(text: string, senderBotId: string | null, notice: string | null): { line: string; whole: boolean } {
+export function useFoldedLine(text: string, senderBotId: string | null, notice: string | null): { line: string; whole: boolean } {
   const { bots } = useBots({ includeInactive: true });
   return useMemo(() => {
     if (notice === null) return { line: foldedLine(text, senderBotId), whole: !text.trim().includes("\n") };

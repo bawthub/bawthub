@@ -17,7 +17,7 @@ const SHOWN = 2;
  */
 export function QueuedTail({ messages, belowReply, spaced, renderMessage }: {
   messages: Message[];
-  /** Following stops at the start of the queue. Not while the reader writes or speaks below it. */
+  /** Following stops at the start of the queue. Not while the reader edits a message below it. */
   belowReply: boolean;
   /** Something is drawn above it. */
   spaced: boolean;

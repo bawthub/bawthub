@@ -17,6 +17,7 @@ export default function AvatarConversation({
   covered = false,
   botSlug,
   onClose,
+  sheetRef,
 }: {
   open: boolean;
   /** Studio is over it (TASK-3932). It stays mounted, so its call, speech and
@@ -24,12 +25,15 @@ export default function AvatarConversation({
   covered?: boolean;
   botSlug: string;
   onClose: () => void;
+  /** The sheet while it is mounted, so the camera can keep the avatar above it (TASK-5009). */
+  sheetRef?: React.Ref<HTMLDivElement>;
 }): React.ReactElement | null {
   const { bot } = useBotBySlug(botSlug);
   if (!open || !botSlug) return null;
 
   return (
     <div
+      ref={sheetRef}
       data-avatar-conversation=""
       className={`absolute left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 z-30 flex h-[62dvh] flex-col overflow-hidden rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl${covered ? " invisible" : ""}`}
     >

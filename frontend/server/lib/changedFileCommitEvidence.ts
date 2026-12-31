@@ -182,9 +182,9 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
     // checkout moved to an existing commit). If the commit it was recorded on
     // already holds exactly these bytes, nothing was uncommitted. That commit must
     // still be on a branch: a reset or amend can leave the bytes uncommitted again.
-    const recordedInCommit = async (): Promise<CommitEvidence | null> => {
-      const recorded = file.git_head_sha;
-      if (!recorded || !/^[a-f0-9]{40,64}$/.test(recorded)) return null;
+    const recordedInCommit = async (tip: string): Promise<CommitEvidence | null> => {
+      const recorded = await headWhenRecorded(tip);
+      if (!recorded) return null;
       try {
         if (await at(recorded, relative) !== wanted) return null;
         if (oldPath && await at(recorded, oldPath) !== null) return null;
@@ -194,6 +194,21 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
         return commit ? { ...unknown, state: "committed", reason: "snapshot_in_recorded_head", commit_hash: commit } : null;
       } catch {
         return null; // the recorded commit is gone or unreadable: no proof
+      }
+    };
+    // git_head_sha can be older than the commit when one turn edits and commits,
+    // so take the commit `tip` was really on when the snapshot was recorded.
+    // Looking at that one only, not at each commit since, keeps bytes that were
+    // committed, replaced and then put back uncommitted from counting.
+    const headWhenRecorded = async (tip: string) => {
+      const recorded = file.git_head_sha;
+      if (!recorded || !/^[a-f0-9]{40,64}$/.test(recorded)) return null;
+      try {
+        await git(root, ["merge-base", "--is-ancestor", recorded, tip]);
+        return (await git(root, ["log", "--first-parent", "-1", `--until=@${start}`, "--format=%H", `${recorded}..${tip}`]))
+          .toString().trim() || recorded;
+      } catch {
+        return recorded; // the checkout has moved to another branch since
       }
     };
     const landed = await findCommit(commits);
@@ -206,16 +221,17 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       }
       // A live task worktree shares the object store: its branch commits prove
       // the edit was committed there even before that branch reaches canonical.
+      let tip = "";
       if (!await missing(worktree)) {
         // Its `.git` file can name a path only the bots' container has.
         const checkout = await openWorktree(root, worktree);
-        const tip = checkout ? await git(checkout, ["rev-parse", "--verify", "HEAD"]).then((out) => out.toString().trim(), () => "") : "";
+        tip = checkout ? await git(checkout, ["rev-parse", "--verify", "HEAD"]).then((out) => out.toString().trim(), () => "") : "";
         const branchCommit = /^[a-f0-9]{40,64}$/.test(tip) ? await findCommit(await history(tip)) : null;
         if (branchCommit) {
           return { ...unknown, state: "committed", reason: "snapshot_in_worktree_branch", commit_hash: branchCommit };
         }
       }
-      return await recordedInCommit() ?? { ...unknown, reason: "snapshot_not_verified" };
+      return await recordedInCommit(tip) ?? { ...unknown, reason: "snapshot_not_verified" };
     }
     const current = await worktreeHash(root, relative);
     const headHash = await at(head, relative);
@@ -226,14 +242,14 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       if (current === wanted && headHash === null && oldCurrent === null && oldHead === file.before_sha256) {
         return { ...unknown, state: "pending", reason: "rename_in_worktree_not_head" };
       }
-      return await recordedInCommit() ?? { ...unknown, reason: "rename_not_verified" };
+      return await recordedInCommit(head) ?? { ...unknown, reason: "rename_not_verified" };
     }
     // Dirty matching bytes prove pending content. Clean/reverted/discarded scope is
     // UNKNOWN, not committed. Missing/truncated history also remains unknown.
     if (current === wanted && current !== headHash && (!deleted || headHash === file.before_sha256)) {
       return { ...unknown, state: "pending", reason: "snapshot_in_worktree_not_head" };
     }
-    return await recordedInCommit() ?? { ...unknown, reason: commits.length > MAX_COMMITS ? "history_bound_exceeded" : "snapshot_not_verified" };
+    return await recordedInCommit(head) ?? { ...unknown, reason: commits.length > MAX_COMMITS ? "history_bound_exceeded" : "snapshot_not_verified" };
   } catch {
     return unknown;
   }

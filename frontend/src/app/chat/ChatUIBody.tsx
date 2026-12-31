@@ -28,6 +28,9 @@ import Composer from "./Composer";
 import MessageList from "./MessageList";
 import LiveTurnOverlays from "./LiveTurnOverlays";
 import ChangedFilesDock from "./changedFiles/ChangedFilesDock";
+import QueueDock from "./queueDock/QueueDock";
+import { useDockedMessages } from "./queueDock/dockedMessages";
+import { useInFlightMessages } from "./turns/useInFlightMessages";
 import DockedQuestion from "./DockedQuestion";
 import { usePendingQuestionsHydration } from "./usePendingQuestionsHydration";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
@@ -329,6 +332,9 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     setScrollSuspended,
   });
   const followLatest = useFollowLatest({ anchorMessageId, hasMoreNewer, unlockAndFollow, loadRecentHistory, cancelHistoryRequests, clearAnchor });
+  // TASK-5029: what other bots and the system send waits in the dock, not in the chat.
+  const { inFlight } = useInFlightMessages({ botId: selectedBot, isAgentBot, activeStreamingMessageId, pendingTurns: selectedBotPendingTurns });
+  const { rows: dockedRows, transcript } = useDockedMessages(messages, selectedBot, inFlight);
   // Prompt navigation (TASK-1635): pages through the shared history loaders
   // when the next prompt lies outside the loaded window.
   const suspendScrollForPromptJump = useCallback(() => setScrollSuspended(true), [setScrollSuspended]);
@@ -350,7 +356,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     botId: selectedBot,
     sessionId: selectedThread,
     scrollLock, followLatest, isScrollLocked,
-    messages,
+    messages: transcript,
     scrollContainerRef,
     hasMore,
     hasMoreNewer,
@@ -500,7 +506,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
           history/AnchorLandingCurtain.tsx (TASK-193 phase 7). */}
       <AnchorLandingCurtain visible={anchorLandingId !== null} />
       <MessageList
-        messages={messages}
+        messages={transcript}
         activityForMessage={activityForMessage}
         selectedBotPendingTurns={selectedBotPendingTurns}
         hasMore={hasMore}
@@ -542,7 +548,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
       </AnchorModeProvider>
 
       {/* Each pane uses its own anchor adapter and the existing history loader. */}
-      {showTimeline && <TimelineRail botId={selectedBot} userId={selectedUser} sessionId={selectedThread} messages={messages} scrollContainerRef={scrollContainerRef}
+      {showTimeline && <TimelineRail botId={selectedBot} userId={selectedUser} sessionId={selectedThread} messages={transcript} scrollContainerRef={scrollContainerRef}
         accent={botPalette.hex} bottomOffset={bottomStackHeight} onJumpToMessage={navigateToMessage} onJumpToLive={followLatestNow} />}
 
       <CommitPreviewDialog
@@ -591,7 +597,9 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
             seekingDirection={navigationMode === "page" ? pageSeeking : promptSeekingDirection}
             failedDirection={navigationMode === "page" ? pageFailed : promptFailedDirection}
             scrollContainerRef={scrollContainerRef}
-          /></>}
+          />
+          <QueueDock key={`${selectedBot}:${selectedThread ?? ""}`} botId={selectedBot} rows={dockedRows} colorMap={colorMap} busy={turnActive} onOpenLightbox={openLightbox} />
+          </>}
           sessionContext={<><ThreadNotices botId={selectedBot} userId={selectedUser || null} threadId={selectedThread ?? null} />{privateThread ? null : <EarlierSessionStrip botId={selectedBot} context={earlierSession.context} onDismiss={earlierSession.dismiss} />}</>}
           botColor={botColor}
           isTouchDevice={isTouchDevice}

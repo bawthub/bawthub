@@ -7,7 +7,7 @@ import { toolRunDurationMs } from "./activity/toolTiming";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { dropToolDraft, refillToolDraft, shortArgsChanged, withToolDraft } from "./toolDrafts";
 import { useLlmResponseStore } from "./activity/llmResponses";
-import type { LlmResponseEvent, ToolEndEvent, ToolExecutingEvent, ToolStartEvent, ToolAwaitResultEvent } from "./unifiedEventTypes";
+import type { LlmResponseEvent, ToolEndEvent, ToolExecutingEvent, ToolStartEvent, ToolAwaitResultEvent, ToolWithdrawnEvent } from "./unifiedEventTypes";
 
 export function handleToolAwaitResult(event: ToolAwaitResultEvent): void {
   // Mirror the originating HTTP stream's question into every open tab, but
@@ -86,6 +86,13 @@ export function handleToolStart(event: ToolStartEvent): void {
     ...(event.exec_tracked ? { execTracked: true } : {}),
     ...(event.response_id ? { responseId: event.response_id } : {}),
   });
+}
+
+/** TASK-5024: remove a row whose call was never sent. A started call stays. */
+export function handleToolWithdrawn(event: ToolWithdrawnEvent): void {
+  if (findCall(event.bot_id, event.call_id)?.argsSeq == null) return;
+  useChatStore.getState().removeToolCall(event.bot_id, event.call_id);
+  dropToolDraft(event.call_id);
 }
 
 /** TASK-2110: merge one live LLM-response record (idempotent under replay). */

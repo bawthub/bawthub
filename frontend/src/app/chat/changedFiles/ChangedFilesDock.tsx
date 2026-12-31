@@ -3,7 +3,8 @@
 import React from "react";
 import { FileDiff, FolderGit2 } from "lucide-react";
 import ChangedFilesDialog from "./ChangedFilesDialog";
-import { dockRepos, fileCount, fitDockRepos, type RepoScope } from "./dockRepos";
+import { dockRepos, fileCount, type DockFit, type RepoScope } from "./dockRepos";
+import { useRepoFit } from "./useRepoFit";
 import { useChangedFilesDock } from "./useChangedFilesDock";
 import type { CommitChangedFiles } from "./types";
 import type { Message } from "../messageTypes";
@@ -13,7 +14,7 @@ import { useAgentDock } from "../agentDock/useAgentDock";
 import AgentDockSegment, { agentSegmentVisible } from "../agentDock/AgentDockSegment";
 
 const cell =
-  "flex h-full min-w-11 shrink-0 touch-manipulation items-center justify-center gap-2 whitespace-nowrap font-medium text-slate-200 " +
+  "flex h-full min-w-11 touch-manipulation items-center justify-center gap-2 whitespace-nowrap font-medium text-slate-200 " +
   "transition-colors hover:bg-sky-300/10 active:bg-cyan-300/20 focus-visible:outline focus-visible:outline-2 " +
   "focus-visible:-outline-offset-2 focus-visible:outline-sky-300 motion-reduce:transition-none";
 
@@ -36,9 +37,10 @@ type OpenDiff = { context: string; scope: RepoScope | null; startWithFiles: bool
  * don't fit are behind "+N". While reading history the navigation bar takes
  * this place; with nothing changed and no agent running it takes no space.
  *
- * It is a row of the bottom stack, exactly as tall as the navigation bar, and
- * shares its transcript overlap rule (globals.css). Its root must stay the
- * composer panel's previous sibling (the square top edge keys off `+`).
+ * It is a row of the bottom stack, as tall as the navigation bar (2px less when
+ * every repository fits on one line, TASK-5030), and shares its transcript
+ * overlap rule (globals.css). Its root must stay the previous sibling of the
+ * queue dock or the composer panel (their square top edge keys off `+`).
  */
 export default function ChangedFilesDock({ botId, userId, sessionId, messages, onCommit, replying = false, away }: {
   botId: string;
@@ -64,6 +66,8 @@ export default function ChangedFilesDock({ botId, userId, sessionId, messages, o
 
   const files = dock.summary?.files;
   const repos = React.useMemo(() => dockRepos(files ?? []), [files]);
+  const { trackRef, fit } = useRepoFit(repos);
+  const oneLine = !!summary && fit.layout !== "stacked";
   // Another conversation never inherits an open pop-up.
   const context = `${botId}:${sessionId ?? ""}`;
   const [diff, setDiff] = React.useState<OpenDiff | null>(null);
@@ -95,7 +99,7 @@ export default function ChangedFilesDock({ botId, userId, sessionId, messages, o
         <div
           ref={rootRef}
           data-changed-files-dock=""
-          className="@container/dock relative h-[calc(2.75rem+3px)] w-full min-w-0 text-body"
+          className={`@container/dock relative ${oneLine ? "h-[calc(2.75rem+1px)]" : "h-[calc(2.75rem+3px)]"} w-full min-w-0 text-body`}
         >
           <span aria-hidden="true" className={`floating-glass-surface pointer-events-none absolute inset-0 border border-b-0 ${agentsOpen ? "" : "rounded-t-xl"}`} />
           <div className={`relative flex h-full min-w-0 items-stretch overflow-hidden px-px pt-px ${agentsOpen ? "" : "rounded-t-xl"}`}>
@@ -110,14 +114,14 @@ export default function ChangedFilesDock({ botId, userId, sessionId, messages, o
             )}
             {summary && (
               <>
-                <RepoButtons repos={repos} onOpen={openDiff} />
+                <RepoButtons repos={repos} fit={fit} trackRef={trackRef} onOpen={openDiff} />
                 <button
                   type="button"
                   data-changed-files-full
                   aria-haspopup="dialog"
                   aria-label={`Full diff: ${fileCount(summary.total_files)}, ${summary.total_additions} additions, ${summary.total_deletions} deletions`}
                   onClick={() => openDiff(null)}
-                  className={`${cell} flex-col gap-px border-l border-white/15 bg-cyan-700/10 px-2.5 text-label leading-[1.05rem] text-cyan-200 @min-[34rem]/dock:flex-row @min-[34rem]/dock:gap-2 @min-[34rem]/dock:px-3.5 @min-[34rem]/dock:text-body`}
+                  className={`${cell} shrink-0 ${oneLine ? "" : "flex-col gap-px"} border-l border-white/15 bg-cyan-700/10 px-2.5 text-label leading-[1.05rem] text-cyan-200 @min-[34rem]/dock:flex-row @min-[34rem]/dock:gap-2 @min-[34rem]/dock:px-3.5 @min-[34rem]/dock:text-body`}
                 >
                   <FileDiff aria-hidden size={17} className="shrink-0" />
                   Full diff
@@ -131,22 +135,13 @@ export default function ChangedFilesDock({ botId, userId, sessionId, messages, o
   );
 }
 
-function RepoButtons({ repos, onOpen }: {
+function RepoButtons({ repos, fit: { count, layout }, trackRef, onOpen }: {
   repos: ReturnType<typeof dockRepos>;
+  fit: DockFit;
+  trackRef: React.Ref<HTMLDivElement>;
   onOpen: (scope: RepoScope | null, startWithFiles?: boolean) => void;
 }) {
-  const trackRef = React.useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = React.useState<number | null>(null);
-  React.useLayoutEffect(() => {
-    const track = trackRef.current;
-    if (!track) return;
-    const measure = () => setWidth(track.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(track);
-    return () => observer.disconnect();
-  }, []);
-  const { count, stacked } = width == null ? { count: repos.length, stacked: true } : fitDockRepos(repos, width);
+  const stacked = layout === "stacked";
   return (
     <div ref={trackRef} role="group" aria-label="Changes by repository" data-changed-files-repos className="flex min-w-0 flex-1 overflow-hidden">
       {repos.slice(0, count).map((repo) => (
@@ -157,11 +152,11 @@ function RepoButtons({ repos, onOpen }: {
           aria-label={`${repo.label}: ${fileCount(repo.files)}, ${repo.additions} additions, ${repo.deletions} deletions. Open diff`}
           title={`${repo.label} diff`}
           onClick={() => onOpen(repo)}
-          className={`${cell} min-w-0 flex-auto shrink border-r border-white/10 last:border-r-0 ${stacked ? "px-2" : "px-3.5"}`}
+          className={`${cell} flex-auto border-r border-white/10 last:border-r-0 ${layout === "roomy" ? "px-3.5" : "px-2"}`}
           style={{ justifyContent: "flex-start" }}
         >
-          {!stacked && <FolderGit2 aria-hidden size={17} className="shrink-0 text-sky-300" />}
-          <span className={`flex min-w-0 ${stacked ? "flex-col items-start leading-[1.15rem]" : "items-baseline gap-2.5"}`}>
+          {layout === "roomy" && <FolderGit2 aria-hidden size={17} className="shrink-0 text-sky-300" />}
+          <span data-repo-text="" className={`flex min-w-0 ${stacked ? "flex-col items-start leading-[1.15rem]" : "items-baseline gap-2"}`}>
             <span className="max-w-full truncate font-semibold text-white">{repo.label}</span>
             <span className="flex shrink-0 items-center gap-1.5 text-caption font-normal text-slate-300">
               {fileCount(repo.files)}
@@ -177,7 +172,7 @@ function RepoButtons({ repos, onOpen }: {
           aria-label={`Show all ${repos.length} repositories`}
           title={`Show all ${repos.length} repositories`}
           onClick={() => onOpen(null, true)}
-          className={`${cell} px-2 tabular-nums`}
+          className={`${cell} shrink-0 px-2 tabular-nums`}
         >
           +{repos.length - count}
         </button>

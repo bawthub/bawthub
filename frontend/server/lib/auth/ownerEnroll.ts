@@ -11,9 +11,8 @@
  * enroll session is minted two ways only: by redeeming a link, or by POST
  * ENROLL_PROXY_PATH when the deployment trusts identity headers from a
  * sanitizing proxy, the verified user is the adopted owner and the Origin
- * matches. Untrusted headers never mint one. Each link is 256 random bits, stored only as a hash in
- * AuthVerification, valid for ENROLL_LINK_TTL_S, and consumed by the same
- * delete that checks it, so it works once. Links are redeemed only in enroll
+ * matches. Untrusted headers never mint one. Each link works once
+ * (oneUseToken.ts), for ENROLL_LINK_TTL_S, and is redeemed only in enroll
  * mode. The minted session lasts ENROLL_SESSION_TTL_S and is never refreshed.
  *
  * The adopted owner has no password or passkey: until a passkey is added, an
@@ -23,12 +22,13 @@
  * (setOwnerPassword, `bh reset-password`).
  */
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { AuthInstance } from "./instance";
 import { hashPassword } from "better-auth/crypto";
 import { MAX_PASSWORD, MIN_PASSWORD, OWNER_ROW } from "./bootstrap";
 import { BROWSER_CHECK_ENTITY_ID, ENROLL_SESSION_AGENT, mintShortSession, type MintedCookie } from "./browserCheck";
+import { issueOneUseToken, spendOneUseToken } from "./oneUseToken";
 import { isWellFormedUserId } from "../identity/userDirectory";
 
 export const ENROLL_LINK_PATH = "/api/auth/enroll";
@@ -48,10 +48,6 @@ export class EnrollError extends Error {
 
 type Db = Pick<PrismaClient, "authBootstrap" | "authUser" | "authVerification" | "authPasskey">;
 type LinkDb = Pick<PrismaClient, "authBootstrap" | "authUser" | "authVerification">;
-
-export function hashEnrollToken(token: string): string {
-  return createHash("sha256").update(`bawthub-owner-enroll:${token}`, "utf8").digest("hex");
-}
 
 /**
  * Bind the existing profile `entityId` to an admin account with no password,
@@ -152,8 +148,7 @@ export async function issueEnrollLinks(db: LinkDb, baseURL: string, count: numbe
   const expiresAt = new Date(now().valueOf() + ENROLL_LINK_TTL_S * 1000);
   const urls: string[] = [];
   for (let i = 0; i < count; i++) {
-    const token = randomBytes(32).toString("base64url");
-    await db.authVerification.create({ data: { id: randomUUID(), identifier: ENROLL_IDENTIFIER, value: hashEnrollToken(token), expiresAt } });
+    const token = await issueOneUseToken(db, ENROLL_IDENTIFIER, expiresAt);
     urls.push(`${new URL(baseURL).origin}${ENROLL_LINK_PATH}?t=${token}`);
   }
   return { urls, expiresAt };
@@ -165,21 +160,14 @@ export async function revokeEnrollLinks(db: Pick<PrismaClient, "authVerification
   return count;
 }
 
-/**
- * Spend a link: the delete that finds it is the single-use check. Returns a
- * short owner session's cookies.
- */
+/** Spend a link. Returns a short owner session's cookies. */
 export async function redeemEnrollLink(
   auth: AuthInstance,
   db: LinkDb,
   token: string,
   now: () => Date = () => new Date(),
 ): Promise<{ entityId: string; sessionId: string; cookies: MintedCookie[] }> {
-  if (!token || token.length > 128) throw new EnrollError("invalid_link", "This enroll link is not valid");
-  const { count } = await db.authVerification.deleteMany({
-    where: { identifier: ENROLL_IDENTIFIER, value: hashEnrollToken(token), expiresAt: { gt: now() } },
-  });
-  if (count !== 1) throw new EnrollError("invalid_link", "This enroll link is not valid, expired, or was already used");
+  if (!(await spendOneUseToken(db, ENROLL_IDENTIFIER, token, now()))) throw new EnrollError("invalid_link", "This enroll link is not valid, expired, or was already used");
   const owner = await ownerAccount(db);
   const expiresAt = new Date(now().valueOf() + ENROLL_SESSION_TTL_S * 1000);
   const minted = await mintShortSession(auth, owner.id, expiresAt, ENROLL_SESSION_AGENT);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { before, mock, test } from "node:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
+import { FakeField } from "./fakeField.testing";
 
 function deferred() {
   let resolve!: () => void;
@@ -77,14 +78,7 @@ before(async () => { ({ useDictation, COMPOSER_SUBMIT_EVENT } = await import("./
 function setup(onAutoSend?: () => void, draft = "") {
   errors.length = 0;
   let api!: ReturnType<typeof useDictation>;
-  const target = new EventTarget();
-  const field = Object.assign(target, {
-    value: draft, selectionEnd: draft.length, disabled: false, readOnly: false, isConnected: true,
-    setRangeText(text: string, start: number, end: number) {
-      field.value = field.value.slice(0, start) + text + field.value.slice(end);
-    },
-    setSelectionRange() {},
-  }) as unknown as HTMLTextAreaElement;
+  const field = new FakeField(draft).asField;
   function Capture() { api = useDictation({ current: field }, undefined, onAutoSend); return null; }
   renderToString(createElement(Capture));
   lastField = field;
@@ -408,4 +402,22 @@ test("a draft that was already there is never sent by itself", async () => {
   assert.doesNotMatch(ws.url, /auto/);
   ws.frame("done", { text: "x", send: true });
   assert.equal(sent, 0);
+});
+
+test("a deleted sentence stays deleted through more words, a send and the final wording (TASK-5034)", async () => {
+  const api = setup();
+  api.toggle();
+  const ws = currentSocket();
+  await settle();
+  ws.frame("ready");
+  for (const text of ["What", "now?", "Oh,"]) ws.frame("word", { text });
+  (lastField as unknown as FakeField).edit("What now? ");
+  ws.frame("word", { text: "one" });
+  assert.equal(lastField.value, "Oh,", "nothing is written under the user's hands");
+  const waits = submitAndWait(lastField);
+  await settle();
+  ws.frame("word", { text: "thing." });
+  ws.frame("done", { text: "What now? Oh, one thing." });
+  await Promise.all(waits);
+  assert.equal(lastField.value, "Oh, one thing.");
 });
