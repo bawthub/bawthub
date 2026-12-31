@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { Window } from "happy-dom";
 import { capturePage } from "./snapshot";
+import { CAPTURE_LISTENER, CAPTURE_REQUEST } from "./listener";
+
+test("a page's const parent cannot intercept the picture request or its reply", async () => {
+  open("", "", "<p>Visible text</p>");
+  const replies: { snapshot?: { html: string } }[] = [];
+  const viewer = { postMessage: (message: object) => replies.push(message) };
+  let receive!: (event: object) => void;
+  const frame = { parent: viewer, addEventListener: (_: string, fn: typeof receive) => { receive = fn; } };
+  // Execute both injected scripts in a page with the same top-level declarations.
+  const run = (script: string) => new Function("window", "__name", `const parent = p => p, close = null, name = 'test', addEventListener = null;\n${script}`)(frame, (fn: unknown) => fn);
+  run(CAPTURE_LISTENER.replace(/<\/?script>/g, ""));
+  let capture: Promise<unknown> | undefined;
+  document.documentElement.append = (script) => { capture = run(`return ${(script as Node).textContent}`); };
+  const data = { type: CAPTURE_REQUEST, id: "picture", prefix: "p-", source: capturePage.toString() };
+  receive({ source: {}, data });
+  assert.equal(capture, undefined);
+  receive({ source: viewer, data });
+  await capture;
+  assert.match(replies.at(-1)?.snapshot?.html ?? "", /Visible text/);
+});
 
 const GLOBALS = ["document", "getComputedStyle", "innerHeight", "innerWidth", "XMLSerializer", "Element", "HTMLElement", "SVGElement", "HTMLImageElement",
   "HTMLVideoElement", "HTMLCanvasElement", "HTMLInputElement", "HTMLOptionElement", "HTMLTextAreaElement", "HTMLSlotElement", "requestAnimationFrame"];

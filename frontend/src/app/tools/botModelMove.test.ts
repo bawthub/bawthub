@@ -67,17 +67,17 @@ test("rows without a verdict (older server) stay usable; the save is the gate", 
 });
 
 test("a route drop saves exactly that route when it is usable", () => {
-  assert.deepEqual(planRouteDrop(1, 2, [opusApi, opusSub]), { kind: "save", endpoint: opusSub });
+  assert.deepEqual(planRouteDrop(1, [2], [opusApi, opusSub]), { kind: "save", endpoint: opusSub });
 });
 
 test("a route drop on the bot's own route does nothing", () => {
-  assert.deepEqual(planRouteDrop(2, 2, [opusApi, opusSub]), { kind: "same" });
+  assert.deepEqual(planRouteDrop(2, [2], [opusApi, opusSub]), { kind: "same" });
 });
 
 test("a route drop on a refused route refuses with its reason, never picks a sibling", () => {
-  assert.deepEqual(planRouteDrop(2, 1, [opusApi, opusSub]), { kind: "refused", reason: "Anthropic API key is not connected." });
+  assert.deepEqual(planRouteDrop(2, [1], [opusApi, opusSub]), { kind: "refused", reason: "Anthropic API key is not connected." });
 });
 
 test("a route the bot's runtime doesn't list is unavailable", () => {
-  assert.deepEqual(planRouteDrop(2, 99, [opusApi, opusSub]), { kind: "unavailable" });
+  assert.deepEqual(planRouteDrop(2, [99], [opusApi, opusSub]), { kind: "unavailable" });
 });

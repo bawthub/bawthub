@@ -112,6 +112,13 @@ export function migrateTimelineDefault(persisted: unknown): unknown {
   return persisted;
 }
 
+const leaving = new Set<() => void>();
+
+/** Run `work` when the page goes away, before the boxes are saved for the last time. */
+export function beforeBoxesSaved(work: () => void): void {
+  leaving.add(work);
+}
+
 /**
  * localStorage-backed persist storage whose WRITES are debounced.
  *
@@ -141,7 +148,10 @@ function createDebouncedLocalStorage(delayMs = 300): StateStorage {
   };
 
   if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("pagehide", () => {
+      for (const work of leaving) work();
+      flush();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") flush();
     });

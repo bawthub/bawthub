@@ -4,7 +4,7 @@ import functools
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from logging import getLogger
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
 import httpx
 import numpy as np
@@ -116,6 +116,8 @@ FURTHER_MESSAGES_TEMPERATURE = 0.3
 # TASK-3883: Start over also drops words timed just after the press: the STT's
 # word times are approximate, and nobody taps and speaks in the same instant.
 START_OVER_MARGIN_SEC = 0.2
+# TASK-5040: quiet words no further apart than this are one thing being said.
+QUIET_RUN_SEC = 2.0
 
 # TASK-299 — expected transitions for the explicit conversation phase machine.
 # Used for observability: an unexpected transition is logged (it points at a
@@ -189,6 +191,16 @@ async def _carry_on(reply: Reply, call: "BawtHubHandler", heard_words: int) -> N
 UNSPOKEN_TAIL_SEC = 0.5
 # Audio without word timings this long still counts as heard.
 HEARD_WITHOUT_WORDS_SEC = 1.0
+
+
+class QuietWord(NamedTuple):
+    """A result in the caller's voice that the level gate turned away."""
+
+    text: str
+    start_time: float  # on the recognizer's clock
+    first_sec: float  # when it began, on the input clock
+    said_sec: float  # where its level was judged
+    clear: bool  # not just a weak match of their voice
 
 
 class BawtHubHandler(AsyncStreamHandler):
@@ -296,6 +308,9 @@ class BawtHubHandler(AsyncStreamHandler):
         self.start_over_sec = float("-inf")
         # Only the first replacement after an explicit discard can be previewed.
         self._quiet_retry: str | None = None
+        # TASK-5040: the caller's words the level gate turned away just now.
+        # They come back if it was wrong about them.
+        self._quiet_words: list[QuietWord] = []
         # Reply playback runs in real time on the client, independent of mic
         # frames, so its estimate uses a monotonic clock (injectable in tests).
         self.playback_clock: Callable[[], float] = time.monotonic
@@ -793,7 +808,9 @@ class BawtHubHandler(AsyncStreamHandler):
 
         return is_new_message
 
-    async def set_phase(self, phase: "ora.ConversationPhase") -> None:
+    async def set_phase(
+        self, phase: "ora.ConversationPhase", *, user_message_id: str = ""
+    ) -> None:
         """Transition the explicit conversation phase and emit it to the client.
 
         No-op if the phase is unchanged. Unexpected transitions are logged (a
@@ -817,7 +834,9 @@ class BawtHubHandler(AsyncStreamHandler):
         if phase != "listening":
             self._quiet_retry = None
         self.phase = phase
-        await self.output_queue.put(ora.BawtHubConversationState(state=phase))
+        await self.output_queue.put(
+            ora.BawtHubConversationState(state=phase, user_message_id=user_message_id)
+        )
 
     async def generate_response(
         self,
@@ -882,7 +901,10 @@ class BawtHubHandler(AsyncStreamHandler):
             said = last_user_text(self.chatbot.chat_history).strip()
             reply.unsent_words = "" if said == USER_SILENCE_MARKER else said
         # TASK-299 — LLM request about to start; first token still pending.
-        await self.set_phase("waiting_llm")
+        await self.set_phase(
+            "waiting_llm",
+            user_message_id=reply.message_id if reply.unsent_words else "",
+        )
         # Empty message to signal we've started responding.
         # Do it here in the lock to avoid race conditions
         await self.add_chat_message_delta("", "assistant")
@@ -937,6 +959,7 @@ class BawtHubHandler(AsyncStreamHandler):
             bot=self.bot_id or None,
             on_notice=on_notice,
             session_id=self.session_id,
+            user_message_id=reply.message_id,
         )
         heard = HeardTracker(
             getattr(llm, "assistant_message_id", ""),
@@ -1691,6 +1714,8 @@ class BawtHubHandler(AsyncStreamHandler):
                 word_input_sec = self.stt_link.to_input_sec(data.start_time)
                 text, first_sec = data.text, word_input_sec
                 said_sec = word_input_sec
+                match = None
+                restored: list[QuietWord] = []
                 if text:
                     text = self.stt_link.without_reread(text, word_input_sec)
                     if not text:
@@ -1704,6 +1729,9 @@ class BawtHubHandler(AsyncStreamHandler):
                     )
                     if not text:
                         self.rejected_secs.append(word_input_sec)
+                        self.speaker_gate.heard_someone_else()
+                        # The weaker matches before it may be that voice too.
+                        self._quiet_words = [w for w in self._quiet_words if w.clear]
                         continue
                 # Start over can land during speaker verification. A late word
                 # must not teach the fresh level gate the old mic volume.
@@ -1714,8 +1742,14 @@ class BawtHubHandler(AsyncStreamHandler):
                     # A fresh timed result also ends the discarded guess if the
                     # recognizer lost its marker echo. Time alone cannot do that.
                     self.stt_link.forget_start_over_marker()
-                    if self.voice_filter.matched_word_sec == said_sec:
-                        self.speaker_gate.matched_caller(said_sec)
+                    match = self.voice_filter.match
+                    if match is not None and match.word_sec != said_sec:
+                        match = None
+                    if match is not None and self.speaker_gate.matched_caller(
+                        said_sec, match.window, match.clear
+                    ):
+                        logger.info("Learning the caller's volume anew")
+                        restored = self._take_quiet_words(first_sec)
                 # TASK-4569: the bot's words may have come first in the result, so
                 # the level is judged where the caller's were said.
                 gate = self.speaker_gate
@@ -1735,6 +1769,16 @@ class BawtHubHandler(AsyncStreamHandler):
                             gate.threshold_db(said_sec) or 0.0,
                             gate.reference_db or 0.0,
                         )
+                        if match is not None and self._quiet_retry is None:
+                            self._hold_quiet_word(
+                                QuietWord(
+                                    text,
+                                    data.start_time,
+                                    first_sec,
+                                    said_sec,
+                                    match.clear,
+                                )
+                            )
                     if (
                         self._quiet_retry is not None
                         and self.phase == "listening"
@@ -1748,17 +1792,21 @@ class BawtHubHandler(AsyncStreamHandler):
                     continue
                 if text:
                     self._quiet_retry = None
+                    self._quiet_words = []
                 # Narrator may have taken over during verification. The last words
                 # of a closing recognizer would go out with a later message.
                 if self.front is not None:
                     continue
 
-                await self.output_queue.put(
-                    ora.ConversationItemInputAudioTranscriptionDelta(
-                        delta=text,
-                        start_time=data.start_time,
+                # Each result keeps its own time, those put back included.
+                heard = [(w.text, w.start_time, w.first_sec) for w in restored]
+                heard.append((text, data.start_time, first_sec))
+                for words, start_time, _ in heard:
+                    await self.output_queue.put(
+                        ora.ConversationItemInputAudioTranscriptionDelta(
+                            delta=words, start_time=start_time
+                        )
                     )
-                )
 
                 # The STT sends an empty string as the first message, but we
                 # don't want to add that because it can trigger a pause even
@@ -1784,19 +1832,22 @@ class BawtHubHandler(AsyncStreamHandler):
 
                 self.stt_link.last_message_time = data.start_time
                 self.user_turn_last_word = text
-                if has_punctuation(text):
+                if any(has_punctuation(words) for words, _, _ in heard):
                     self.stt_link.punctuates = True
-                is_new_message = await self.add_chat_message_delta(text, "user")
-                self.stt_link.note_word(first_sec, first=is_new_message)
+                is_new_message = await self.add_chat_message_delta(
+                    " ".join(words for words, _, _ in heard), "user"
+                )
                 if is_new_message:
                     self.turn_carried_text = ""
                     self.turn_word_secs = []
                     self.turn_live_words = []
                 # One time per word: an event can carry several ("AdGuard and"),
                 # and the final pass needs a time for every word of the text.
-                live_words = text.split()
-                self.turn_word_secs.extend([first_sec] * len(live_words))
-                self.turn_live_words.extend(live_words)
+                for i, (words, _, sec) in enumerate(heard):
+                    self.stt_link.note_word(sec, first=is_new_message and i == 0)
+                    live_words = words.split()
+                    self.turn_word_secs.extend([sec] * len(live_words))
+                    self.turn_live_words.extend(live_words)
                 if is_new_message:
                     # Ensure we don't stop after the first word if the VAD didn't have
                     # time to react.
@@ -1804,9 +1855,8 @@ class BawtHubHandler(AsyncStreamHandler):
                     # TASK-298 — start tracking this user turn for the
                     # minimum-speech endpointing guard.
                     self.user_turn_started_sec = self.audio_received_sec()
-                    self.user_turn_word_count = 1
-                else:
-                    self.user_turn_word_count += 1
+                    self.user_turn_word_count = 0
+                self.user_turn_word_count += len(heard)
         except websockets.ConnectionClosed:
             logger.info("STT connection closed while receiving messages.")
         self.stt_link.lost(stt)
@@ -2434,8 +2484,25 @@ class BawtHubHandler(AsyncStreamHandler):
 
         await self.stt_link.flush(self.stt_link.stt, mid_speech=True)
 
+    def _hold_quiet_word(self, word: QuietWord) -> None:
+        held = self._quiet_words
+        if held and word.first_sec - held[-1].said_sec > QUIET_RUN_SEC:
+            held.clear()
+        held.append(word)
+
+    def _take_quiet_words(self, before_sec: float) -> list[QuietWord]:
+        """The words held just before ``before_sec``, no longer turned away."""
+        held, self._quiet_words = self._quiet_words, []
+        if not held or before_sec - held[-1].said_sec > QUIET_RUN_SEC:
+            return []
+        for word in held:
+            if word.said_sec in self.rejected_secs:
+                self.rejected_secs.remove(word.said_sec)
+        return held
+
     def begin_retry(self) -> None:
         self.speaker_gate.start_over()
+        self._quiet_words = []
         self._quiet_retry = ""
 
     async def start_over(self) -> None:

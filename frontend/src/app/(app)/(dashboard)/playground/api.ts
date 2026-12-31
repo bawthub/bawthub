@@ -8,7 +8,7 @@
 import { timeAgo } from "@/lib/dates";
 import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
 import { SCREEN_ESCAPE, SCREEN_PINCH, SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
-import { CAPTURE_REQUEST } from "@/lib/pageCapture/listener";
+import { CAPTURE_REQUEST, REMEMBER_VIEWER } from "@/lib/pageCapture/listener";
 import type { PlaygroundCardState } from "@/lib/playgroundCardState";
 import { failureInWords, RequestError } from "@/lib/requestError";
 import { frameStorage, type FrameStorageConfig } from "./frameStorage";
@@ -242,7 +242,7 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
     report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, screenEscape: SCREEN_ESCAPE, screenPinch: SCREEN_PINCH, fit: FIT_MESSAGE, zoom: { min: MIN_PAGE_ZOOM, max: MAX_ZOOM }, capture: CAPTURE_REQUEST, link: LINK_MESSAGE,
   };
   const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach},${watchPinch},${frameZoom});})();`;
-  const first = `<script>(${watchHistory})(function(){parent.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});(${focusAfterPress})();</script>`;
+  const first = `<script>${REMEMBER_VIEWER}(${watchHistory})(function(){window.__bhViewer.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});(${focusAfterPress})();</script>`;
   return `${html.replace(PAGE_START, (start) => start + first)}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 
@@ -291,10 +291,10 @@ export function withMediaBridge(html: string): { html: string; paths: Set<string
   if (!paths.size) return { html, paths };
   const script = `(function(){var want={};["src","poster"].forEach(function(a){`
     + `document.querySelectorAll("[data-pg-"+a+"]").forEach(function(el){var p=el.getAttribute("data-pg-"+a);(want[p]=want[p]||[]).push([el,a]);});});`
-    + `addEventListener("message",function(e){var d=e.data;if(e.source!==parent||!d||d.type!==${JSON.stringify(MEDIA_MESSAGE)}||!want[d.path]||!d.blob)return;`
+    + `window.addEventListener("message",function(e){var d=e.data;if(e.source!==window.__bhViewer||!d||d.type!==${JSON.stringify(MEDIA_MESSAGE)}||!want[d.path]||!d.blob)return;`
     + `var url=URL.createObjectURL(d.blob);want[d.path].forEach(function(t){var el=t[0];el.setAttribute(t[1],url);`
     + `var media=el.tagName==="SOURCE"?el.parentElement:null;if(media&&media.load)media.load();});});`
-    + `parent.postMessage({type:${JSON.stringify(MEDIA_REQUEST)},paths:Object.keys(want)},"*");})();`;
+    + `window.__bhViewer.postMessage({type:${JSON.stringify(MEDIA_REQUEST)},paths:Object.keys(want)},"*");})();`;
   return { html: `${rewritten}\n<script>${script}</script>`, paths };
 }
 
@@ -309,6 +309,35 @@ export async function fetchUploadBlob(path: string, signal?: AbortSignal): Promi
   }
   const blob = await response.blob();
   return blob.size > MEDIA_MAX_BYTES ? null : blob;
+}
+
+/** The same attributes inside a mockup's own frames (`<bh-page>`), whose documents sit escaped in an attribute. */
+const FRAMED_UPLOAD_RE = /(\s(?:src|poster)\s*=\s*&quot;)(?:https?:\/\/[^"'\s/&]+)?(\/api\/chat\/uploads\/ma_[0-9A-Za-z]{10,40}(?:\/thumb|\/preview)?)(?:\?(?:(?!&quot;)[^"'\s])*)?(?=&quot;)/gi;
+
+/** The uploads a mockup's own frames show. The media bridge can't reach into those. */
+export function framedUploads(html: string): string[] {
+  return [...new Set(Array.from(html.matchAll(FRAMED_UPLOAD_RE), (match) => match[2]))];
+}
+
+/** Those uploads written into the frames as data URIs; one that isn't in `uris` stays as it was. */
+export function fillFramedUploads(html: string, uris: ReadonlyMap<string, string>): string {
+  if (!uris.size) return html;
+  return html.replace(FRAMED_UPLOAD_RE, (whole, start: string, path: string) => (uris.has(path) ? start + uris.get(path) : whole));
+}
+
+/** Pictures bigger than this aren't written into a page. */
+const FRAMED_MAX_BYTES = 12 * 1024 * 1024;
+
+/** An uploaded picture as a data URI, or null when it's missing, too big or not a picture. */
+export async function fetchUploadDataUri(path: string, signal?: AbortSignal): Promise<string | null> {
+  const blob = await fetchUploadBlob(path, signal);
+  if (!blob?.type.startsWith("image/") || blob.size > FRAMED_MAX_BYTES) return null;
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 }
 
 async function fetchContent(contentPath: string, init: RequestInit): Promise<Response> {

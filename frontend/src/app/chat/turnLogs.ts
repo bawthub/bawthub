@@ -53,6 +53,8 @@ export interface TurnLogRecord extends TurnLogLifecycle {
   response_text?: string | null;
   reasoning?: string | null;
   tool_calls?: unknown[] | null;
+  /** List only, running turns: the user's messages the turn hasn't read yet. */
+  waiting_steers?: { message_id: string; origin?: string | null; can_escalate?: boolean; can_cancel?: boolean }[] | null;
   /** Read-time snapshot of the last transient phase; never stored in turn logs. */
   live_phase?: {
     phase: UpstreamPhase;

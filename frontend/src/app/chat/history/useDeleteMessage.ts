@@ -6,6 +6,7 @@
  * ChatUI composes, it never implements — this was the last fetch() living
  * in the orchestrator.
  */
+import { forgetUnsentWords } from "../stream/unsentWords";
 import { useCallback } from "react";
 import { notify } from "@/lib/notifications/notify";
 import { RequestError, serverErrorAlreadyShown } from "@/lib/requestError";
@@ -24,6 +25,7 @@ export async function deleteChatMessage(selectedBot: string, messageId: string):
     .getBotState(selectedBot)
     .messages.find((m) => m.id === messageId);
   useChatStore.getState().removeMessage(selectedBot, messageId);
+  forgetUnsentWords(messageId);
   try {
     const params = new URLSearchParams({ botId: selectedBot });
     const res = await fetch(

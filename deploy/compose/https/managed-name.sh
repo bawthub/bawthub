@@ -111,11 +111,10 @@ if [[ -n "$manifest" && -e "$identity.off" ]]; then
 fi
 if [[ "${reply##*$'\n'}" == 429 ]]; then
   fail_status=75  # Temporary: the installer must not ask again right away.
-  # Retry-After is seconds. Say the time itself, rounded up to a minute: the
-  # installer keeps this text and shows it again later. GNU date, then macOS.
+  # Retry-After is seconds. Give the time itself, rounded up to a minute: the
+  # installer keeps this text, and puts @EPOCH into words each time it shows it.
   wait_s="$(header retry-after:)"; [[ "$wait_s" =~ ^[0-9]{1,7}$ ]] || wait_s=60
-  retry_at=$(( $(date +%s) + 10#$wait_s + 59 ))
-  retry_at="$(date -d "@$retry_at" '+%b %-d at %-I:%M %p %Z' 2>/dev/null || date -r "$retry_at" '+%b %-d at %-I:%M %p %Z')"
+  retry_at="@$(( $(date +%s) + 10#$wait_s + 59 ))"
   if [[ -z "$old_name" ]]; then
     fail "The name service gives each network only a few new names per day, and this network has used today's. Try again after $retry_at."
   fi

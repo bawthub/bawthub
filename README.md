@@ -45,7 +45,7 @@ irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | ie
 - **Mac:** [Docker Desktop](https://docs.docker.com/desktop/).
 - **Linux:** Docker Engine with Compose v2.
 - **Windows:** nothing to set up first. The script sets up WSL 2 and Docker for you, after one list of what it will do and one administrator prompt.
-- **Memory:** give Docker at least 4 GB. Below that, voice replies start off.
+- **Memory:** give Docker at least 4 GB for chat and voice; below that, voice replies start off. If your bots will build and run apps, give it 10 GB.
 - **Disk space:** the normal install, with voice and agent tools, takes about 31 GB. Chat and bots alone take about 12 GB. The download can take from a few minutes to an hour, depending on your connection.
 - **A model for your first bot:** a Claude or ChatGPT subscription, a provider API key, or a local model through Ollama or llama.cpp, which you set up yourself.
 

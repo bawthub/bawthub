@@ -51,8 +51,9 @@ const NOT_READ: ReadonlySet<string> = new Set(["cancelled", "discarded", "refuse
 
 interface QueuedSteersState {
   messages: Record<string, QueuedSteer>;
-  /** Message id → the turn it left unread, so a repeated "queued" for that turn
-   *  can't bring its row back. A new turn may still queue it. */
+  /** Message id → the turn it left unread, or left before this page knew of it,
+   *  so a repeated "queued" for that turn can't bring its row back. A new turn
+   *  may still queue it. */
   left: Record<string, string>;
   begin: (messageId: string, entry: Omit<QueuedSteer, "state" | "canEscalate" | "canCancel">) => void;
   accepted: (messageId: string, canEscalate: boolean, canCancel?: boolean, separateTurn?: boolean) => void;
@@ -97,6 +98,9 @@ export const useQueuedSteers = create<QueuedSteersState>((set) => ({
         ...(origin === "bot" ? { spoken: true } : {}),
       } }) };
     }
+    // It moved on before this page knew of it: an older read of the running turn
+    // may still list it as waiting (TASK-5042).
+    if (!prior && state !== "queued" && turn_id) return { left: capEntries({ ...store.left, [id]: turn_id }, MAX_STEERS) };
     if (!prior || prior.botId !== bot_id || prior.userId !== user_id) return store;
     // A durable delivery's own status says what happens next (cancelled, sent as
     // the next turn, or failed), so this row steps aside.

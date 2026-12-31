@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BotPresetRow, BotPresetsResult } from "./api";
-import { addLineup, lineupNeedsAttention, PENDING_LINEUP_STORAGE_KEY, readPendingLineup, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
+import { addLineup, lineupNeedsAttention, planIssue, planWithNames, PENDING_LINEUP_STORAGE_KEY, readPendingLineup, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
 
 const result = (rows: unknown[], over: Partial<BotPresetsResult> = {}): BotPresetsResult =>
   ({ rows: rows as BotPresetRow[], openBot: null, coordinatorMissing: false, ...over });
@@ -151,4 +151,24 @@ test("the pending lineup keeps identities for selected presets only", () => {
   writePendingLineup(storage, { slug: null, mode: "presets", selection: ["stock/a"],
     identities: { "stock/a": { avatar: "🌞" }, "stock/z": { name: "Z" } } });
   assert.deepEqual(readPendingLineup(storage)?.identities, { "stock/a": { avatar: "🌞" } });
+});
+
+test("a taken name stops the lineup until the bot gets a different one (TASK-5054)", () => {
+  const taken: BotPresetRow = { ref: "stock/ada", slug: "ada", name: "Ada", action: "blocked", code: "name_taken", reason: "Its data is still here." };
+  const ready: BotPresetRow = { ref: "stock/bea", slug: "bea", name: "Bea", action: "create" };
+  const preset = { ref: "stock/ada", slug: "ada", name: "Ada", role: "", summary: "", icon: "", color: null, pick_if: "", differs: "",
+    recommended: true, provider_preference: [], coordinates: true };
+  const issue = (names: Record<string, { name?: string }>, required: boolean, selection = ["stock/ada"]) => planIssue({
+    packs: [{ pack: "stock", title: "", description: "", builtin: true, presets: [preset] }], selection, stored: true,
+    coordinator_required: required, plan: planWithNames([taken, ready], names) }, selection);
+  for (const required of [true, false]) {
+    assert.equal(issue({}, required), "Give Ada a different name to continue.");
+    // The same ID with other punctuation is still taken.
+    assert.equal(issue({ "stock/ada": { name: "A-da!" } }, required), "Give Ada a different name to continue.");
+    assert.equal(issue({ "stock/ada": { name: "Max" } }, required), null);
+  }
+  // Without a needed coordinator the other bots can still be added; its row keeps the reason.
+  assert.equal(issue({}, false, ["stock/ada", "stock/bea"]), null);
+  assert.equal(issue({}, true, ["stock/ada", "stock/bea"]), "Give Ada a different name to continue.");
+  assert.equal(planWithNames([taken], { "stock/ada": { name: "Max" } })[0].reason, undefined);
 });

@@ -56,6 +56,14 @@ REFERENCE_WORDS = 5
 RECOVERY_AFTER_SEC = 2.0
 RECOVERY_DB_PER_SEC = 2.0
 RECOVERY_MAX_DB = 4.0
+# TASK-5040: a bump or a loud stretch could put the reference 30 dB over the
+# caller, too far to sink back, and their every word was dropped. Two clear
+# matches of their voice, this far apart and with nothing loud in either, show
+# that they are the quiet one. On 26 LibriSpeech speakers the caller was heard
+# again after 1.2 s (median); a stranger managed it in 1% of 10 s stretches, and
+# the voice filter still judges each word that follows.
+MATCHES_APART_SEC = 1.0
+MATCHES_WITHIN_SEC = 4.0
 
 
 def margin_from_env() -> float:
@@ -84,17 +92,43 @@ class SpeakerLevelGate:
         self._last_accept_sec: float | None = None
         self._frames: deque[tuple[float, float]] = deque()
         self._relearning = False
+        self._quiet_match_sec: float | None = None
 
     def start_over(self) -> None:
         """Forget old peaks but retain the background threshold until a match."""
         self._frames.clear()
         self._relearning = True
 
-    def matched_caller(self, sec: float) -> None:
-        if self._relearning and not self.no_sound(sec):
-            self._word_levels.clear()
-            self._last_accept_sec = None
-            self._relearning = False
+    def matched_caller(
+        self, sec: float, window: tuple[float, float], clear: bool
+    ) -> bool:
+        """A word sounded like the caller; True if their volume is learned anew.
+
+        ``window`` is the sound that was compared. After Start over any match
+        will do.
+        """
+        if self.no_sound(sec):
+            return False
+        if not self._relearning:
+            threshold = self.threshold_db(sec)
+            # With the caller's old volume in the window, that may be what matched.
+            if not clear or threshold is None or self.peak_db(*window) >= threshold:
+                return False
+            first = self._quiet_match_sec
+            if first is None or not 0 <= sec - first <= MATCHES_WITHIN_SEC:
+                self._quiet_match_sec = sec
+                return False
+            if sec - first < MATCHES_APART_SEC:
+                return False
+        self._word_levels.clear()
+        self._last_accept_sec = None
+        self._relearning = False
+        self._quiet_match_sec = None
+        return True
+
+    def heard_someone_else(self) -> None:
+        """The quiet voice isn't only the caller's: their matches start again."""
+        self._quiet_match_sec = None
 
     @property
     def enabled(self) -> bool:
@@ -220,6 +254,7 @@ class SpeakerLevelGate:
             if reference is None or level >= reference - self.margin_db:
                 self._last_accept_sec = word_start_sec
             self._word_levels.append(level)
+            self._quiet_match_sec = None
         return True
 
     def allows_barge_in(self, now_sec: float, window_sec: float = 0.3) -> bool:

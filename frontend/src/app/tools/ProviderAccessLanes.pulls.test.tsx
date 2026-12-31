@@ -17,6 +17,7 @@ test("a download gives its own access a lane, even with no models on it", () => 
   assert.deepEqual(lanesWith([pull({})]).filter(laneInUse).map((lane) => lane.access.key), ["sample-a"]);
   assert.match(html([pull({})]), /Downloading · 50% · 3\.0 GB of 6\.0 GB.*Cancel/s);
   assert.doesNotMatch(html([pull({})]), /No models added/);
+  assert.match(html([pull({ name: "Tiny Q4" })]), /aria-label="Cancel downloading Tiny Q4"/, "the readable name when there is one");
 });
 
 test("finished offers Add, failed says why and offers Try again", () => {

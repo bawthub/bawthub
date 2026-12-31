@@ -7,8 +7,11 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { MemoryRouter } from "react-router-dom";
+import { getAppStyles } from "@/lib/htmlCard/appStyles";
+import { hasMockupTags } from "@/app/mockupTags/expand";
 import { pageImage } from "@/lib/pageCapture/image";
 import { ArtifactText, type TextKind } from "./PlaygroundViewer";
+import { wantsAppStyles } from "./appStyled";
 import { VIEWER_BACKGROUND } from "./useCopyScreenshot";
 
 type Item = { kind: TextKind; text: string; width: number };
@@ -24,6 +27,21 @@ const LOAD_MS = 20_000;
 /** For the page's own scripts to draw, and a frame remounted at its real width. */
 const SETTLE_MS = 1_200;
 
+/**
+ * The viewer draws a page without the app's components or styles when they can't
+ * load, as while the app restarts. llm-bawt keeps the picture it gets, so there is
+ * none then, and the next read draws the page again (TASK-5048).
+ */
+async function loadAppParts({ kind, text }: Item): Promise<void> {
+  if (kind !== "html" || !wantsAppStyles(text)) return;
+  try {
+    if (hasMockupTags(text)) await import("@/app/mockupTags/tags");
+    await getAppStyles();
+  } catch {
+    throw new Error("BawtHub's own components or styles didn't load, as when it is restarting; read it again in a minute");
+  }
+}
+
 function base64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -38,6 +56,7 @@ export default function PlaygroundPicture() {
   const [item, setItem] = useState<Item | null>(null);
   useEffect(() => {
     window.drawPlaygroundItem = async (next) => {
+      await loadAppParts(next);
       const area = box.current!;
       // `load` doesn't bubble, but it can be caught on the way down.
       const loaded = new Promise<void>((resolve, reject) => {

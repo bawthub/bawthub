@@ -10,6 +10,11 @@
  * bots couldn't be read, or its coordinator was deleted) is found by
  * llm-bawt's chain check, which asks for "automatic" (null) here, so this is
  * the only place one is picked.
+ *
+ * Nobody checks their own work. Where the worker is the only bot that can
+ * coordinate (an install with one bot), naming it means the same as automatic
+ * (TASK-4928): the card has no coordinator, and the chain check leaves its
+ * finished work to the user.
  */
 import { Prisma } from "@prisma/client";
 import { TASK_STATUS_INFO, type TaskStatus } from "@/lib/taskStatuses";
@@ -47,18 +52,24 @@ export async function requestedCoordinator(
   holders: Holders = fetchHolders,
 ): Promise<CoordinatorRequestResult> {
   const slug = named?.trim().toLowerCase();
-  if (slug && slug === current) return { ok: true, request: { named: slug } };
+  const kept = Boolean(slug) && slug === current;
+  if (kept && !mayPick) return { ok: true, request: { named: slug } };
   if (named === undefined && !mayPick) return { ok: true, request: {} };
   let able: string[];
   try {
     able = (await holders(COORDINATE)).map((bot) => bot.slug);
   } catch (err) {
+    if (kept) return { ok: true, request: { named: slug } };
     if (named !== undefined) return { ok: false, status: 503, error: "Couldn't check which bots can coordinate; try again" };
     console.warn("[task-coordinator] bots that can coordinate not read; the chain check picks one later", err);
     return { ok: true, request: {} };
   }
   if (slug === undefined) return { ok: true, request: { ...(named === null && { named }), holders: able } };
-  if (able.includes(slug)) return { ok: true, request: { named: slug } };
+  if (kept || able.includes(slug)) {
+    // The write must know when there is no other bot to name.
+    const alone = able.every((bot) => bot === slug);
+    return { ok: true, request: { named: slug, ...(alone && { holders: able }) } };
+  }
   return { ok: false, status: 400, error: `coordinatorBotId must be a bot that can coordinate: ${able.join(", ") || "none available"}` };
 }
 
@@ -103,6 +114,7 @@ export function resolveCoordinator(
   /** rankCoordinators' answer. */
   ranked: readonly string[] | undefined,
 ): CoordinatorResult {
+  if (named && named === after.agentBotId && ranked?.every((slug) => slug === named)) named = null;
   if (named) {
     return named === after.agentBotId
       ? { ok: false, error: `${named} does the work on this card, so another bot has to coordinate it` }

@@ -28,6 +28,14 @@ test("a bot's edit in its own workspace resolves with no deployment settings", (
     repos, [], workspaceCaptureRoots({}))?.relativePath, "src/app.py");
 });
 
+test("a repository in a bot's own folder resolves by its whole path only", () => {
+  const own = [{ id: "repo-2", name: "app", path: "/workspace/bot-1/sam/app" }, ...repos];
+  const resolve = (raw: string) => resolveWorkspaceIdentity(raw, own, [], workspaceCaptureRoots({}));
+  assert.equal(resolve("/workspace/bot-1/sam/app/src/a.py")?.repoId, "repo-2");
+  assert.equal(resolve("/workspace/bot-2/sam/app/src/a.py"), null);
+  assert.equal(resolve("/repos/app/src/a.py"), null);
+});
+
 test("canonical identity is virtual and independent of any isolated reservation", () => {
   for (const root of roots) {
     assert.deepEqual(resolveWorkspaceIdentity(`${root}/service/src/app.py`, repos, [isolated], roots), {

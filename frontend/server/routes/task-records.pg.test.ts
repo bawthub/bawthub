@@ -90,7 +90,10 @@ test("a write says what it expects, and the card tells when it entered its statu
 
 test("TASK-5026: naming the worker as coordinator is refused with the reason, on a new card and an old one", { skip }, async () => {
   const plain = globalThis.fetch;
-  globalThis.fetch = (async () => Response.json({ settings: [], bots: [{ slug: "worker", capabilities: ["coordinate"] }] })) as typeof fetch;
+  const coordinators = (...slugs: string[]) => {
+    globalThis.fetch = (async () => Response.json({ settings: [], bots: slugs.map((slug) => ({ slug, capabilities: ["coordinate"] })) })) as typeof fetch;
+  };
+  coordinators("worker", "lead");
   try {
     const refused = [409, "worker does the work on this card, so another bot has to coordinate it"];
     const made = await ask("POST", "tasks", { title: "Rake", agentBotId: "worker", coordinatorBotId: "worker" });
@@ -100,6 +103,13 @@ test("TASK-5026: naming the worker as coordinator is refused with the reason, on
     const card = await ask("POST", "tasks", { title: "Mow", agentBotId: "worker" });
     const edited = await ask("PATCH", `tasks/${card.body.id}`, { coordinatorBotId: "worker" });
     assert.deepEqual([edited.status, edited.body.error], refused);
+
+    // TASK-4928: with no other bot to name, both work and the card has no coordinator.
+    coordinators("worker");
+    const alone = await ask("POST", "tasks", { title: "Rake", agentBotId: "worker", coordinatorBotId: "worker" });
+    assert.deepEqual([alone.status, alone.body.coordinatorBotId], [201, null]);
+    const again = await ask("PATCH", `tasks/${alone.body.id}`, { status: "in_progress", coordinatorBotId: "worker" });
+    assert.deepEqual([again.status, again.body.coordinatorBotId], [200, null]);
   } finally {
     globalThis.fetch = plain;
   }

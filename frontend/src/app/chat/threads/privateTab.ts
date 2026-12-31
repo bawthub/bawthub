@@ -7,12 +7,19 @@
  * can tell whether somebody still has it open.
  *
  * Browsers offer locks only on https and localhost. Without them a tab can't
- * see the others, and each one ends the conversation as if it were alone.
+ * see the others, and goes by which pages the app knows of (`privatePresence`).
  */
+import { randomUuid } from "@/lib/randomUuid";
 import { notePrivateSession } from "./privateSessions";
 
 const KEY = "bawthub:private-threads";
-const lockName = (threadId: string) => `${KEY}:${threadId}`;
+/** This page load, and a count that orders what it says and does: a slow "open"
+ *  may reach the app after the "left" that followed it. */
+export const PAGE = randomUuid();
+let count = 0;
+export const nextSeq = (): number => ++count;
+/** Names the page holding it, and its count on coming in, so others can tell the app. */
+const lockPrefix = (threadId: string) => `${KEY}:${threadId}:`;
 
 function read(): string[] {
   try {
@@ -45,29 +52,23 @@ export function lockPrivateThread(threadId: string): () => Promise<void> {
   if (!locks) return async () => {};
   let letGo = () => {};
   const held = new Promise<void>((resolve) => { letGo = resolve; });
-  const done = locks.request(lockName(threadId), { mode: "shared" }, () => held).catch(() => {});
+  const done = locks.request(`${lockPrefix(threadId)}${PAGE}:${nextSeq()}`, { mode: "shared" }, () => held).catch(() => {});
   return async () => { letGo(); await done; };
 }
 
 /** How long a tab gets to come back from a reload, which drops its lock. */
 export const RELOAD_WAIT_MS = 5000;
 
-/** Run `end` unless a tab has it open, or a reloading one takes it back within `waitMs`.
- *  Resolves to what `end` did, or "elsewhere". */
-export async function endUnlessOpen(
-  threadId: string, end: () => Promise<boolean>, waitMs = RELOAD_WAIT_MS,
-): Promise<boolean | "elsewhere"> {
-  const locks = globalThis.navigator?.locks;
-  if (!locks) return end();
-  const name = lockName(threadId);
-  const whenAlone = (run: () => Promise<boolean>) =>
-    locks.request(name, { ifAvailable: true }, async (alone): Promise<boolean | "elsewhere"> => {
-      if (alone) return run();
-      // Taken by a tab that has it open, or by one ending it right now.
-      return await locks.request(name, { mode: "shared", ifAvailable: true }, (open) => (open ? "elsewhere" : true));
-    });
-  if (await whenAlone(async () => false) === "elsewhere") return "elsewhere";
-  // Wait without the lock, so a reloading tab can take it back.
-  await new Promise((resolve) => setTimeout(resolve, waitMs));
-  return await whenAlone(end);
+/** The tabs of this browser that have it open, each with its count on coming in.
+ *  Call it with this tab's own lock let go. */
+export async function tabsInPrivateThread(threadId: string): Promise<Record<string, number>> {
+  const prefix = lockPrefix(threadId), tabs: Record<string, number> = {};
+  try {
+    for (const { name } of (await globalThis.navigator?.locks?.query())?.held ?? []) {
+      if (!name?.startsWith(prefix)) continue;
+      const [page, cameIn] = name.slice(prefix.length).split(":");
+      tabs[page] = Number(cameIn);
+    }
+  } catch { /* As without locks. */ }
+  return tabs;
 }

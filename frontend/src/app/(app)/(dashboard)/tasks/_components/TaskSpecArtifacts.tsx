@@ -54,7 +54,7 @@ export default function TaskSpecArtifacts({ raw }: { raw: unknown }) {
   const specs = readSpecArtifacts(raw);
   if (specs.length === 0) return null;
   return (
-    <section aria-labelledby="spec-artifacts-heading" className="space-y-2">
+    <section data-task-jump="Design spec" aria-labelledby="spec-artifacts-heading" className="space-y-2">
       <h4 id="spec-artifacts-heading" className={`flex items-center gap-1.5 ${SECTION_LABEL}`}>
         <Palette className="h-3.5 w-3.5 shrink-0" aria-hidden />
         Design spec

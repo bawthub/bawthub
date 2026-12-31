@@ -8,7 +8,7 @@ The [README](../README.md) has the one-line install. This page covers everything
 - **Linux (amd64 or arm64):** [Docker Engine](https://docs.docker.com/engine/install/) with the [Compose v2 plugin](https://docs.docker.com/compose/install/linux/), usable by your user, plus `curl` and Python 3.9 or newer (`python3 --version`; no packages needed).
 - **Windows 10 (2004 or newer) or 11, 64-bit (Intel/AMD):** nothing to install first. The install line lists what it will set up, asks once, and asks Windows for administrator permission once. BawtHub is installed inside WSL (its own `BawtHub` Linux system, `~/bawthub` there), and you open it from Windows at `http://localhost:3000` or from other devices at this PC's address.
 
-Run `docker info` and `docker compose version` to check Docker. Give Docker at least 4 GB of memory; below that, voice replies start off, and below 2 GB the installer stops. The images take about 12 GB for chat and bots, or about 31 GB with voice replies and agent tools. The installer needs at least 15 GB free where Docker keeps images and 5 GB on the install disk. No GPU, Node or PostgreSQL is needed on the host.
+Run `docker info` and `docker compose version` to check Docker. Give Docker at least 4 GB of memory for chat and voice; below that, voice replies start off, and below 2 GB the installer stops. If your bots will build and run apps, give it 10 GB. The images take about 12 GB for chat and bots, or about 31 GB with voice replies and agent tools. The installer needs at least 15 GB free where Docker keeps images and 5 GB on the install disk. No GPU, Node or PostgreSQL is needed on the host.
 
 ## What the install line does
 

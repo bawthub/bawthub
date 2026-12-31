@@ -39,6 +39,7 @@ import ExpandableBody from "./notifications/ExpandableBody";
 import { botReplyLink } from "./notifications/botReplyLink";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { opsBellEntries } from "./notifications/opsBellEntries";
+import { useSteadyRows } from "./notifications/useSteadyRows";
 import { timeAgo } from "@/lib/dates";
 import { notify } from "@/lib/notifications/notify";
 import DevicePushControl from "./notifications/DevicePushControl";
@@ -247,20 +248,35 @@ export default function NotificationCenterControl() {
   }, [suppressCurrentChatBotNotifications, selectedBot, selectedUser, suppressedUnreadCount, markRead]);
 
   const visibleUnreadCount = unreadTotal(visibleUnread);
+  // What the panel lists: the live lists, held still while it is open. The badge stays live.
+  const anyRows = visibleItems.length + healthAlerts.length + approvalCount + opsEntries.length > 0;
+  const { rows: shownItems } = useSteadyRows(visibleItems, { open, ready: Boolean(data) && anyRows, idOf: (item) => item.id });
+  const { rows: shownAlerts, remove: removeAlerts } = useSteadyRows(healthAlerts, { open, ready: healthLoaded && anyRows, idOf: (alert) => alert.key });
+  const { rows: shownOps } = useSteadyRows(opsEntries, { open, ready: anyRows, idOf: (entry) => entry.id });
+  // A new approval is never held back.
+  const { rows: shownApprovals } = useSteadyRows(pendingApprovals, {
+    open, ready: anyRows, showNew: true, idOf: ({ botId, approval }) => `${botId}:${approval.requestId}`,
+  });
+  const catalogRow = useMemo(() => (catalogBatchCount > 0 ? [{ count: catalogBatchCount }] : []), [catalogBatchCount]);
+  const { rows: [shownCatalog] } = useSteadyRows(catalogRow, { open, ready: anyRows, showNew: true, idOf: () => "catalog" });
+  const dismissAlerts = (alerts: typeof shownAlerts) => {
+    dismissHealth([...alerts], healthUser);
+    removeAlerts(alerts);
+  };
   const badge = notificationBadge({ unread: visibleUnread, alerts: healthAlerts });
   const markAllDisabled = isMarkAllDisabled({
-    healthAlertCount: healthAlerts.length,
+    healthAlertCount: shownAlerts.length,
     unreadCount: visibleUnreadCount,
     isLoading,
     botRailUnread,
   });
   const hasUnreadById = useMemo(() => {
     const set = new Set<string>();
-    for (const item of visibleItems) {
+    for (const item of shownItems) {
       if (!item.readAt) set.add(item.id);
     }
     return set;
-  }, [visibleItems]);
+  }, [shownItems]);
 
   return (
     <div className="relative inline-flex flex-shrink-0 items-center justify-center">
@@ -323,7 +339,7 @@ export default function NotificationCenterControl() {
                   type="button"
                   disabled={markAllDisabled}
                   onClick={() => {
-                    dismissHealth(healthAlerts, healthUser);
+                    dismissAlerts(shownAlerts);
                     markAllBotsRead(computeBotPreviews(useChatStore.getState().bots, "assistant"));
                     if (visibleUnreadCount > 0) void markRead();
                   }}
@@ -335,17 +351,17 @@ export default function NotificationCenterControl() {
 
               <div className="max-h-80 overflow-y-auto">
                 <PendingApprovalsSection
-                  entries={pendingApprovals}
-                  catalogBatches={catalogBatchCount}
+                  entries={shownApprovals}
+                  catalogBatches={shownCatalog?.count ?? 0}
                   onOpenCatalog={() => { router.push("/ops/approvals"); setOpen(false); }}
                   onOpen={({ botId, approval }) => {
                     openApproval(approval.requestId, botId);
                     setOpen(false);
                   }}
                 />
-                {healthAlerts.length > 0 && (
+                {shownAlerts.length > 0 && (
                   <div className="mb-1 space-y-1">
-                    {healthAlerts.map((alert) => {
+                    {shownAlerts.map((alert) => {
                       const critical = alert.severity === "CRITICAL";
                       return (
                         <div
@@ -378,7 +394,7 @@ export default function NotificationCenterControl() {
                             type="button"
                             aria-label={`Dismiss ${alert.label}`}
                             title="Dismiss notification"
-                            onClick={() => dismissHealth([alert], healthUser)}
+                            onClick={() => dismissAlerts([alert])}
                             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white/65 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"
                           >
                             <X className="h-4 w-4" aria-hidden="true" />
@@ -393,13 +409,13 @@ export default function NotificationCenterControl() {
                 {feedLoad.isPending ? (
                   <div role="status" className="mb-1 rounded-lg border border-white/8 px-2 py-4 text-center text-white/45">Loading notifications…</div>
                 ) : null}
-                {visibleItems.length === 0 && healthAlerts.length === 0 && approvalCount === 0 && opsEntries.length === 0 ? (
+                {shownItems.length + shownAlerts.length + shownApprovals.length + shownOps.length === 0 && !shownCatalog ? (
                   data ? (
                     <div className="rounded-lg border border-white/8 px-2 py-4 text-center text-white/45">No notifications yet</div>
                   ) : null
                 ) : (
                   <div className="space-y-1">
-                    {visibleItems.map((item) => (
+                    {shownItems.map((item) => (
                       <button
                         key={item.id}
                         type="button"
@@ -508,7 +524,7 @@ export default function NotificationCenterControl() {
                     ))}
                   </div>
                 )}
-                <OpsJobHistorySection entries={opsEntries} onNavigate={() => setOpen(false)} />
+                <OpsJobHistorySection entries={shownOps} onNavigate={() => setOpen(false)} />
               </div>
               <DevicePushControl onNavigate={() => setOpen(false)} />
               </div>

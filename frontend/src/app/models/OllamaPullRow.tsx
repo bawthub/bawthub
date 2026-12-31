@@ -27,6 +27,7 @@ function statusText(pull: OllamaPull): string {
 export function OllamaPullRow({ pull, onAdd, readOnly = false, className }: { pull: OllamaPull; onAdd?: () => void; readOnly?: boolean; className?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const name = pull.name ?? pull.model;
   const running = pull.state === "running";
   const failed = error !== null || pull.state === "failed";
   const run = async (action: () => Promise<unknown>) => {
@@ -38,19 +39,19 @@ export function OllamaPullRow({ pull, onAdd, readOnly = false, className }: { pu
     <div className={clsx("min-w-0", className)}>
       <div className="flex items-center gap-1">
         <div className="min-w-0 flex-1 py-1.5">
-          <p className="truncate text-body font-medium text-white/85" title={pull.model}>{pull.model}</p>
+          <p className="truncate text-body font-medium text-white/85" title={pull.model}>{name}</p>
           <p role={failed ? "alert" : undefined} className={clsx("text-caption tabular-nums [overflow-wrap:anywhere]", failed ? "text-red-300/80" : "text-white/60")}>{error ?? statusText(pull)}</p>
         </div>
         {readOnly ? null : <>
-        {pull.state === "done" && onAdd ? <button type="button" onClick={onAdd} aria-label={`Add ${pull.model}`} className={mainClass}>Add</button> : null}
-        {pull.state === "failed" ? <button type="button" disabled={busy} onClick={() => void run(() => startOllamaPull(pull.access, pull.model, pull.context_length))} aria-label={`Try downloading ${pull.model} again`} className={mainClass}>Try again</button> : null}
+        {pull.state === "done" && onAdd ? <button type="button" onClick={onAdd} aria-label={`Add ${name}`} className={mainClass}>Add</button> : null}
+        {pull.state === "failed" ? <button type="button" disabled={busy} onClick={() => void run(() => startOllamaPull(pull.access, pull.model, pull.context_length))} aria-label={`Try downloading ${name} again`} className={mainClass}>Try again</button> : null}
         {running
-          ? <button type="button" disabled={busy} onClick={() => void run(() => removeOllamaPull(pull.id))} aria-label={`Cancel downloading ${pull.model}`} className={quietClass}>Cancel</button>
-          : <button type="button" disabled={busy} onClick={() => void run(() => removeOllamaPull(pull.id))} aria-label={`Dismiss ${pull.model}`} title="Dismiss" className={`${quietClass} w-11 justify-center`}><X className="h-4 w-4" /></button>}
+          ? <button type="button" disabled={busy} onClick={() => void run(() => removeOllamaPull(pull.id))} aria-label={`Cancel downloading ${name}`} className={quietClass}>Cancel</button>
+          : <button type="button" disabled={busy} onClick={() => void run(() => removeOllamaPull(pull.id))} aria-label={`Dismiss ${name}`} title="Dismiss" className={`${quietClass} w-11 justify-center`}><X className="h-4 w-4" /></button>}
         </>}
       </div>
       {running ? (
-        <div role="progressbar" aria-label={`Downloading ${pull.model}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pull.percent} className="mb-2 mr-2 h-1 overflow-hidden rounded-full bg-white/[0.08]">
+        <div role="progressbar" aria-label={`Downloading ${name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pull.percent} className="mb-2 mr-2 h-1 overflow-hidden rounded-full bg-white/[0.08]">
           <div className="h-full bg-cyan-300/70 transition-[width]" style={{ width: `${pull.percent}%` }} />
         </div>
       ) : null}

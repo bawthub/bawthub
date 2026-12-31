@@ -7,13 +7,34 @@ import { contextLabel, libraryTarget, matchVersions, versionOnServer, versionTag
 const version = (...tags: string[]): LibraryVersion => ({ tags, size: "1GB", context_length: null, input: null });
 
 test("links and tagged names go to one model; other text searches", () => {
-  assert.deepEqual(libraryTarget("sample4"), { kind: "search", value: "sample4" });
-  assert.deepEqual(libraryTarget("sample4:"), { kind: "search", value: "sample4" });
-  assert.deepEqual(libraryTarget("Sample 4"), { kind: "search", value: "Sample 4" });
-  assert.deepEqual(libraryTarget("sample4:9b"), { kind: "versions", value: "sample4:9b" });
-  assert.deepEqual(libraryTarget("owner/sample4"), { kind: "versions", value: "owner/sample4" });
-  assert.deepEqual(libraryTarget("https://ollama.com/library/sample4"), { kind: "versions", value: "sample4" });
-  assert.equal(libraryTarget("  "), null);
+  assert.deepEqual(libraryTarget("sample4", "ollama"), { kind: "search", value: "sample4" });
+  assert.deepEqual(libraryTarget("sample4:", "ollama"), { kind: "search", value: "sample4" });
+  assert.deepEqual(libraryTarget("Sample 4", "ollama"), { kind: "search", value: "Sample 4" });
+  assert.deepEqual(libraryTarget("sample4:9b", "ollama"), { kind: "versions", value: "sample4:9b" });
+  assert.deepEqual(libraryTarget("owner/sample4", "ollama"), { kind: "versions", value: "owner/sample4" });
+  assert.deepEqual(libraryTarget("https://ollama.com/library/sample4", "ollama"), { kind: "versions", value: "sample4" });
+  assert.equal(libraryTarget("  ", "ollama"), null);
+});
+
+test("Hugging Face takes words, and links to a model or its owner (TASK-5064)", () => {
+  const both = (query: string) => [libraryTarget(query, "ollama")?.kind ?? null, libraryTarget(query, "huggingface")?.kind ?? null];
+  assert.deepEqual(both("Sample 4"), ["search", "search"]);
+  assert.deepEqual(both("Maker/Tiny-GGUF"), ["search", "search"], "capitals can't be an Ollama name");
+  assert.deepEqual(both("maker/tiny"), ["versions", "search"]);
+  assert.deepEqual(both("sample4:9b"), ["versions", null]);
+  assert.deepEqual(both("https://ollama.com/library/sample4"), ["versions", null]);
+  assert.deepEqual(both("https://huggingface.co/Maker"), [null, "search"]);
+  assert.deepEqual(both("https://huggingface.co/Maker/"), [null, "search"]);
+  assert.deepEqual(both("hf.co/Maker/Tiny-GGUF:Q4_K_M"), [null, "versions"]);
+  assert.deepEqual(both("ollama run hf.co/Maker/Tiny-GGUF"), [null, "versions"]);
+});
+
+test("a version is found by its label, and on the server under either address", () => {
+  const file: LibraryVersion = { ...version("Tiny-Q4_K_M.gguf"), label: "Q4_K_M" };
+  const name = "huggingface.co/Maker/Tiny-GGUF";
+  assert.deepEqual(matchVersions({ name, tag: "q4_k_m", versions: [file, version("Tiny-Q8_0.gguf")] }), { exact: true, versions: [file] });
+  assert.equal(versionOnServer(name, file, ["hf.co/Maker/Tiny-GGUF:Q4_K_M"]), true);
+  assert.equal(versionOnServer(name, file, ["hf.co/Maker/Tiny-GGUF:Q8_0"]), false);
 });
 
 test("a typed tag narrows to it, then to close ones, then shows all", () => {

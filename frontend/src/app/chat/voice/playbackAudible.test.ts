@@ -66,6 +66,23 @@ test("TASK-3547: a turn the output queue holds or skipped is not reported as pla
   assert.equal(playbackState({ ...ok, queue: "untracked" }), "playing", "no queue entry: judged on the output alone");
 });
 
+test("TASK-5068: frames that arrive but never reach the speaker are silent, not playing", () => {
+  const stateFor = (received: number, snap: Partial<PlaybackSnapshot>) => {
+    const sent: string[] = [];
+    const ws = { readyState: 1, send: (s: string) => sent.push(s) } as unknown as WebSocket;
+    let fire: (() => void) | null = null;
+    const check = new PlaybackCheck({ set: (fn) => { fire = fn; return 1; }, clear: () => { fire = null; } });
+    check.start("t6", false, () => ({ ...ok, queue: "playing", ...snap }), () => ws);
+    check.received = received;
+    fire!();
+    return JSON.parse(sent[0]!).state;
+  };
+  assert.equal(stateFor(27, { written: 0 }), "silent");
+  assert.equal(stateFor(27, { written: 47 }), "playing");
+  assert.equal(stateFor(1, { written: 0 }), "playing", "the first frame may still be decoding");
+  assert.equal(stateFor(27, { written: 0, held: true }), "playing", "held on purpose");
+});
+
 test("TASK-3547: the report carries the queue phase and frames written to the speaker", () => {
   const sent: string[] = [];
   const ws = { readyState: 1, send: (s: string) => sent.push(s) } as unknown as WebSocket;

@@ -4,7 +4,9 @@ import clsx from "clsx";
 import { Cpu, Ellipsis, KeyRound, Pencil, Plus, Settings2, Trash2, UserRound, X } from "lucide-react";
 
 import { PopupShell } from "@/lib/ui";
-import { endpointVendor, providerDisplayName } from "@/app/models/modelProviders";
+import { isRouteEligible, oneRoutePerServer } from "@/app/models/addModelRoutes";
+import { connectionRoutes } from "@/app/models/endpointOptions";
+import { endpointVendor, isSameConnection, providerDisplayName } from "@/app/models/modelProviders";
 import { OllamaPullRow } from "@/app/models/OllamaPullRow";
 import { sameOllamaModel } from "@/app/models/ollamaPull";
 import type { OllamaPull } from "@/app/models/ollamaPullsLive";
@@ -19,6 +21,9 @@ export interface AccessLane {
   access: ModelAccessPath;
   label: string;
   kindText: string;
+  /** False when no route of this connection can be used yet. */
+  ready: boolean;
+  /** `route` is the one the row edits and removes; the backend keeps its twin in step. */
   rows: Array<{ route: ModelEndpoint; model: CatalogModel; bots: Bots }>;
   botCount: number;
   /** Downloads onto this access's Ollama server that still need showing. */
@@ -38,7 +43,7 @@ export function accessLaneLabels(accessPaths: readonly ModelAccessPath[], accoun
   return labels;
 }
 
-/** One lane per access of a provider, each holding the models added to it. */
+/** One lane per connection of a provider, each holding the models added to it once, with the bots on any of its routes. */
 export function buildAccessLanes(
   accessPaths: readonly ModelAccessPath[],
   endpoints: readonly ModelEndpoint[],
@@ -48,20 +53,24 @@ export function buildAccessLanes(
   pulls: readonly OllamaPull[] = [],
 ): AccessLane[] {
   const modelByKey = new Map(models.map((model) => [model.key, model]));
-  return [...accessPaths]
+  return oneRoutePerServer(accessPaths)
     .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }))
     .map((access) => {
       const rows = endpoints
-        .filter((route) => route.access_path_key === access.key && modelByKey.has(route.model_key))
-        .map((route) => ({ route, model: modelByKey.get(route.model_key)!, bots: bots.filter((bot) => bot.endpoint_id === route.id) }))
+        .filter((route) => isSameConnection(route.access_path_key, access.key) && modelByKey.has(route.model_key))
+        .map((route) => ({ route, routes: connectionRoutes(route, endpoints) }))
+        .filter(({ route, routes }) => route.id === routes[0].id)
+        .map(({ route, routes }) => ({ route, model: modelByKey.get(route.model_key)!,
+          bots: bots.filter((bot) => routes.some((item) => item.id === bot.endpoint_id)) }))
         .sort((a, b) => (a.model.display_name || a.model.key).localeCompare(b.model.display_name || b.model.key, undefined, { numeric: true, sensitivity: "base" }));
       return {
         access,
         label: labels.get(access.key) ?? access.key,
         kindText: accessLaneKindText(access, rows.map((row) => row.route)),
+        ready: accessPaths.some((path) => isSameConnection(path.key, access.key) && isRouteEligible(path)),
         rows,
         // A finished download whose model is already added has nothing left to say.
-        pulls: pulls.filter((pull) => pull.access === access.key
+        pulls: pulls.filter((pull) => isSameConnection(pull.access, access.key)
           && !(pull.state === "done" && rows.some(({ route }) => sameOllamaModel(route.upstream_model_id || route.model_key, pull.model)))),
         botCount: rows.reduce((total, row) => total + row.bots.length, 0),
       };
@@ -99,7 +108,7 @@ export function ProviderAccessLanes({ canManage, lanes, movingSlug, onMoveBot, o
           <h3 className="truncate text-body font-semibold text-white/90" title={lane.access.key}>{lane.label}</h3>
           <p className="truncate text-caption text-white/45">
             {lane.kindText === lane.label ? null : <>{lane.kindText} · </>}{plural(lane.botCount, "bot")}
-            {lane.access.eligibility && !lane.access.eligibility.eligible ? <span className="text-amber-300/85"> · not ready</span> : null}
+            {!lane.ready ? <span className="text-amber-300/85"> · not ready</span> : null}
           </p>
         </div>
         {canManage ? <button type="button" onClick={() => onAddToLane(lane.access)} aria-label={`Add model to ${lane.label}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption font-medium text-cyan-200 hover:bg-cyan-400/10">

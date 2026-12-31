@@ -257,6 +257,7 @@ export function useChatHistory({
         // TASK-3316: messages held while the app is down aren't in history yet.
         repaintHeldSends(selectedBot);
       }
+      useChatStore.getState().setHistoryThread(selectedBot, sessionId);
       setFailedScope(null);
       refreshHistoryAuthorPresentations(mappedMessages);
       useChatStore.getState().setPagination(selectedBot, nextHasMore, nextOldestTimestamp);
@@ -409,13 +410,14 @@ export function useChatHistory({
       // non-blocking background sync to pick up anything new.
       //
       // TASK-254: the bucket is per BOT, not per thread — cached content is
-      // only trustworthy when neither the requested nor the previously-loaded
-      // scope was thread-selected. Any session involvement forces a clean
-      // reload so a scoped transcript never flashes continuous rows (or vice
-      // versa).
-      const prevKey = lastLoadedScopeKeyRef.current;
-      const sessionInPlay = sessionId !== null || (!!prevKey && !prevKey.endsWith("::-"));
+      // only trustworthy when neither the requested scope nor the one the
+      // bucket was filled from is a thread. Any session involvement forces a
+      // clean reload so a scoped transcript never flashes continuous rows (or
+      // vice versa). The bucket itself names its thread (TASK-5066): this hook
+      // forgets it on another bot or page, and an ended private conversation
+      // came back in the main chat.
       const targetBotState = useChatStore.getState().getBotState(selectedBot);
+      const sessionInPlay = sessionId !== null || targetBotState.historyThreadId !== null;
       const hasCachedHistory = !sessionInPlay && targetBotState.historyLoaded && !targetBotState.hasMoreNewer;
 
       // Deterministic rebase whenever bot/user scope changes. Wrap the synchronous
@@ -441,7 +443,11 @@ export function useChatHistory({
           // reload cleared/abandoned mid-turn, leaves just the live rows
           // (TASK-2034): fill in the history without displacing them.
           // (An anchored window stays as is: an additive tail would leave a gap.)
-          if (!targetBotState.historyLoaded) {
+          // Another thread's rows never carry over; the live stream keeps its own text.
+          const otherThread = targetBotState.historyThreadId !== null && targetBotState.historyThreadId !== sessionId;
+          if (otherThread) useChatStore.getState().clearMessages(selectedBot);
+          useChatStore.getState().setHistoryThread(selectedBot, sessionId);
+          if (otherThread || !targetBotState.historyLoaded) {
             void loadRecentHistory(false, { underLiveStream: true });
           }
           return;
@@ -592,6 +598,7 @@ export function useChatHistory({
           : toEpochSeconds(normalized.messages[normalized.messages.length - 1]?.timestamp),
       );
       useChatStore.getState().setHistoryLoaded(selectedBot, true);
+      useChatStore.getState().setHistoryThread(selectedBot, sessionId);
       // An owned jump must keep that owner on both subsequent page directions.
       const jumpUsesUserFilter = Boolean(selectedUser);
       useChatStore.getState().setHistoryUsesUserFilter(selectedBot, jumpUsesUserFilter);

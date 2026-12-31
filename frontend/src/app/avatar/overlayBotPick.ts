@@ -45,7 +45,8 @@ export function takePickedBot(bot: string): boolean {
 }
 
 export function switchRefusedText({ reason }: SwitchRefused, name: string, onCall: string): string {
-  if (reason === "connecting") return `The call is still connecting. Pick ${name} again in a moment.`;
+  // Past tense: a call often connects within half a second, and this stays up long enough to read.
+  if (reason === "connecting") return `The call wasn't ready yet. Pick ${name} again in a moment.`;
   const still = onCall ? ` You're still talking to ${onCall}.` : "";
   return reason === "bot_unavailable" ? `${name} can't take calls right now.${still}` : `Couldn't switch to ${name}.${still} Try again.`;
 }

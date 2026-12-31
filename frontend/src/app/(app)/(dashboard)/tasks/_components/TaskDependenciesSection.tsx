@@ -167,7 +167,7 @@ export default function TaskDependenciesSection({ taskId, dependsOn, dependedOnB
   if (empty && !editable) return null;
 
   return (
-    <section aria-labelledby={headingId} className="space-y-3">
+    <section data-task-jump={empty ? undefined : "Dependencies"} aria-labelledby={headingId} className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h4 id={headingId} className={SECTION_LABEL}>Dependencies</h4>
         {editable && !picking && (

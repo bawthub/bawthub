@@ -16,9 +16,22 @@ describe("requestedCoordinator", () => {
   });
 
   it("accepts a named holder in any case, refuses anyone else, and picks again on null", async () => {
-    assert.deepEqual(await requestedCoordinator(" Lead ", true, null, holders("lead")), { ok: true, request: { named: "lead" } });
+    assert.deepEqual(await requestedCoordinator(" Lead ", true, null, holders("lead", "backup")), { ok: true, request: { named: "lead" } });
     assert.partialDeepStrictEqual(await requestedCoordinator("coder", false, null, holders("lead")), { ok: false, status: 400 });
     assert.deepEqual(await requestedCoordinator(null, false, "lead", holders("lead")), { ok: true, request: { named: null, holders: ["lead"] } });
+  });
+
+  it("says when the named bot is the only one that can coordinate, also when the card has it already", async () => {
+    for (const current of [null, "solo"]) {
+      assert.deepEqual(await requestedCoordinator("solo", true, current, holders("solo")), { ok: true, request: { named: "solo", holders: ["solo"] } });
+    }
+  });
+
+  it("keeps the coordinator a card has when it lost the capability or the bots can't be read", async () => {
+    const down = mock.fn(async () => { throw new Error("down"); });
+    for (const lookup of [holders("lead"), down]) {
+      assert.deepEqual(await requestedCoordinator("gone", true, "gone", lookup), { ok: true, request: { named: "gone" } });
+    }
   });
 
   it("refuses a request about the coordinator it can't check, but only skips a pick nobody asked for", async () => {
@@ -43,6 +56,12 @@ describe("resolveCoordinator", () => {
     assert.equal(stored("lead", card, "lead", undefined), undefined, "already set");
     assert.equal(stored("lead", card, "other", ["lead"]), "other");
     assert.partialDeepStrictEqual(resolveCoordinator("lead", card, "worker", undefined), { ok: false });
+  });
+
+  it("a worker that names itself is refused only where another bot could coordinate", () => {
+    assert.equal(stored(null, card, "worker", ["worker"]), undefined);
+    assert.equal(stored("worker", card, "worker", ["worker"]), null);
+    assert.partialDeepStrictEqual(resolveCoordinator(null, card, "worker", ["lead", "worker"]), { ok: false });
   });
 
   it("fills an empty card with the first in line and keeps the one it has", () => {

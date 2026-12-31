@@ -10,6 +10,7 @@
  * refresh that briefly omits the thread doesn't count as leaving it.
  *
  * Another tab may have the thread open too (TASK-4096): the last one out ends it.
+ * The app counts them, so closing the tab ends it as well (`privatePresence`).
  *
  * A call with the bot speaks in the private thread while it is open (TASK-4030)
  * and ends with it.
@@ -18,8 +19,10 @@ import { useEffect } from "react";
 import { notify } from "@/lib/notifications/notify";
 import { endCallInThread, showPrivateThread, useVoiceCallControls } from "../../voiceCallControls";
 import { chatBoxKey, useChatUiStore } from "../useChatUiStore";
+import { useChatStore } from "../useChatStore";
 import { notePrivateSession } from "./privateSessions";
-import { endUnlessOpen, leavePrivateThread, lockPrivateThread, tabIsInPrivateThread } from "./privateTab";
+import { joinPrivateThread, quitPrivateThread } from "./privatePresence";
+import { leavePrivateThread, lockPrivateThread, tabIsInPrivateThread } from "./privateTab";
 import { threadScopeKey, useThreadStore } from "./useThreadStore";
 
 export const PRIVATE_END_GRACE_MS = 1500;
@@ -61,18 +64,20 @@ export function usePrivateThreadEnd(botId: string, userId: string | null, thread
     notePrivateSession({ private: true, session_id: threadId }); // so its message box is never saved
   }
   const privateId = threadId && latched.has(threadId) ? threadId : null;
-  const deleteThread = useThreadStore((s) => s.deleteThread);
   useEffect(() => {
     if (!privateId) return;
+    joinPrivateThread(privateId, botId, userId);
     const hidden = showPrivateThread(botId, privateId);
     const release = holdPrivateThread(privateId, () => {
       if (endCallInThread(privateId)) notify.info("Your call ended with the private conversation.", { source: "voice" });
       // After the call, which leaves its unsent words in this box.
       useChatUiStore.getState().clearBox(chatBoxKey(botId, privateId));
-      void endUnlessOpen(privateId, () => deleteThread(botId, userId, privateId));
+      const chat = useChatStore.getState(); // Its messages leave this page too (TASK-5066).
+      if (chat.getBotState(botId).historyThreadId === privateId) chat.clearMessages(botId);
+      void quitPrivateThread(privateId);
     });
     return () => { hidden(); release(); };
-  }, [privateId, botId, userId, deleteThread]);
+  }, [privateId, botId, userId]);
   // Going private while on a call with this bot takes the call along.
   const onCall = useVoiceCallControls((s) => s.controls?.callBot === botId);
   useEffect(() => {

@@ -4,11 +4,11 @@
 // Run: node scripts/browser-checks/run.mjs board-beside-chat
 import { useSplitView } from "@/app/chat/useSplitView";
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (what: () => unknown) => { for (let i = 0; i < 100 && !what(); i++) await wait(50); };
+export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const until = async (what: () => unknown) => { for (let i = 0; i < 100 && !what(); i++) await wait(50); };
 
 const at = new Date().toISOString();
-const task = (n: number, status: string, title: string, more: object = {}) => ({
+export const task = (n: number, status: string, title: string, more: object = {}) => ({
   id: `task-${n}`, shortId: `TASK-${n}`, title, status, description: "What to change and how to check it.", response: null, priority: "MEDIUM",
   modelId: null, planned: false, projectId: null, project: null, agentBotId: n % 2 ? "alpha" : "beta", createdAt: at, updatedAt: at, statusSince: at,
   position: n, labels: [], focusRank: null, focusedAt: null, archivedAt: null, blockedReason: null,
@@ -24,16 +24,28 @@ const TASKS = [
   task(6, "COMPLETED", "Pictures load faster on a slow connection"),
 ];
 
-export async function verifyBoardBesideChat() {
-  const shot = (window as unknown as { __shot: (label: string) => Promise<void> }).__shot;
-  const checks: Record<string, boolean> = {};
+/** The board on these tasks, with these agents if given; returns the undo. */
+export function serveBoard(tasks: object[], bots?: string[]) {
   const realFetch = window.fetch;
   window.fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
-    if (path === "/api/tasks/grid") return Response.json({ tasks: TASKS, total: TASKS.length, at: Date.now() });
+    if (path === "/api/tasks/grid") return Response.json({ tasks, total: tasks.length, at: Date.now() });
     if (path === "/api/tasks/fleet") return Response.json({ executing: [], stale: [], windowHours: 24 });
+    if (bots && path === "/api/chat/bots") {
+      const { data } = await (await realFetch(input, init)).json() as { data: object[] };
+      return Response.json({ data: [...data, ...bots.map((name) => ({ ...data[0], id: name.toLowerCase(), slug: name.toLowerCase(), name, bot_type: "agent" }))] });
+    }
     return realFetch(input, init);
   };
+  const reread = () => bots && window.dispatchEvent(new CustomEvent("app:bots-updated"));
+  reread();
+  return () => { window.fetch = realFetch; reread(); };
+}
+
+export async function verifyBoardBesideChat() {
+  const shot = (window as unknown as { __shot: (label: string) => Promise<void> }).__shot;
+  const checks: Record<string, boolean> = {};
+  const restore = serveBoard(TASKS);
   const phone = window.innerWidth < 768;
   const lane = (id: string) => document.querySelector<HTMLElement>(`[data-lane="${id}"]`);
   const tabs = () => !!document.querySelector("[data-board-pager]")?.getClientRects().length;
@@ -73,7 +85,7 @@ export async function verifyBoardBesideChat() {
     checks["wide pane: side by side"] = !tabs() && shown().split(",").length > 1;
     await shot("wide-pane");
   } finally {
-    window.fetch = realFetch;
+    restore();
     useSplitView.getState().setPinnedBot(null);
   }
   return { ok: Object.values(checks).every(Boolean), checks };

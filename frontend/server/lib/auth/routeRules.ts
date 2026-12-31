@@ -530,6 +530,7 @@ export const LLM_RULES = new RuleTable()
     "PATCH /v1/sessions/:id",
     "DELETE /v1/sessions/:id",
     "POST /v1/sessions/:id/activate",
+    "POST /v1/sessions/:id/presence",
     "POST /v1/history/search_all",
     "POST /v1/history/timeline/anchors",
     "POST /v1/history/:id/heard",
@@ -693,7 +694,6 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/providers/:id/keys",
     "PATCH /v1/providers/:id/key",
     "PUT /v1/providers/github/app-config",
-    "POST /v1/providers/github/repos",
     // Deleting a bot, or data that has lost its bot.
     "DELETE /v1/bots/:slug/profile",
     "POST /v1/bots/:slug/purge-data",

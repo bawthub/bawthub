@@ -113,6 +113,24 @@ test("repeated dictation closes each recorder and drains final audio before STT 
   assert.deepEqual(errors, []);
 });
 
+test("a dictation counts as running from the tap until its last words are in (TASK-5039)", async () => {
+  const { isDictationRunning } = await import("./dictationActivity");
+  const api = setup();
+  assert.equal(isDictationRunning(), false);
+  api.toggle();
+  assert.equal(isDictationRunning(), true);
+  await settle();
+  currentSocket().frame("ready");
+  api.stop();
+  await settle();
+  assert.equal(isDictationRunning(), true, "still finishing");
+  currentSocket().frame("done", { text: "Last words." });
+  assert.equal(isDictationRunning(), false);
+  api.toggle();
+  currentSocket().frame("error", { message: "engine down" });
+  assert.equal(isDictationRunning(), false, "a failure ends it too");
+});
+
 test("late startup failure and stale socket events cannot close the next recording", async () => {
   const api = setup();
   const permission = deferred();

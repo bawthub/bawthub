@@ -76,8 +76,10 @@ export function resolveWorkspaceIdentity(
   }
   const candidates: WorkspaceIdentity[] = [];
   for (const repo of repositories) {
-    for (const root of mountRoots) {
-      const relativePath = bindRoot(root, repo.path, rawPath);
+    // One in a bot's own folder is tracked by its whole path, the same everywhere.
+    const own = path.posix.isAbsolute(repo.path);
+    for (const root of own ? [path.posix.dirname(repo.path)] : mountRoots) {
+      const relativePath = bindRoot(root, own ? path.posix.basename(repo.path) : repo.path, rawPath);
       if (relativePath !== null) {
         candidates.push({ repoId: repo.id, workspaceId: canonicalWorkspaceId(repo.id),
           kind: "canonical", relativePath, state: "READY", ownerBotId: null });

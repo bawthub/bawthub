@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { Window } from "happy-dom";
+import { createContext, runInContext } from "node:vm";
+import { CAPTURE_LISTENER, CAPTURE_REQUEST, REMEMBER_VIEWER } from "@/lib/pageCapture/listener";
+import { withScrollBridge } from "./api";
+
+for (const declaration of ["var parent = p => p", "function parent(p) { return p; }"]) {
+  test(`the viewer survives a classic script declaring ${declaration}`, () => {
+    const messages: Said[] = [];
+    const parent = { postMessage: (message: Said) => messages.push(message) };
+    const listeners: ((e: object) => void)[] = [];
+    const context = createContext({ parent, __name: (fn: unknown) => fn,
+      addEventListener: (type: string, fn: (e: object) => void) => { if (type === "message") listeners.push(fn); },
+      document: { createElement: () => ({ remove() {} }), documentElement: { append() {} } },
+    });
+    runInContext("window = this", context);
+    const html = withFrameStorage(withScrollBridge(`<script>${declaration}</script>`, null), [], 1000);
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    runInContext(scripts[0], context);
+    // Only the viewer bootstrap needs to run here, not the browser's history hooks.
+    assert.ok(scripts[1].startsWith(REMEMBER_VIEWER));
+    runInContext(REMEMBER_VIEWER, context);
+    runInContext(scripts[2], context);
+    assert.equal(runInContext("window.parent(7)", context), 7);
+    runInContext("localStorage.setItem('draft','hello')", context);
+    assert.equal(messages.at(-1)?.value, "hello");
+    runInContext(CAPTURE_LISTENER.replace(/<\/?script>/g, ""), context);
+    assert.equal(context.__bhViewer, parent);
+    for (const receive of listeners) receive({ source: parent, data: { type: CAPTURE_REQUEST, source: "" } });
+  });
+}
 import { STORAGE_CHANGED, STORAGE_READY, STORAGE_SAVE, withFrameStorage } from "./api";
 import type { SavedChange } from "./frameStorage";
 
@@ -12,8 +41,9 @@ function frame(saved: [string, string][] = [], limit = 1000) {
   const said: Said[] = [];
   const parent = { postMessage: (message: Said) => { said.push(message); } };
   const script = withFrameStorage("<!doctype html><p>x", saved, limit).match(/<script>([\s\S]*?)<\/script>/)![1];
-  new Function("window", "parent", "addEventListener", "dispatchEvent", "StorageEvent", "DOMException", "location", "__name", script)(
-    window, parent, window.addEventListener.bind(window), window.dispatchEvent.bind(window), window.StorageEvent, DOMException, window.location, (fn: unknown) => fn);
+  Object.defineProperty(window, "parent", { value: parent });
+  new Function("window", "StorageEvent", "DOMException", "location", "__name", `const addEventListener = null, parent = p => p;\n${script}`)(
+    window, window.StorageEvent, DOMException, window.location, (fn: unknown) => fn);
   const heard: [string | null, string | null, string | null][] = [];
   window.addEventListener("storage", (event) => { const e = event as unknown as StorageEvent; heard.push([e.key, e.oldValue, e.newValue]); });
   return {

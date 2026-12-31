@@ -356,7 +356,7 @@ export default function TaskDetailView({
 
       {/* ── Outcome (TASK-1010): plain-language behavior change, above the spec ── */}
       {(editable || task.outcome) && (
-        <section>
+        <section data-task-jump={task.outcome?.trim() ? "What changed" : undefined}>
           <div className="mb-2 flex items-center justify-between">
             <span className={SECTION_LABEL}>What changed</span>
           </div>
@@ -392,8 +392,8 @@ export default function TaskDetailView({
 
       {/* ── Description ── */}
       {(editable || task.description) && (
-        <TaskHistoryDisclosure key={`description:${task.id}:${closedTask}`} label="Description" enabled={closedTask}>
-        <section>
+        <TaskHistoryDisclosure key={`description:${task.id}:${closedTask}`} jump={task.description?.trim() ? "Description" : undefined} label="Description" enabled={closedTask}>
+        <section data-task-jump={!closedTask && task.description?.trim() ? "Description" : undefined}>
           <div className="mb-2 flex items-center justify-between">
             <span className={SECTION_LABEL}>Description</span>
             {descLong && (
@@ -419,7 +419,7 @@ export default function TaskDetailView({
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setDescExpanded(true); }}
                         className="absolute inset-x-0 bottom-0 flex h-16 cursor-pointer items-end justify-center gap-1 bg-gradient-to-t from-slate-950/95 via-slate-950/55 to-transparent pb-1.5 text-caption font-medium text-white/60 transition hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-                        title="Show full description"
+                        data-jump-more title="Show full description"
                       >
                         Show more
                       </button>
@@ -435,7 +435,7 @@ export default function TaskDetailView({
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setDescExpanded(true); }}
                     className="absolute inset-x-0 bottom-0 flex h-16 cursor-pointer items-end justify-center gap-1 bg-gradient-to-t from-slate-950/95 via-slate-950/55 to-transparent pb-1.5 text-caption font-medium text-white/60 transition hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-                    title="Show full description"
+                    data-jump-more title="Show full description"
                   >
                     Show more
                   </button>
@@ -495,8 +495,8 @@ export default function TaskDetailView({
 
       {/* ── Agent Response (hidden when there is nothing to show, F2) ── */}
       {task.response?.trim() && (
-        <TaskHistoryDisclosure key={`response:${task.id}:${closedTask}`} label="Agent response" enabled={closedTask}>
-        <section>
+        <TaskHistoryDisclosure key={`response:${task.id}:${closedTask}`} jump="Agent response" label="Agent response" enabled={closedTask}>
+        <section data-task-jump={!closedTask ? "Agent response" : undefined}>
           <div className="mb-2">
             <span className={SECTION_LABEL}>Agent Response</span>
           </div>

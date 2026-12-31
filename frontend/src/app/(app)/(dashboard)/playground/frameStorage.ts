@@ -20,6 +20,7 @@ export type FrameStorageConfig = {
 };
 
 export function frameStorage(config: FrameStorageConfig) {
+  const viewer = window.parent;
   const make = (saved: [string, string][], say: (key: string, value: string | null) => void) => {
     const values = new Map(saved);
     let size = 0;
@@ -82,15 +83,15 @@ export function frameStorage(config: FrameStorageConfig) {
   const wrote = new Map<string, number>();
   const local = make(config.saved, (key, value) => {
     wrote.set(key, ++count);
-    parent.postMessage({ type: config.save, key, value, count }, "*");
+    viewer.postMessage({ type: config.save, key, value, count }, "*");
   });
   const session = make([], () => undefined);
   Object.defineProperty(window, "localStorage", { configurable: true, enumerable: true, get: () => local.store });
   Object.defineProperty(window, "sessionStorage", { configurable: true, enumerable: true, get: () => session.store });
 
-  addEventListener("message", (event) => {
+  window.addEventListener("message", (event) => {
     const data = event.data as { type?: unknown; changes: SavedChange[]; whole?: boolean; heard: number } | null;
-    if (event.source !== parent || data?.type !== config.changed) return;
+    if (event.source !== viewer || data?.type !== config.changed) return;
     const fresh: { key: string; oldValue: string | null; newValue: string | null }[] = [];
     const gone = data.whole ? [...local.values.keys()].filter((key) => !data.changes.some(([name]) => name === key)) : [];
     for (const [key, newValue] of [...data.changes, ...gone.map((key): SavedChange => [key, null])]) {
@@ -100,7 +101,7 @@ export function frameStorage(config: FrameStorageConfig) {
       fresh.push({ key, oldValue, newValue });
     }
     // As a browser tells a page that another window changed what it saved.
-    for (const change of fresh) dispatchEvent(new StorageEvent("storage", Object.assign(change, { url: location.href })));
+    for (const change of fresh) window.dispatchEvent(new StorageEvent("storage", Object.assign(change, { url: location.href })));
   });
-  parent.postMessage({ type: config.ready }, "*");
+  viewer.postMessage({ type: config.ready }, "*");
 }

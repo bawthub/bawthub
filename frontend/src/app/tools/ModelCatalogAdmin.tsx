@@ -24,7 +24,7 @@ import { BotRouteMap } from "./BotRouteMap";
 import { KindBand, KindPanel, MediaDefaultPanel, MediaLibraryPanel } from "./MediaModelPanels";
 import { jobsLeftBehindNote, useJobModel } from "./jobModel";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
-import { endpointName } from "@/app/models/endpointOptions";
+import { connectionRoutes, endpointName, oneOllamaRoute } from "@/app/models/endpointOptions";
 import { ModelCatalogSheets } from "./ModelCatalogSheets";
 import { ModelCatalogSystem } from "./ModelCatalogSystem";
 import { ProviderGroup } from "./ProviderGroup";
@@ -116,24 +116,27 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
   // A drop names one exact route and moves straight away; the notice names where it went.
   const requestDrop = (bot: MovableBot, target: BotDropTarget) => {
     const label = dropTargetLabel(target, models, endpoints, laneLabels);
-    if (target.endpointId != null && target.endpointId === bot.endpoint_id) {
+    const dropped = endpoints.find((route) => route.id === target.endpointId);
+    const endpointIds = dropped ? connectionRoutes(dropped, endpoints).map((route) => route.id) : target.endpointId == null ? [] : [target.endpointId];
+    if (bot.endpoint_id != null && endpointIds.includes(bot.endpoint_id)) {
       // Two "Who runs what" rows can differ only in the program the bots run in, which a drop doesn't change.
       const harness = harnessName(bot);
       if (target.harness && target.harness !== harness) notify.info(`${bot.name} already runs ${label}, through ${harness}. A drop doesn't switch it to ${target.harness}.`);
       return;
     }
     const note = target.endpointId == null ? undefined : billingNote(bot, target.endpointId);
-    void move.dropOnModel(bot, target, label, note);
+    void move.dropOnModel(bot, target.modelKey, endpointIds, label, note);
   };
 
   const deleteCatalogModel = async (model: CatalogModel) => {
-    const routeIds = new Set(endpoints.filter((endpoint) => endpoint.model_key === model.key).map((endpoint) => endpoint.id));
+    const routes = endpoints.filter((endpoint) => endpoint.model_key === model.key);
+    const routeIds = new Set(routes.map((endpoint) => endpoint.id));
     const assigned = bots.filter((bot) => bot.endpoint_id != null && routeIds.has(bot.endpoint_id));
     if (assigned.length) {
       notify.error(`${model.display_name || model.key} is used by ${assigned.map((bot) => bot.name).join(", ")}. Change those bots first.`);
       return;
     }
-    const routeCount = routeIds.size;
+    const routeCount = oneOllamaRoute(routes).length;
     if (await confirmAction({
       title: `Delete ${model.display_name || model.key}?`,
       description: routeCount ? `This also removes ${routeCount} runtime ${routeCount === 1 ? "route" : "routes"}.` : undefined,
@@ -179,7 +182,7 @@ export default function ModelCatalogAdmin({ canManage = true }: { canManage?: bo
           onAddSetup={(modelKey) => newEndpoint(provider.key, modelKey)}
           onAddModel={() => openAdd("chat", provider.key)}
           onAddToLane={(access) => openAdd("chat", access.vendor, access.key)}
-          onAddDownloaded={(pull) => openAdd("chat", provider.key, pull.access, { id: pull.model, contextLength: pull.context_length })}
+          onAddDownloaded={(pull) => openAdd("chat", provider.key, pull.access, { id: pull.model, name: pull.name, contextLength: pull.context_length })}
           onManage={(lane, row) => setManaging({ lane, row })}
           onEditModel={editCombined}
           onDeleteModel={deleteCatalogModel}

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   SCROLL_MESSAGE, folderOf, isTextKind, modifiedAgo, revisionOf, revisionSrc, sentAgo, trashDaysLeft, withScrollBridge,
-  MEDIA_REQUEST, withMediaBridge, versionChoices, versionSrc,
+  MEDIA_REQUEST, fillFramedUploads, framedUploads, withMediaBridge, versionChoices, versionSrc,
   type PlaygroundArtifact,
 } from "./api";
 import { UNDO } from "./mailbox";
@@ -193,6 +193,18 @@ test("the media bridge hands embedded uploads to the viewer, on any host (TASK-3
   assert.match(out, /<img src="https:\/\/cdn.example.com\/a.png">/, "other images untouched");
   assert.match(out, /see \/api\/chat\/uploads\/ma_01QQQQQQQQQQQQ/, "text is not an attribute");
   assert.ok(out.includes(MEDIA_REQUEST));
+});
+
+test("uploads inside a mockup's own frames are written into them", () => {
+  const one = "/api/chat/uploads/ma_01ABCDEFGHJKMNPQ", two = "/api/chat/uploads/ma_01ZZZZZZZZZZZZ/thumb";
+  const html = `<img src="${one}"><iframe data-bh-phone="<img alt=&quot;a&quot; src=&quot;${one}&quot;>" `
+    + `srcdoc="<img src=&quot;https://app.example.com${two}?x=1&amp;y=2&quot;><p>see ${one}</p>"></iframe>`;
+  assert.deepEqual(framedUploads(html), [one, two]);
+  const out = fillFramedUploads(html, new Map([[one, "data:image/png;base64,AA"]]));
+  assert.match(out, /^<img src="\/api\/chat/, "the page's own picture is the media bridge's");
+  assert.match(out, /alt=&quot;a&quot; src=&quot;data:image\/png;base64,AA&quot;>/);
+  assert.ok(out.includes(`example.com${two}?x=1&amp;y=2&quot;`), "one that couldn't be read stays");
+  assert.ok(out.includes(`<p>see ${one}</p>`));
 });
 
 test("a document without uploads is left exactly as it was", () => {

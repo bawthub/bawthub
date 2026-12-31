@@ -33,7 +33,7 @@ const painted = () => new Promise<void>((done) => requestAnimationFrame(() => {
   port2.postMessage(0);
 }));
 
-type Scene = 'sent' | 'sent, tall queue' | 'started over' | 'over a reply' | 'answered by Narrator';
+type Scene = 'sent' | 'typed elsewhere' | 'sent, tall queue' | 'started over' | 'over a reply' | 'answered by Narrator';
 interface Sample { phase: string; words: number | null; wordsEnd: number | null; copies: number; queue: number; reply: number | null; narrator: number | null }
 
 async function run(scene: Scene) {
@@ -108,9 +108,12 @@ async function run(scene: Scene) {
       if (scene === 'over a reply') samples.length = samples.findIndex((s) => s.phase === 'cleared'); // the sent copy waits for its row
       return samples;
     }
+    // TASK-5047: the caller's other window sends one, which goes straight into the chat.
+    if (scene === 'typed elsewhere') await phase('typed', () => start('typed', 'The garage is shut.', START + 50));
     await phase('review', () => call('review', { pendingSubmit: { text: WORDS, seconds: 3, deadline: Date.now() + 3000 } }));
     await shot('3-review');
-    await phase('sending', () => call('waiting_llm', { pendingSubmit: null }));
+    await phase('sending', () => call('waiting_llm', { pendingSubmit: null, sentMessageId: `${bot}-spoken` }));
+    if (scene === 'typed elsewhere') await shot('3-sending');
     await phase('landed', () => start('spoken', WORDS, START + 60));
     await shot('4-sent');
     await phase('replying', () => { call('streaming_text', { liveUserText: '' }); stream('spoken', 2); });
@@ -120,14 +123,14 @@ async function run(scene: Scene) {
     flushSync(() => root.unmount());
     client.clear();
     host.remove();
-    useVoiceCallControls.setState({ controls: calls.controls, liveUserText: calls.liveUserText, pendingSubmit: calls.pendingSubmit, heardItems: calls.heardItems, voiceLine: calls.voiceLine, sendOnKeyword: calls.sendOnKeyword });
+    useVoiceCallControls.setState({ controls: calls.controls, liveUserText: calls.liveUserText, sentMessageId: calls.sentMessageId, pendingSubmit: calls.pendingSubmit, heardItems: calls.heardItems, voiceLine: calls.voiceLine, sendOnKeyword: calls.sendOnKeyword });
     useChatStore.setState((s) => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
   }
 }
 
 export async function verifyCallWordsStay() {
   const checks = [];
-  for (const scene of ['sent', 'sent, tall queue', 'started over', 'over a reply', 'answered by Narrator'] as Scene[]) {
+  for (const scene of ['sent', 'typed elsewhere', 'sent, tall queue', 'started over', 'over a reply', 'answered by Narrator'] as Scene[]) {
     const samples = await run(scene);
     const said = samples.filter((s) => !['waiting', 'cleared'].includes(s.phase));
     const facts: Record<string, boolean> = {

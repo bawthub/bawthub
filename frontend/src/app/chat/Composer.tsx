@@ -1,6 +1,6 @@
 "use client";
 
-import type { SendMessageOptions, SendResult } from "./stream/useSendMessage";
+import type { SendMessageOptions, SendResult } from "./stream/sendOptions";
 import React, { useCallback, useEffect, useRef } from "react";
 import ComposerStopButton from "./ComposerStopButton";
 import { emitAppEvent } from "@/lib/appEvents";

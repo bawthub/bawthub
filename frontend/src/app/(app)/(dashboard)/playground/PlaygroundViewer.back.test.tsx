@@ -86,6 +86,7 @@ async function openItem(t: TestContext, recorded = true, kind = "text") {
     const artifact = { id: ID, title: "Plan", note: "What this is for. ".repeat(40), sender_bot_id: bot.slug, kind,
       status: "opened", revision: 2, size_bytes: 10, created_at: "2026-11-11T00:00:00Z", updated_at: "2026-11-11T00:00:00Z" };
     if (url.includes("/open")) return Response.json({ artifact, content_path: "/x" });
+    if (url.endsWith("/saved")) return Response.json({ version: 0, data: {} });
     if (url.includes(ID)) return Response.json({ artifact, versions: [], ...artifact });
     return url === "/x" ? new Response("text") : Response.json({ items: [], unread: 0, senders: [], matching_ids: [], data: [], bots: [] });
   });
@@ -202,6 +203,12 @@ test("text that didn't load can be tried again", async (t) => {
   await press(named(/^Retry/));
   assert.equal(viewer()!.querySelector("pre")?.textContent, "text");
   assert.ok(!named(/^Retry/));
+});
+
+test("a Playground page can print and download without sharing the app's origin", async (t) => {
+  await openItem(t, true, "html");
+  const frame = viewer()!.querySelector("iframe[srcdoc]");
+  assert.deepEqual(frame?.getAttribute("sandbox")?.split(/\s+/).sort(), ["allow-downloads", "allow-modals", "allow-scripts"]);
 });
 
 test("a web page that didn't load says so where it can be seen", async (t) => {

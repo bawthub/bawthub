@@ -162,6 +162,22 @@ test("in the transcript a read thought stays open while it can be seen, and fold
   await tapped.ui.close();
 });
 
+test("on Auto one click during reading time folds the thought and the next reopens it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const ui = await mount();
+  const pane = { ...auto, turnKey: "early click", index: 0, reasoning: same };
+  await ui.render({ ...pane, runStreaming: true });
+  await ui.render(pane);
+  assert.equal(ui.rows()[0].dataset.thoughtRow, "settled");
+  assert.deepEqual(ui.states(), [true]);
+  await click(ui.rows()[0]);
+  assert.equal(ui.rows()[0].dataset.thoughtRow, "marker");
+  assert.deepEqual(ui.states(), [false]);
+  await click(ui.rows()[0]);
+  assert.deepEqual(ui.states(), [true]);
+  await ui.close();
+});
+
 test("without the marker (Min) a read thought still leaves nothing to see", async () => {
   const ui = await mount();
   await ui.render({ ...auto, marker: false, minimized: true, turnKey: "min", index: 0, reasoning: same });

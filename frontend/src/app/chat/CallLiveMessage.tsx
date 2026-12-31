@@ -41,6 +41,8 @@ export interface LiveSlot {
   pending?: PendingSubmit;
   /** The newest user message when the utterance began; a newer one is its sent copy. */
   after: { id: string; content: string } | null;
+  /** The message sent before the utterance began; another one is its own. */
+  sentBefore?: string | null;
   /** "sent": the live words it was sent with, "" once they clear. Any others are new speech. */
   live?: string;
   /** "speaking": said while the bot works or replies, so it isn't sent yet. */
@@ -55,6 +57,9 @@ export interface LastUserMessage {
   held?: boolean;
 }
 
+/** TASK-5047: the message the call said its last sent words become, and whether the transcript has it. */
+export interface SentMessage { id: string; landed: boolean }
+
 const SENT_PHASES = new Set(["waiting_llm", "streaming_text", "speaking_tts"]);
 /** The live line has cleared by now (response.created), unless a live voice still holds a line. */
 const REPLYING = new Set(["streaming_text", "speaking_tts"]);
@@ -63,7 +68,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").tri
 /** Next slot from the call's state. Pure, so the hand-offs are testable. */
 export function nextLiveSlot(
   slot: LiveSlot | null,
-  { here, live, pending, phase, lastUser }: { here: boolean; live: string; pending: PendingSubmit | null; phase: string; lastUser: LastUserMessage | null },
+  { here, live, pending, phase, lastUser, sentMessage }: { here: boolean; live: string; pending: PendingSubmit | null; phase: string; lastUser: LastUserMessage | null; sentMessage?: SentMessage | null },
 ): LiveSlot | null {
   if (!here) return null;
   const liveT = live.trim();
@@ -72,29 +77,29 @@ export function nextLiveSlot(
   const done = (): LiveSlot => ({ kind: "done", text: liveT, after: lastUser, ...(pending ? { pending } : {}) });
   // Once this utterance's canonical message exists, the live slot is gone in
   // the same render, whatever the voice socket still holds.
-  // Only once it was actually submitted (the call is sending, or Send now was
-  // pressed): during an unsent countdown a matching row is someone else's
-  // send (another tab), and Cancel/Edit/Send must stay.
-  const submitted = SENT_PHASES.has(phase) || slot?.kind === "sent";
-  if (slot && slot.kind !== "done" && submitted && sentLanded(slot, lastUser)) return done();
+  // Only once the call is sending it: before that (a countdown, or Send now
+  // still on its way) a newer row is someone else's send (another window), and
+  // the words must stay.
+  if (slot && slot.kind !== "done" && SENT_PHASES.has(phase) && sentLanded(slot, lastUser, sentMessage)) return done();
   const fresh = !slot || slot.kind === "done";
-  const after = fresh ? lastUser : slot.after;
+  const begins = { after: lastUser, sentBefore: sentMessage?.id };
+  const from = fresh ? begins : { after: slot.after, sentBefore: slot.sentBefore };
   // Review shows the server's transcript only (the live line still holds the
   // same words until response.created).
   if (pending) {
     // The finished utterance stays hidden until its payload clears or a new one arrives.
     if (slot?.kind === "done" && slot.pending === pending) return slot;
-    return { kind: "review", text: pending.text, pending, after };
+    return { kind: "review", text: pending.text, pending, ...from };
   }
   if (SENT_PHASES.has(phase)) {
     // TASK-4338: words said over the bot show as they are heard. Until the live line clears,
     // it still holds what was sent, and that isn't new speech.
-    const over: LiveSlot = { kind: "speaking", text: live, after: lastUser, over: true };
-    if (slot?.kind === "speaking" && slot.over) return liveT ? { ...over, after } : { kind: "sent", text: slot.text, after, live: "" };
+    const over: LiveSlot = { kind: "speaking", text: live, ...begins, over: true };
+    if (slot?.kind === "speaking" && slot.over) return liveT ? { ...over, ...from } : { kind: "sent", text: slot.text, ...from, live: "" };
     const was = slot?.kind === "done" ? slot.text : slot?.kind === "sent" ? slot.live ?? liveT : null;
     if (liveT && was !== null && liveT !== was && (!was || REPLYING.has(phase))) return over;
     if (!fresh) {
-      if (slot.kind !== "sent") return { kind: "sent", text: slot.text, after, live: slot.kind === "speaking" ? slot.text.trim() : liveT };
+      if (slot.kind !== "sent") return { kind: "sent", text: slot.text, ...from, live: slot.kind === "speaking" ? slot.text.trim() : liveT };
       return { ...slot, live: liveT ? was! : "" };
     }
     if (slot?.kind === "done") return liveT ? slot : { ...slot, text: "" };
@@ -102,7 +107,7 @@ export function nextLiveSlot(
     // Mounted mid-turn: the canonical message may already be the newest.
     if (lastUser?.self && norm(lastUser.content) === norm(liveT)) return done();
     if (REPLYING.has(phase)) return over;
-    return { kind: "sent", text: liveT, after, live: liveT };
+    return { kind: "sent", text: liveT, after: lastUser, live: liveT };
   }
   if (phase === "review" && !fresh) return slot; // review cleared, phase event a microtask behind
   // Send now marks the slot sent and the engine moves to "captured" while the
@@ -112,14 +117,14 @@ export function nextLiveSlot(
   if (!fresh && slot.kind === "sent" && phase === "captured") return slot;
   if (liveT) {
     if (slot?.kind === "done" && slot.text === liveT) return slot;
-    return { kind: "speaking", text: live, after };
+    return { kind: "speaking", text: live, ...from };
   }
   if (fresh) return null;
   // Back to listening with the live line cleared: the turn is over, so a sent
   // copy whose row never matched (cleaned text) doesn't linger.
   if (slot.kind === "sent") return phase === "listening" ? null : slot;
   // The words stopped: the server is transcribing, reviewing or sending them.
-  if (phase === "captured") return slot.kind === "settling" ? slot : { kind: "settling", text: slot.text, after };
+  if (phase === "captured") return slot.kind === "settling" ? slot : { kind: "settling", text: slot.text, ...from };
   if (phase === "review") return slot; // the phase event lands a microtask after the review clears
   return null; // back to listening: cancelled, discarded or moved to the draft
 }
@@ -127,17 +132,20 @@ export function nextLiveSlot(
 /**
  * The real user message for this utterance has reached the transcript: a
  * newer row that is the viewer's own and carries the submitted words (the
- * review transcript, or the live words when review is off). Nothing from the
- * call's send reaches the row as an id, so the text is the link. Any other
- * row (a bot relay, a message typed elsewhere) leaves the live slot alone.
+ * review transcript, or the live words when review is off). The server cleans
+ * the words before saving them, so once sent the row is known by the id the
+ * call gave it. Any other row (a bot relay, a message typed elsewhere) leaves
+ * the live slot alone.
  */
-export function sentLanded(slot: LiveSlot, lastUser: LastUserMessage | null): boolean {
+export function sentLanded(slot: LiveSlot, lastUser: LastUserMessage | null, sentMessage?: SentMessage | null): boolean {
+  const named = slot.kind === "sent" && !!sentMessage && sentMessage.id !== slot.sentBefore;
+  if (named && sentMessage.landed) return true;
   if (!lastUser?.self) return false;
   if (slot.after && lastUser.id === slot.after.id) return false;
-  // Sent by this call: the server cleans the words before saving them, so the
-  // next own row is this utterance even when its text differs from the raw words.
-  // Not one queued while the caller spoke: the words would be gone until theirs lands (TASK-5020).
-  if (slot.kind === "sent") return (!!slot.after && !lastUser.held) || norm(lastUser.content) === norm(slot.text);
+  // A live voice names no message, so there the next own row is taken for this
+  // utterance. Not one queued while the caller spoke: the words would be gone
+  // until theirs lands (TASK-5020).
+  if (slot.kind === "sent" && !named) return (!!slot.after && !lastUser.held) || norm(lastUser.content) === norm(slot.text);
   const text = norm(slot.text);
   return !!text && norm(lastUser.content) === text;
 }
@@ -256,7 +264,7 @@ export function useWordsAwaitKeyword(botId: string | null | undefined): boolean 
     : s.sendOnKeyword && !held && (!!s.liveUserText || s.controls?.conversationPhase === "captured")));
 }
 
-export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, follower }: {
+export function CallLiveMessage({ botId, lastUser, sentMessage, author, palette, isOutgoing, follower }: {
   botId: string;
   /** TASK-3047: shown in the follower card, away from the chat. There is no
    *  transcript to hand off to, so a sent utterance leaves at once, the reply's
@@ -265,6 +273,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
    *  actions, never the reply; the bar itself shows the countdown. */
   follower?: { onEdit: (bot: string) => void; wordsOnly?: boolean };
   lastUser: LastUserMessage | null;
+  sentMessage?: SentMessage | null;
   /** The author and palette the sent message will render with (MessageList's presentation). */
   author: MessageAuthor;
   palette: BotColorPalette | null;
@@ -290,7 +299,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   const phase = controls?.conversationPhase ?? "listening";
   const [slot, setSlot] = useState<LiveSlot | null>(null);
   // Derived in render too, so the sent copy and the live bubble never both show.
-  const next = nextLiveSlot(slot, { here, live, pending, phase, lastUser });
+  const next = nextLiveSlot(slot, { here, live, pending, phase, lastUser, sentMessage });
   // Keep what was derived (React's "adjust state during render" pattern).
   if (next?.kind !== slot?.kind || next?.text !== slot?.text || next?.pending !== slot?.pending || next?.live !== slot?.live || next?.over !== slot?.over) setSlot(next);
   const shown = next?.kind === "done" || (follower && next?.kind === "sent") ? null : next;

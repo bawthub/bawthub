@@ -6,7 +6,8 @@
  * the complete task (steps / dependsOn) since list payloads omit them.
  */
 
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
+import TaskQuickNav from "./TaskQuickNav";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { Loader2, X } from "lucide-react";
 import dynamic from "@/lib/lazyImport";
@@ -33,6 +34,7 @@ export default function TaskModal({
   onLoaded?: (task: { id: string; shortId: string }) => void;
 }) {
   const titleId = useId();
+  const body = useRef<HTMLDivElement>(null);
 
   const { load, task } = useTaskLoad(taskId);
   const { isLoading } = load;
@@ -56,20 +58,19 @@ export default function TaskModal({
       <h2 id={titleId} className="sr-only">
         {task ? `${task.shortId}: ${task.title}` : isLoading ? "Loading task" : "Task"}
       </h2>
-      {/* Keep scrollbar width stable while the task loads. The relative scroller
-          also contains positioned labels in the task details (TASK-1285). */}
-      <div className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 py-5 sm:px-8 sm:py-7">
-        {/* In the content corner, not a separate full-width chrome row. The
-            detail's metadata reserves pr-12; keep close available in all states. */}
+      <div className="flex h-11 shrink-0 items-stretch border-b border-sky-300/20 bg-[#1c3049] sm:pl-4 [@media(min-width:640px)_and_(pointer:fine)]:h-[34px]">
+        {task && <TaskQuickNav key={task.id} task={task} body={body} />}
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-3 top-2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-lg text-white/60 transition hover:bg-slate-800 hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 sm:right-8 sm:top-4"
+          className="ml-auto inline-flex w-11 shrink-0 items-center justify-center text-white/70 hover:bg-white/10 focus-visible:outline-sky-300"
           title="Close (Esc)"
           aria-label="Close task"
         >
           <X className="h-4 w-4" />
         </button>
+      </div>
+      <div ref={body} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 py-4 sm:px-8">
         {isLoading ? (
           <LoadingTask />
         ) : (

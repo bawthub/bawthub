@@ -235,10 +235,9 @@ async def _synth_loop(
                 # the cancel also propagated into ``task``, so its
                 # cancelled() alone can't distinguish this from a stop frame.
                 raise
-            # Utterance cancelled by a stop frame: push silence through the
-            # encoder and discard the output so the next seq doesn't inherit
-            # stale buffered audio.
-            opus_writer.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+            # Utterance cancelled by a stop frame: the next seq must not inherit
+            # its buffered audio.
+            opus_writer.restart()
         finally:
             state.current = None
 
@@ -336,9 +335,8 @@ async def _synthesize_one(
             if retryable:
                 continue
             if emitted_audio:
-                # Partial audio went out — push silence through and discard
-                # so the next utterance starts clean.
-                opus_writer.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+                # Partial audio went out: the next utterance starts clean.
+                opus_writer.restart()
             await _send_json(
                 websocket,
                 {"type": "error", "seq": seq, "message": f"synthesis failed: {exc}"},

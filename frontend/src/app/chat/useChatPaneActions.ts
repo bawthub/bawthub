@@ -16,7 +16,7 @@ import { useChatCall } from "./ComposerCallButton";
 import { modelChoices, setBotModel } from "./modelChoices";
 import { readEffort } from "./ReasoningEffortControl";
 import { startCall } from "./startCall";
-import type { SendMessageOptions, SendResult } from "./stream/useSendMessage";
+import type { SendMessageOptions, SendResult } from "./stream/sendOptions";
 import type { SideChatView } from "./sideChat/useSideChat";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useScheduleShortcut } from "./useScheduleShortcut";

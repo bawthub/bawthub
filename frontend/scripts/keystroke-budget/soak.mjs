@@ -60,7 +60,7 @@ if (DIST) {
   origin = `http://127.0.0.1:${http.address().port}`;
 } else { await server.listen(); origin = `http://127.0.0.1:${server.httpServer.address().port}`; }
 const WEBKIT = args.includes("--webkit");
-const browser = WEBKIT ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome", args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+const browser = WEBKIT ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome", args: ["--no-sandbox", "--disable-dev-shm-usage", "--autofill-server-url=http://127.0.0.1:9/"] });
 const context = await browser.newContext(MOBILE ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1600, height: 1000 } });
 const page = await context.newPage();
 await page.addInitScript(() => {

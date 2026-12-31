@@ -7,6 +7,7 @@ import { observeHeartbeat } from "../monitorHeartbeat";
 import { observeAlert } from "../monitorAlert";
 import { forgetMonitorCredential, historyPath, monitorCredential, newestHistoryChange } from "../monitorCredentials";
 import { HEALTH_TIMEOUT_DEFAULT_MS, type HealthCheckDefinition, type ProviderCheckDetail } from "@/lib/systemHealth";
+import { computerStarved } from "./computerMemory";
 import { type Verdict, evaluateContainer, evaluateHttp, evaluateService, evaluateProvider, freshnessTimestamp, evaluateHaHistory } from "./evaluate";
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -71,8 +72,19 @@ export function providerReport(body: unknown): ProviderReport {
   };
 }
 
+/** Failures that only say no answer came in time, which this computer can cause by itself. */
+const NO_ANSWER = new Set(["timed out", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+
+/** A request that failed. No answer while this computer is stuck says nothing about the other end (TASK-5062). */
+function unreachable(failure: string, starved: () => boolean): Verdict {
+  if (NO_ANSWER.has(failure) && starved()) {
+    return { status: "ok", reason: "Not checked: this computer is out of memory", unobserved: true };
+  }
+  return { status: "down", reason: `unreachable (${failure})` };
+}
+
 /** One check's verdict. Exported for tests. */
-export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient, providers: () => Promise<ProviderReport>): Promise<Verdict> {
+export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient, providers: () => Promise<ProviderReport>, starved = computerStarved): Promise<Verdict> {
   const timeoutMs = check.config.timeoutMs ?? HEALTH_TIMEOUT_DEFAULT_MS;
   if (check.kind === "provider") {
     try {
@@ -102,11 +114,16 @@ export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient,
       return { status: "down", reason: `credential unavailable (${error instanceof Error ? error.message : "unknown"})` };
     }
   }
-  const probe = await fetchProbe(probeUrl, headers, timeoutMs);
+  const probe = await fetchProbe(probeUrl, headers, timeoutMs, fetch, starved);
   if (!probe.ok) return probe.verdict;
   const { response } = probe;
   if ((response.status === 401 || response.status === 403) && check.config.bearerSecret) forgetMonitorCredential(check.config.bearerSecret);
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    return unreachable(safeFetchFailure(error), starved);
+  }
   const body = parseJsonOrNull(text);
   if (history) {
     const newest = newestHistoryChange(body, history.entity);
@@ -125,7 +142,7 @@ export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient,
  */
 export type ProbeResult = { ok: true; response: Response } | { ok: false; verdict: Verdict };
 
-export async function fetchProbe(url: string, headers: Record<string, string>, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<ProbeResult> {
+export async function fetchProbe(url: string, headers: Record<string, string>, timeoutMs: number, fetchImpl: typeof fetch = fetch, starved = computerStarved): Promise<ProbeResult> {
   const authenticated = Object.keys(headers).length > 0;
   try {
     const response = await fetchImpl(url, {
@@ -133,7 +150,7 @@ export async function fetchProbe(url: string, headers: Record<string, string>, t
     });
     return { ok: true, response };
   } catch (error) {
-    return { ok: false, verdict: { status: "down", reason: `unreachable (${authenticated ? safeFetchFailure(error) : fetchFailure(error)})` } };
+    return { ok: false, verdict: unreachable(authenticated ? safeFetchFailure(error) : fetchFailure(error), starved) };
   }
 }
 

@@ -8,6 +8,8 @@
  * goes when the attachment leaves the box, whoever takes it out. A send is the
  * exception: it empties the box before it uploads, so its copies stay until the
  * send lets go of them. A reload in between puts them back in the box, unsent.
+ * TASK-5049: a message that failed gets its copies back, for a reload to do the
+ * same (stream/unsentWords.ts decides which).
  *
  * Only chats that call `useSavedAttachments` are saved; the task and studio
  * forms share the store but keep nothing. Saving is best effort: if the browser
@@ -35,6 +37,9 @@ export interface SavedAttachment {
 
 export type SavedAttachmentStore = Pick<IdbStore<SavedAttachment>, "load" | "put" | "remove">;
 
+/** A saved row, with the thread that was open when it was attached. */
+export interface SavedCopy { row: SavedAttachment; threadId: string | null }
+
 interface Pane { key: string; threadId: string | null; isPrivate: boolean }
 
 let store: SavedAttachmentStore = idbStore<SavedAttachment>("bawthub-draft-attachments", "attachments", "id");
@@ -42,9 +47,8 @@ let store: SavedAttachmentStore = idbStore<SavedAttachment>("bawthub-draft-attac
 const panes = new Set<Pane>();
 /** Whose attachments each box holds. Outlives the pane: a call can still empty the box. */
 const owners = new Map<string, string>();
-/** Saved ids, with the thread that was open when each was attached. */
-const saved = new Map<string, string | null>();
-/** Taken out of the box by a send that hasn't finished. */
+const saved = new Map<string, SavedCopy>();
+/** Taken out of the box by a send that hasn't finished, or that failed. */
 const sending = new Set<string>();
 /** Attached in a private conversation: never saved, even after leaving it. */
 const neverSaved = new Set<string>();
@@ -70,20 +74,66 @@ function save(key: string, images: readonly ImageAttachment[]): void {
   images.forEach((img, position) => {
     if (saved.has(img.id) || neverSaved.has(img.id)) return;
     if (isPrivate) { neverSaved.add(img.id); return; }
-    saved.set(img.id, open[0]?.threadId ?? null);
-    const row: SavedAttachment = {
-      id: img.id, key, userId, kind: img.kind, file: img.file, savedAt, position,
-      ...(img.shareKey ? { shareKey: img.shareKey } : {}),
-    };
-    // Removed again before its turn came: nothing to save.
-    enqueue(async () => { if (saved.has(img.id)) await store.put(row); });
+    write({
+      threadId: open[0]?.threadId ?? null,
+      row: {
+        id: img.id, key, userId, kind: img.kind, file: img.file, savedAt, position,
+        ...(img.shareKey ? { shareKey: img.shareKey } : {}),
+      },
+    });
   });
+}
+
+function write(copy: SavedCopy): void {
+  const { row } = copy;
+  saved.set(row.id, copy);
+  // Removed again before its turn came: nothing to save.
+  enqueue(async () => { if (saved.has(row.id)) await store.put(row); });
 }
 
 function forget(id: string): void {
   sending.delete(id);
-  neverSaved.delete(id);
   if (saved.delete(id)) enqueue(() => store.remove(id));
+}
+
+/** The copies these have on disk. Attached in a private conversation: none. */
+export function savedCopies(images: readonly ImageAttachment[]): SavedCopy[] {
+  return images.flatMap(({ id }) => saved.get(id) ?? []);
+}
+
+/** Their message failed: keep them for `key`'s box, which gets them on a reload. */
+export function keepForReload(copies: readonly SavedCopy[], key: string): void {
+  for (const { row, threadId } of copies) {
+    if (neverSaved.has(row.id)) continue;
+    sending.add(row.id);
+    write({ threadId, row: { ...row, key } });
+  }
+}
+
+/** Their message arrived, was deleted or went out again. */
+export function dropCopies(copies: readonly SavedCopy[]): void {
+  for (const { row } of copies) forget(row.id);
+}
+
+const DROPPED_KEY = "bawthub-dropped-attachments";
+const readDropped = (): string[] => {
+  try { return JSON.parse(localStorage.getItem(DROPPED_KEY) ?? "[]") as string[]; } catch { return []; }
+};
+
+/** The same while the page goes away: the disk may not answer in time, so the next page finishes it. */
+export function dropCopiesOnExit(copies: readonly SavedCopy[]): void {
+  if (copies.length === 0) return;
+  try { localStorage.setItem(DROPPED_KEY, JSON.stringify([...readDropped(), ...copies.map(({ row }) => row.id)])); } catch { /* storage full: best effort */ }
+  dropCopies(copies);
+}
+
+async function finishDropping(): Promise<void> {
+  const ids = readDropped();
+  if (ids.length === 0) return;
+  for (const id of ids) await store.remove(id);
+  const left = readDropped().filter((id) => !ids.includes(id));
+  if (left.length > 0) localStorage.setItem(DROPPED_KEY, JSON.stringify(left));
+  else localStorage.removeItem(DROPPED_KEY);
 }
 
 /** A send is taking these out of the box; keep their copies until it settles. */
@@ -122,6 +172,7 @@ async function toAttachment(row: SavedAttachment): Promise<ImageAttachment | nul
 /** Put this user's saved attachments back, ahead of anything attached since. */
 async function restore(key: string, userId: string): Promise<void> {
   await queue;
+  await finishDropping();
   const rows = (await store.load())
     .filter((row) => row.key === key && row.userId === userId)
     .sort((a, b) => a.savedAt - b.savedAt || a.position - b.position);
@@ -134,7 +185,7 @@ async function restore(key: string, userId: string): Promise<void> {
   read.forEach((img, i) => {
     const { id } = rows[i];
     if (img && (sending.has(id) || box.some((other) => other.id === id))) { drop(img); return; }
-    saved.set(id, null);
+    saved.set(id, { row: rows[i], threadId: null });
     // Unreadable, or the share sheet already attached the same shared file.
     if (!img || (img.shareKey && box.some((other) => other.shareKey === img.shareKey))) {
       if (img) drop(img);
@@ -172,7 +223,7 @@ export function useSavedAttachments(
     panes.add(pane);
     if (isPrivate && threadId) {
       // Attached here before the page knew this conversation is private.
-      for (const { id } of boxOf(key)) if (saved.get(id) === threadId) { forget(id); neverSaved.add(id); }
+      for (const [id, copy] of [...saved]) if (copy.row.key === key && copy.threadId === threadId) { forget(id); neverSaved.add(id); }
     }
     watchBoxes();
     changeOwner(key, userId);

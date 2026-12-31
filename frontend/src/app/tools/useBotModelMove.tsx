@@ -6,7 +6,6 @@ import { serverErrorAlreadyShown } from "@/lib/requestError";
 
 import { toolsApi } from "@/app/tools/api";
 import type { BotProfileResponse, ModelEndpoint } from "@/lib/api-types";
-import type { BotDropTarget } from "@/app/tools/botModelDrag";
 import { planBotDrop, planRouteDrop } from "@/app/tools/botModelMove";
 import {
   type EndpointScope,
@@ -66,8 +65,8 @@ export function useBotModelMove(
     }
   };
 
-  /** `targetLabel` names what was dropped on: "Opus", or "Opus · API key" for a route. */
-  const dropOnModel = async (bot: MovableBot, { modelKey, endpointId }: BotDropTarget, targetLabel: string, note?: string) => {
+  /** `endpointIds` are the routes of the row dropped on, none for a bare model. `targetLabel` names it: "Opus", or "Opus · API key" for a route. */
+  const dropOnModel = async (bot: MovableBot, modelKey: string, endpointIds: readonly number[], targetLabel: string, note?: string) => {
     const scope = endpointScopeFor(bot.agent_backend);
     let endpoints: ModelEndpoint[];
     try {
@@ -76,8 +75,8 @@ export function useBotModelMove(
       if (!serverErrorAlreadyShown(reason)) onNotice({ tone: "error", text: `Couldn't load ${runtimeName(bot)} models. ${reason instanceof Error ? reason.message : ""}`.trim() });
       return;
     }
-    const plan = endpointId == null ? planBotDrop(bot.endpoint_id, modelKey, endpoints) : planRouteDrop(bot.endpoint_id, endpointId, endpoints);
-    if (plan.kind === "save") await save(bot, scope, plan.endpoint, endpointId == null ? undefined : targetLabel, note);
+    const plan = endpointIds.length ? planRouteDrop(bot.endpoint_id, endpointIds, endpoints) : planBotDrop(bot.endpoint_id, modelKey, endpoints);
+    if (plan.kind === "save") await save(bot, scope, plan.endpoint, endpointIds.length ? targetLabel : undefined, note);
     else if (plan.kind === "choose") setPicker({ bot, scope, endpoints: plan.endpoints });
     else if (plan.kind === "refused") onNotice({ tone: "error", text: `${bot.name} can't move to ${targetLabel}. ${plan.reason ?? "Its provider isn't usable yet."}` });
     else if (plan.kind === "unavailable") onNotice({ tone: "error", text: `${runtimeName(bot)} can't run ${targetLabel}, so ${bot.name} stays put.` });

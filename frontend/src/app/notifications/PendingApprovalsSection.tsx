@@ -44,7 +44,7 @@ function ApprovalRow({ entry, onOpen }: { entry: PendingApprovalEntry; onOpen: (
  * Read from the approval store, so "Mark all" and modal dismissal never hide it.
  */
 export default function PendingApprovalsSection({ entries, onOpen, catalogBatches = 0, onOpenCatalog }: {
-  entries: PendingApprovalEntry[];
+  entries: readonly PendingApprovalEntry[];
   onOpen: (entry: PendingApprovalEntry) => void;
   /** Pending ops catalog edit batches (TASK-2713); one row opens Approvals. */
   catalogBatches?: number;

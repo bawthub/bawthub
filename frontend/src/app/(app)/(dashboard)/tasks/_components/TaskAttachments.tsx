@@ -164,6 +164,7 @@ export default function TaskAttachments({
 
   const attachmentList = (
     <div
+      data-task-jump={hasImages ? "Attachments" : undefined} data-jump-count={imageUrls.length}
       onPaste={handlePaste}
       onDragEnter={editable ? handleDragEnter : undefined}
       onDragLeave={editable ? handleDragLeave : undefined}
@@ -206,7 +207,7 @@ export default function TaskAttachments({
               <section key={group.key} aria-label={`${group.title} images`} className="rounded-lg border border-white/[0.07] bg-white/[0.02]">
                 <button
                   type="button"
-                  aria-expanded={open}
+                  data-jump-open aria-expanded={open}
                   aria-controls={panelId}
                   onClick={() => toggle(group)}
                   className="touch-hit flex w-full min-h-11 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:outline-sky-300"

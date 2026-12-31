@@ -1,5 +1,6 @@
 import { chosenFirstJob, cleanFirstJob, type FirstJob } from "./firstJob";
-import type { BotPresetRow, BotPresetsResult } from "./api";
+import { idForName } from "@/lib/botSlug";
+import type { BotPresetRow, BotPresetsResult, BotPresetsState } from "./api";
 
 /**
  * One lineup save at a time, always sending the newest choice (TASK-2516).
@@ -58,6 +59,30 @@ export function presetModelLabel(row: BotPresetRow | undefined, models: readonly
 /** Rows that still need the user: a bot that couldn't be created yet. */
 export function lineupNeedsAttention(rows: BotPresetRow[]): boolean {
   return rows.some((row) => row.action === "blocked" || row.action === "failed");
+}
+
+/** The plan with this page's new names: a taken name is solved once the bot has another (TASK-5054). */
+export function planWithNames(plan: BotPresetRow[], identities: Record<string, PresetIdentity>): BotPresetRow[] {
+  return plan.map((row) => row.code === "name_taken" && idForName(row.slug, identities[row.ref]?.name ?? "")
+    ? { ...row, action: "create", code: undefined, reason: undefined } : row);
+}
+
+/** What in the plan stops the chosen bots from being created, in words; null when nothing does. */
+export function planIssue({ packs, plan, coordinator_required }: BotPresetsState, selection: string[]): string | null {
+  const chosen = plan.filter((row) => selection.includes(row.ref));
+  const newName = (rows: BotPresetRow[]) => {
+    const taken = rows.find((row) => row.code === "name_taken");
+    return taken ? `Give ${taken.name} a different name to continue.` : null;
+  };
+  if (!chosen.some((row) => row.action === "create" || row.action === "skip")) {
+    return newName(chosen) ?? "No selected preset is ready yet. Check your provider connection.";
+  }
+  const coordinators = new Set(packs.flatMap((pack) => pack.presets).filter((preset) => preset.coordinates).map((preset) => preset.ref));
+  const leads = chosen.filter((row) => coordinators.has(row.ref));
+  if (coordinator_required && coordinators.size && !leads.some((row) => row.action === "create")) {
+    return newName(leads) ?? "Your coordinator isn't ready yet. Choose a model it can run on.";
+  }
+  return null;
 }
 
 /** Snapshot for retries. Records without a mode are from the old custom-first flow. */

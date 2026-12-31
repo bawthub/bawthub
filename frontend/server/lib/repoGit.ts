@@ -7,6 +7,7 @@
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
+import { registerCheckout } from "./checkoutGit";
 import { prisma } from "./prisma";
 import { readBlob, runGit, type GitResult } from "./git";
 import { pathInside, realPathInside } from "./repoFileBoundary";
@@ -47,33 +48,61 @@ export function resolveRepoPath(rel: string): string | null {
   return abs;
 }
 
+/**
+ * Where bots work while computer access is off, one folder per bot and person
+ * (TASK-5058). The same path the bots see. Its repositories are tracked by their
+ * whole path; everything in REPOS_ROOT is tracked by its path inside it.
+ */
+export const BOT_FOLDERS_ROOT = process.env.BOT_FOLDERS_ROOT || "/workspace";
+
+/** The bot's folder for one person that this path is inside, or null outside BOT_FOLDERS_ROOT. */
+export function botFolderOf(abs: string): string | null {
+  const [bot, person, ...inside] = path.relative(BOT_FOLDERS_ROOT, abs).split(path.sep);
+  return path.isAbsolute(abs) && bot && bot !== ".." && person && inside.length ? path.join(BOT_FOLDERS_ROOT, bot, person) : null;
+}
+
+/** A tracked repo's folder, and the folder it may not lead out of. */
+function trackedRepoPlace(tracked: string): { root: string; candidate: string } | null {
+  const botFolder = botFolderOf(path.normalize(tracked));
+  if (botFolder) return { root: botFolder, candidate: path.normalize(tracked) };
+  const candidate = resolveRepoPath(tracked);
+  return candidate ? { root: REPOS_ROOT, candidate } : null;
+}
+
 async function trackedRepoAbsPath(id: string): Promise<{ abs: string; repo: { id: string; name: string; path: string } } | null> {
   const repo = await prisma.trackedRepo.findUnique({ where: { id } });
   if (!repo) return null;
-  const candidate = resolveRepoPath(repo.path);
-  if (!candidate) return null;
-  const abs = await realPathInside(REPOS_ROOT, candidate);
+  const place = trackedRepoPlace(repo.path);
+  const abs = place && await realPathInside(place.root, place.candidate);
   if (!abs) return null;
+  if (botFolderOf(abs)) {
+    // A walled-off bot writes this repository's config, and `core.worktree` there
+    // could make Git show any file this server can read. So Git is told both folders.
+    const gitDir = path.join(abs, ".git");
+    if (!(await fs.lstat(gitDir).catch(() => null))?.isDirectory()) return null;
+    registerCheckout(abs, gitDir);
+  }
   return { abs, repo };
 }
 
 /**
  * Every checkout registered with one tracked repo (TASK-1837), read-only.
  * Checkouts must resolve inside the dev root: the host path compose mounts, or
- * REPOS_ROOT where no host path is set. One tracked as its own repo is left to
- * that entry.
+ * REPOS_ROOT where no host path is set. Those of a repo in a bot's folder must
+ * resolve inside that folder. One tracked as its own repo is left to that entry.
  */
 export async function discoverRepoCheckouts(
   repo: { id: string; name: string },
   abs: string,
 ): Promise<WorktreeDiscovery> {
-  const hostRoot = reposHostRoot() ?? REPOS_ROOT;
+  const botFolder = botFolderOf(abs);
+  const hostRoot = botFolder ?? reposHostRoot() ?? REPOS_ROOT;
   const tracked = await prisma.trackedRepo.findMany({ select: { path: true } });
   const exclude = new Set<string>();
   for (const entry of tracked) {
-    const candidate = resolveRepoPath(entry.path);
-    if (!candidate) continue;
-    const visible = path.join(hostRoot, path.relative(path.resolve(REPOS_ROOT), candidate));
+    const place = trackedRepoPlace(entry.path);
+    if (!place || place.root !== (botFolder ?? REPOS_ROOT)) continue;
+    const visible = path.join(hostRoot, path.relative(path.resolve(place.root), place.candidate));
     exclude.add(await fs.realpath(visible).catch(() => visible));
   }
   return discoverWorktrees({ parent: repo, parentAbs: abs, hostRoot, excludeRealPaths: exclude });

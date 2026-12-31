@@ -88,9 +88,12 @@ _torch_configured = False
 
 
 def _configure_torch(torch) -> None:
-    """Process-global Torch threading; set_num_interop_threads allows one call."""
+    """Process-global Torch setup; set_num_interop_threads allows one call."""
     global _torch_configured
     if not _torch_configured:
+        # TASK-5062: oneDNN keeps hundreds of MB after the first reply, a different
+        # amount each start. Torch's own kernels speak as fast and keep nothing.
+        torch.backends.mkldnn.set_flags(False)
         torch.set_num_threads(2)
         torch.set_num_interop_threads(1)
         _torch_configured = True

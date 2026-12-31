@@ -10,7 +10,6 @@ import { useVoiceCallControls } from "../voiceCallControls";
 import { settleRefusedSteer } from "./stream/gateNotice";
 import { enterPrivateThread } from "./threads/privateTab";
 import { PRIVATE_END_GRACE_MS, usePrivateThreadEnd } from "./threads/usePrivateThreadEnd";
-import { useThreadStore } from "./threads/useThreadStore";
 import { useChatStore } from "./useChatStore";
 import { chatBoxKey, getChatDraft, useChatUiStore } from "./useChatUiStore";
 import type { ImageAttachment } from "./useImageAttachments";
@@ -50,7 +49,6 @@ test("leaving a private conversation empties its box, with the words its call hu
   const id = "private-2";
   const box = chatBoxKey(BOT, id);
   enterPrivateThread(id);
-  useThreadStore.setState({ deleteThread: async () => true });
   const Pane = ({ thread }: { thread: string | null }) => { usePrivateThreadEnd(BOT, "sam", thread); return null; };
   const root = createRoot(document.createElement("div"));
   await act(async () => root.render(<Pane thread={id} />));
@@ -72,6 +70,23 @@ test("leaving a private conversation empties its box, with the words its call hu
   assert.equal(getChatDraft(BOT), "main words");
   useVoiceCallControls.setState({ localControls: null });
   await act(async () => root.unmount());
+});
+
+test("leaving a private conversation drops its messages from the page, never the main chat's (TASK-5066)", async () => {
+  const Pane = ({ thread }: { thread: string | null }) => { usePrivateThreadEnd(BOT, "sam", thread); return null; };
+  const chat = () => useChatStore.getState();
+  // The second time, the main chat has loaded over it before the conversation ends.
+  for (const [id, held, left] of [["private-4", "private-4", 0], ["private-5", null, 1]] as const) {
+    enterPrivateThread(id);
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Pane thread={id} />));
+    chat().setMessages(BOT, [{ id: "m1", role: "user", content: "words", timestamp: "2026-10-26T12:00:00Z" }]);
+    chat().setHistoryThread(BOT, held);
+    await act(async () => root.unmount());
+    await wait(PRIVATE_END_GRACE_MS + 100);
+    assert.equal(chat().getBotState(BOT).messages.length, left);
+  }
+  chat().clearMessages(BOT);
 });
 
 test("words a private call never sent go to its own box, never the ordinary chat's", () => {

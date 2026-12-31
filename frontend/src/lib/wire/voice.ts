@@ -58,7 +58,7 @@ export type ServerVoiceEvent =
   | { type: "conversation.item.input_audio_transcription.completed"; item_ids: string[]; unsaved_text: string }
   | { type: "bawthub.interrupted_by_vad" }
   | { type: "bawthub.voice_notice"; text: string; refused: boolean; unsent_text: string; failed: boolean }
-  | { type: "bawthub.conversation_state"; state: ConversationPhase }
+  | { type: "bawthub.conversation_state"; state: ConversationPhase; user_message_id: string }
   | { type: "bawthub.pending_submit"; text: string; seconds: number; keyword: string | null }
   | { type: "bawthub.utterance_dropped"; text: string }
   | { type: "bawthub.utterance_discarded" }

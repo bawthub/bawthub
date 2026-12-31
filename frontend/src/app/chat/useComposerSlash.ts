@@ -8,7 +8,7 @@ import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { runAppAction } from "../appActions/appActionStore";
 import type { SlashRow } from "./SlashCommandMenu";
 import { useChatUiStore } from "./useChatUiStore";
-import type { SendMessageOptions } from "./stream/useSendMessage";
+import type { SendMessageOptions } from "./stream/sendOptions";
 import { useDraftSlashCommands } from "./useSlashCommands";
 import { useSlashCommandEditor } from "./useSlashCommandEditor";
 

@@ -318,9 +318,15 @@ ConversationPhase = Literal[
 
 
 class BawtHubConversationState(BaseEvent[Literal["bawthub.conversation_state"]]):
-    """Explicit server-side conversation phase for the voice UI (TASK-299)."""
+    """Explicit server-side conversation phase for the voice UI (TASK-299).
+
+    ``user_message_id``: with ``waiting_llm``, the message the caller's words
+    become in the chat, so the page knows it when it lands (TASK-5047). Empty
+    when no message goes out, or when a live voice saves their lines itself.
+    """
 
     state: ConversationPhase
+    user_message_id: str = ""
 
 
 class BawtHubPendingSubmit(BaseEvent[Literal["bawthub.pending_submit"]]):

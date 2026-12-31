@@ -20,7 +20,7 @@ import { OllamaPullRow } from "./OllamaPullRow";
 import { setSize } from "./ollamaContext";
 import { contextLabel } from "./ollamaLibrary";
 import { ContextSizeStep, DEFAULT_CONTEXT_SIZE } from "./ContextSizeStep";
-import { exactNameFirst, friendlyModelName, listedModelName } from "./modelNames";
+import { exactNameFirst, friendlyModelName, listedModelName, sizedModelName } from "./modelNames";
 import { ollamaPullOffer, sameOllamaModel, upstreamUrl } from "./ollamaPull";
 import { removeOllamaPull, startOllamaPull, useOllamaPulls, type OllamaPull } from "./ollamaPullsLive";
 import {
@@ -83,6 +83,8 @@ interface UpstreamModelEntry {
 /** A model to open with already picked. */
 export interface SuggestedModel {
   id: string;
+  /** What messages call it; the id when missing. */
+  name?: string;
   contextLength?: number | null;
 }
 
@@ -345,18 +347,18 @@ export function AddModelDialog({
     const data: { models?: UpstreamModelEntry[] } | null = response?.ok ? await response.json().catch(() => null) : null;
     if (!isSameConnection(accessShown.current, access)) return;
     if (!Array.isArray(data?.models)) {
-      setPullNotice(`${done.model} is downloaded, but the model list couldn't be updated. Press Refresh to see it.`);
+      setPullNotice(`${done.name ?? done.model} is downloaded, but the model list couldn't be updated. Press Refresh to see it.`);
       return;
     }
     setUpstream(data.models);
     setEmptyHint(null);
-    if (!pickedSincePull.current) pickDownloaded(data.models, { id: done.model, contextLength: done.context_length });
+    if (!pickedSincePull.current) pickDownloaded(data.models, { id: done.model, name: done.name, contextLength: done.context_length });
   }
 
   function pickDownloaded(models: UpstreamModelEntry[], wanted: SuggestedModel) {
     const found = models.find((model) => sameOllamaModel(model.id, wanted.id));
-    if (!found) return setPullNotice(`${wanted.id} is downloaded, but this server doesn't list it as a chat model, so it can't be added here.`);
-    setQuery(found.id);
+    if (!found) return setPullNotice(`${wanted.name ?? wanted.id} is downloaded, but this server doesn't list it as a chat model, so it can't be added here.`);
+    setQuery(listedModelName(found));
     selectModel({ ...found, context_length: found.context_length ?? wanted.contextLength ?? undefined });
   }
 
@@ -423,7 +425,7 @@ export function AddModelDialog({
         const sized = await setSize(contextSizing.access, modelId, contextWindow);
         // Names nobody edited follow the version that serves this size.
         if (alias === defaultAlias(modelId)) alias = defaultAlias(sized);
-        if (pickedModel && displayName === listedModelName(pickedModel)) displayName = sized;
+        if (pickedModel && displayName === listedModelName(pickedModel)) displayName = sizedModelName(pickedModel, sized);
         modelId = sized;
       }
       const name = displayName || friendlyModelName(alias);
@@ -475,7 +477,7 @@ export function AddModelDialog({
   const pullOffer = discoveryProvider === "ollama" && !discovering && !discoverError ? ollamaPullOffer(query, upstream.map((model) => model.id), pullError?.name) : null;
   // The model comes from a list, so nothing is asked about it before one is picked.
   const listsModels = !isLocal && Boolean(discoveryProvider);
-  const showLibrary = discoveryProvider === "ollama" && !discovering && !discoverError && Boolean(query.trim()) && !upstream.some((model) => model.id === query.trim());
+  const showLibrary = discoveryProvider === "ollama" && !discovering && !discoverError && Boolean(query.trim()) && !upstream.some((model) => model.id === query.trim() || model.name === query.trim());
   const pullPanel = shownPulls.length ? (
     <div className="mt-2 divide-y divide-white/[0.08] rounded-xl border border-white/10 bg-white/[0.025]">
       {shownPulls.map((item) => <OllamaPullRow key={item.id} pull={item} className="py-0.5 pl-3 pr-1" />)}
@@ -565,7 +567,7 @@ export function AddModelDialog({
           {selectedAccess ? <div ref={modelStep} className="mt-5 border-t border-white/[0.08] pt-5">
             <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{locked ? "Model" : `${showRoutes ? "3" : "2"} · Model`}</p>
 
-            {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPullError(null); setPullNotice(null); }} aria-label="Search models" placeholder={`Search ${discoveryProvider === "ollama" ? "Ollama" : providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
+            {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPullError(null); setPullNotice(null); }} aria-label="Search models" placeholder={discoveryProvider === "ollama" ? "Search Ollama and Hugging Face, or paste a link…" : `Search ${providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
               <div className="flex items-center justify-between gap-2">
                 <p className="text-caption text-white/60" role="status">{discovering ? "Checking provider…" : discoverError ? "Provider lookup failed" : `${modelCount} ${modelCount === 1 ? "model" : "models"}${hiddenAdded ? ` · ${hiddenAdded} already added` : ""}`}</p>
                 <button type="button" onClick={() => { setPullNotice(null); setDiscoveryRevision((value) => value + 1); }} disabled={discovering} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-caption text-white/70 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"><RefreshCw className={clsx("h-3.5 w-3.5", discovering && "animate-spin")} />Refresh</button>
@@ -599,7 +601,7 @@ export function AddModelDialog({
                 </button>
               );
             }) : showLibrary ? null : <p className="px-3 py-8 text-center text-caption text-white/50">{upstream.length === 0 && emptyHint ? emptyHint : locked && hiddenAdded && !query.trim() ? "Every model this account offers is already added." : "No models match your search."}</p>}
-            {showLibrary ? <OllamaLibraryResults query={query} pulled={upstream.map((model) => model.id)} fallbackName={pullOffer} busy={starting || downloading} error={pullError?.message ?? null} onDownload={(name, contextLength) => void startPull(name, contextLength)} /> : null}</div>{pullPanel}</div> : <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-3"><p className="text-caption text-white/45">Automatic model listing is not available for {providerDisplayName(selectedProvider)} yet.</p><label className="mt-3 block"><span className="text-caption text-white/45">Provider model ID</span><input value={form.model_id} onChange={(event) => setForm({ ...form, model_id: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(event.target.value) })} placeholder="glm-5" className={inputClass()} /></label></div>}
+            {showLibrary ? <OllamaLibraryResults query={query} access={form.access_key} pulled={upstream.map((model) => model.id)} fallbackName={pullOffer} busy={starting || downloading} error={pullError?.message ?? null} onDownload={(name, contextLength) => void startPull(name, contextLength)} /> : null}</div>{pullPanel}</div> : <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-3"><p className="text-caption text-white/45">Automatic model listing is not available for {providerDisplayName(selectedProvider)} yet.</p><label className="mt-3 block"><span className="text-caption text-white/45">Provider model ID</span><input value={form.model_id} onChange={(event) => setForm({ ...form, model_id: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(event.target.value) })} placeholder="glm-5" className={inputClass()} /></label></div>}
 
             {contextSizing ? <div ref={sizeStep} className="scroll-mb-4"><OllamaContextPicker key={`${contextSizing.access}:${contextSizing.model}`} heading={locked ? "Context size" : `${showRoutes ? "4" : "3"} · Context size`}
               access={contextSizing.access} model={contextSizing.model} maximum={contextSizing.maximum} fallback={contextSizing.fallback}

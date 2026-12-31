@@ -37,6 +37,13 @@ export const CARD_SCROLL_ATTR = "data-board-scroll";
  */
 export const BOARD_FRAME_ATTR = "data-board-frame";
 
+/**
+ * Empty board space, by mouse: the gaps between, under and inside the columns
+ * and the bare part of a header. Anything drawn there, text included, is not.
+ */
+export const isBoardGap = (target: Element, strip: Element) =>
+  target === strip || target.matches(`[data-lane], [${CARD_SCROLL_ATTR}], [data-lane] header`);
+
 const contains = (box: { top: number; bottom: number; left: number; right: number }, p: { x: number; y: number }) =>
   p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
 

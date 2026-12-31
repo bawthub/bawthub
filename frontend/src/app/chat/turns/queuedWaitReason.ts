@@ -54,7 +54,7 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
 /** When a message in the queue dock goes, in a few words (TASK-5029). */
 export function queueTiming(reason: WaitReason | null, { steering, busy, operation }: { steering: boolean; busy: boolean; operation?: string }): string {
   if (steering) return "After current step";
-  if (reason?.kind === "live_call") return "After call";
+  if (reason?.kind === "live_call") return "When call is quiet";
   if (reason?.kind === "system_hold") {
     if (reason.gate === "user_stop") return "Paused after Stop";
     if (reason.gate === "quiesce") return `After ${operation ?? "restart"}`;

@@ -6,7 +6,7 @@
 import type { ModelEndpoint, ModelHarness, RouteEligibility } from "@/lib/api-types";
 import { type ModelProvider, providerForModel } from "@/lib/agentHarness";
 
-import { accessPathDisplay, endpointVendor, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerOrder, shownEligibility } from "./modelProviders";
+import { accessPathDisplay, endpointVendor, connectionKey, isSameConnection, OLLAMA_CHAT_ACCESS, providerOrder, shownEligibility } from "./modelProviders";
 
 /** Which endpoint list a bot runtime picks from. */
 export type EndpointScope = { kind: "chat" } | { kind: "agent"; backend: string };
@@ -66,10 +66,19 @@ export function visiblePickerEndpoints(endpoints: ModelEndpoint[], currentId: nu
     .filter(endpoint => endpoint.id === currentId || endpoint.eligibility?.state !== "unconfigured");
 }
 
-/** Chat bots can run both routes of an Ollama model. Offer its chat route once, plus the bot's current one. */
-function oneOllamaRoute(endpoints: ModelEndpoint[], currentId: number | null): ModelEndpoint[] {
-  const onChatRoute = new Set(endpoints.filter(e => e.access_path_key === OLLAMA_CHAT_ACCESS).map(e => e.model_key));
-  return endpoints.filter(e => e.id === currentId || e.access_path_key !== OLLAMA_AGENT_ACCESS || !onChatRoute.has(e.model_key));
+/** Every route of the same model on the same connection: two on an Ollama server, chat route first, else one. */
+export function connectionRoutes<T extends Pick<ModelEndpoint, "model_key" | "access_path_key">>(route: T, endpoints: readonly T[]): T[] {
+  return endpoints
+    .filter((item) => item.model_key === route.model_key && isSameConnection(item.access_path_key, route.access_path_key))
+    .sort((a, b) => Number(b.access_path_key === OLLAMA_CHAT_ACCESS) - Number(a.access_path_key === OLLAMA_CHAT_ACCESS));
+}
+
+/** Lists an Ollama model's two routes once: the bot's current one, else the chat one. */
+export function oneOllamaRoute(endpoints: readonly ModelEndpoint[], currentId: number | null = null): ModelEndpoint[] {
+  return endpoints.filter((endpoint) => {
+    const routes = connectionRoutes(endpoint, endpoints);
+    return endpoint.id === (routes.find((route) => route.id === currentId) ?? routes[0]).id;
+  });
 }
 
 /**
@@ -174,7 +183,7 @@ export function groupEndpoints(
   const sections = new Map<string, EndpointSection>();
   for (const endpoint of endpoints) {
     const vendor = endpointVendor(endpoint);
-    const key = vendor === endpoint.access_vendor ? endpoint.access_path_key : `${endpoint.access_path_key}:${vendor}`;
+    const key = vendor === endpoint.access_vendor ? connectionKey(endpoint.access_path_key) : `${connectionKey(endpoint.access_path_key)}:${vendor}`;
     let section = sections.get(key);
     if (!section) {
       section = {

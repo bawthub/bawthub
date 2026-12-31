@@ -12,10 +12,10 @@ export function ollamaLibraryName(text: string): string | null {
   return value.length <= 200 && NAME.test(value) ? value : null;
 }
 
-/** Ollama lists an untagged pull as `name:latest`. */
+/** Ollama lists an untagged pull as `name:latest`, and keeps whichever Hugging Face address it was given. */
 export function sameOllamaModel(a: string, b: string): boolean {
-  const tagged = (value: string) => (value.includes(":") ? value : `${value}:latest`);
-  return tagged(a) === tagged(b);
+  const full = (value: string) => (value.includes(":") ? value : `${value}:latest`).replace(/^hf\.co\//, "huggingface.co/");
+  return full(a) === full(b);
 }
 
 /** The name to offer for download, or null when the search already names a pulled model

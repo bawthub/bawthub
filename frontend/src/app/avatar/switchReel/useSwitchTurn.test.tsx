@@ -11,7 +11,7 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 
-test("a switch is due until its light has gone, through a model reload and further switches", async () => {
+test("a switch is due until its placard has gone, through a model reload and further switches", async () => {
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(document.createElement("div"));
   let switched!: ReturnType<typeof useSwitchTurn>;
@@ -29,7 +29,7 @@ test("a switch is due until its light has gone, through a model reload and furth
   await show("cid", false);
   await show(null, false);
   await show("cid");
-  assert.equal(switched.turn, 1, "still due on the new head");
+  assert.equal(switched.turn, 1, "still due with the new avatar");
 
   await show("dee", false);
   await act(() => switched.done(1));

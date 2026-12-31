@@ -42,6 +42,24 @@ export function isComposerSubmitPending(botId: string): boolean {
   return pending.has(botId);
 }
 
+const outgoing = new Set<Promise<unknown>>();
+
+/**
+ * TASK-5039: the lock opens once a send is dispatched, so the next message can
+ * be written. `answered` settles later, when the server has the message or its
+ * failure is dealt with; until then a page reload could lose it.
+ */
+export function trackOutgoingSend(answered: Promise<unknown>): void {
+  outgoing.add(answered);
+  const done = () => { outgoing.delete(answered); emit(); };
+  answered.then(done, done);
+}
+
+/** True while a reload could lose any chat's message: being sent, or not yet answered. */
+export function isAnySendGoingOut(): boolean {
+  return pending.size > 0 || outgoing.size > 0;
+}
+
 export function subscribeComposerSubmit(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

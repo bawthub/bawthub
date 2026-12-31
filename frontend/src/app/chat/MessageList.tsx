@@ -549,6 +549,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // inside that reply; the projected list hides it, so the live bubble never
   // saw its row land and both showed until the call moved on.
   const lastUserMessage = useMemo(() => newestUserMessage(rawMessages, selectedUser, heldTail), [rawMessages, selectedUser, heldTail]);
+  const sentMessageId = useVoiceCallControls((s) => (inCallHere ? s.sentMessageId : null));
+  const sentMessage = useMemo(() => (sentMessageId ? { id: sentMessageId, landed: rawMessages.some((m) => m.id === sentMessageId) } : null), [rawMessages, sentMessageId]);
   // The live bubble renders with the author and palette the sent message will
   // have: the viewer's last own message, else the viewer's profile, through
   // the same presentation the user row uses.
@@ -1038,7 +1040,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
           {dreams.after.map((dream) => <DreamLine key={dream.id} dream={dream} />)}
           {/* TASK-5020: the caller's words form where their message will land, above the waiting ones. */}
           {inCallHere && livePresentation && (
-            <CallLiveMessage botId={selectedBot} lastUser={lastUserMessage} author={livePresentation.author}
+            <CallLiveMessage botId={selectedBot} lastUser={lastUserMessage} sentMessage={sentMessage} author={livePresentation.author}
               palette={livePresentation.palette} isOutgoing={livePresentation.isOutgoing} />
           )}
           {/* With the transcript's own gap this is the 22px between rows. */}

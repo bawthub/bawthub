@@ -252,6 +252,15 @@ class PostgresProfileStore:
             )
 
 
+@dataclass(frozen=True)
+class CallerMatch:
+    """A word that sounded like the caller, and the sound that showed it."""
+
+    word_sec: float
+    window: tuple[float, float]
+    clear: bool  # far enough over the threshold to tell from a similar voice
+
+
 class VoiceFilter:
     """Per-call filter: audio buffer, the caller's profile and the on switch."""
 
@@ -267,7 +276,7 @@ class VoiceFilter:
         self.enabled = True
         self.user_id: str | None = None
         self.profile: VoiceProfile | None = None
-        self.matched_word_sec: float | None = None
+        self.match: CallerMatch | None = None
         # True once a word in this call scores as clearly the caller.
         self.confirmed = False
         self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
@@ -538,7 +547,7 @@ class VoiceFilter:
         self, word_sec: float, sound_end: float | None = None
     ) -> bool:
         """Whether a word is the caller's; ``sound_end`` when silence followed it."""
-        self.matched_word_sec = None
+        self.match = None
         if sound_end is None:
             window = (word_sec - WORD_BEFORE_SEC, word_sec + WORD_AFTER_SEC)
         else:
@@ -554,6 +563,7 @@ class VoiceFilter:
             score = max(score, call_score - CALL_PRINT_MARGIN)
         else:
             call_score = -1.0
+        clear = max(profile_score - LEARN_THRESHOLD, call_score - CALL_LEARN_THRESHOLD)
         if profile_score >= self.threshold or call_score >= CALL_LEARN_THRESHOLD:
             self._call_vecs.append(vec)
         if profile_score >= LEARN_THRESHOLD and not self.confirmed:
@@ -568,7 +578,7 @@ class VoiceFilter:
             )
             return False
         if self.confirmed and score >= self.threshold:
-            self.matched_word_sec = word_sec
+            self.match = CallerMatch(word_sec, window, clear >= 0)
         logger.debug("Voice filter: word accepted (score %.2f)", score)
         return True
 

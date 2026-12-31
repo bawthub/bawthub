@@ -78,6 +78,7 @@ export function watchReach(area: Window | HTMLElement, say: (what: Reach) => voi
 export function watchHistory(back: () => void) {
   type Step = { bawthubStep: number; state: unknown };
   const raw = Object.getOwnPropertyDescriptor(History.prototype, "state")!.get!;
+  const history = window.history;
   const push = history.pushState;
   const replace = history.replaceState;
   const here = (): Step | null => { const now = raw.call(history); return now && typeof now.bawthubStep === "number" ? now : null; };
@@ -98,7 +99,7 @@ export function watchHistory(back: () => void) {
   const { back: goBack, go } = history;
   history.back = function () { claim(-1); goBack.call(history); };
   history.go = function (by) { claim(by ?? 0); go.call(history, by); };
-  addEventListener("popstate", (event) => {
+  window.addEventListener("popstate", (event) => {
     const mine = own;
     window.clearTimeout(own);
     own = 0;
@@ -129,17 +130,17 @@ export function focusAfterPress() {
     window.dispatchEvent(new FocusEvent("focus"));
   };
   const doneIn = (wait: number) => { window.clearTimeout(timer); timer = window.setTimeout(done, wait); };
-  addEventListener("pointerdown", () => { window.clearTimeout(timer); pressed = true; }, true);
+  window.addEventListener("pointerdown", () => { window.clearTimeout(timer); pressed = true; }, true);
   // On a touch screen the focus and the click come after this. A drag has no click.
-  addEventListener("pointerup", () => doneIn(400), true);
-  addEventListener("pointercancel", () => doneIn(0), true);
-  addEventListener("click", () => { if (pressed) doneIn(0); }, true);
-  addEventListener("focus", (event) => {
+  window.addEventListener("pointerup", () => doneIn(400), true);
+  window.addEventListener("pointercancel", () => doneIn(0), true);
+  window.addEventListener("click", () => { if (pressed) doneIn(0); }, true);
+  window.addEventListener("focus", (event) => {
     if (event.target !== window || !pressed) return;
     event.stopImmediatePropagation();
     held = true;
   }, true);
-  addEventListener("blur", (event) => { if (event.target === window) held = false; }, true);
+  window.addEventListener("blur", (event) => { if (event.target === window) held = false; }, true);
 }
 
 export type FrameBridgeConfig = {
@@ -190,6 +191,7 @@ export function frameBridge(
   type Own = [name: string, value: string, priority: string];
   let pinned: { el: HTMLElement; top: number; fixed: boolean; ownTop: Own; ownEasing: Own }[] = [];
 
+  const viewer = (window as typeof window & { __bhViewer: Window }).__bhViewer;
   const jump = (left: number, top: number) => window.scrollTo({ left, top, behavior: "instant" });
   const restore = () => { if (config.x || config.y) jump(config.x, config.y + pad); };
   const picked = () => Array.from(document.querySelectorAll("[data-bh-state][aria-pressed=true]"), (el) => el.getAttribute("data-bh-state"));
@@ -211,7 +213,7 @@ export function frameBridge(
     const text = JSON.stringify(message);
     if (text === sent) return;
     sent = text;
-    parent.postMessage(message, "*");
+    viewer.postMessage(message, "*");
   };
   const soon = () => {
     if (queued) return;
@@ -313,13 +315,13 @@ export function frameBridge(
 
   const within = (top: number) => { inner = top; report(); };
   watchInner(within, false);
-  watchReaching(window, (what) => parent.postMessage({ type: config.reach, what }, "*"));
-  const escape = () => parent.postMessage({ type: config.reach, what: "escape" }, "*");
-  addEventListener("keydown", (event) => { if (event.key === "Escape" && !event.defaultPrevented) escape(); });
-  addEventListener("message", (event) => {
+  watchReaching(window, (what) => viewer.postMessage({ type: config.reach, what }, "*"));
+  const escape = () => viewer.postMessage({ type: config.reach, what: "escape" }, "*");
+  window.addEventListener("keydown", (event) => { if (event.key === "Escape" && !event.defaultPrevented) escape(); });
+  window.addEventListener("message", (event) => {
     const data = event.data;
     if (!data) return;
-    if (event.source === parent) {
+    if (event.source === viewer) {
       if (data.type === config.bars && typeof data.pad === "number" && typeof data.cover === "number") makeRoom(data.pad, data.cover);
       // A picture of the page shows the page alone; the viewer asks for its room again afterwards.
       else if (data.type === config.capture) { zoom.reset(); makeRoom(0, 0); }
@@ -339,7 +341,7 @@ export function frameBridge(
   });
   // The sandbox can open neither the app nor a new tab, so the viewer follows links (TASK-4276).
   // On the window, so the page's own handlers and same-page jumps come first.
-  addEventListener("click", (event) => {
+  window.addEventListener("click", (event) => {
     soon();
     if (event.defaultPrevented || event.button) return;
     const link = event.target instanceof Element && event.target.closest("a[href]");
@@ -348,11 +350,11 @@ export function frameBridge(
     try { url = new URL(link.getAttribute("href")!, document.baseURI); } catch { return; }
     if (!/^https?:$/.test(url.protocol)) return;
     event.preventDefault();
-    parent.postMessage({ type: config.link, href: url.href }, "*");
+    viewer.postMessage({ type: config.link, href: url.href }, "*");
   });
-  addEventListener("scroll", () => { report(); hold(); }, { passive: true });
-  addEventListener("resize", soon);
-  addEventListener("load", () => { restore(); report(); });
+  window.addEventListener("scroll", () => { report(); hold(); }, { passive: true });
+  window.addEventListener("resize", soon);
+  window.addEventListener("load", () => { restore(); report(); });
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver(soon);
     observer.observe(page);

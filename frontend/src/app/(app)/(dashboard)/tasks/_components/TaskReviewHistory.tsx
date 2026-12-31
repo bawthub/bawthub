@@ -169,7 +169,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
   }
 
   const content = (
-    <section aria-label="Review history" className="space-y-2">
+    <section data-task-jump={!closedTask && total ? "Review history" : undefined} data-jump-count={total} aria-label="Review history" className="space-y-2">
       <h4 className="text-caption font-semibold uppercase tracking-[0.14em] text-white/55">
         Review history{total > 0 && <span className="normal-case tracking-normal text-white/50"> · {total} review{total === 1 ? "" : "s"}</span>}
       </h4>
@@ -213,5 +213,5 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
   // until the user opens the archive. Unknown counts must not masquerade as 0.
   const count = reviewsQuery.data ? String(Math.max(total, reviews.length)) :
     reviewsQuery.isError ? "unavailable" : "loading…";
-  return closedTask ? <TaskHistoryDisclosure label={`Reviews: ${count}`}>{content}</TaskHistoryDisclosure> : content;
+  return closedTask ? <TaskHistoryDisclosure jump={total ? "Review history" : undefined} label={`Reviews: ${count}`}>{content}</TaskHistoryDisclosure> : content;
 }

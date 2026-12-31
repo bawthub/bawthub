@@ -307,6 +307,7 @@ detail() { printf '%s\n' "$*" >> "$LOG_FILE"; }
 # install.ps1 names a file here, and repeats why this stopped in its own window.
 stop_reason() { [[ -z "${BAWTHUB_STOP_FILE:-}" ]] || printf '%s\n' "$@" 2>/dev/null > "$BAWTHUB_STOP_FILE" || true; }
 die() {
+  set -- "$(say_times "$*")"
   printf '\nCould not finish: %s\n' "$*" >&2
   if [[ -n "$LOG_FILE" ]]; then
     printf 'Details: %s\n' "$LOG_FILE" >&2
@@ -316,6 +317,34 @@ die() {
   stop_reason "$*"
   printf 'Fix the issue above, then run the same command again.\n' >&2
   exit 1
+}
+# Times in a kept message are stored as "after @EPOCH" or "Tried @EPOCH" and put
+# into words only when shown: this computer's local time, or how long from now
+# on a computer set to UTC, whose clock isn't the time where the person is.
+say_times() {
+  local text="$1" re='(after|Tried) @([0-9]{9,11})' word at said left
+  while [[ "$text" =~ $re ]]; do
+    word="${BASH_REMATCH[1]}"; at="${BASH_REMATCH[2]}"
+    # GNU date, then macOS.
+    said="$(date -d "@$at" '+%b %-d at %-I:%M %p %Z' 2>/dev/null || date -r "$at" '+%b %-d at %-I:%M %p %Z')"
+    said="$word $said"
+    if [[ "$said" == *' UTC' ]]; then
+      left=$(( at - $(date +%s) ))
+      if [[ "$word" == Tried ]]; then said="Tried $(about_time $(( -left ))) ago"
+      elif (( left > 0 )); then said="in $(about_time "$left")"
+      else said=now; fi
+    fi
+    text="${text/"$word @$at"/$said}"
+  done
+  printf '%s' "$text"
+}
+about_time() { # $1 = seconds
+  local n=$(( ($1 + 59) / 60 )) unit=minute
+  (( n > 0 )) || n=1
+  (( n < 90 )) || { n=$(( (n + 30) / 60 )); unit=hour; }
+  (( n < 48 )) || [[ "$unit" == minute ]] || { n=$(( (n + 12) / 24 )); unit=day; }
+  (( n == 1 )) || unit+=s
+  printf 'about %s %s' "$n" "$unit"
 }
 # Why the last bootstrap_call failed, as bootstrap told it: the parts that did
 # not start with their reasons, then what to do. False when it gave no reason.
@@ -518,13 +547,14 @@ hardware_report "$os" "$disk" "$memory"
 # Read-only: nothing is uploaded and no Docker setting is changed. Each part
 # is rated on its own, so a small machine still installs the core.
 # Figures measured on a 16 GB Apple M4 MacBook Air with Docker Desktop at 8 GB
-# (the default stack idles at about 4.1 GB inside Docker):
+# (the default stack idles at about 3.5 GB inside Docker), and on Linux:
 #   core (app, agent bridge, embeddings, frontend, ops, database)  2.0 GB idle, 12 GB of images
-#   voice replies (Pocket)  1.3 GB peak, about 3 CPUs while speaking, first
+#   voice replies (Pocket)  0.8 GB peak, about 3 CPUs while speaking, first
 #                           audio in 0.1 s, about 3x faster than real time; 6.8 GB of images
 #   agent tools (browser, crawler)  0.7 GB idle, 11 GB of images
 #   dictation (CPU)  capped at 0.75 GB; not yet verified on Apple Silicon
-#   coding previews  each house may use up to half of Docker's memory
+#   coding previews  each house may use up to half of Docker's memory; a dev
+#                    server takes 0.6 GB and a build beside it 1.1 GB more
 capability() { # NAME STATUS DETAIL; notes any part that is not fully available
   case "$2" in constrained|"not recommended") SHORT_ON_DOCKER=1 ;; esac
   case "$1:$2" in "Voice replies:not recommended"|"Agent web tools:not recommended") SHORT_MEMORY=1 ;; esac
@@ -650,7 +680,7 @@ hardware_report() {
   else
     capability "Chat and bots" available ""
   fi
-  # Voice replies: core plus 1.3 GB peak and about 3 CPUs while speaking.
+  # Voice replies: core plus 0.8 GB peak and about 3 CPUs while speaking.
   if (( memory < 3 * gb )); then
     voice="not recommended:give Docker 4 GB or more in $resources, or turn voice off in Change settings"
   elif (( memory < VOICE_MIN_MIB * 1048576 )) || [[ -n "$cpus" && "$cpus" -lt 4 ]]; then
@@ -678,12 +708,13 @@ hardware_report() {
     tools="available:"
   fi
   capability "Agent web tools" "${tools%%:*}" "${tools#*:}"
-  # Coding previews: measured comfortable at an 8 GB Docker allocation
-  # (reported as about 7.7 GB). Their build-time peak is not yet measured.
+  # Coding previews: an 8 GB Linux computer without swap froze when a bot ran a
+  # dev server beside everything else (TASK-5062). A nominal 10 GB machine
+  # reports about 9.7 GB.
   if (( memory < 6 * gb )); then
-    previews="not recommended:set HOUSES=0 in tenant.env, or give Docker 8 GB or more"
-  elif (( memory < 7 * gb + gb / 2 )); then
-    previews="constrained:large previews may be slow; 8 GB for Docker recommended in $resources"
+    previews="not recommended:set HOUSES=0 in tenant.env, or give Docker 10 GB or more"
+  elif (( memory < 9 * gb + gb / 2 )); then
+    previews="constrained:room for one app at a time; 10 GB for Docker recommended in $resources"
   else
     previews="available:"
   fi
@@ -2130,7 +2161,7 @@ uninstall() {
 # Everything is read from the web container, so it also works on an installation
 # older than this script, and a new address or code needs nothing kept in step.
 look_at_install() {
-  local env_file="${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" project ids facts state port
+  local env_file="${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" project ids facts state port tries=3
   INSTALL_STATE=none; OPEN_URL=""; OPEN_LINK=""; SETUP_CODE=""; OPEN_PORT=""; REFUSED=""; SILENT_URL=""
   [[ -f "$env_file" ]] || return 0
   if [[ -z "${TENANT_ENV:-}" && -f "${DIR%/}/deploy/.first-install-pending" ]]; then INSTALL_STATE=unfinished; return 0; fi
@@ -2159,13 +2190,42 @@ look_at_install() {
   OPEN_LINK="$OPEN_URL"
   refused_address || true
   [[ "$INSTALL_STATE" == running ]] || return 0
-  settle_address "$OPEN_URL" "$OPEN_PORT" 1
+  ! just_started "${ids%%$'\n'*}" || tries=6
+  # First, as this waits for a BawtHub that is still starting.
+  state="$(owner_state "$tries")"
+  settle_address "$OPEN_URL" "$OPEN_PORT" "$tries"
   OPEN_LINK="$OPEN_URL"
-  state="$(curl --noproxy '*' -fsS --max-time 5 "http://localhost:$OPEN_PORT/api/setup/owner" 2>/dev/null \
-    | sed -n -E 's/.*"state":"([a-z]+)".*/\1/p')" || state=""
   case "$state" in ''|done) return 0 ;; esac
   SETUP_CODE="$(fact BAWTHUB_OWNER_SETUP_CODE)"
   if setup_code_valid "$SETUP_CODE"; then OPEN_LINK="$OPEN_URL/setup#code=$SETUP_CODE"; else SETUP_CODE=""; fi
+}
+# Whether container $1 has been up for less than five minutes.
+just_started() {
+  local re='^Up (Less than|[0-9]+ second|About a minute|[1-4] minute)'
+  [[ "$(docker ps --filter "id=$1" --format '{{.Status}}' 2>/dev/null)" =~ $re ]]
+}
+# Where first-run setup stands (absent, pending, claimed or done), or nothing
+# when BawtHub doesn't say: no answer is not "done". With $1 at 6 it has only
+# just started, as after the PC turns on, so give it up to three minutes.
+owner_state() {
+  local reply state try=1 until=$(( SECONDS + 180 ))
+  while :; do
+    reply="$(curl --noproxy '*' -sS --max-time 5 --write-out '\n%{http_code}' "http://localhost:$OPEN_PORT/api/setup/owner" 2>/dev/null)" || true
+    state="$(sed -n -E 's/.*"state":"([a-z]+)".*/\1/p' <<< "$reply")"
+    # 404: a BawtHub from before this question.
+    [[ -z "$state" && "${reply##*$'\n'}" != 404 ]] || break
+    if (( $1 < 6 )); then (( try < $1 )) || break
+    else (( SECONDS < until && try < 60 )) || break; fi
+    if (( try == 1 && $1 == 6 )); then
+      case "$OPEN_PRINT" in
+        facts) printf 'WAIT=starting\n' >&4 ;;
+        link) ;;
+        *) printf '  BawtHub is still starting. Waiting for it to answer...\n' >&2 ;;
+      esac
+    fi
+    try=$((try + 1)); sleep 3
+  done
+  printf '%s' "$state"
 }
 ORIGIN_RE='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[0-9]{1,5})?/?$'
 setup_code_valid() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ && ${#1} -le 512 ]]; }
@@ -2240,7 +2300,7 @@ refused_note() {
   [[ -n "$REFUSED" ]] || return 0
   if [[ "$REFUSED" == '?' ]]; then printf '\n  The free HTTPS address was not set up.\n'
   else printf '\n  The address you asked for, "%s", was not set up.\n' "$REFUSED"; fi
-  printf '  %s\n' "$REFUSED_WHY"
+  printf '  %s\n' "$(say_times "$REFUSED_WHY")"
   if (( TTY_AVAILABLE )); then printf '  To try again, run the install line again and choose:\n  %s\n' "$(retry_choice)"
   else printf '  To try again, run: %s\n' "$(configure_command --retry-address)"; fi
   [[ -n "$(manifest_value HTTPS_DOMAIN)" ]] || printf "  Until then, you can't use the microphone or passkeys in BawtHub on other devices.\n"
@@ -2300,7 +2360,7 @@ open_in_browser() {
 open_bawthub() {
   local again="run the install line again" see="" try
   [[ "$DIR" == /* ]] || DIR="$PWD/$DIR"
-  look_at_install
+  look_at_install 4>&1
   if [[ "$OPEN_PRINT" == facts ]]; then
     printf 'STATE=%s\nADDRESS=%s\nSETUP=%s\nRETRY=%s\n' "$INSTALL_STATE" "$OPEN_URL" \
       "$( [[ -z "$SETUP_CODE" ]] || printf needed)" "$( [[ -z "$REFUSED" ]] || retry_choice)"
@@ -2914,9 +2974,9 @@ try_managed_https() {
     return 0
   fi
   { IFS= read -r wanted; IFS= read -r reason; } < "$result.why" || true
-  detail "Free HTTPS name skipped: ${reason:-status $status}"
+  detail "Free HTTPS name skipped: $(say_times "${reason:-status $status}")"
   # The full reason is printed with the final summary, now and on every open.
-  save_refused "$wanted" "${reason:-The name service did not answer.} (Tried $(date '+%b %-d at %-I:%M %p').)"
+  save_refused "$wanted" "${reason:-The name service did not answer.} (Tried @$(date +%s).)"
   step_note "No free HTTPS name this time; continuing without it"
 }
 

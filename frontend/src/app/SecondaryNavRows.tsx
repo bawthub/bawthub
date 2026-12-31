@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useMouseDragScroll } from "@/lib/toolbarScroll";
-import { edgeFadeMask } from "@/lib/ui/ViewTabs";
+import { SideArrows } from "@/lib/ui/SideArrows";
 
 /** Clear space between the section's tabs and the page's toolbar on a shared row (gap-6). */
 export const SHARED_ROW_GAP_PX = 24;
@@ -41,8 +41,8 @@ export function FilterCount({ count }: { count: number }) {
  * The section's tabs and the page's toolbar (its views, then its controls).
  * They share one row when the pane has room for all of it; otherwise the tabs
  * keep their own row and the toolbar becomes one row under them that scrolls
- * sideways (TASK-3777). Controls never wrap, shrink to icons or move into a
- * menu to fit.
+ * sideways (TASK-3777), with arrows for a mouse and no scrollbar of its own.
+ * Controls never wrap, shrink to icons or move into a menu to fit.
  *
  * Both layouts are the same elements restyled, so a resize keeps typed text,
  * focus and open menus. The widths compared don't depend on the layout shown,
@@ -57,17 +57,9 @@ export default function SecondaryNavRows({ left, views, right, rightLabel }: {
   const barRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [shared, setShared] = useState(false);
-  const [edges, setEdges] = useState({ left: false, right: false });
   const dragScroll = useMouseDragScroll();
   const hasViews = Boolean(views);
   const hasControls = Boolean(right);
-
-  const measureEdges = useCallback(() => {
-    const box = scrollerRef.current;
-    if (!box) return;
-    const next = { left: box.scrollLeft > 1, right: box.scrollLeft + box.clientWidth < box.scrollWidth - 1 };
-    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
-  }, []);
 
   // Measured before paint: on mount, and whenever the pane, a tab's label or a
   // control's natural width changes.
@@ -83,17 +75,15 @@ export default function SecondaryNavRows({ left, views, right, rightLabel }: {
         toolbar: parts.map((part) => part.getBoundingClientRect().width),
         available: bar.clientWidth,
       }));
-      measureEdges();
     };
     measure();
     const observer = new ResizeObserver(() => flushSync(measure));
     for (const el of [bar, tabs, scroller, ...parts]) observer.observe(el);
     return () => observer.disconnect();
-  }, [hasViews, hasControls, measureEdges]);
+  }, [hasViews, hasControls]);
 
   const header = hasViews || hasControls;
   const oneRow = shared && header;
-  const mask = oneRow ? undefined : edgeFadeMask(edges.left, edges.right);
   return (
     <div ref={barRef} data-nav-rows={oneRow ? "one" : "two"} className={`@container/navbar ${oneRow ? "flex items-center gap-6 px-1.5 py-0.5" : ""}`}>
       {/* On its own row the strip fits itself to the bar, with a More menu
@@ -101,30 +91,33 @@ export default function SecondaryNavRows({ left, views, right, rightLabel }: {
       <div className={`flex min-h-11 min-w-0 items-center gap-1 ${oneRow ? "flex-1" : "w-full px-1.5 py-0.5"}`} data-section-bar>{left}</div>
       {header ? (
         <div
-          ref={scrollerRef}
-          data-page-header-row
-          onScroll={measureEdges}
-          {...dragScroll}
-          // Positioned, so controls' absolute sr-only labels scroll inside it;
-          // outside, they'd let focus scroll the whole bar, tabs included.
           // The minimized bot strip only covers the row above, so this row
           // runs the bar's full width under it (TASK-3882).
           // On a phone held sideways this row is level with the camera cutout,
           // so it scrolls between the side safe areas. An open bot list
           // already covers the right one.
-          className={oneRow ? "relative shrink-0" : "relative overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-white/[0.07] [scrollbar-color:#547089_transparent] ml-[env(safe-area-inset-left,0px)] mr-[max(0px,calc(env(safe-area-inset-right,0px)-var(--app-bot-row-clear,0px)))] [html[data-bot-strip]_&]:mr-[calc(env(safe-area-inset-right,0px)-var(--app-bot-row-clear,0px))]"}
-          style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
+          className={oneRow ? "relative shrink-0" : "relative border-t border-white/[0.07] ml-[env(safe-area-inset-left,0px)] mr-[max(0px,calc(env(safe-area-inset-right,0px)-var(--app-bot-row-clear,0px)))] [html[data-bot-strip]_&]:mr-[calc(env(safe-area-inset-right,0px)-var(--app-bot-row-clear,0px))]"}
         >
-          <div className={`flex min-h-11 items-center gap-2 ${oneRow ? "" : "w-max min-w-full px-1.5 py-0.5"}`}>
-            {views ? <div data-toolbar-part className="flex shrink-0 items-center">{views}</div> : null}
-            {right ? (
-              // Beside views the controls take the right; alone under the tabs
-              // they start at the left edge, not across a dead gap.
-              <div data-toolbar-part role="toolbar" aria-label={rightLabel} className={`${views ? "ml-auto " : ""}flex shrink-0 items-center gap-1.5`}>
-                {right}
-              </div>
-            ) : null}
+          <div
+            ref={scrollerRef}
+            data-page-header-row
+            {...dragScroll}
+            // Positioned, so controls' absolute sr-only labels scroll inside it;
+            // outside, they'd let focus scroll the whole bar, tabs included.
+            className={oneRow ? "relative" : "relative overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-hide [mask-image:var(--side-fade)] pointer-fine:scroll-px-10"}
+          >
+            <div className={`flex min-h-11 items-center gap-2 ${oneRow ? "" : "w-max min-w-full px-1.5 py-0.5"}`}>
+              {views ? <div data-toolbar-part className="flex shrink-0 items-center">{views}</div> : null}
+              {right ? (
+                // Beside views the controls take the right; alone under the tabs
+                // they start at the left edge, not across a dead gap.
+                <div data-toolbar-part role="toolbar" aria-label={rightLabel} className={`${views ? "ml-auto " : ""}flex shrink-0 items-center gap-1.5`}>
+                  {right}
+                </div>
+              ) : null}
+            </div>
           </div>
+          {oneRow ? null : <SideArrows row={scrollerRef} label="toolbar" leftClass="left-1.5 top-2" rightClass="right-1.5 top-2" />}
         </div>
       ) : null}
     </div>

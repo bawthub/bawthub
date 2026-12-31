@@ -432,7 +432,7 @@ export interface BotPresetRow {
   reason?: string;
   /** `no_chat_model`: nothing in the library may be this bot's model automatically.
    *  `needs_coordinator`: waits for the install's first coordinator.
-   *  `name_taken`: another bot, not a coordinator, has the coordinator's ID. */
+   *  `name_taken`: the ID belongs to another bot, or to a deleted one whose data is still here; a new name fixes it. */
   code?: string;
   endpoint_id?: number;
   endpoint?: string;

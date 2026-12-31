@@ -75,6 +75,41 @@ function frame(at: number, unread: number) {
 }
 const push = async (at: number, unread: number) => { await act(async () => frame(at, unread)); await settle(); };
 
+test("rows keep their place while the panel is open, and a dismissed alert goes at once", async (t) => {
+  const bell = await mount(t);
+  const alert = (key: string) => ({ key, label: `Alert ${key}`, severity: "WARNING", reason: "down", startedAt: null });
+  const row = (id: string, minute: number) => ({
+    id, botId: "bot-a", turnId: `turn-${id}`, title: `Row ${id}`, body: "done", severity: "INFO", metadata: null, readAt: null,
+    createdAt: `2030-01-01T00:0${minute}:00.000Z`,
+  });
+  const arrives = (at: number, items: unknown[]) => act(async () => {
+    window.dispatchEvent(new window.CustomEvent("app:notification-changed", { detail: {
+      _type: "notification_changed", user_id: "user-a", at, items, read: null, unread_by_bot: counts(items.length),
+    } }) as never);
+  });
+  const listed = () => (document.body.textContent ?? "").match(/Alert (one|two|three)|Row [ab]/g) ?? [];
+  const toggle = () => act(async () => bell.host.querySelector("button")!.click());
+  try {
+    health.push(alert("one"), alert("two"));
+    await bell.show(true);
+    await arrives(2_000, [row("a", 1)]);
+    await toggle();
+    assert.deepEqual(listed(), ["Alert one", "Alert two", "Row a"]);
+
+    health.splice(0, 1);
+    health.push(alert("three"));
+    await arrives(3_000, [row("b", 2)]);
+    assert.deepEqual(listed(), ["Alert one", "Alert two", "Row a"]);
+
+    await act(async () => (document.querySelector('[aria-label="Dismiss Alert one"]') as HTMLElement).click());
+    assert.deepEqual(listed(), ["Alert two", "Row a"]);
+
+    await toggle();
+    await toggle();
+    assert.deepEqual(listed(), ["Alert two", "Alert three", "Row b", "Row a"]);
+  } finally { health.length = 0; await bell.end(); }
+});
+
 test("a remounted bell clears on Mark all and still shows what comes next, without another read", async (t) => {
   const bell = await mount(t);
   try {

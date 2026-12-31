@@ -26,7 +26,7 @@ export function watchPinch(send: (pinch: Pinch) => void) {
     for (let el = event.target instanceof Element ? event.target : null; el; el = el.parentElement) if (getComputedStyle(el).touchAction === "none") return true;
     return false;
   };
-  addEventListener("touchstart", (event) => {
+  window.addEventListener("touchstart", (event) => {
     end();
     if (event.touches.length !== 2 || theirs(event)) return;
     from = read(event);
@@ -34,7 +34,7 @@ export function watchPinch(send: (pinch: Pinch) => void) {
     last = { phase: "start", x: from.x, y: from.y, dx: 0, dy: 0, ratio: 1 };
     send(last);
   }, { passive: true });
-  addEventListener("touchmove", (event) => {
+  window.addEventListener("touchmove", (event) => {
     if (!from || !last || event.touches.length !== 2) return;
     if (event.defaultPrevented) { end(); return; }
     if (event.cancelable) event.preventDefault();
@@ -42,6 +42,6 @@ export function watchPinch(send: (pinch: Pinch) => void) {
     last = { ...last, phase: "move", dx: now.sx - from.sx, dy: now.sy - from.sy, ratio: now.apart / from.apart };
     send(last);
   }, { passive: false });
-  addEventListener("touchend", end, { passive: true });
-  addEventListener("touchcancel", end, { passive: true });
+  window.addEventListener("touchend", end, { passive: true });
+  window.addEventListener("touchcancel", end, { passive: true });
 }

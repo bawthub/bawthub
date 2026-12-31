@@ -13,13 +13,14 @@
 // TASK-3124: pills stay compact (avatar, name, status, owned count); the
 // task chip that sat beside each bot (TASK-1754) made them too wide.
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { requestBotActions } from "@/app/(app)/botActionsRequest";
 import { useLongPress } from "@/app/(app)/longPress";
 import { BotBadge } from "@/app/chat/BotBadge";
 import { BotRelayPulse } from "@/app/notifications/BotRelayPulse";
 import { getPalette, type BotColorMap, type BotColorPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
+import { SideArrows } from "@/lib/ui/SideArrows";
 import type { BotRecord } from "@/lib/useBots";
 import { useSteadyOrder } from "@/lib/useSteadyOrder";
 
@@ -56,6 +57,7 @@ export function BoardFleet({
   // TASK-3518: pills keep their place while the board is open, so turn
   // starts and ends don't reshuffle them; the status dot shows who's working.
   const ordered = useSteadyOrder(liveOrder, (bot) => bot.slug, !activityLoading && executing !== null);
+  const row = useRef<HTMLUListElement>(null);
   if (bots.length === 0) return null;
 
   return (
@@ -63,21 +65,25 @@ export function BoardFleet({
       <p className="pb-1 text-caption font-medium text-white/75">
         Fleet · {activityLoading ? "Checking activity…" : executing === null ? "Activity unavailable" : `${count} executing`}
       </p>
-      <ul aria-label="Agent fleet, filter by owner" className="flex shrink-0 gap-1 overflow-x-auto overscroll-x-contain pb-1 scrollbar-hide touch-pan-x">
-        {ordered.map((bot) => (
-          <li key={bot.slug} className="shrink-0">
-            <FleetCard
-              bot={bot}
-              palette={getPalette(colorMap, bot.color)}
-              working={executing === null ? null : active.has(bot.slug)}
-              count={assigned.get(bot.slug) ?? 0}
-              on={selected === bot.slug}
-              dimmed={selected !== null && selected !== bot.slug}
-              onSelect={onSelect}
-            />
-          </li>
-        ))}
-      </ul>
+      <div className="relative">
+        <ul ref={row} aria-label="Agent fleet, filter by owner" className="flex shrink-0 gap-1 overflow-x-auto overscroll-x-contain pb-1 scrollbar-hide touch-pan-x pointer-fine:scroll-px-8 pointer-fine:[mask-image:var(--side-fade)]">
+          {ordered.map((bot) => (
+            <li key={bot.slug} className="shrink-0">
+              <FleetCard
+                bot={bot}
+                palette={getPalette(colorMap, bot.color)}
+                working={executing === null ? null : active.has(bot.slug)}
+                count={assigned.get(bot.slug) ?? 0}
+                on={selected === bot.slug}
+                dimmed={selected !== null && selected !== bot.slug}
+                onSelect={onSelect}
+              />
+            </li>
+          ))}
+        </ul>
+        {/* Half in the page's side padding, so they cover little of a pill. */}
+        <SideArrows row={row} label="fleet" leftClass="-left-4 sm:-left-5 top-2" rightClass="-right-4 sm:-right-5 top-2" />
+      </div>
     </div>
   );
 }

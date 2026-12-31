@@ -566,9 +566,9 @@ esac
         self.assertEqual(result.returncode, 75)
         self.assertIn("only a few new names per day", result.stderr)
         # A time, not a wait: the installer shows this again on later days.
-        self.assertRegex(
-            result.stderr, r"Try again after [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+\."
-        )
+        found = re.search(r"Try again after @(\d+)\.", result.stderr)
+        assert found
+        self.assertAlmostEqual(int(found[1]) - time.time(), 61091 + 59, delta=30)
         self.assertNotIn("did not update DNS", result.stderr)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux host route fixture")
@@ -591,11 +591,13 @@ esac
             "--name",
             "hub",
             BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            TZ="America/New_York",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         shown = result.stdout + result.stderr
         self.assertEqual(shown.count("only a few new names per day"), 1, shown)
-        self.assertIn("Try again after ", result.stdout)
+        when = r"[A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M E[SD]T"
+        self.assertRegex(result.stdout, rf"Try again after {when}\. \(Tried {when}\.\)")
         self.assertNotIn(" hours", result.stdout)
         self.assertIn(
             f'bash "{self.dir}/deploy/install.sh" configure --retry-address',
@@ -2050,6 +2052,12 @@ esac
         self.assertEqual(self.manifest_settings().get("AGENT_TOOLS", "1"), "1")
         self.assertEqual(self.bootstrap_calls(), ["up"])
 
+    def test_eight_gb_has_room_for_one_app_at_a_time(self):
+        result = self.run_install(FAKE_MEMORY=str(int(7.8 * 1024**3)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"Voice replies\s+available")
+        self.assertRegex(result.stdout, r"Coding previews\s+constrained\s+.*10 GB")
+
     def test_arm_docker_marks_dictation_experimental(self):
         result = self.run_install(FAKE_ARCH="aarch64")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2530,6 +2538,83 @@ esac
                 note = "you can't use the microphone"
                 self.assertEqual(note in ran.stdout, not domain)
 
+    def test_a_kept_time_is_said_as_a_wait_on_a_computer_set_to_utc(self):
+        env = self.installed()
+        now = int(time.time())
+        for ahead, said in (
+            (17 * 3600, "Try again in about 17 hours."),
+            (20 * 60 - 30, "Try again in about 20 minutes."),
+            (-60, "Try again now."),
+        ):
+            with self.subTest(ahead=ahead):
+                (self.env_file.parent / ".lan-name.refused").write_text(
+                    f"sample\nTry again after @{now + ahead}. (Tried @{now - 7200}.)\n\n"
+                )
+                shown = self.run_install("open", TZ="UTC", **env).stdout
+                self.assertIn(f"{said} (Tried about 2 hours ago.)", shown)
+                self.assertNotIn("@", shown)
+
+    def starting(self, env: dict[str, Any], silent: int) -> dict[str, Any]:
+        """BawtHub's container came up just now and stays silent for some questions."""
+        curl = self.bin / "curl"
+        body = curl.read_text().split("\n", 1)[1]
+        self._exe(
+            curl,
+            '#!/bin/sh\ncase "$*" in */api/setup/owner)\n'
+            '  echo x >> "$HOME/asked"\n'
+            f'  [ "$(wc -l < "$HOME/asked")" -gt {silent} ] || exit 7 ;; esac\n' + body,
+        )
+        docker = self.bin / "docker"
+        body = docker.read_text().split("\n", 1)[1]
+        self._exe(
+            docker,
+            '#!/bin/sh\ncase "$*" in "ps --filter id=web-container --format {{.Status}}")\n'
+            '  echo "${FAKE_UP:-Up 40 seconds (health: starting)}"; exit ;; esac\n'
+            + body,
+        )
+        self._exe(self.bin / "sleep", "#!/bin/sh\n")
+        return env
+
+    def test_a_bawthub_still_starting_is_not_taken_for_a_finished_setup(self):
+        env = self.starting(self.installed("pending"), silent=8)
+        facts = self.run_install("open", "--facts", **env).stdout
+        self.assertEqual(
+            facts,
+            "WAIT=starting\nSTATE=running\nADDRESS=http://localhost:3000\n"
+            "SETUP=needed\nRETRY=\n",
+        )
+        (self.root / "home/asked").unlink()
+        self.assertEqual(
+            self.run_install("open", "--link", **env).stdout,
+            "http://localhost:3000/setup#code=SAMP-CODE\n",
+        )
+        (self.root / "home/asked").unlink()
+        status, output = self.run_terminal([("Choose [1]:", "5")], **env)
+        self.assertEqual(status, 0, output)
+        self.assertIn("still starting", output)
+        self.assertIn("1) Finish setup", output)
+        # One that has been up for longer is broken, not starting: ask it briefly.
+        (self.root / "home/asked").unlink()
+        self.run_install("open", "--facts", FAKE_UP="Up 2 hours", **env)
+        self.assertEqual((self.root / "home/asked").read_text().count("x"), 3)
+
+    def test_one_slow_answer_does_not_turn_the_address_into_localhost(self):
+        env = self.installed("pending", FAKE_ORIGIN="https://hub.example.test")
+        curl = self.bin / "curl"
+        self._exe(
+            curl,
+            curl.read_text().replace(
+                "*/api/setup/owner)",
+                '*https://hub.*) [ -e "$HOME/slow" ] || { : > "$HOME/slow"; exit 28; } ;;'
+                " */api/setup/owner)",
+            ),
+        )
+        self._exe(self.bin / "sleep", "#!/bin/sh\n")
+        shown = self.run_install("open", **env).stdout
+        self.assertTrue((self.root / "home/slow").exists())
+        self.assertIn("Open: https://hub.example.test", shown)
+        self.assertNotIn("did not answer", shown)
+
     def test_an_address_that_does_not_answer_here_opens_localhost_and_says_why(self):
         env = self.installed("pending", FAKE_ORIGIN="https://hub.example.test")
         curl = self.bin / "curl"
@@ -2537,6 +2622,7 @@ esac
             "*/api/setup/owner)", "*https://hub.*) exit 6 ;; */api/setup/owner)"
         )
         self._exe(curl, answers)
+        self._exe(self.bin / "sleep", "#!/bin/sh\n")
         status, output = self.run_terminal([], args=("open",), **env)
         self.assertEqual(status, 0, output)
         self.assertIn("Open: http://localhost:3000", output)
@@ -6132,6 +6218,117 @@ Write-Output 'carried on'
                 self.assertIn("Restart this PC", out)
                 self.assertNotIn("carried on", out)
                 self.assertEqual(calls.count("start-task"), 2)
+
+
+class WindowsRestartForWslTests(unittest.TestCase):
+    """TASK-5036: a PC that never had WSL is asked to restart, and carries on."""
+
+    PS1 = (DEPLOY / "install.ps1").read_text()
+
+    def test_no_line_assigns_over_a_parameter(self):
+        # Names ignore case: `$resume = "text"` threw on the -Resume switch.
+        head = self.PS1[self.PS1.index("\nparam(") :]
+        head = head[: head.index(")\n")]
+        names = re.findall(r"\](?:\$)(\w+)", head)
+        self.assertIn("Resume", names)
+        text = "|".join(name for name in names if f"[switch]${name}" in head)
+        self.assertEqual(
+            re.findall(rf"(?im)^\s*\$(?:{text})\s*=\s*[\"'].*", self.PS1), []
+        )
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
+    def test_wsl_waiting_for_a_restart_is_not_ready(self):
+        part = self.PS1[self.PS1.index("function Test-Wsl2Runs {") :]
+        part = part[: part.index("function Test-Distro {")]
+        for status, service, want in (
+            ("$true", "'vmcompute'", "True"),
+            ("$true", "$null", "False"),  # wsl --status passes before the restart
+            ("$false", "'vmcompute'", "False"),
+        ):
+            done = subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-Command",
+                    f"function Test-WslReady {{ {status} }}\n"
+                    f"function Get-Service {{ {service} }}\n{part}Test-Wsl2Runs",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={**os.environ, "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"},
+            )
+            self.assertEqual(done.stdout.strip(), want, done.stderr)
+
+    def run_steps(self, start: str, end: str, setup: str) -> str:
+        part = self.PS1[self.PS1.index(start) :]
+        part = part[: part.index(end)]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        script = Path(tmp.name) / "step.ps1"
+        script.write_text(
+            "$ErrorActionPreference = 'Stop'\n"
+            "$SelfUrl = 'https://example.com/install.ps1'\n"
+            "$ReasonFile = '/nonexistent/reason'; $Me = 'PC\\sam'\n"
+            "$Quiet = $false; $Update = $false\n"
+            'function Say([string]$Text) { Write-Output "say: $Text" }\n'
+            "function Stop-Install([string]$Message) "
+            '{ Write-Host "stopped: $Message"; exit 1 }\n'
+            f"{setup}\n{part}\nWrite-Output 'carried on'\n"
+        )
+        done = subprocess.run(
+            ["pwsh", "-NoProfile", "-File", str(script)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={**os.environ, "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"},
+        )
+        self.assertEqual(done.stderr, "")
+        return done.stdout
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
+    def test_one_restart_is_asked_for_then_it_stops_with_what_to_do(self):
+        for resume, ready, wanted, unwanted in (
+            ("$false", "$false", ["armed", "restarting"], ["stopped", "carried on"]),
+            ("$true", "$false", ["stopped: WSL is still"], ["armed", "restarting"]),
+            ("$true", "$true", ["carried on"], ["armed", "restarting", "stopped"]),
+        ):
+            with self.subTest(resume=resume, ready=ready):
+                out = self.run_steps(
+                    "# ── 4. WSL 2",
+                    "# ── 5. Settings",
+                    f"$Resume = {resume}; $Elevated = $true; $wslReady = $false\n"
+                    "function wsl.exe { 'done' }\n"
+                    "function Test-VirtualizationError { $false }\n"
+                    f"function Test-Wsl2Runs {{ {ready} }}\n"
+                    "function Set-ItemProperty { Write-Host 'armed' }\n"
+                    "function Read-Host { 'y' }\n"
+                    "function Restart-Computer { Write-Host 'restarting' }",
+                )
+                for text in wanted:
+                    self.assertIn(text, out)
+                for text in unwanted:
+                    self.assertNotIn(text, out)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
+    def test_the_administrator_window_knows_it_is_resuming(self):
+        for resume in ("$true", "$false"):
+            with self.subTest(resume=resume):
+                out = self.run_steps(
+                    "# ── 3. Administrator",
+                    "# ── 4. WSL 2",
+                    f"$Resume = {resume}\n"
+                    "function Test-Admin { $false }\n"
+                    "function Get-ScriptFile { 'install.ps1' }\n"
+                    "function Remove-Item { }\n"
+                    "function Read-Host { }\n"
+                    "function Start-Process { [CmdletBinding()] "
+                    "param($FilePath, $Verb, $ArgumentList, [switch]$Wait, "
+                    "[switch]$PassThru)\n"
+                    '  Write-Host "args: $ArgumentList"; @{ ExitCode = 3 } }',
+                )
+                self.assertIn("args: ", out)
+                self.assertEqual("-Resume" in out, resume == "$true")
 
 
 class WindowsStartupTaskTests(unittest.TestCase):

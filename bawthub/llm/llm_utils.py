@@ -342,6 +342,7 @@ class StatelessLLMStream:
         avatar_visible: bool = False,
         on_notice: Callable[[str], Awaitable[None]] | None = None,
         session_id: str | None = None,
+        user_message_id: str | None = None,
     ):
         self.endpoint = endpoint or LLMEndpoint()
         self.model = LLM_MODEL or "default"
@@ -397,7 +398,7 @@ class StatelessLLMStream:
         self.on_accepted: Callable[[], None] | None = None
         # A stream instance belongs to one voice turn. Make its canonical IDs
         # available before the HTTP request.
-        self.user_message_id = str(uuid.uuid4())
+        self.user_message_id = user_message_id or str(uuid.uuid4())
         self.assistant_message_id = str(uuid.uuid4())
 
     async def _tell(self, text: str, *, failed: bool = False) -> None:

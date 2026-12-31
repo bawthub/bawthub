@@ -26,12 +26,14 @@ import { isRecord } from "../lib/systemRoutes";
 import { fileCheck, refuseFile } from "../lib/repoFileAccess";
 import { realPathInside } from "../lib/repoFileBoundary";
 import { createRepoFileRoutes } from "./repos-files";
-import { loadRepoDiff, loadRepoStatus, repoAbsPath, REPOS_ROOT, RefusedRepoDiffError, resolveRepoPath, StaleRepoDiffError } from "../lib/repoGit";
+import { botFolderOf, loadRepoDiff, loadRepoStatus, repoAbsPath, REPOS_ROOT, RefusedRepoDiffError, resolveRepoPath, StaleRepoDiffError } from "../lib/repoGit";
 
 export const repoRoutes = new Hono<AppEnv>();
 
 repoRoutes.route("/", createRepoFileRoutes(REPOS_ROOT, async (id) => {
   const resolved = await repoAbsPath(id);
+  const botFolder = resolved && botFolderOf(resolved.abs);
+  if (botFolder) return { abs: resolved.abs, root: botFolder };
   // Linked worktrees may also have a host-path alias. Reads use only the
   // equivalent relative path in the existing REPOS_ROOT mount.
   const abs = resolved ? resolveRepoPath(resolved.repo.path) : null;

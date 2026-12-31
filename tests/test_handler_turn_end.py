@@ -125,6 +125,30 @@ async def test_a_replaced_connection_sends_nothing_for_a_reply_already_begun(
 
 
 @pytest.mark.asyncio
+async def test_the_page_is_told_which_message_the_words_become(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-5047: before the request, so the page knows the message when it lands."""
+    made: list[str] = []
+
+    class LLM(_fake_llm(["Sure."])):
+        def __init__(self, user_message_id: str, **_: Any) -> None:
+            made.append(user_message_id)
+
+    handler = _handler(monkeypatch, LLM, FakeTTSQuest(FakeTTS()))
+    reply = await handler._begin_reply()  # pyright: ignore[reportPrivateUsage]
+    states: list[ora.BawtHubConversationState] = []
+    while not handler.output_queue.empty():
+        event = handler.output_queue.get_nowait()
+        if isinstance(event, ora.BawtHubConversationState):
+            states.append(event)
+    await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
+    assert made and [(e.state, e.user_message_id) for e in states] == [
+        ("waiting_llm", made[0])
+    ]
+
+
+@pytest.mark.asyncio
 async def test_handler_passes_selected_chat_session_to_request(
     monkeypatch: pytest.MonkeyPatch,
 ):

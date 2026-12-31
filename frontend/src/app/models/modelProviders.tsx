@@ -124,9 +124,14 @@ export function shownEligibility<T extends { state: string }>(eligibility: T | n
   return eligibility && vendor === OLLAMA_CLOUD && eligibility.state === "local" ? { ...eligibility, state: "ok" } : eligibility ?? null;
 }
 
+/** The key both routes of the one Ollama server share; any other access is its own connection. */
+export function connectionKey<T extends string | null | undefined>(accessKey: T): T | typeof OLLAMA_CHAT_ACCESS {
+  return accessKey === OLLAMA_AGENT_ACCESS ? OLLAMA_CHAT_ACCESS : accessKey;
+}
+
 /** The same connection, counting one Ollama server's two routes as one. */
 export function isSameConnection(a: string | null | undefined, b: string | null | undefined): boolean {
-  return a === b || (isOllamaAccess({ key: a }) && isOllamaAccess({ key: b }));
+  return connectionKey(a) === connectionKey(b);
 }
 
 /** Routes whose access-path key, not auth/protocol, names them. */

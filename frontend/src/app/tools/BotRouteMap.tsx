@@ -3,7 +3,7 @@ import { KeyRound } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import ProviderIcon from "@/app/models/ProviderIcon";
 import { DROP_HIGHLIGHT, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
-import { endpointVendor, providerDisplayName } from "@/app/models/modelProviders";
+import { connectionKey, endpointVendor, providerDisplayName } from "@/app/models/modelProviders";
 import { JobModelChip } from "@/app/tools/JobModelChip";
 import type { JobModel } from "@/app/tools/jobModel";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
@@ -76,7 +76,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
       const endpoint = bot.endpoint_id == null ? undefined : endpointById.get(bot.endpoint_id);
       const route = botRouteSummary(bot, endpoint, endpoint ? billingByKey.get(endpoint.access_path_key) : undefined,
         endpoint ? accountLabel(endpoint.access_path_key, accounts) : undefined);
-      const key = endpoint ? `${endpoint.id}:${route.label}` : "none";
+      const key = endpoint ? `${endpoint.model_key}@${connectionKey(endpoint.access_path_key)}:${route.label}` : "none";
       const group = byKey.get(key) ?? {
         key,
         model: endpoint ? modelByKey.get(endpoint.model_key)?.display_name || endpoint.display_name || endpoint.model_key : null,

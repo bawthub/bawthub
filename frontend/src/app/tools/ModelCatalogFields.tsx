@@ -1,6 +1,8 @@
 import { isGgufRoute } from "./modelCatalogCombined";
 import { Plus, X } from "lucide-react";
 import { Button, Input, PopupShell, Select, Textarea, Notice } from "@/lib/ui";
+import { oneRoutePerServer } from "@/app/models/addModelRoutes";
+import { oneOllamaRoute } from "@/app/models/endpointOptions";
 import { accessPathQualifier, providerDisplayName } from "@/app/models/modelProviders";
 import { isLocalAccess } from "@/app/models/modelProviders";
 import ProviderAccountsPanel from "@/app/providers/ProviderAccounts";
@@ -10,7 +12,7 @@ import { accessKeyFor, withCurrentOption, AUTH_OPTIONS, ENGINE_OPTIONS, PROVIDER
 
 export function SetupSheet({ error, providerKey, value, onChange, onSave, onClose, saving, models, accessPaths }: { error?: string; providerKey: string | null; value: typeof EMPTY_ENDPOINT; onChange: (v: typeof EMPTY_ENDPOINT) => void; onSave: () => void; onClose: () => void; saving: boolean; models: CatalogModel[]; accessPaths: ModelAccessPath[] }) {
   const model = models.find((item) => item.key === value.model_key);
-  const matchingAccess = accessPaths.filter((access) => !providerKey || access.vendor === providerKey);
+  const matchingAccess = oneRoutePerServer(accessPaths.filter((access) => !providerKey || access.vendor === providerKey), value.access_key);
   // Shared shell: full screen with safe areas on phones, right-side drawer on desktop.
   // z-popup keeps the previous layer, below shared notifications and Select menus.
   return <PopupShell label="Model settings" onClose={onClose} closeDisabled={saving} presentation="drawer" overlayClassName="bg-black/65 backdrop-blur-sm" panelClassName="bg-slate-950 sm:w-[28rem]">
@@ -36,9 +38,10 @@ function PricingThresholdField({ value, onChange }: { value: string; onChange: (
 function ReadOnlyValue({ label, value }: { label: string; value: string }) { return <div><p className="text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]">{label}</p><code className="mt-1 block truncate rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 text-caption text-white/45">{value}</code></div>; }
 export function CombinedModelEditor({ value, onChange, onSave, saving, routes }: { value: typeof EMPTY_COMBINED; onChange: (value: typeof EMPTY_COMBINED) => void; onSave: () => void; saving: boolean; routes: ModelEndpoint[] }) {
   const isLocal = routes.some((route) => isLocalAccess({ key: route.access_path_key, engine_kind: route.engine_kind }));
+  const connections = oneOllamaRoute(routes).length;
   const supportsDirectTools = routes.some((route) => route.protocol === "chat-completions");
   return <div className="space-y-4">
-    {routes.length > 1 ? <p className="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 py-2 text-caption text-white/40">Changes apply to all {routes.length} {providerDisplayName(value.vendor)} runtimes for this model.</p> : null}
+    {connections > 1 ? <p className="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 py-2 text-caption text-white/40">Changes apply to all {connections} {providerDisplayName(value.vendor)} runtimes for this model.</p> : null}
     <Field label="Display name"><Input value={value.display_name} onChange={(event) => onChange({ ...value, display_name: event.target.value })} /></Field>
     <Field label="Description"><Textarea autoGrow minRows={2} value={value.description} onChange={(event) => onChange({ ...value, description: event.target.value })} /></Field>
     {routes.length ? <div className="border-t border-white/[0.08] pt-4">

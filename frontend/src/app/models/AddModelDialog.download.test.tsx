@@ -20,9 +20,25 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const version = (tags: string[], size: string | null, context_length: number | null) => ({ tags, size, context_length, input: "Text" });
 const sample4 = [version(["latest", "9b"], "6GB", 131072), version(["70b"], "40GB", 131072), version(["70b-cloud"], null, 131072)];
 
+/** Hugging Face holds seven models that can chat, the first behind a login. */
+function huggingFace(q: string): Response {
+  if (q === "busy") return json({ detail: "Hugging Face is limiting searches right now." }, 502);
+  const names = Array.from({ length: 7 }, (_, index) => `Maker/Tiny-${index + 1}B`);
+  return json({ models: /tiny|maker/i.test(q) ? names.map(name => ({ name, description: "", badges: ["pictures"] })) : [] });
+}
+function huggingFaceModel(url: URL): Response {
+  assert.equal(url.searchParams.get("access"), "sample-ollama", "the server decides what fits");
+  if (url.searchParams.get("name")!.includes("Maker/Paint")) return json({ detail: "Maker/Paint makes pictures, so it can't chat in Ollama." }, 404);
+  const file = (label: string, size: string, more: object) => ({ ...version([`Tiny-1B-${label}.gguf`], size, 131072), label, ...more });
+  return json({ name: "huggingface.co/Maker/Tiny-1B", tag: null, notice: { text: "Log in first.", url: "https://huggingface.co/Maker/Tiny-1B" },
+    versions: [file("Q4", "4GB", { fits: true }), file("Q8", "8GB", { fits: true, suggested: true }), file("F16", "16GB", { fits: false })] });
+}
+
 /** llm-bawt's library answers for a made-up library that holds sample4, an embedding model and one the server won't list. */
 function library(url: URL): Response {
+  if (url.searchParams.get("source") === "huggingface") return huggingFace(url.searchParams.get("q")!);
   if (url.pathname.endsWith("/versions")) {
+    if (url.searchParams.get("name")!.includes("huggingface.co/")) return huggingFaceModel(url);
     const [name, tag] = url.searchParams.get("name")!.split(":");
     if (name === "sample-embed" || name === "unlisted") return json({ name, tag: tag ?? null, versions: [version(["latest"], "300MB", 2048)] });
     return name === "sample4" ? json({ name, tag: tag ?? null, versions: sample4 }) : json({ detail: `Ollama's library has no model named ${name}.` }, 404);
@@ -40,11 +56,11 @@ const access = { id: 1, key: "sample-ollama", vendor: "ollama", protocol: "ollam
 function pullServer() {
   let asOf = Date.now();
   const calls: string[] = [];
-  const state = { pulls: [] as Array<Record<string, unknown>>, calls, onServer: ["sample3:8b"], listFails: false,
+  const state = { pulls: [] as Array<Record<string, unknown>>, calls, onServer: ["sample3:8b"], names: {} as Record<string, string>, listFails: false,
     emit: () => act(async () => { emitAppEvent("app:ollama-pulls-changed", { _type: "ollama_pulls_changed", as_of: ++asOf, pulls: state.pulls }); await new Promise(resolve => setTimeout(resolve, 30)); }),
     respond(url: URL, init?: RequestInit): Response {
       if (url.pathname.includes("/ollama/library")) return library(url);
-      if (!url.pathname.includes("/ollama/pulls")) return state.listFails ? json({ detail: "down" }, 502) : json({ models: state.onServer.map(id => ({ id, name: id })) });
+      if (!url.pathname.includes("/ollama/pulls")) return state.listFails ? json({ detail: "down" }, 502) : json({ models: state.onServer.map(id => ({ id, name: state.names[id] ?? id })) });
       const method = init?.method ?? "GET";
       if (method !== "GET") calls.push(`${method} ${url.pathname.split("/pulls")[1]}`);
       if (method === "DELETE") state.pulls = state.pulls.filter(item => !url.pathname.endsWith(String(item.id)));
@@ -146,6 +162,65 @@ test("the picker searches Ollama's library and downloads only real models (TASK-
     await server.emit();
     assert.equal(dialog().querySelector('button[aria-pressed="true"]')?.textContent, "sample4:9b", "the new model is selected");
     assert.equal(dialog().querySelector<HTMLInputElement>('input[type="number"]')!.value, "131072", "context window comes from the library");
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test("Hugging Face models are found, compared and downloaded in the same place (TASK-5064)", async t => {
+  const server = pullServer();
+  mockCatalog(t, server);
+  const { AddModelDialog } = await import("./AddModelDialog");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const text = () => document.querySelector('[role="dialog"]')!.textContent!;
+  const group = (name: string) => document.querySelector<HTMLElement>(`section[aria-label="From ${name}"]`);
+  const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'));
+  const click = async (start: string) => { await act(async () => buttons().find(b => (b.getAttribute("aria-label") ?? b.textContent!).startsWith(start))!.click()); await settle(); };
+  const search = async (value: string) => {
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 380)); });
+  };
+  const listed = () => buttons().filter(b => b.textContent!.startsWith("Maker/")).length;
+  try {
+    await act(async () => root.render(<AddModelDialog open onClose={() => {}} suggestedProvider="ollama" suggestedAccessKey="sample-ollama" lockAccess />));
+    await settle(); await settle(); await settle();
+
+    await search("busy");
+    assert.match(group("Hugging Face")!.textContent!, /limiting searches/);
+    await search("sample");
+    assert.match(group("Ollama's library")!.textContent!, /sample4/, "one source empty or down leaves the other");
+    assert.match(group("Hugging Face")!.textContent!, /no chat model for Ollama matching "sample"/);
+
+    await search("tiny");
+    assert.equal(listed(), 5);
+    await click("Show all 7 from Hugging Face");
+    assert.equal(listed(), 7);
+    await search("https://huggingface.co/Maker");
+    assert.ok(group("Ollama's library") === null, "a Hugging Face link isn't looked up at Ollama");
+    assert.equal(listed(), 7, "an owner's models are all listed");
+    await search("https://huggingface.co/Maker/Paint");
+    assert.match(text(), /Maker\/Paint makes pictures, so it can't chat in Ollama\./);
+
+    await search("tiny");
+    await click("Maker/Tiny-1B");
+    assert.equal(group("Ollama's library")!.hidden, true, "only the opened model shows");
+    assert.match(text(), /Q8Suggested8GB · fits the graphics card.*Q44GB · fits.*F1616GB · too big for the graphics card/);
+    assert.match(text(), /Log in first\./);
+    assert.equal(group("Hugging Face")!.querySelector("a")!.getAttribute("href"), "https://huggingface.co/Maker/Tiny-1B");
+
+    const id = "huggingface.co/Maker/Tiny-1B:Tiny-1B-Q8.gguf";
+    await click("Download Maker/Tiny-1B Q8");
+    assert.equal(server.pulls[0].model, id);
+    server.pulls = [{ ...server.pulls[0], name: "Tiny 1B Q8", state: "done", percent: 100 }];
+    server.onServer.push(id);
+    server.names[id] = "Tiny 1B Q8";
+    await server.emit();
+    assert.equal(document.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!.value, "Tiny 1B Q8");
+    assert.match(document.querySelector('button[aria-pressed="true"]')!.textContent!, /^Tiny 1B Q8/, "the new model is selected by its readable name");
+    assert.ok(group("Hugging Face") === null, "nothing is left to search for");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

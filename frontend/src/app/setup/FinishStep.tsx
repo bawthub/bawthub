@@ -1,5 +1,6 @@
 import ComputerAccessPopup from "@/app/computerAccess/ComputerAccessPopup";
 import ComputerAccessRow from "@/app/computerAccess/ComputerAccessRow";
+import { useAwayAccess } from "@/app/(app)/(dashboard)/tools/settings/phone-app/useAwayAccess";
 import { modelUse } from "@/app/start/installRows";
 import { useJobModel } from "@/app/tools/jobModel";
 import { Notice } from "@/lib/ui/Notice";
@@ -17,6 +18,12 @@ import type { InstallStatus } from "./useInstallStatus";
 import type { SetupConnections } from "./useSetupConnections";
 import type { TopicState } from "@/app/start/useTopicCheck";
 import type { SetupLineup } from "./useSetupLineup";
+
+/** Names the bot only where one can do it: BawtHub on Linux itself, as Settings › Phone app says. */
+function TailscaleHelp({ name }: { name: string }) {
+  const { view } = useAwayAccess();
+  return view?.botSetup ? <>ask {name} to help you set up Tailscale</> : <>set up Tailscale</>;
+}
 
 /** Pick the first job, review the choices, and finish or retry a lineup that is being created. */
 export function FinishStep({ botMode, contactName, newInstall, adminReady, connections, lineup, install, draft, firstJob, onFirstJob, topicCheck, finalizing, finalizeError, agentCreated, awayNext, onAwayNext, onEditBots, onRecheck, onOpenBot }: {
@@ -102,7 +109,7 @@ export function FinishStep({ botMode, contactName, newInstall, adminReady, conne
       </dl>
       <section aria-label="Away from home" className="space-y-1 rounded-lg border border-white/10 bg-white/[0.025] p-3 text-body leading-6 text-white/75">
         <h3 className="font-semibold text-white/90">Away from home</h3>
-        <p>We recommend a home VPN. After setup, check the one you have or ask {contactName ?? "your bot"} to help you set up Tailscale.</p>
+        <p>We recommend a home VPN. After setup, check the one you have or {adminReady ? <TailscaleHelp name={contactName ?? "your bot"} /> : "set up Tailscale"}.</p>
         <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-white/85">
           <input type="checkbox" className="h-5 w-5 shrink-0 accent-cyan-300" checked={awayNext} disabled={finalizing || lineupApplying} onChange={(event) => onAwayNext(event.target.checked)} />
           Open Settings › Phone app when I finish

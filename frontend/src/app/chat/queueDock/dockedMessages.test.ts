@@ -71,7 +71,7 @@ test("the timing says what each one waits for", () => {
   const says = (reason: WaitReason | null, extra = {}) => queueTiming(reason, { steering: false, busy: true, ...extra });
   assert.equal(says(null, { steering: true }), "After current step");
   assert.equal(says({ kind: "turn_running", gate: null }), "After current turn");
-  assert.equal(says({ kind: "live_call", gate: null }), "After call");
+  assert.equal(says({ kind: "live_call", gate: null }), "When call is quiet");
   assert.equal(says({ kind: "system_hold", gate: "user_stop" }), "Paused after Stop");
   assert.equal(says({ kind: "system_hold", gate: "quiesce" }), "After restart");
   assert.equal(says({ kind: "system_hold", gate: "quiesce" }, { operation: "app update" }), "After app update");

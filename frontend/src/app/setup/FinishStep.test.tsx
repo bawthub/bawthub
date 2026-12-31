@@ -10,10 +10,11 @@ import { FinishStep } from "./FinishStep";
 type Props = ComponentProps<typeof FinishStep>;
 const noop = () => {};
 
-function render(rows: BotPresetRow[], { jobs = null as string | null, teamModels = [] as unknown[], smallJobs = false } = {}) {
+function render(rows: BotPresetRow[], { jobs = null as string | null, teamModels = [] as unknown[], smallJobs = false, botSetup = undefined as boolean | undefined } = {}) {
   const client = new QueryClient();
   client.setQueryData(["runtime-settings", "global"], { settings: jobs ? [{ key: "maintenance_model", value: jobs }] : [] });
   client.setQueryData(["model-catalog", "endpoints", "scope", "jobs"], [{ id: 9, model_key: "small", access_path_key: "openrouter", display_name: "Small Model" }]);
+  if (botSetup !== undefined) client.setQueryData(["away-access"], { botSetup });
   const lineup = { lineupPending: false, presets: null, presetEndpoints: {}, presetError: null, presetResults: null,
     plannedRows: rows, presetName: (row: BotPresetRow) => row.name } as unknown as Props["lineup"];
   const connections = { eligibleEndpoints: [], teamModels, modelIssue: null, connection: { billing: "claude-plan", small_jobs: smallJobs } } as unknown as Props["connections"];
@@ -50,8 +51,12 @@ test("a bot that already exists is a plain line, not a warning", () => {
 });
 
 test("setup's last step offers the away from home card, unticked", () => {
-  const html = render([row("Rook", {})]);
+  const html = render([row("Rook", {})], { botSetup: true });
   assert.match(html, /We recommend a home VPN\. After setup, check the one you have or ask Rook to help you set up Tailscale\./);
+  // On Windows and Mac a bot can't, and the page it opens says so.
+  for (const botSetup of [false, undefined]) {
+    assert.match(render([row("Rook", {})], { botSetup }), /check the one you have or set up Tailscale\.<\/p>/);
+  }
   assert.match(html, /type="checkbox"(?![^>]*checked)[^>]*\/>Open Settings › Phone app when I finish/);
 });
 

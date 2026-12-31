@@ -53,6 +53,20 @@ test("the phone app's dictation sends the final wording by itself", async () => 
   assert.equal(sent(), 1);
 });
 
+test("the phone app's dictation counts as running until its last words are in (TASK-5039)", async () => {
+  const { isDictationRunning } = await import("./dictationActivity");
+  assert.equal(isDictationRunning(), false);
+  const { api } = dictate();
+  assert.equal(isDictationRunning(), true);
+  api.stop();
+  assert.equal(isDictationRunning(), true, "still finishing");
+  emit({ state: "final", text: "Move the panel." });
+  assert.equal(isDictationRunning(), false);
+  api.toggle();
+  emit({ state: "error", error: "failed" });
+  assert.equal(isDictationRunning(), false, "a failure ends it too");
+});
+
 test("a review that never reached the phone's screen sends nothing", async () => {
   const { sent } = dictate();
   done();

@@ -177,9 +177,8 @@ export function ReasoningPane({
     // On Min the card is folded even while it lingers, so a tap is a plain toggle.
     if (minimized) { setLingerUntil(0); pick(!manualOpen); return; }
     if (runStreaming) { return; }
-    // Tapping a thought that is still lingering keeps it open. Past its reading
-    // time it is only waiting to leave the view, so a tap closes it.
-    if (lingering && !manualOpen) { setLingerUntil(0); pick(Date.now() < lingerUntil); return; }
+    // A tap folds a finished thought even during its reading time.
+    if (lingering && !manualOpen) { setLingerUntil(0); pick(false); return; }
     pick(!manualOpen);
   };
   const onPointerEnter = (e: React.PointerEvent) => {

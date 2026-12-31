@@ -6,7 +6,7 @@ import { ChatStreamProvider, useChatStream } from "./ChatStreamContext";
 import { VoiceCallProvider } from "../../VoiceCallContext";
 import { useSendMessage, type UseSendMessageArgs } from "./useSendMessage";
 import { useComposerSubmitPending } from "./useComposerSubmitPending";
-import { acquireComposerSubmit, isComposerSubmitPending } from "./composerSubmitGate";
+import { acquireComposerSubmit, isComposerSubmitPending } from "@/lib/composerSubmitGate";
 import { NEW_CONVERSATION_TIMEOUT_MS, watchNewConversationSubmit } from "./newConversationSubmit";
 import ComposerNewChatButton from "../ComposerNewChatButton";
 import { notify } from "@/lib/notifications/notify";

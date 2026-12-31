@@ -261,7 +261,7 @@ export default function ReviewPanel({
   const inline = variant === "inline";
 
   return (
-    <div className={inline ? "w-full" : "rounded-xl border border-amber-400/20 bg-amber-500/5 overflow-hidden"}>
+    <div data-task-jump={inline ? undefined : "Review"} className={inline ? "w-full" : "rounded-xl border border-amber-400/20 bg-amber-500/5 overflow-hidden"}>
       {!inline && (
         <div className="flex items-center gap-2 px-3 py-2 border-b border-amber-400/10">
           <Eye className="h-3 w-3 text-amber-400" />

@@ -692,7 +692,9 @@ function HtmlFrame({ html, title, saved = null, earlier = false }: { html: strin
     allowed.current = framed.paths;
   }, [framed]);
   // A new frame each time: reloading the old one would add a step to the browser's Back (TASK-4273).
-  return <iframe key={framed.load} ref={frame} srcDoc={framed.doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
+  // Native print() targets just this document. Browsers group it with other dialogs;
+  // neither that permission nor blob downloads need access to the app's origin.
+  return <iframe key={framed.load} ref={frame} srcDoc={framed.doc} sandbox="allow-scripts allow-downloads allow-modals" title={title} className="h-full w-full border-0 bg-white" />;
 }
 
 /** The description: up to three lines, then Read all opens the rest over the viewer. */

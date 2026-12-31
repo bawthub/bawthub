@@ -115,7 +115,7 @@ export default function TaskStepsSection({ steps, closedTask = false }: { steps:
   const numberOf = new Map(steps.map((step, index) => [step.id, index + 1]));
 
   const content = (
-    <section aria-labelledby={headingId} className="space-y-2">
+    <section data-task-jump={closedTask ? undefined : "Steps"} aria-labelledby={headingId} className="space-y-2">
       <div className="flex items-baseline justify-between gap-2">
         <h4 id={headingId} className="text-caption font-semibold uppercase tracking-[0.14em] text-white/55">Steps</h4>
         <span className="text-caption text-white/55">{done} of {steps.length} done</span>
@@ -144,7 +144,7 @@ export default function TaskStepsSection({ steps, closedTask = false }: { steps:
     </section>
   );
   return closedTask ? (
-    <TaskHistoryDisclosure label={`Work log: ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}>
+    <TaskHistoryDisclosure jump="Steps" label={`Work log: ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}>
       {content}
     </TaskHistoryDisclosure>
   ) : content;

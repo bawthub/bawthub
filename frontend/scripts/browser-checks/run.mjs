@@ -57,6 +57,7 @@ const CHECKS = [
   { name: "menu-still-mouse", module: "/src/app/_components/menuStillMouse.browser.tsx", run: "verifyMenuStillMouse" },
   { name: "settings-page-groups", module: "/src/app/_components/settingsPageGroups.browser.tsx", run: "verifySettingsPageGroups" },
   { name: "board-beside-chat", module: "/src/app/(app)/(dashboard)/tasks/board/boardBesideChat.browser.tsx", run: "verifyBoardBesideChat" },
+  { name: "board-side-scroll", module: "/src/app/(app)/(dashboard)/tasks/board/boardSideScroll.browser.tsx", run: "verifyBoardSideScroll", touch: true, viewports: [{ width: 1440, height: 900 }, { width: 1024, height: 900 }, { width: 390, height: 844 }], seconds: 25 },
   { name: "typing-popup-notices", module: "/src/app/notifications/typingPopupNotices.browser.tsx", run: "verifyTypingPopupNotices" },
   { name: "mermaid-diagram", module: "/src/lib/mermaidDiagram.browser.tsx", run: "verifyMermaidDiagram" },
   { name: "page-chrome", module: "/src/app/pageChrome.browser.tsx", run: "verifyPageChrome" },
@@ -111,7 +112,7 @@ await server.listen();
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
 const launch = () => chromium.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--disable-dev-shm-usage", `--host-resolver-rules=MAP ${PLAIN_HTTP_HOST} 127.0.0.1`],
+  args: ["--no-sandbox", "--disable-dev-shm-usage", "--autofill-server-url=http://127.0.0.1:9/", `--host-resolver-rules=MAP ${PLAIN_HTTP_HOST} 127.0.0.1`],
 });
 
 const queue = selected.flatMap((check) => (check.viewports ?? (check.once ? VIEWPORTS.slice(0, 1) : VIEWPORTS))
@@ -191,6 +192,7 @@ async function runCheck(browser, { name, module, run, touch, plainHttp }, viewpo
   const page = await browser.newPage({ viewport, hasTouch: phone, isMobile: phone });
   // The real mouse, for checks where what is under a resting pointer matters.
   await page.exposeFunction("__movePointer", (x, y) => page.mouse.move(x, y));
+  await page.exposeFunction("__mouseButton", (press) => page.mouse[press]());
   await page.exposeFunction("__tap", (x, y) => page.mouse.click(x, y));
   // A shorter window, and the edges a phone keeps for its notch and home bar.
   const cdp = await page.context().newCDPSession(page);

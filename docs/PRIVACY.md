@@ -248,7 +248,7 @@ Each one gets what bots do with it, and your key or sign-in for it. None is conn
 | MCP servers | Whatever a bot sends the tool. BawtHub also asks each one, about every 30 minutes, whether it's another BawtHub |
 | Another BawtHub you connect | Messages between the bots, and your install's ID and name. It's contacted about twice a minute |
 | Skill sources you add | A request for the files |
-| Ollama's library | The model you search for or download. [Ollama's policy](https://ollama.com/privacy) |
+| Ollama's library and Hugging Face, once you connect Ollama | What you type in the model search under **Add model**, which goes to both, and the model you download. [Ollama's policy](https://ollama.com/privacy), [Hugging Face's policy](https://huggingface.co/privacy) |
 | S3 storage | Your uploaded files, if you choose it instead of your own disk |
 | Home Assistant, Nextcloud, Sonarr, Radarr, SABnzbd, host access, monitors | What you point them at. Usually your own devices |
 | Tailscale | A separate app. See [Tailscale's policy](https://tailscale.com/privacy-policy) |

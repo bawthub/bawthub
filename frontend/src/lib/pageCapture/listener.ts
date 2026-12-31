@@ -7,7 +7,11 @@
 export const CAPTURE_REQUEST = "playground:capture";
 export const CAPTURE_REPLY = "playground:captured";
 
-export const CAPTURE_LISTENER = `<script>addEventListener("message",function(e){var d=e.data;`
-  + `if(e.source!==parent||!d||d.type!==${JSON.stringify(CAPTURE_REQUEST)}||typeof d.source!=="string")return;`
+// A classic script's var or function named parent can replace window.parent.
+// Run before page code, without preventing the page from using that name.
+export const REMEMBER_VIEWER = `if(!Object.prototype.hasOwnProperty.call(window,"__bhViewer"))Object.defineProperty(window,"__bhViewer",{value:window.parent});`;
+
+export const CAPTURE_LISTENER = `<script>${REMEMBER_VIEWER}window.addEventListener("message",function(e){var d=e.data;`
+  + `if(e.source!==window.__bhViewer||!d||d.type!==${JSON.stringify(CAPTURE_REQUEST)}||typeof d.source!=="string")return;`
   + `var s=document.createElement("script");s.textContent="("+d.source+")("+JSON.stringify({id:d.id,prefix:d.prefix,source:d.source,listener:d.listener})+")";`
   + `document.documentElement.append(s);s.remove();});</script>`;

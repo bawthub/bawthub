@@ -41,6 +41,7 @@ const DIRECT_STORAGE: Record<string, string> = {
   "src/app/chat/reasoning/floatingReasoningGeometry.ts": "window position per bot",
   "src/app/chat/queuedEdit.ts": "a queued message open for editing",
   "src/app/chat/useChatUiStore.ts": "unsent drafts and open panes",
+  "src/app/chat/savedAttachments.ts": "unsent attachments still to be removed",
   "src/app/chat/sideChat/sideChatStore.ts": "open side chats",
   "src/lib/useUndoStep.ts": "undo state",
   "src/app/tools/useProviderExpansion.ts": "open provider groups; the reader takes the storage as an argument",

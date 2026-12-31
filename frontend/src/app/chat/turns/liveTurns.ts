@@ -11,6 +11,7 @@ import { noteTurnLane } from "../sideChat/sideChatStore";
 import { threadShowsSession } from "../threads/privateSessions";
 import type { RunningTurnRow, TurnLogRecord } from "../turnLogs";
 import { useChatStore, type LiveTurnInfo } from "../useChatStore";
+import { useQueuedSteers } from "./queuedSteers";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns, type StartingTurn } from "./startingQueuedTurns";
 
 type LiveTurnState = Pick<ReturnType<typeof useChatStore.getState>, "activeTurnsByBot" | "liveTurnInfo">;
@@ -69,6 +70,12 @@ export function trackRunningTurn(botId: string, turn: TurnLogRecord & { id: stri
   if (userMessageId) {
     store.setTurnMessageMapping(botId, turn.id, userMessageId);
     useStartingOrdinaryTurns.getState().end(userMessageId); // as turn_start does
+  }
+  // TASK-5042: a page opened after they were sent never saw their "queued" events.
+  for (const steer of turn.waiting_steers ?? []) {
+    useQueuedSteers.getState().lifecycle({
+      ...steer, bot_id: botId, user_id: turn.user_id ?? "", turn_id: turn.id, state: "queued", user_authored: true,
+    });
   }
 }
 

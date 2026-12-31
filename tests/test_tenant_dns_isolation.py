@@ -204,10 +204,18 @@ def test_every_tenant_service_clears_the_dns_search_domain_and_caps_its_logs(
         "BAWT_WORKSPACE_DOOR_PORT",
         "BAWT_WORKSPACE_SECRET_FILE",
         "BAWT_WORKSPACE_REFUSED",
+        "BAWT_WORKSPACE_READER",
         "CLAUDE_CODE_SKILLS_PATH",
         "SKILL_SOURCES_CURRENT",
     }, label
     assert workspace["cap_drop"] == ["ALL"], label
+    # TASK-5058: Repos shows the bots' projects from there, and never writes to them.
+    seen = [
+        m for m in services["frontend"]["volumes"] if m["source"] == "workspace-files"
+    ]
+    assert [(m["target"], m.get("read_only")) for m in seen] == [
+        ("/workspace", True)
+    ], label
     capped = {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}
     uncapped = [name for name, svc in services.items() if svc.get("logging") != capped]
     assert uncapped == [], f"{label}: services whose logs can fill the disk"

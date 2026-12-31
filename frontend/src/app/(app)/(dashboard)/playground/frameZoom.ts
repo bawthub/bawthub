@@ -112,7 +112,7 @@ export function frameZoom(limits: { min: number; max: number }, room: () => numb
     window.scrollTo({ left: x, top: Math.max(0, y + (window.scrollY || y > 0 ? room() : 0)), behavior: "instant" });
     changed();
   };
-  addEventListener("resize", () => { if (base && window.innerWidth !== base.window) reset(); });
+  window.addEventListener("resize", () => { if (base && window.innerWidth !== base.window) reset(); });
 
   return {
     /** 1 when the page is as it was made. */

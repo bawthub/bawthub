@@ -1,6 +1,6 @@
 // Drag a sideways-scrolling row (a toolbar, Home's bots) with the mouse
 // (TASK-3777). Touch pans natively; a mouse without a sideways wheel has only
-// the thin scrollbar.
+// this and the row's arrows (SideArrows).
 
 import { useRef, type DragEvent, type MouseEvent, type PointerEvent } from "react";
 import { MOUSE_DRAG_START_PX } from "./mouseDragStart";
@@ -9,8 +9,17 @@ import { MOUSE_DRAG_START_PX } from "./mouseDragStart";
 const inside = (event: { currentTarget: HTMLElement; target: EventTarget }) =>
   event.currentTarget.contains(event.target as Node);
 
-/** Spread on the scrolling element, which has `data-dragging` while it is dragged. */
-export function useMouseDragScroll() {
+/** A press on an element's own scrollbar is the browser's drag. */
+const onScrollbar = (el: Element, event: { clientX: number; clientY: number }) => {
+  const box = el.getBoundingClientRect();
+  return event.clientX - box.left >= el.clientLeft + el.clientWidth || event.clientY - box.top >= el.clientTop + el.clientHeight;
+};
+
+/**
+ * Spread on the scrolling element, which has `data-dragging` while it is dragged.
+ * `startsOn` limits where a drag may begin; without it, anywhere but a field.
+ */
+export function useMouseDragScroll(startsOn?: (target: Element, row: HTMLElement) => boolean) {
   const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null);
   const swallowClick = useRef(false);
   const end = (event: PointerEvent<HTMLElement>) => {
@@ -25,8 +34,9 @@ export function useMouseDragScroll() {
       if (event.pointerType !== "mouse" || event.button !== 0 || box.scrollWidth <= box.clientWidth + 1) return;
       // Dragging in a field selects its text; a native select opens its list.
       if (!inside(event) || (event.target as Element).closest("input, select, textarea")) return;
-      // A press on the scrollbar itself is the browser's own drag.
-      if (event.clientY - box.getBoundingClientRect().top >= box.clientTop + box.clientHeight) return;
+      const target = event.target as Element;
+      if (startsOn && (!startsOn(target, box) || onScrollbar(target, event))) return;
+      if (onScrollbar(box, event)) return;
       drag.current = { x: event.clientX, start: box.scrollLeft, moved: false };
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {

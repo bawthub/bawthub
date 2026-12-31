@@ -1,10 +1,9 @@
 import { useCallback, useState } from "react";
 
 /**
- * Counts the bot switches seen on this page, so the light is only there while
- * there is one to announce. A switch stays due until its light has come and
- * gone: one cut short by another avatar or a graphics reset is shown again on
- * the new head.
+ * Counts the bot switches seen on this page, so the placard is only there while
+ * there is one to announce. A switch stays due until its placard has come and
+ * gone: one cut short by another avatar or a graphics reset is shown again.
  *
  * `ready` is whether her model is up. The bot she opens with isn't a switch,
  * nor is one that settles while the page first loads.

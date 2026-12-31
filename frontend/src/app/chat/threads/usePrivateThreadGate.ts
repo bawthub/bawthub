@@ -3,10 +3,11 @@
 /**
  * TASK-4096: closing the tab ends a private conversation, as its bar says.
  *
- * Nothing can be sent from a closing tab reliably, so the next tab to open the
- * address ends it: before the pane loads anything, a tab that was not in the
- * conversation (`privateTab`) checks whether another tab has it open. If one
- * has, this tab joins it; if none has, it is over and is deleted unseen.
+ * The app ends it soon after the last tab closes (`privatePresence`). Before the
+ * pane loads anything, a tab that was not in the conversation (`privateTab`)
+ * checks whether another page has it open, giving a reloading one time to come
+ * back. If one has, this tab joins it; if none has, it goes to the main chat and
+ * the app ends the conversation.
  *
  * TASK-4335: the same look finds an address whose conversation was removed. It
  * goes to the bot's main chat and says so, instead of an empty chat that
@@ -16,25 +17,31 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "@/lib/routing";
 import { notify } from "@/lib/notifications/notify";
 import { useAppResync } from "@/lib/appResync";
-import { endUnlessOpen, enterPrivateThread, tabIsInPrivateThread } from "./privateTab";
+import { lookAtPrivateThread } from "./privatePresence";
+import { enterPrivateThread, RELOAD_WAIT_MS, tabIsInPrivateThread, tabsInPrivateThread } from "./privateTab";
 import { threadScopeKey, useThreadStore } from "./useThreadStore";
 
 export type PrivateThreadGate = "open" | "checking" | "failed";
 type Verdict = "open" | "failed";
 
-/** Whether this tab may show the thread; ends a private one nobody has open. */
+/** Whether this tab may show the thread: a private one only while some page has it open. */
 export async function checkThread(botId: string, userId: string | null, threadId: string): Promise<Verdict | "ended" | "gone"> {
   if (tabIsInPrivateThread(threadId)) return "open";
-  const { getThread, lookUpThread, deleteThread } = useThreadStore.getState();
+  const { getThread, lookUpThread } = useThreadStore.getState();
   try {
     const held = getThread(botId, userId, threadId);
     const found = held ? (held.private ? "private" : "saved") : await lookUpThread(botId, userId, threadId);
     // Before the user is known the server answers for its default one, whose "gone" proves nothing.
     if (found === "gone" && userId) return "gone";
     if (found !== "private") return "open";
-    const ended = await endUnlessOpen(threadId, () => deleteThread(botId, userId, threadId));
-    if (ended === "elsewhere") { enterPrivateThread(threadId); return "open"; }
-    return ended ? "ended" : "failed";
+    const isOpen = async () => Object.keys(await tabsInPrivateThread(threadId)).length > 0
+      || await lookAtPrivateThread(threadId, botId, userId);
+    if (!await isOpen()) {
+      await new Promise((resolve) => setTimeout(resolve, RELOAD_WAIT_MS));
+      if (!await isOpen()) return "ended";
+    }
+    enterPrivateThread(threadId);
+    return "open";
   } catch { return "failed"; }
 }
 

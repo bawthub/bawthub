@@ -142,6 +142,25 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     await show(b, { selectedUser: "other-viewer", sessionId: "explicit-thread" });
     assert.equal(requests.length, beforeThread + 1);
     assert.equal(requests.at(-1)?.searchParams.get("session_id"), "explicit-thread");
+    // TASK-5066: a thread's rows stay out of the main chat, by way of another
+    // bot, after the pane unmounts (a visit to another page), and under a live stream.
+    const main = { selectedUser: "other-viewer" }, thread = { ...main, sessionId: "explicit-thread" };
+    const secret = () => useChatStore.getState().upsertMessage(b, { id: "private-row", role: "user", content: "secret", timestamp: 1700000200 });
+    const shown = () => useChatStore.getState().getBotState(b).messages.map((m) => m.id);
+    secret();
+    await show(a); await show(b, main);
+    assert.deepEqual(shown(), [`${b}-row`], "by way of another bot");
+    await show(b, thread); secret();
+    await act(async () => root.render(null)); await show(b, main);
+    assert.deepEqual(shown(), [`${b}-row`], "after the pane unmounts");
+    await show(b, thread); secret();
+    await show(b, { ...main, anyBotStreamActive: true });
+    assert.deepEqual(shown(), [`${b}-row`], "under a live stream");
+    await show(a);
+    const beforeWarm = requests.length;
+    await show(b, main);
+    assert.equal(requests.length, beforeWarm, "and the main chat is reused as before");
+
     await show(a);
     useChatStore.getState().setNewerPagination(b, true, null);
     const beforeAnchor = requests.length;

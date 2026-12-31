@@ -1,10 +1,4 @@
-import { accessPathQualifier, endpointVendor, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, OLLAMA_CLOUD, providerDisplayName } from "@/app/models/modelProviders";
-
-/** Tells one Ollama server's two routes apart where both are listed. */
-const OLLAMA_ROUTE_LABELS: Record<string, string> = {
-  [OLLAMA_CHAT_ACCESS]: "Ollama · Chat bots",
-  [OLLAMA_AGENT_ACCESS]: "Ollama · Agents",
-};
+import { accessPathQualifier, endpointVendor, isLocalAccess, isOllamaAccess, isSameConnection, LLAMA_SERVER_ACCESS, namedAccessPathLabel, OLLAMA_CLOUD, providerDisplayName } from "@/app/models/modelProviders";
 
 type ProviderGroup = { key: string; models: readonly unknown[] };
 
@@ -82,6 +76,7 @@ function baseLaneLabel(access: LaneAccess, accountLabel?: string): string {
  * engine, or what it uses ("API key", "Subscription"). Two lanes that would
  * read the same gain the API they speak ("API key · Responses API"), and as a
  * last resort the access key, so no two lanes of a provider share a name.
+ * One Ollama server's two routes are one lane, so they share theirs.
  */
 export function accessLaneLabel(
   access: LaneAccess,
@@ -89,9 +84,8 @@ export function accessLaneLabel(
   accountLabelOf: (key: string) => string | undefined = () => undefined,
 ): string {
   const own = baseLaneLabel(access, accountLabelOf(access.key));
-  const clashes = siblings.filter((item) => item.key !== access.key && baseLaneLabel(item, accountLabelOf(item.key)) === own);
+  const clashes = siblings.filter((item) => !isSameConnection(item.key, access.key) && baseLaneLabel(item, accountLabelOf(item.key)) === own);
   if (!clashes.length) return own;
-  if (OLLAMA_ROUTE_LABELS[access.key]) return OLLAMA_ROUTE_LABELS[access.key];
   const qualifier = accessPathQualifier(access);
   const qualified = qualifier === own ? own : `${own} · ${qualifier}`;
   const stillClashes = clashes.some((item) => {

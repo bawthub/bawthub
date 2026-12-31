@@ -28,10 +28,12 @@ import { BOTS_QUERY_KEY, fetchBots, type BotRecord } from "@/lib/useBots";
 import { useQuery } from "@tanstack/react-query";
 import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, clearStreamPointers, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
 import { beginSend } from "./optimisticReply";
-import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
+import { restoreRefusedSteer, settleRefusedSteer, takeBackSteer } from "./gateNotice";
+import { filesSentWith, keepWordsUnlessArrived, noteResentFiles, noteSentFiles } from "./unsentWords";
+import type { SendMessageOptions } from "./sendOptions";
 import { showHeldSend, upsertSendNotice, useResendRegistrations, type HeldRefusal } from "./useResendRegistrations";
 import { sendLink, type SendLink } from "./sendJoin";
-import { SteerRequestError, type SteerPriority } from "./steerRequest";
+import { SteerRequestError } from "./steerRequest";
 import { SelectedSessionUnavailableError, SendUnconfirmedError } from "./streamFailure";
 import { gateRefusalNotice, refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
@@ -47,30 +49,10 @@ import {
   resolveSessionIdForSend,
 } from "./newConversationCommand";
 import { watchNewConversationStart } from "./deferredNewConversation";
-import { acquireComposerSubmit } from "./composerSubmitGate";
+import { acquireComposerSubmit, trackOutgoingSend } from "@/lib/composerSubmitGate";
 import { routeTypedTextToCall } from "../../voiceCallControls";
 import { answerOpenQuestion } from "./answerOpenQuestion";
 import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
-
-/** False: refused before anything ran, so the words are still the caller's. */
-export type SendResult = boolean | void | Promise<boolean | void>;
-
-export interface SendMessageOptions {
-  attachments?: MessageAttachment[];
-  /** Flush reset settings only after taking the synchronous submit lock. */
-  beforeSend?: () => Promise<unknown>;
-  /** TASK-2853: the user confirmed Send anyway on a freeze refusal. */
-  sendPastFreeze?: boolean;
-  /** TASK-3257/3316: re-send this held message (same id, thread and images);
-   * if the app is still down it throws {@link AppStillDownError} instead of
-   * holding a second copy. */
-  held?: HeldSend;
-  /** With `held`: a failed send leaves nothing here, the caller keeps the words. `definite`: it can't have arrived. */
-  onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
-  /** For text given in `overrideText`: resolve once the server took or refused it, false if refused, so the caller can give the words back. */
-  confirm?: boolean;
-  afterTurn?: boolean; steerPriority?: SteerPriority; // TASK-3514: afterTurn queues a new turn; priority default `next`
-}
 
 export interface UseSendMessageArgs {
   selectedBot: string;
@@ -212,7 +194,7 @@ export function useSendMessage({
   const sendAs = async (
     link: SendLink,
     overrideText: string | null | undefined,
-    { attachments: givenAttachments = [], sendPastFreeze = false, held, onNotSent, confirm = false, afterTurn = false, steerPriority }: SendMessageOptions,
+    { resent, attachments: givenAttachments = resent?.attachments.filter((a) => !a.inline) ?? [], sendPastFreeze = false, held, onNotSent, confirm = false, afterTurn = false, steerPriority }: SendMessageOptions,
     reset: NewConversationSubmit | null = null,
   ): Promise<boolean | void> => {
     // TASK-3316: a held send only goes out from its own bot's chat. Checked
@@ -224,6 +206,9 @@ export function useSendMessage({
     // TASK-3360: a private bot's held images go inline, never to storage.
     let heldInlineParts: InlinePart[] = [];
     const holdInline = ({ parts, attachments }: ReturnType<typeof heldImagesInline>) => { heldInlineParts = parts; reusedAttachments = [...reusedAttachments, ...attachments]; };
+    // TASK-5051: a private bot's were never stored, so they are read again.
+    const inlineAgain = resent?.attachments.some((a) => a.inline) ? [...resent.sent?.images ?? []] : [];
+    if (inlineAgain.length) holdInline(await buildInlineParts(inlineAgain, isAgentBot));
     if (held?.images.length && privateTarget) holdInline(heldImagesInline(held.images));
     else if (held?.images.length) {
       // Images held before upload go up now; still down means it waits again.
@@ -301,6 +286,7 @@ export function useSendMessage({
       resolvedSteerTurnId = null;
     }
     const localTimestamp = held?.timestamp ?? new Date().toISOString();
+    const unsentWords = { botId: selectedBot, messageId: localUserMessageId, box: laneKey(selectedBot, lane, sendSessionId), text: rawText, timestamp: localTimestamp };
     const userAuthor = resolvedAuthorOr("user", selectedUser, viewerAuthor);
     const assistantAuthor = resolvedAuthorOr("bot", selectedBot, botAuthor);
 
@@ -309,7 +295,12 @@ export function useSendMessage({
     // arrival, so the finished upload has nothing left to move. `giveBack`
     // returns them if the message is not sent.
     const taken = willAttachImages ? imageAttach.takeImages() : [];
-    let posted = taken; // less any whose upload failed: those are back in the box already
+    let posted = inlineAgain.length ? inlineAgain : taken; // less any whose upload failed: those are back in the box already
+    // TASK-5049: letting go of them drops their saved copies, which a failure needs back.
+    const release = (sent?: MessageAttachment[]) => { noteSentFiles(localUserMessageId, posted, sent); imageAttach.releaseImages(posted); };
+    const earlier = resent?.sent ?? (held?.copies && { copies: held.copies, images: [] });
+    if (earlier) noteResentFiles(localUserMessageId, earlier, reusedAttachments);
+    const putPostedBack = () => { if (posted.length) imageAttach.putBack(posted, true); };
     if (willAttachImages && !taken.length && !normalizedInput) return;
     const currentImages = taken.filter((img) => img.kind === "image" && img.dataUrl)
       .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name }));
@@ -318,12 +309,14 @@ export function useSendMessage({
     // Images that never uploaded are kept as data and uploaded on the retry.
     const holdForApp = async (attachments: MessageAttachment[], unconfirmed = false) => {
       setIsLoading(false);
+      if (!attachments.length && currentImages.length) release();
+      const copies = filesSentWith(localUserMessageId)?.copies;
       const entry: HeldSend = {
         messageId: localUserMessageId, userId: selectedUser, botId: selectedBot, sessionId: sendSessionId,
         text: rawText, timestamp: localTimestamp, images: attachments.length ? [] : currentImages,
         attachments, heldAt: Date.now(), inflight: unconfirmed || undefined,
+        ...(copies?.length ? { copies } : {}),
       };
-      if (entry.images.length) imageAttach.releaseImages(taken);
       showHeldSend(entry);
       await holdSend(entry);
     };
@@ -387,7 +380,7 @@ export function useSendMessage({
       };
       const sendInline = async () => {
         const { parts, attachments } = await buildInlineParts(taken, isAgentBot);
-        imageAttach.releaseImages(taken);
+        release(attachments);
         // Always repainted: inline parts never steer, so nothing else would.
         useChatStore.getState().upsertMessage(selectedBot, maintenanceQueuedMessage(withAttachments(attachments)));
         return { attachmentIds: [], uploadedAttachments: attachments, inlineParts: parts };
@@ -418,10 +411,10 @@ export function useSendMessage({
           imageAttach.putBack(failed);
         }
         posted = taken.filter((img) => !failed.some((f) => f.id === img.id));
-        imageAttach.releaseImages(posted);
         // MessageAttachment[] from upload results, so the bubble shows the
         // stable proxy URL instead of base64 (TASK-229 round-trip).
         const uploadedAttachments = results.map(uploadResultToAttachment);
+        release(uploadedAttachments);
         if (showBubble) useChatStore.getState().upsertMessage(selectedBot, withAttachments(uploadedAttachments));
         return { attachmentIds: results.map((r) => r.assetId), uploadedAttachments };
       } catch (err) {
@@ -497,7 +490,7 @@ export function useSendMessage({
           return;
         }
         if (refusal) {
-          settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { box: draftKey, restoreDraft: !usingOverride });
+          if (settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { box: draftKey, restoreDraft: !usingOverride })) putPostedBack();
           setIsLoading(false);
           return usingOverride ? false : undefined;
         }
@@ -512,20 +505,14 @@ export function useSendMessage({
         }
         // Only a definite pre-delivery rejection restores a retryable draft.
         // An uncertain acknowledgement may already have delivered: never resend.
-        let retainedUnsentText = "";
-        if (error instanceof SteerRequestError && error.outcome !== "uncertain" && !usingOverride) {
-          if (restoreRefusedSteer(draftKey, rawText)) {
-            useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
-          } else {
-            // A newer draft wins; retain the older undelivered text in its
-            // failure notice instead of overwriting or silently losing it.
-            retainedUnsentText = `\n\nNot sent:\n${rawText}`;
-          }
-        }
+        const definite = error instanceof SteerRequestError && error.outcome !== "uncertain";
+        const retainedUnsentText = definite && !usingOverride ? takeBackSteer(selectedBot, localUserMessageId, draftKey, rawText) : "";
+        if (!definite || retainedUnsentText || held) void keepWordsUnlessArrived(unsentWords, selectedUser);
+        else putPostedBack();
         upsertSendNotice(selectedBot, `error-steer-${localUserMessageId}`,
           `❌ ${error instanceof Error ? error.message : String(error)}${retainedUnsentText}`);
         setIsLoading(false);
-        return usingOverride && error instanceof SteerRequestError && error.outcome !== "uncertain" ? false : undefined;
+        return usingOverride && definite ? false : undefined;
       }
       }
     }
@@ -573,7 +560,7 @@ export function useSendMessage({
       chatStream.clearStream(selectedBot, localUserMessageId);
       withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
     };
-    const putBack = () => { restoreDraft(rawText); if (posted.length) imageAttach.putBack(posted, true); };
+    const putBack = () => { restoreDraft(rawText); putPostedBack(); };
     const takeOut = () => { for (const { id } of posted) imageAttach.removeImage(id); return takeOutOfDraft(draftKey, rawText); };
     const returnToBox = () => { withdraw(); putBack(); };
     const giveBackSide = (error: unknown) => side && giveBackRefusedSend(selectedBot, sendSessionId, error, returnToBox);
@@ -642,11 +629,13 @@ export function useSendMessage({
       stopWatchingNew?.();
       // Only a typed pre-admission refusal can put a retryable draft back.
       if (sessionId && !usingOverride && error instanceof SelectedSessionUnavailableError &&
-          restoreRefusedSteer(draftKey, rawText) && !uploadedAttachments?.length) {
+          restoreRefusedSteer(draftKey, rawText)) {
+        putPostedBack();
         useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
-      }
+      } else if (!reset && !(confirm && refused) && !refusalFromError(error)) void keepWordsUnlessArrived(unsentWords, selectedUser);
       // The shared stream context records the visible error state.
     });
+    trackOutgoingSend(started);
     // startStream registered its stream synchronously; it owns the placeholder now.
     endPlaceholder();
     // A held re-send finishes when the app accepted it (or still refuses).

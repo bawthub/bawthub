@@ -19,7 +19,7 @@ export function CheckLinksBlock({ raw, status, children }: { raw: unknown; statu
   if (links.length === 0 && !children) return null;
   const HeadingIcon = needsUser ? Eye : MapPin;
   return (
-    <section aria-labelledby="check-links-heading" className={`rounded-xl border p-3 sm:p-4 ${needsUser ? "border-amber-300/25 bg-amber-400/[0.05]" : "border-sky-300/20 bg-sky-400/[0.06]"}`}>
+    <section data-task-jump={links.length ? "checks" : undefined} aria-labelledby="check-links-heading" className={`rounded-xl border p-3 sm:p-4 ${needsUser ? "border-amber-300/25 bg-amber-400/[0.05]" : "border-sky-300/20 bg-sky-400/[0.06]"}`}>
       <h4 id="check-links-heading" className="mb-3 flex items-center gap-2 text-reading font-semibold text-white/95">
         <HeadingIcon className={`h-4 w-4 shrink-0 ${needsUser ? "text-amber-300" : "text-sky-300"}`} aria-hidden />
         {needsUser ? "Needs you" : status === "REVIEW" ? "What to check" : "Where to look"}

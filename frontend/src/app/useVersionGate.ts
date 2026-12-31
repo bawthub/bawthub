@@ -29,11 +29,14 @@ import { onAppResync } from "@/lib/appResync";
 import { pageIdle } from "@/lib/desktopMode";
 import { isSpeechPending, onSpeechPendingChange } from "@/app/nativeShell/speechActivity";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
+import { isDictationRunning, onDictationEnd } from "@/app/dictation/dictationActivity";
+import { isAnySendGoingOut, subscribeComposerSubmit } from "@/lib/composerSubmitGate";
 import { BUILD_ID } from "@/lib/buildId";
 
 const CURRENT = BUILD_ID;
 const STORAGE_KEY = "vg:lastReloadTarget";
 const INITIAL_DELAY_MS = 3_000;
+const SETTLE_MS = 3_000;
 
 function readMarker(): string | null {
   try {
@@ -60,6 +63,10 @@ function clearMarker(): void {
 }
 
 let inFlight: Promise<boolean> | null = null;
+/** A new build is waiting for a message to reach the server. */
+let heldForSend = false;
+/** Runs for a moment after a dictation or a held send ends; holds every check until it fires. */
+let settling: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Check for a newer deployed build and reload onto it. Resolves true when a
@@ -88,6 +95,9 @@ export function checkForNewBuild(): Promise<boolean> {
       if (useVoiceCallControls.getState().controls?.inCall) return false;
       // TASK-4056: so does a reply being read aloud or waiting to be; its end re-checks.
       if (isSpeechPending()) return false;
+      // TASK-5039: and a dictation, or the message it was sent with; their end re-checks.
+      if (isDictationRunning() || settling) return false;
+      if (isAnySendGoingOut()) { heldForSend = true; return false; }
       writeMarker(latest);
       window.location.reload();
       return true;
@@ -115,12 +125,28 @@ export function useVersionGate(): void {
       if (prev.controls?.inCall && !state.controls?.inCall) check();
     });
     const offSpeech = onSpeechPendingChange((pending) => { if (!pending) check(); });
+    // Sending ends a dictation: leave a moment for that send to begin, and for
+    // the user to carry on dictating.
+    const checkSoon = () => {
+      clearTimeout(settling);
+      settling = setTimeout(() => { settling = undefined; check(); }, SETTLE_MS);
+    };
+    const offDictation = onDictationEnd(checkSoon);
+    const offSend = subscribeComposerSubmit(() => {
+      if (!heldForSend || isAnySendGoingOut()) return;
+      heldForSend = false;
+      checkSoon();
+    });
 
     return () => {
       clearTimeout(initial);
+      clearTimeout(settling);
+      settling = undefined;
       offResync();
       offCall();
       offSpeech();
+      offDictation();
+      offSend();
     };
   }, []);
 }

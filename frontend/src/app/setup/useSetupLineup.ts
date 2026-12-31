@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { applyBotPresets, getBotPresets, saveBotPresetSelection, type BotPresetRow, type BotPresetsState, type PresetEndpoints } from "./api";
 import { TEAM_ENDPOINTS_STORAGE_KEY, TEAM_PURPOSE_STORAGE_KEY, TEAM_SIZE_STORAGE_KEY, presetsByRef, readPurpose, readTeamEndpoints, readTeamSize, type SetupPurpose } from "./TeamPanel";
 import { proposeTeam, startingCoordinator, suggestedEndpoints, withCoordinator, type TeamSize } from "./teamPlan";
-import { addLineup, cleanEndpoints, cleanIdentities, type TeamModelOption, PENDING_LINEUP_STORAGE_KEY, PRESET_IDENTITIES_STORAGE_KEY, type PresetIdentity, readPendingLineup, readPresetIdentities, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
+import { addLineup, cleanEndpoints, cleanIdentities, type TeamModelOption, PENDING_LINEUP_STORAGE_KEY, PRESET_IDENTITIES_STORAGE_KEY, type PresetIdentity, planIssue, planWithNames, readPendingLineup, readPresetIdentities, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
 import { emitAppEvent } from "@/lib/appEvents";
 import type { FirstJob } from "./firstJob";
 
@@ -20,11 +20,13 @@ export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels,
   const [lineupPending, setLineupPending] = useState(pendingLineup !== null);
   const [lineupTarget, setLineupTarget] = useState(pendingLineup?.slug ?? null);
   const [coordinatorMissing, setCoordinatorMissing] = useState(false);
-  const [presets, setPresets] = useState<BotPresetsState | null>(null);
+  const [savedPresets, setPresets] = useState<BotPresetsState | null>(null);
   const [presetLoadAttempt, setPresetLoadAttempt] = useState(0);
   const [presetSelection, setPresetSelection] = useState<string[]>(pendingLineup?.selection ?? []);
   const [presetIdentities, setPresetIdentities] = useState<Record<string, PresetIdentity>>(() =>
     pendingLineup?.identities ?? readPresetIdentities(window.localStorage));
+  const presets = useMemo(() => savedPresets && { ...savedPresets, plan: planWithNames(savedPresets.plan, presetIdentities) },
+    [savedPresets, presetIdentities]);
   const [presetError, setPresetError] = useState<string | null>(null);
   // Opens once on its own when nothing can run the team; a row's "Add a chat model" reopens it.
   const [modelPromptOpen, setModelPromptOpen] = useState(true);
@@ -214,16 +216,7 @@ export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels,
     if (!presets) return presetError ? "Retry the lineup or choose a custom bot." : "Loading the bot lineup…";
     if (!purpose && !presetSelection.length) return "Choose what you'll use BawtHub for.";
     if (!presetSelection.length) return "Select at least one bot or create a custom bot.";
-    if (!presets.plan.some((row) => presetSelection.includes(row.ref) &&
-      (row.action === "create" || row.action === "skip"))) return "No selected preset is ready yet. Check your provider connection.";
-    // A taken name is fixed by a rename, which this saved plan doesn't know about.
-    const refs = presetsByRef(presets);
-    const waiting = presets.coordinator_required && !presets.plan.some((row) => presetSelection.includes(row.ref) &&
-      refs.get(row.ref)?.coordinates && (row.action === "create" || row.code === "name_taken"));
-    if (waiting && [...refs.values()].some((preset) => preset.coordinates)) {
-      return "Your coordinator isn't ready yet. Choose a model it can run on.";
-    }
-    return null;
+    return planIssue(presets, presetSelection);
   }
 
   return {

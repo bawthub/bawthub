@@ -85,8 +85,8 @@ import { dropUploadedShapeKeys, freeDrawing } from "./avatar/modelMemory";
 import { avatarToFollow } from "@/lib/avatarModelLive";
 import { useBotAvatar } from "./avatar/useBotAvatar";
 import AvatarPinNotice from "./avatar/AvatarPinNotice";
-import { SwitchArcsAnchor, SwitchLight, SwitchName } from "./avatar/switchArcs/SwitchArcs";
-import { useSwitchTurn } from "./avatar/switchArcs/useSwitchTurn";
+import SwitchPlacard from "./avatar/switchReel/SwitchPlacard";
+import { useSwitchTurn } from "./avatar/switchReel/useSwitchTurn";
 import BoneTestEffect from "./avatar/BoneTestEffect";
 import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
 import { randomUuid } from "@/lib/randomUuid";
@@ -97,7 +97,7 @@ import { usePendingQuestionsHydration } from "./chat/usePendingQuestionsHydratio
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
 
 const EMPTY_CAMERA_PRESETS: Preset[] = [];
-const UNCOVERED = { top: 0, bottom: 0, boxPx: 0, sheet: false, hint: null as number | null };
+const UNCOVERED = { top: 0, bottom: 0, navPx: 0, boxPx: 0, sheet: false, hint: null as number | null };
 
 // Import warning suppression side-effect
 import "./avatar/constants";
@@ -525,6 +525,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           height: h, toolbar: toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, clipBar: under, box: box.offsetHeight, sheet,
           typing: "softKeyboard" in page.dataset && !("typingShort" in page.dataset),
         }),
+        navPx: toolbar ? parseFloat(getComputedStyle(toolbar).paddingTop) : DESKTOP_BAR_HEIGHT,
         boxPx: box.offsetHeight,
       };
       setCovered((was) => (Object.entries(next).every(([k, v]) => was[k as keyof typeof next] === v) ? was : next));
@@ -830,9 +831,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     emoteSpeakingRef.current = voiceSpeaking || emoteSpokeRef.current;
   });
   const emoteElRef = useRef<HTMLDivElement>(null);
-  const switchLightRef = useRef<HTMLDivElement>(null);
-  const switchNameRef = useRef<HTMLDivElement>(null);
-  const idleHintRef = useRef<HTMLParagraphElement>(null);
   const switched = useSwitchTurn(activeBotRecord?.slug ?? null, modelLoaded);
   const [emoteKind, setEmoteKind] = useState<EmoteKind | null>(null);
   const creatureConversation = useMemo<CreatureConversation>(() => {
@@ -1229,8 +1227,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         }}
       />
 
-      {/* Before the canvas, so the avatar is in front of the light. */}
-      {switched.turn > 0 && <SwitchLight bot={activeBotRecord} elRef={switchLightRef} shift={modelShift} />}
       {drawing && (
         <Canvas
           key={canvasKey}
@@ -1345,15 +1341,14 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
           <BoneTestEffect boneTestRef={boneTestRef} />
           {modelLoaded && <EmoteAnchor bot={activeBot} busyRef={emoteBusyRef} speakingRef={emoteSpeakingRef} streamRef={emoteStreamRef} elRef={emoteElRef} onKind={setEmoteKind} />}
-          {switched.turn > 0 && modelLoaded && (
-            <SwitchArcsAnchor
+          {switched.turn > 0 && modelLoaded && modelDrawn && (
+            <SwitchPlacard
+              bot={activeBotRecord}
               turn={switched.turn}
               onDone={switched.done}
-              coveredTop={DESKTOP_AVATAR ? 0 : covered.top}
-              coveredBottom={DESKTOP_AVATAR ? 0 : covered.bottom}
-              lightRef={switchLightRef}
-              nameRef={switchNameRef}
-              hintRef={idleHintRef}
+              toolbar={toolbarRef}
+              coveredTop={DESKTOP_AVATAR ? DESKTOP_BAR_HEIGHT : covered.navPx}
+              panel={modelShift * 2}
             />
           )}
           {experimentalEnabled && modelLoaded && (
@@ -1370,7 +1365,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           )}
         </Canvas>
       )}
-      {switched.turn > 0 && <SwitchName bot={activeBotRecord} turn={switched.turn} elRef={switchNameRef} shift={modelShift} />}
       {settingsLoaded && <AvatarEmoteMark elRef={emoteElRef} kind={emoteKind} />}
 
       {/* TASK-3300: the desktop window is just the model; the chat's voice
@@ -1526,7 +1520,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               onStopVoice={stopAvatarAudio}
               getSpokenText={getSpokenText}
               conversationVisible={paneOwnsVoice}
-              hintRef={idleHintRef}
             />
           </div>
         )}

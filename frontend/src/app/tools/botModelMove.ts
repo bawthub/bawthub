@@ -37,17 +37,20 @@ export function planBotDrop(
 }
 
 /**
- * What dropping a bot on one route of a model does (TASK-1424). The user
- * named the endpoint, so there is nothing to choose and no sibling fallback.
+ * What dropping a bot on one row of the page does (TASK-1424). The user named
+ * the model and its connection, so there is nothing to choose and no fallback
+ * to another connection. `endpointIds` are that row's routes, preferred first:
+ * an Ollama row has two, and the bot gets the one its runtime can use.
  */
 export function planRouteDrop(
   currentEndpointId: number | null | undefined,
-  endpointId: number,
+  endpointIds: readonly number[],
   runtimeEndpoints: readonly ModelEndpoint[],
 ): DropPlan {
-  if (currentEndpointId === endpointId) return { kind: "same" };
-  const endpoint = runtimeEndpoints.find((item) => item.id === endpointId);
-  if (!endpoint) return { kind: "unavailable" };
-  if (isSelectable(endpoint)) return { kind: "save", endpoint };
-  return { kind: "refused", reason: endpoint.eligibility?.reason ?? null };
+  if (currentEndpointId != null && endpointIds.includes(currentEndpointId)) return { kind: "same" };
+  const routes = endpointIds.flatMap((id) => runtimeEndpoints.find((item) => item.id === id) ?? []);
+  if (!routes.length) return { kind: "unavailable" };
+  const usable = routes.find(isSelectable);
+  if (usable) return { kind: "save", endpoint: usable };
+  return { kind: "refused", reason: routes[0].eligibility?.reason ?? null };
 }

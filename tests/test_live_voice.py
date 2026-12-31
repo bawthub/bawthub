@@ -305,6 +305,238 @@ def test_calls_follow_the_configured_address(monkeypatch: pytest.MonkeyPatch) ->
     assert url() == "ws://gateway.example:8080/v1/live/sessions"
 
 
+def room_sounds(rig: Rig, on: bool) -> None:
+    assert rig.call.front is not None
+    rig.call.front._gate._sounds = on  # pyright: ignore[reportPrivateUsage]
+
+
+async def talks_unwritten(rig: Rig, seconds: float) -> None:
+    """The caller talks, or the room is noisy, and the model writes nothing down."""
+    room_sounds(rig, True)
+    await asyncio.sleep(seconds)
+    room_sounds(rig, False)
+
+
+@pytest.mark.parametrize("seconds, told", [(3, []), (10, [front_mod.MISSED_END])])
+def test_words_reach_the_bot_though_the_model_stopped_writing(
+    monkeypatch: pytest.MonkeyPatch, seconds: float, told: list[str]
+) -> None:
+    # TASK-4984. They were given up on while the caller was still talking.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await rig.happens(HeardText("Plan a trip to the lake."))
+            await talks_unwritten(rig, seconds)
+            await rig.happens(WorkRequested("w1"), wait=1)
+            assert rig.asked == ["Plan a trip to the lake."]
+            assert rig.voice.progress == told
+
+    run(go())
+
+
+def test_the_caller_is_told_once_when_none_of_it_was_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-4984. Told nothing, the voice asked for work over and over.
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await talks_unwritten(rig, 3)
+            await rig.happens(WorkRequested("w1"), wait=1)
+            assert rig.voice.progress == [front_mod.MISSED]
+            await rig.happens(WorkRequested("w2"), wait=1)
+            assert rig.voice.progress == [front_mod.MISSED]
+            assert len(rig.voice.notes) == 1
+            assert not rig.asked
+
+    run(go())
+
+
+def test_the_caller_is_not_talked_over_to_say_words_were_missed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            room_sounds(rig, True)
+            await asyncio.sleep(1.5)
+            await rig.happens(WorkRequested("w1"), wait=1.5)
+            await rig.happens(WorkRequested("w2"), wait=1.5)
+            assert not rig.voice.progress
+            room_sounds(rig, False)
+            await asyncio.sleep(1)
+            assert rig.voice.progress == [front_mod.MISSED]
+
+    run(go())
+
+
+def test_noises_in_a_quiet_room_never_add_up_to_missed_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            await talks_unwritten(rig, 3)
+            await asyncio.sleep(4.5)  # long over
+            for _ in range(2):
+                await talks_unwritten(rig, 0.6)
+                await asyncio.sleep(4.5)
+            await talks_unwritten(rig, 0.6)
+            await rig.happens(WorkRequested("w1"), wait=1)
+            assert not rig.voice.progress
+            assert len(rig.voice.notes) == 1
+
+    run(go())
+
+
+def test_a_needless_second_request_over_noise_is_not_missed_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = [8.0, "It is raining."]
+            await rig.happens(HeardText("Is it raining?"), WorkRequested("w1"))
+            await talks_unwritten(rig, 3)
+            await rig.happens(WorkRequested("w2"), wait=7)
+            assert not rig.voice.progress
+            assert rig.voice.told == ["It is raining."]
+
+    async def later() -> None:  # it is likelier to be them
+        async with Rig(monkeypatch) as rig:
+            rig.reply = [15.0, "It is raining."]
+            await rig.happens(HeardText("Is it raining?"), WorkRequested("w1"), wait=9)
+            await talks_unwritten(rig, 3)
+            await rig.happens(WorkRequested("w2"), wait=1)
+            assert rig.voice.progress == [front_mod.MISSED]
+
+    run(go())
+    run(later())
+
+
+def test_the_missed_end_is_only_told_once_the_bot_has_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go(refuses: bool) -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.refuses, rig.accept_takes = refuses, 2.0
+            await rig.happens(HeardText("Plan a trip to the lake."))
+            await talks_unwritten(rig, 6)
+            await rig.happens(WorkRequested("w1"), wait=1.5)
+            assert not rig.voice.progress
+            await asyncio.sleep(3)
+            assert (front_mod.MISSED_END in rig.voice.progress) is not refuses
+
+    run(go(False))
+    run(go(True))
+
+
+def test_the_missed_end_is_told_though_no_reply_comes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = []
+            await rig.happens(HeardText("Plan a trip to the lake."))
+            await talks_unwritten(rig, 6)
+            await rig.happens(WorkRequested("w1"), wait=3)
+            assert rig.voice.progress[0] == front_mod.MISSED_END
+
+    run(go())
+
+
+@pytest.mark.parametrize(
+    "answer, told",
+    [
+        ({"already_answered": True}, False),  # a tap got there first
+        ({"label": "The lake", "result": {"live": True}}, True),
+        ({"result": {"continuation_prompt": "The lake"}}, False),  # and it is refused
+    ],
+)
+def test_the_missed_end_of_a_spoken_form_answer(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], told: bool
+) -> None:
+    async def answered(**_: Any) -> dict[str, Any]:
+        return answer
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "answer_spoken", answered)
+            rig.refuses = True
+            await rig.happens(HeardText("The lake."))
+            await talks_unwritten(rig, 6)
+            await rig.happens(WorkRequested("w1"), wait=3)
+            assert (front_mod.MISSED_END in rig.voice.progress) is told
+
+    run(go())
+
+
+def test_a_voice_that_talks_on_is_waited_for_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "CALLER_TALKS_SEC", 4.0)
+            front = rig.call.front
+            assert front is not None
+            room_sounds(rig, True)
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(1.5)
+            await rig.happens(WorkRequested("w1"), wait=3.5)
+            assert not rig.voice.progress
+            await asyncio.sleep(1)
+            assert rig.voice.progress == [front_mod.MISSED]
+
+    run(go())
+
+
+def test_words_that_come_after_all_are_not_asked_for_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            room_sounds(rig, True)
+            await asyncio.sleep(1.5)
+            await rig.happens(WorkRequested("w1"), wait=0.5)
+            await rig.happens(HeardText("Is it raining?"))
+            room_sounds(rig, False)
+            await asyncio.sleep(0.5)
+            await rig.happens(WorkRequested("w2"), wait=1)
+            assert rig.asked == ["Is it raining?"]
+            assert not rig.voice.progress
+
+    run(go())
+
+
+def test_the_voices_own_echo_is_not_missed_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            room_sounds(rig, True)
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            for _ in range(60):
+                await rig.happens(SpokenText(" la"), loud, wait=0.05)
+            room_sounds(rig, False)
+            await rig.happens(WorkRequested("w1"), wait=1)
+            assert not rig.voice.progress
+            assert rig.voice.notes
+
+    run(go())
+
+
+def test_a_noisy_room_does_not_hold_words_for_good(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "CALLER_TALKS_SEC", 3.0)
+            monkeypatch.setattr(front_mod, "UNANSWERED_SEC", 2.0)
+            await rig.happens(HeardText("Never mind."))
+            room_sounds(rig, True)
+            await asyncio.sleep(4)
+            assert not rig.lines()
+            await asyncio.sleep(2)
+            assert rig.lines() == [("user", "Never mind.")]
+
+    run(go())
+
+
 def test_small_talk_is_saved_from_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
     async def go() -> None:
         async with Rig(monkeypatch) as rig:

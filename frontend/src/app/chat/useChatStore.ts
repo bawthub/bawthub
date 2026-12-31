@@ -47,6 +47,8 @@ export interface BotChatState {
   newestTimestamp: number | null;
   historyUsesUserFilter: boolean;
   historyLoaded: boolean;
+  /** The conversation `messages` was filled from; null for the main chat (TASK-5066). */
+  historyThreadId: string | null;
   activeStreamMessageId: string | null;
   /** Last user message ID from a stream (for late-arriving tool events) */
   lastStreamUserMsgId: string | null;
@@ -101,6 +103,7 @@ const DEFAULT_BOT_STATE: BotChatState = {
   newestTimestamp: null,
   historyUsesUserFilter: true,
   historyLoaded: false,
+  historyThreadId: null,
   activeStreamMessageId: null,
   lastStreamUserMsgId: null,
   turnToMessageId: {},
@@ -254,6 +257,7 @@ interface ChatStore {
 
   setHistoryUsesUserFilter: (botId: string, value: boolean) => void;
   setHistoryLoaded: (botId: string, value: boolean) => void;
+  setHistoryThread: (botId: string, threadId: string | null) => void;
   setActiveStreamMessageId: (botId: string, id: string | null) => void;
   setLastStreamUserMsgId: (botId: string, id: string | null) => void;
 
@@ -886,6 +890,7 @@ const _createStore = () => create<ChatStore>((set, get) => ({
       activityByMessageId: {},
       subagentsByToolUseId: {},
       historyLoaded: false,
+      historyThreadId: null,
       activeStreamMessageId: null,
       lastStreamUserMsgId: null,
       turnToMessageId: {},
@@ -1155,6 +1160,9 @@ const _createStore = () => create<ChatStore>((set, get) => ({
       ...bot,
       historyLoaded: value,
     }))),
+
+  setHistoryThread: (botId, threadId) =>
+    set((s) => updateBot(s, botId, (bot) => (bot.historyThreadId === threadId ? bot : { ...bot, historyThreadId: threadId }))),
 
   setActiveStreamMessageId: (botId, id) =>
     set((s) => updateBot(s, botId, (bot) => ({

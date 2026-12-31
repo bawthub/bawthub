@@ -12,8 +12,12 @@
 import type { NotificationAction } from "@/lib/notifications/useNotificationStore";
 import type { GateRefusal } from "@/lib/systemGate";
 import type { MessageAttachment } from "../messageTypes";
+import type { SentFiles } from "./unsentWords";
 
-export type SendAnywaySender = (text: string) => unknown;
+/** The files a refused message goes out again with (TASK-5051). */
+export interface ResentFiles { attachments: MessageAttachment[]; sent?: SentFiles }
+
+export type SendAnywaySender = (text: string, files: ResentFiles) => unknown;
 
 /** Sends a failed message again, with the files it had. */
 export type RetrySender = (text: string, attachments?: MessageAttachment[]) => unknown;
@@ -39,23 +43,23 @@ export function retrySender(botId: string): RetrySender | undefined {
 }
 
 /**
- * The action that resends `text`, or undefined when no composer for the bot is
+ * The action that resends `text` and `files`, or undefined when no composer for the bot is
  * mounted. Under a freeze it is Send anyway, past the freeze. Under a hold it
  * is Send when it lifts: an ordinary send, which waits as a held delivery with
  * its own Cancel and Send now. `beforeSend` clears what the refusal left
  * behind (the unsent bubble, a draft).
  */
 export function sendAnywayAction(
-  botId: string, text: string, refusal: GateRefusal, beforeSend?: () => void,
+  botId: string, text: string, refusal: GateRefusal, beforeSend?: () => void, files: ResentFiles = { attachments: [] },
 ): NotificationAction | undefined {
-  if (!text.trim() || !senders.has(botId)) return undefined;
+  if ((!text.trim() && !files.attachments.length) || !senders.has(botId)) return undefined;
   return {
     label: refusal.code === "system_frozen" ? "Send anyway" : "Send when it lifts",
     onClick: () => {
       const send = senders.get(botId);
       if (!send) return;
       beforeSend?.();
-      void send(text);
+      void send(text, files);
     },
   };
 }

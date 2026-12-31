@@ -39,7 +39,7 @@ So BawtHub doesn't rely on a bot behaving well. What matters is what a tricked b
 
 **Email, other connected accounts and tool servers you added work with access off.** That includes a tool server that runs in your home or controls something there, such as Home Assistant. A tricked bot can misuse anything you give it, so connect only what it needs.
 
-**A bot can still work on a public repository with access off.** It can clone one into its own folder. That copy doesn't show in **Repos**.
+**A bot can still work on a public repository with access off.** It can clone one into its own folder. That copy shows in **Repos**, which can read bots' project folders but not change them.
 
 **The internet is open with access off too.** A tricked bot could send out what it already knows, such as your chat with it or a file you attached.
 
@@ -67,7 +67,7 @@ Installs from before this choice existed have access on. Check yours in **Settin
 - **With computer access on, bots aren't walled off from each other.** They share one login to your computer. With it off, they can't open each other's files, except ones a bot puts in the shared `/tmp` folder. But one bot can open a server another is running and see the commands it types. Don't use separate bots to keep secrets apart.
 - **A change of your home's public address leaves a short gap.** For up to 60 seconds, a bot in the workspace could reach what your router already opens to the internet, and on some routers perhaps the router's sign-in page. Your computer's and devices' home addresses stay blocked throughout.
 - **Anything you publish on the internet is reachable from the workspace,** as it is for any stranger. If your home has more than one public address, [list the others](INSTALL.md#what-bots-can-reach).
-- **The workspace isn't tested on every system.** We tested it with a Claude Code bot on a new Linux install and on a Windows 11 install upgraded from an earlier release. Windows was tested with the mirrored networking the installer turns on; other WSL networking modes weren't tested. We haven't run it on a Mac, and we've tested Codex only on its own, not in a complete install.
+- **The workspace isn't tested on every system.** We tested it with a Claude Code bot on a new Linux install, a new Mac install (Apple Silicon, macOS 26, Docker Desktop) and a Windows 11 install upgraded from an earlier release. Windows was tested with the mirrored networking the installer turns on; other WSL networking modes weren't tested. Intel Macs weren't tested either, and we've tested Codex only on its own, not in a complete install.
 - **Approval rules can be worked around,** and they don't cover commands run by Codex bots.
 - **Anyone who controls your computer controls BawtHub.** The key that unlocks your saved sign-ins is on the same computer.
 - **Backups aren't encrypted.** A backup includes that key, so it can open every saved sign-in. Keep every copy private.
@@ -151,7 +151,7 @@ With access on, bots reach the computer over SSH, using a key the installer adde
 - **With access on, Claude's sign-in is kept out of commands.** Claude Code gets a placeholder instead of your Anthropic key or Claude sign-in. A small gateway beside it adds the real one on the way to Anthropic. Printing the environment shows only the placeholder.
 - **With access on, Codex is different.** Its program needs your real sign-in tokens in a file in the agent container, and a bot can read them.
 - **Secrets you give a bot** go from a form straight to the encrypted store. They don't appear in the chat, and the bot is told only the name. With computer access on, a bot can read the value for use in a command, and so can your other bots. With it off, no bot can, so it can't use the secret in a command either.
-- **GitHub** access through the GitHub App uses short-lived tokens. The one git gets covers every repository you gave the app, not only the one a bot is working on, so choose only the ones you need.
+- **GitHub** access through the GitHub App uses short-lived tokens. Each one git gets opens only the repository it's working with. A bot with computer access can still ask for a token for any other repository you gave the app, so choose only the ones you need. A personal access token instead of the app opens everything you allowed it to.
 
 ### Approvals
 

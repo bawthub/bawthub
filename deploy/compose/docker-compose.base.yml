@@ -292,6 +292,9 @@ services:
       - api-key-web:/run/llm-bawt-api-key:ro
       # Shared workspace: bridge writes; frontend only reads and tracks repos.
       - bridge-dev:/repos:ro
+      # Where bots work without computer access: their projects show in Repos too.
+      # The same path as there, since recorded edits name it.
+      - workspace-files:/workspace:ro
     ports:
       # FRONTEND_PUBLISH_PREFIX=127.0.0.1: (set by bootstrap with HTTPS_DOMAIN)
       # keeps plain HTTP on this machine; the LAN then uses https-edge.
@@ -415,6 +418,8 @@ services:
       - BAWT_WORKSPACE_SECRET_FILE=/run/bawt-workspace/secret
       # Public addresses to refuse besides the one this network is seen as.
       - BAWT_WORKSPACE_REFUSED=${BAWT_WORKSPACE_REFUSED:-}
+      # The frontend's user, who may read the bots' project folders for Repos.
+      - BAWT_WORKSPACE_READER=1001
       - CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills
       - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current
     volumes:

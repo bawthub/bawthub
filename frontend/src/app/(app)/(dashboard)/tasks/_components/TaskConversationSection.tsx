@@ -311,7 +311,7 @@ export function TaskConversationView({
     />
   );
   return (
-    <section aria-labelledby={headingId}>
+    <section data-task-jump={context?.sessions.length ? "Conversations" : undefined} data-jump-count={context?.sessions.length} aria-labelledby={headingId}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span id={headingId} className={SECTION_LABEL}>{closedTask ? "Latest conversation" : "Conversations"}</span>
         <div className="flex items-center gap-2">

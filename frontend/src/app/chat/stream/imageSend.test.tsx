@@ -1,7 +1,7 @@
+import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import React, { act, useLayoutEffect } from "react";
-import { Window } from "happy-dom";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatStreamProvider, useChatStream } from "./ChatStreamContext";
@@ -12,21 +12,25 @@ import { AppStillDownError, resetHeldSendsForTest, type HeldSend } from "./appDo
 import { useImageAttachments, type ImageAttachment } from "../useImageAttachments";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
+import { refusedMessageAction, upsertGateNotice } from "./gateNotice";
+import { forgetUnsentWords } from "./unsentWords";
+import { reloadSavedAttachmentsForTest, savedAttachmentsSettled, useSavedAttachments, type SavedAttachment } from "../savedAttachments";
+import { formatGateRefusal, type GateRefusal } from "@/lib/systemGate";
 import { randomUuid } from "@/lib/randomUuid";
 import { emitAppEvent } from "@/lib/appEvents";
+import { isAnySendGoingOut, isComposerSubmitPending, subscribeComposerSubmit } from "@/lib/composerSubmitGate";
 
 // TASK-3749: a send takes its attachments out of the composer as its bubble
 // appears, and whatever is not sent comes back.
 
-const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
-  window: { configurable: true, value: win }, document: { configurable: true, value: win.document },
-  navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-  HTMLElement: { configurable: true, value: win.HTMLElement },
-  CustomEvent: { configurable: true, value: win.CustomEvent },
   requestAnimationFrame: { configurable: true, value: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0) },
   cancelAnimationFrame: { configurable: true, value: (id: ReturnType<typeof setTimeout>) => clearTimeout(id) },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
+  FileReader: { configurable: true, value: class {
+    result = ""; onload = () => {};
+    readAsDataURL(file: File) { void file.text().then(text => { this.result = `data:${file.type};base64,${btoa(text)}`; this.onload(); }); }
+  } },
 });
 const noop = () => {};
 const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); };
@@ -37,7 +41,7 @@ const attachment = (name: string, kind: "image" | "file" = "image"): ImageAttach
 });
 
 /** `announced`: the turn the app stream announces before a `dropped` send loses its connection. */
-async function fixture(t: TestContext, { tags = [], running = false, dropped = false, arrived = null, sessionId, isAgentBot = true, announced, steerTurnId = null }: { steerTurnId?: string | null; tags?: string[]; running?: boolean; dropped?: boolean; arrived?: boolean | null; sessionId?: string; isAgentBot?: boolean; announced?: "this message" | "another message" | "another reply" } = {}) {
+async function fixture(t: TestContext, { tags = [], running = false, dropped = false, arrived = null, sessionId, isAgentBot = true, announced, steerTurnId = null, slow, status, detail = "boom", privateThread = false }: { status?: number; detail?: string; privateThread?: boolean; slow?: Promise<void>; steerTurnId?: string | null; tags?: string[]; running?: boolean; dropped?: boolean; arrived?: boolean | null; sessionId?: string; isAgentBot?: boolean; announced?: "this message" | "another message" | "another reply" } = {}) {
   const { createRoot } = await import("react-dom/client");
   const bot = `image-send-${randomUuid()}`;
   const host = document.createElement("div"); document.body.append(host);
@@ -51,6 +55,12 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
   resetHeldSendsForTest({ listen: () => noop, arrived: async () => arrived, store: {
     load: async () => [], get: async id => held.find(h => h.messageId === id), put: async entry => { held.push(entry); }, remove: async () => {},
   } });
+  const rows = new Map<string, SavedAttachment>();
+  const disk = {
+    load: async () => [...rows.values()], put: async (row: SavedAttachment) => { rows.set(row.id, row); },
+    remove: async (id: string) => { rows.delete(id); },
+  };
+  reloadSavedAttachmentsForTest(disk);
   let uploads = 0;
   const uploadThreads: (string | null)[] = [];
   let finishUploads!: (respond: (name: string) => Response) => void;
@@ -72,11 +82,15 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
         trigger_message_id: announced === "another message" ? randomUuid() : sent.user_message_id,
         assistant_message_id: announced === "another reply" ? randomUuid() : sent.assistant_message_id,
       });
+      await slow;
       if (dropped) throw new TypeError("Failed to fetch");
+      if (status) return Response.json({ detail }, { status });
       return new Response(new ReadableStream(), { headers: { "Content-Type": "text/event-stream" } });
     }
     if (path === "/api/chat/steer") {
-      steers.push(String(init?.body)); return Response.json({ ok: true, persisted: true });
+      steers.push(String(init?.body));
+      if (status) return Response.json({ detail }, { status });
+      return Response.json({ ok: true, persisted: true });
     }
     return Response.json({ activeBotIds: [], data: [], settings: [],
       turns: running ? [{ id: "live-turn", trigger_message_id: "earlier", status: "running", steer_caps: ["next", "images"] }] : [] });
@@ -86,6 +100,7 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
   function Probe() {
     const chatStream = useChatStream();
     const imageAttach = useImageAttachments(bot, { allowFiles: true });
+    useSavedAttachments(bot, "fixture-user", { threadId: privateThread ? "t" : null, isPrivate: privateThread });
     const send = useSendMessage({
       selectedBot: bot, selectedUser: "fixture-user", sessionId, isAgentBot, canSteer: running || !!steerTurnId, steerTurnId,
       injectUserPrefix: false, ttsMode: false, isTouchDevice: true, imageAttach, chatStream,
@@ -105,6 +120,8 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
     attach: (...items: ImageAttachment[]) => act(async () => useChatUiStore.getState().setImages(bot, prev => [...prev, ...items])),
     /** Click Send, and stop while the uploads are still running. */
     async send() { await act(async () => { void api(); await Promise.resolve(); }); await settle(); },
+    /** The next sends go through. */
+    accept() { status = undefined; },
     resend: (entry: HeldSend) => api(entry.text, { held: entry }),
     /** Press Enter as a browser does: React paints between the send's steps. */
     async pressEnter() {
@@ -114,6 +131,20 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
       finally { Object.defineProperty(win, "event", { configurable: true, value: undefined }); Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); }
     },
     async finish(respond: (name: string) => Response) { finishUploads(respond); await settle(); await settle(); },
+    /** Reload, with a disk too slow for anything asked of it as the page goes; then what the box shows. */
+    async afterReload() {
+      await savedAttachmentsSettled();
+      const before = [...rows];
+      reload();
+      await savedAttachmentsSettled();
+      rows.clear(); for (const [id, row] of before) rows.set(id, row);
+      await act(async () => root.render(null));
+      reloadSavedAttachmentsForTest(disk);
+      useChatUiStore.setState(s => ({ byBot: { ...s.byBot, [bot]: { ...s.byBot[bot], images: [] } } }));
+      const Box = () => { useSavedAttachments(bot, "fixture-user"); return null; };
+      await act(async () => root.render(<Box />)); await settle();
+      return [getChatDraft(bot), ...composer().map(i => i.file.name)];
+    },
     async dispose() {
       await act(async () => root.unmount()); host.remove(); client.clear();
       useChatStore.getState().clearMessages(bot);
@@ -226,6 +257,205 @@ test("a send whose connection drops is held to be checked, not failed", async t 
     const shown = useChatStore.getState().getBotState(f.bot).messages;
     assert.deepEqual(shown.map(m => m.role), ["user", "assistant"]);
     assert.match(shown[1].content, /waits here/); assert.ok(shown[1].localNotice);
+  } finally { await f.dispose(); }
+});
+
+// TASK-5039: a new build's reload waits for this, so it can't cut the message off.
+for (const dropped of [false, true]) {
+  test(`a message counts as going out until the server ${dropped ? "fails and it is saved" : "has it"}`, async t => {
+    let respond!: () => void;
+    const f = await fixture(t, { dropped, slow: new Promise<void>(resolve => { respond = resolve; }) });
+    try {
+      assert.equal(isAnySendGoingOut(), false);
+      await f.type("slow"); await f.send();
+      assert.equal(f.chats.length, 1); assert.equal(f.draft(), "");
+      assert.equal(isComposerSubmitPending(f.bot), false, "the next message can be sent");
+      assert.equal(isAnySendGoingOut(), true);
+      const savedWhenDone: number[] = [];
+      const off = subscribeComposerSubmit(() => { if (!isAnySendGoingOut()) savedWhenDone.push(f.held.length); });
+      respond(); await settle(); off();
+      assert.deepEqual(savedWhenDone, [dropped ? 1 : 0]);
+    } finally { await f.dispose(); }
+  });
+}
+
+// TASK-5045: nothing else has these words once the page is gone.
+const reload = () => { win.dispatchEvent(new win.Event("pagehide")); };
+const saved = (bot: string) => JSON.parse(win.localStorage.getItem("bawthub-chat-ui") ?? "{}").state?.byBot?.[bot]?.draft ?? "";
+for (const arrived of [false, null, true]) {
+  test(`a message the server answered with an error ${arrived ? "but has is not repeated" : "is back in the box after a reload"} (${arrived})`, async t => {
+    const f = await fixture(t, { status: 500, arrived });
+    try {
+      await f.type("first words"); await f.send(); await settle();
+      assert.equal(f.draft(), "", "nothing changes while the page is open");
+      assert.equal(f.bubbles().length, 1); assert.equal(f.held.length, 0);
+      await f.type("typed since");
+      reload();
+      assert.equal(saved(f.bot), arrived ? "typed since" : "first words\n\ntyped since");
+    } finally { await f.dispose(); }
+  });
+}
+
+test("a failed message survives a reload after the chat shows other rows, unless it was deleted", async t => {
+  const f = await fixture(t, { status: 500, arrived: false });
+  try {
+    for (const text of ["kept", "deleted"]) { await f.type(text); await f.send(); await settle(); }
+    forgetUnsentWords(f.bubbles()[1].id!);
+    useChatStore.getState().setMessages(f.bot, [{ id: randomUuid(), role: "user", content: "kept", timestamp: "2020-01-01T00:00:00Z" }]);
+    reload();
+    assert.equal(saved(f.bot), "kept");
+  } finally { await f.dispose(); }
+});
+
+for (const status of [422, 500]) test(`a message into a running reply that failed (${status}) is in the box once after a reload`, async t => {
+  const f = await fixture(t, { running: true, status, arrived: false });
+  try {
+    await f.type("while it runs"); await f.send(); await settle();
+    assert.equal(f.steers.length, 1);
+    reload();
+    assert.equal(saved(f.bot), "while it runs");
+  } finally { await f.dispose(); }
+});
+
+test("two failed messages come back in order, and one sent again since doesn't", async t => {
+  const f = await fixture(t, { status: 500, arrived: false });
+  try {
+    for (const text of ["one", "two", "three"]) { await f.type(text); await f.send(); await settle(); }
+    useChatStore.getState().upsertMessage(f.bot, { id: randomUuid(), role: "user", content: "two", timestamp: Date.now() / 1000 });
+    reload();
+    assert.equal(saved(f.bot), "one\n\nthree");
+  } finally { await f.dispose(); }
+});
+
+test("a message refused under a freeze is back in its own box after a reload, unless it was sent anyway", async t => {
+  const f = await fixture(t);
+  const box = `${f.bot}#thread:t1`;
+  const refusal = { code: "system_frozen" } as GateRefusal;
+  try {
+    for (const id of ["kept", "resent"]) {
+      useChatStore.getState().upsertMessage(f.bot, { id, role: "user", content: `${id} words`, timestamp: new Date().toISOString() });
+      upsertGateNotice(f.bot, id, refusal, box);
+    }
+    forgetUnsentWords("resent"); // what Send anyway does first
+    reload();
+    assert.equal(saved(box), "kept words"); assert.equal(saved(f.bot), "");
+  } finally { useChatUiStore.getState().clearBox(box); await f.dispose(); }
+});
+
+// TASK-5049: the pictures and files come back with the words.
+const sendBoth = async (f: Awaited<ReturnType<typeof fixture>>, text = "look") => {
+  await f.type(text); await f.attach(attachment("a.png"), attachment("b.txt", "file"));
+  await f.send(); await f.finish(stored); await settle();
+};
+const frozen = formatGateRefusal({ code: "system_frozen" } as GateRefusal);
+for (const [what, options, back] of [
+  ["failed", { status: 500, arrived: false }, true],
+  ["failed, with no word on whether it arrived,", { status: 500, arrived: null }, true],
+  ["failed but arrived", { status: 500, arrived: true }, false],
+  ["was sent", {}, false],
+  ["was refused under a freeze", { status: 503, detail: frozen }, true],
+  ["failed on its way into a running reply", { running: true, status: 500, arrived: false }, true],
+  ["was refused by a running reply", { running: true, status: 422, arrived: false }, true],
+  ["was refused by a running reply under a freeze", { running: true, status: 503, detail: frozen }, true],
+] as const) {
+  for (const text of ["look", ""]) {
+    test(`after a reload, the attachments of a message ${text ? "" : "without words "}that ${what} are ${back ? "back" : "gone"}`, async t => {
+      const f = await fixture(t, options);
+      try {
+        await sendBoth(f, text);
+        // The pane does this for a stream that ended refused.
+        if (what === "was refused under a freeze") upsertGateNotice(f.bot, f.bubbles()[0].id!, { code: "system_frozen" } as GateRefusal);
+        assert.deepEqual(await f.afterReload(), back ? [text, "a.png", "b.txt"] : [""]);
+      } finally { await f.dispose(); }
+    });
+  }
+}
+
+test("a running reply's refusal puts the attachments back in the box with the words", async t => {
+  const f = await fixture(t, { running: true, status: 422 });
+  try {
+    await sendBoth(f);
+    assert.equal(f.draft(), "look"); assert.deepEqual(f.composer().map(i => i.file.name), ["a.png", "b.txt"]);
+  } finally { await f.dispose(); }
+});
+
+for (const text of ["look", ""]) for (const how of ["deleted", "sent again"]) {
+  test(`the attachments of a failed message ${text ? "" : "without words "}that was ${how} don't come back`, async t => {
+    const f = await fixture(t, { status: 500, arrived: false });
+    try {
+      await sendBoth(f, text);
+      const [failed] = f.bubbles();
+      if (how === "deleted") forgetUnsentWords(failed.id!);
+      else useChatStore.getState().upsertMessage(f.bot, { ...failed, id: randomUuid(), timestamp: Date.now() / 1000 });
+      assert.deepEqual(await f.afterReload(), [""]);
+    } finally { await f.dispose(); }
+  });
+}
+
+// TASK-5051: Send anyway takes the pictures and files along.
+const sendAnyway = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  await act(async () => { refusedMessageAction(f.bot, f.bubbles()[0].id!, { code: "system_frozen" } as GateRefusal)!.onClick!(); });
+  await settle(); await settle();
+};
+for (const running of [false, true]) for (const text of ["look", ""]) {
+  test(`Send anyway sends the attachments of a message ${text ? "" : "without words "}refused ${running ? "mid-reply" : "when idle"}, once`, async t => {
+    const f = await fixture(t, { status: 503, detail: frozen, running });
+    try {
+      await sendBoth(f, text);
+      if (!running) upsertGateNotice(f.bot, f.bubbles()[0].id!, { code: "system_frozen" } as GateRefusal);
+      const before = f.chats.length;
+      f.accept(); await sendAnyway(f);
+      assert.equal(f.chats.length, before + 1); assert.equal(f.uploads, 2, "not uploaded again");
+      const body = f.chats.at(-1)!;
+      assert.match(body, /asset-a\.png/); assert.match(body, /asset-b\.txt/); assert.match(body, /send_past_freeze/);
+      assert.deepEqual(f.bubbles().map(m => [m.content, m.attachments?.map(a => a.assetId)]), [[text, ["asset-a.png", "asset-b.txt"]]]);
+      assert.deepEqual(await f.afterReload(), [""]);
+    } finally { await f.dispose(); }
+  });
+}
+
+test("a Send anyway that fails too still has its attachments after a reload", async t => {
+  const f = await fixture(t, { status: 503, detail: frozen, arrived: false });
+  try {
+    await sendBoth(f);
+    upsertGateNotice(f.bot, f.bubbles()[0].id!, { code: "system_frozen" } as GateRefusal);
+    await sendAnyway(f);
+    upsertGateNotice(f.bot, f.bubbles()[0].id!, { code: "system_frozen" } as GateRefusal);
+    assert.deepEqual(await f.afterReload(), ["look", "a.png", "b.txt"]);
+  } finally { await f.dispose(); }
+});
+
+test("Send anyway to a private bot sends its attachments inline, never uploaded", async t => {
+  const f = await fixture(t, { status: 503, detail: frozen, tags: ["private"] });
+  try {
+    await sendBoth(f);
+    upsertGateNotice(f.bot, f.bubbles()[0].id!, { code: "system_frozen" } as GateRefusal);
+    f.accept(); await sendAnyway(f); assert.equal(f.uploads, 0); assert.equal(f.chats.length, 2);
+    for (const name of ["a.png", "b.txt"]) assert.ok(f.chats[1].includes(btoa(name)), name);
+  } finally { await f.dispose(); }
+});
+
+for (const running of [false, true]) {
+  test(`a waiting message that fails after a reload has its attachments back after the next (${running ? "bot busy" : "bot idle"})`, async t => {
+    const first = await fixture(t, { dropped: true });
+    await sendBoth(first); const [entry] = first.held;
+    await first.dispose(); t.mock.restoreAll();
+    assert.deepEqual(entry.copies?.map(c => c.row.file.name), ["a.png", "b.txt"]);
+    const f = await fixture(t, { status: running ? 422 : 500, arrived: false, running });
+    try {
+      // A new page knows only what was saved: another id proves nothing came from memory.
+      await act(async () => { await f.resend({ ...entry, messageId: randomUuid(), botId: f.bot, inflight: undefined }); }); await settle();
+      assert.equal(f.uploads, 0);
+      assert.deepEqual(await f.afterReload(), ["look", "a.png", "b.txt"]);
+    } finally { await f.dispose(); }
+  });
+}
+
+test("a failed message in a private conversation leaves no attachment on disk", async t => {
+  const f = await fixture(t, { status: 500, arrived: false, privateThread: true });
+  try {
+    await sendBoth(f);
+    assert.deepEqual(await f.afterReload(), ["look"]);
   } finally { await f.dispose(); }
 });
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import fsp, { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { readWorktreeFile } from "../lib/readRepoFile";
-import test, { after, before } from "node:test";
+import test, { after, before, mock } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser, setSignInStatus } from "../lib/identity/requestUser";
@@ -29,7 +29,7 @@ function signedIn(role: "admin" | "user") {
 }
 
 before(async () => {
-  root = await mkdtemp(path.join(os.tmpdir(), "repo-files-"));
+  root = await realpath(await mkdtemp(path.join(os.tmpdir(), "repo-files-")));
   sibling = `${root}-sibling`;
   await mkdir(sibling);
   await writeFile(path.join(sibling, "secret"), "outside bytes must never be returned");
@@ -164,4 +164,45 @@ test("the check is about the file that was opened, even if its folder is swapped
   assert.deepEqual(asked, ["secret"]);
   assert.deepEqual(read, { kind: "text", text: "secret\n", truncated: false });
   assert.deepEqual(await readWorktreeFile(root, "swap/link/a", async () => false), { kind: "refused" });
+});
+
+test("a folder swapped at any moment never shows a file outside the root", async () => {
+  // Swapped from the first look at the file until it is open, then put back.
+  const outside = path.join(sibling, "sub");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "a"), "outside\n");
+  const repo = path.join(root, "raced");
+  await mkdir(path.join(repo, "sub"), { recursive: true });
+  await writeFile(path.join(repo, "sub", "a"), "inside\n");
+  const { open, lstat } = fsp;
+  for (const [swapped, to] of [[path.join(repo, "sub"), outside], [repo, sibling]] as const) {
+    let away = false;
+    let raced = 0;
+    const swap = async () => {
+      if (away) return;
+      away = true;
+      raced += 1;
+      await rename(swapped, `${swapped}-kept`);
+      await symlink(to, swapped);
+    };
+    const looking = mock.method(fsp, "lstat", async (...args: Parameters<typeof lstat>) => { await swap(); return lstat(...args); });
+    const opening = mock.method(fsp, "open", async (...args: Parameters<typeof open>) => {
+      await swap();
+      try {
+        return await open(...args);
+      } finally {
+        await rm(swapped);
+        await rename(`${swapped}-kept`, swapped);
+        away = false;
+      }
+    });
+    try {
+      assert.deepEqual(await readWorktreeFile(repo, "sub/a"), { kind: "unsupported" }, swapped);
+      assert.equal(raced, 1);
+    } finally {
+      looking.mock.restore();
+      opening.mock.restore();
+    }
+  }
+  assert.deepEqual(await readWorktreeFile(repo, "sub/a"), { kind: "text", text: "inside\n", truncated: false });
 });

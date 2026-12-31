@@ -4,7 +4,7 @@ import { SIDE_REFUSAL_TEXT } from "../sideChat/lanes";
 import { isSideTurn, useSideChats } from "../sideChat/sideChatStore";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
-import { acquireComposerSubmit } from "./composerSubmitGate";
+import { acquireComposerSubmit } from "@/lib/composerSubmitGate";
 import { AppStillDownError, chatPostFailedBeforeAppReached, unansweredSendArrived } from "./appDownHold";
 import { SelectedSessionUnavailableError, SideChatRefusedError } from "./streamFailure";
 

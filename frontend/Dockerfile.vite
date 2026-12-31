@@ -33,9 +33,9 @@ COPY . .
 ENV NODE_ENV=production
 ENV VITE_IN_DOCKER=true
 
-# Generate Prisma client + build Vite SPA
+# Generate Prisma client (without its usage report) + build Vite SPA
 RUN --mount=type=cache,id=vite-build-cache,target=/app/dist/.vite \
-    corepack enable pnpm && pnpm db:generate && pnpm run build
+    corepack enable pnpm && CHECKPOINT_DISABLE=1 pnpm db:generate && pnpm run build
 
 # ── Stage 3: Production runner ────────────────────────────────────────
 FROM base AS runner

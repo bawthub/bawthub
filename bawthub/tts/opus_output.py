@@ -46,6 +46,15 @@ class OpusOutput:
     """Turns mono float PCM at SAMPLE_RATE into Ogg pages, one per 40 ms."""
 
     def __init__(self) -> None:
+        self.restart()
+
+    def restart(self) -> None:
+        """Drop what is left of a reply that was cut, and begin a new stream.
+
+        The next page carries the headers again, because the cut may have kept
+        the first ones from the listener, whose decoder is silent without them
+        (TASK-5068). A second set only resets that decoder.
+        """
         encoder = CodecContext.create("libopus", "w")
         assert isinstance(encoder, AudioCodecContext)
         encoder.sample_rate = SAMPLE_RATE

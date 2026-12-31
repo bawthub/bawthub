@@ -181,6 +181,12 @@ function Test-WslReady {
   if (-not (Get-Service WSLService, LxssManager -ErrorAction SilentlyContinue)) { return $false }
   return ((Invoke-Wsl @('--status')) -eq 0)
 }
+# Whether WSL 2 can start a Linux system now. `wsl --status` also succeeds while
+# Virtual Machine Platform still waits for a restart (seen with WSL 3.0.5); the
+# service that runs its virtual machines only exists after that restart.
+function Test-Wsl2Runs {
+  return ((Test-WslReady) -and [bool](Get-Service vmcompute -ErrorAction SilentlyContinue))
+}
 function Test-Distro {
   $ErrorActionPreference = 'Continue'
   $names = & wsl.exe -l -q 2>$null
@@ -207,9 +213,10 @@ function Get-ScriptFile {
 function Get-BawtHub {
   $ErrorActionPreference = 'Continue'
   $facts = @{ STATE = ''; ADDRESS = ''; SETUP = ''; RETRY = '' }
-  $lines = & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "bash bawthub/deploy/install.sh open --facts 2>/dev/null || curl -fsSL --proto '=https' '$Url' | bash -s -- open --facts" 2>$null
-  foreach ($line in @($lines)) {
-    if ("$line" -match '^(STATE|ADDRESS|SETUP|RETRY)=(.*)$') { $facts[$Matches[1]] = $Matches[2].Trim() }
+  # Read line by line: WAIT comes first, while a BawtHub that is still starting is given time to answer.
+  & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "bash bawthub/deploy/install.sh open --facts 2>/dev/null || curl -fsSL --proto '=https' '$Url' | bash -s -- open --facts" 2>$null | ForEach-Object {
+    if ("$_" -match '^WAIT=') { Write-Host 'BawtHub is still starting. Waiting for it to answer...' }
+    elseif ("$_" -match '^(STATE|ADDRESS|SETUP|RETRY)=(.*)$') { $facts[$Matches[1]] = $Matches[2].Trim() }
   }
   return $facts
 }
@@ -560,7 +567,7 @@ if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { Stop-Install 'BawtHub on Windows 
 $virtOff = Test-VirtualizationOff (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue) (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue)
 if ($virtOff) { Stop-Install $VirtualizationOff }
 
-$wslReady = Test-WslReady
+$wslReady = Test-Wsl2Runs
 $haveDistro = $wslReady -and (Test-Distro)
 # Checked before anything changes: only a Linux system this installer made is changed.
 if ($haveDistro -and (In-Distro 'test -e /etc/bawthub-wsl') -ne 0) {
@@ -671,6 +678,7 @@ if (-not (Test-Admin)) {
     $argv += @('-Owner', "`"$Me`"")
     if ($Quiet) { $argv += '-Unattended' }
     if ($Update) { $argv += '-Update' }
+    if ($Resume) { $argv += '-Resume' }
     # Wait for it: what to do next is shown here, not in a window that closes.
     $window = Start-Process powershell.exe -Verb RunAs -ArgumentList $argv -Wait -PassThru
   } catch { Stop-Install 'Administrator permission was not given.' }
@@ -702,10 +710,16 @@ if (-not $wslReady) {
   Write-Host $out.TrimEnd()
   $ErrorActionPreference = 'Stop'
   if (Test-VirtualizationError $out) { Stop-Install $VmCouldNotStart }
-  if (-not (Test-WslReady)) {
+  if (-not (Test-Wsl2Runs)) {
+    # Already resumed after a restart: another one would only repeat this.
+    if ($Resume) {
+      Stop-Install ('WSL is still not ready after the restart. Open "Turn Windows features on or off", tick Virtual Machine Platform and ' +
+        'Windows Subsystem for Linux, and restart this PC. Then run the install line again.')
+    }
     # Windows needs a restart to finish turning WSL on. Resume after sign-in.
-    $resume = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& ([scriptblock]::Create((irm '$SelfUrl'))) -Yes -Resume$(if ($Quiet) { ' -Unattended' })`""
-    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'BawtHubInstall' -Value $resume
+    # Not $resume: names ignore case, and that is the -Resume switch.
+    $carryOn = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& ([scriptblock]::Create((irm '$SelfUrl'))) -Yes -Resume$(if ($Quiet) { ' -Unattended' })`""
+    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'BawtHubInstall' -Value $carryOn
     Write-Host ''
     Write-Host 'Windows needs to restart once to finish turning on WSL.' -ForegroundColor Yellow
     Write-Host 'After the restart, sign in and the BawtHub install carries on by itself.'

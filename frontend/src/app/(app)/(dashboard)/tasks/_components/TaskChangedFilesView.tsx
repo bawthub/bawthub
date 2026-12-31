@@ -266,7 +266,7 @@ export function TaskChangedFilesView({
   const empty = !isLoading && !error && fileCount === 0 && !uncommitted && scope.alsoEdited.length === 0;
 
   return (
-    <section aria-labelledby="task-changed-files-heading">
+    <section data-task-jump={fileCount || uncommitted || scope.alsoEdited.length ? "Changed files" : undefined} aria-labelledby="task-changed-files-heading">
       <div className="mb-2 flex min-h-7 items-center gap-2">
         <span id="task-changed-files-heading" className={SECTION_LABEL}>Changed files</span>
         {commitCount > 0 && (

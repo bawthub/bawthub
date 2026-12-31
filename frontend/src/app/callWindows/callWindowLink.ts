@@ -54,6 +54,7 @@ interface SharedCall {
   callThread?: string | null;
   speaker?: Speaker | null;
   liveUserText: string;
+  sentMessageId: string | null;
   heardUserText: string;
   liveUserPartial: string;
   botReply: string;
@@ -68,7 +69,7 @@ interface SharedCall {
 
 const NO_WORDS = {
   switchRefused: null,
-  liveUserText: "", heardUserText: "", liveUserPartial: "", botReply: "", botHeard: false, botSpeaking: false,
+  liveUserText: "", sentMessageId: null, heardUserText: "", liveUserPartial: "", botReply: "", botHeard: false, botSpeaking: false,
   voiceLine: null, heardItems: [],
   pendingSubmit: null, droppedUtterance: null,
 };
@@ -85,7 +86,7 @@ function sharedCall(s: Store): SharedCall | null {
     callSession: c.callSession ?? null,
     callThread: s.callThread,
     speaker: s.speaker,
-    liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
+    liveUserText: s.liveUserText, sentMessageId: s.sentMessageId, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
     voiceLine: s.voiceLine, heardItems: s.heardItems, botReply: s.botReply, botHeard: s.botHeard, botSpeaking: s.botSpeaking, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
     switchRefused: s.switchRefused,
   };

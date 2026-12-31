@@ -38,6 +38,7 @@ import { liveTurnMessages, trackRunningTurn } from "../turns/liveTurns";
 import { settleStreamTurns } from "../turns/recoverMissedTurnCompletions";
 import { fetchRecoveredTurnMetadata } from "./recoverTurnUsage";
 import { streamGateRefusal, upsertGateNotice } from "./gateNotice";
+import { laneKey } from "../sideChat/sideChatStore";
 import { BAWTHUB_AUTHOR } from "../messageAuthor";
 import { SELECTED_SESSION_UNAVAILABLE } from "./streamFailure";
 import { getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
@@ -413,7 +414,7 @@ export function useChatStreamSync({
       // it gets its plain notice now, even for agent bots (TASK-1233).
       const refusal = streamGateRefusal(stream);
       if (refusal) {
-        upsertGateNotice(selectedBot, stream.userMessageId, refusal);
+        upsertGateNotice(selectedBot, stream.userMessageId, refusal, laneKey(selectedBot, "main", stream.sessionId));
       } else if (stream.status === "error" && stream.error) {
         const unavailable = stream.error === SELECTED_SESSION_UNAVAILABLE;
         if (!unavailable) {

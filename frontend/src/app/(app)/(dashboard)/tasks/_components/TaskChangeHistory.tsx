@@ -59,7 +59,7 @@ function ChangeHistoryBody({ taskId }: { taskId: string }) {
 /** TASK-1534: the task's change history, folded by default and fetched only when opened. */
 export default function TaskChangeHistory({ taskId }: { taskId: string }) {
   return (
-    <TaskHistoryDisclosure label="Change history">
+    <TaskHistoryDisclosure jump="Change history" label="Change history">
       <ChangeHistoryBody taskId={taskId} />
     </TaskHistoryDisclosure>
   );

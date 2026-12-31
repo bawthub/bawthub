@@ -9,6 +9,13 @@ export function listedModelName(model: { id: string; name?: string }): string {
   return model.name || friendlyModelName(model.id);
 }
 
+/** The name for the version of an Ollama model that serves another context size: its ID, or its readable name with the size. */
+export function sizedModelName(model: { id: string; name?: string }, sizedId: string): string {
+  const name = listedModelName(model);
+  if (sizedId === model.id) return name;
+  return name === model.id ? sizedId : `${name.replace(/ \d+[km]?$/i, "")} ${sizedId.split("-").pop()}`;
+}
+
 /** Search results with the models called exactly what was typed first, ahead of longer names that contain it (TASK-4639). */
 export function exactNameFirst<T>(models: readonly T[], query: string, names: (model: T) => readonly string[]): T[] {
   const plain = (text: string) => text.trim().toLowerCase().replace(/[-_\s]+/g, " ");

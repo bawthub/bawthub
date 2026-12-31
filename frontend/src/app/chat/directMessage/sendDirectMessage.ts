@@ -13,7 +13,7 @@
  */
 import { emojiizeText } from "@/lib/chatUtils";
 import { makeMessageId } from "../makeMessageId";
-import { acquireComposerSubmit } from "../stream/composerSubmitGate";
+import { acquireComposerSubmit } from "@/lib/composerSubmitGate";
 import { messageAuthorFromBotProfile, resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
 import type { ChatStreamContextValue } from "../stream/streamTypes";
 import type { DeliveryOutcome, DeliverySettler } from "../stream/deliveryOutcome";

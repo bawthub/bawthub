@@ -35,7 +35,10 @@ test("a call still connecting keeps its bot and says so for a moment", () => {
   call({ inCall: false, isStarting: true });
   pick("bot-b");
   assert.deepEqual([shown, asked], [[], []]);
-  assert.match(switchRefusedText(useVoiceCallControls.getState().switchRefused!, "Bot B", "Bot A"), /still connecting. Pick Bot B again/);
+  assert.match(switchRefusedText(useVoiceCallControls.getState().switchRefused!, "Bot B", "Bot A"), /wasn't ready yet. Pick Bot B again/);
+  call({}); // connected, often before anyone could read it
+  mock.timers.tick(SWITCH_REFUSED_MS - 1);
+  assert.equal(useVoiceCallControls.getState().switchRefused?.reason, "connecting");
   mock.timers.tick(SWITCH_REFUSED_MS);
   assert.equal(useVoiceCallControls.getState().switchRefused, null);
   mock.timers.reset();
@@ -59,14 +62,5 @@ test("a refusal goes as soon as it is out of date, and a fresh one stays", () =>
   assert.equal(refused(), null);
   refuse();
   useVoiceCallControls.setState({ controls: null }); // hung up
-  assert.equal(refused(), null);
-  call({ inCall: false, isStarting: true });
-  pick("bot-b");
-  assert.equal(refused()?.reason, "connecting");
-  call({}); // connected
-  assert.equal(refused(), null);
-  call({ reconnecting: true });
-  refuseSwitch("bot-b", "connecting");
-  call({});
   assert.equal(refused(), null);
 });

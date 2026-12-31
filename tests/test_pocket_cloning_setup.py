@@ -198,11 +198,16 @@ def test_torch_threading_is_configured_once_per_process(
     torch = types.SimpleNamespace(
         set_num_threads=lambda n: calls.append("threads"),
         set_num_interop_threads=lambda n: calls.append("interop"),
+        backends=types.SimpleNamespace(
+            mkldnn=types.SimpleNamespace(
+                set_flags=lambda on: calls.append(f"onednn {on}")
+            )
+        ),
     )
     monkeypatch.setattr(runtime_module, "_torch_configured", False)
     runtime_module._configure_torch(torch)
     runtime_module._configure_torch(torch)
-    assert calls == ["threads", "interop"]
+    assert calls == ["onednn False", "threads", "interop"]
 
 
 def test_auto_mode_follows_the_token_file(tmp_path: Path) -> None:

@@ -734,6 +734,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       // as-is (listening / captured / waiting_llm / streaming_text /
       // speaking_tts).
       queueMicrotask(() => setConversationPhase(data.state));
+      if (data.state === "waiting_llm") useVoiceCallControls.setState({ sentMessageId: data.user_message_id || null });
       // The failed turn is over once it is the caller's turn, or the bot, having
       // told of the failure, goes back to other work.
       if (data.state === "listening" || data.state === "captured" || (data.state === "waiting_llm" && failureTold)) {

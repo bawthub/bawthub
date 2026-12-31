@@ -3,6 +3,7 @@ import test from "node:test";
 import { useChatStore } from "../useChatStore";
 import { fetchRunningTurns } from "../turnLogs";
 import { liveTurnMessages, liveTurns, trackRunningTurn, trackRunningTurns } from "./liveTurns";
+import { useQueuedSteers } from "./queuedSteers";
 
 const bot = "live-turns-test";
 const reset = () => useChatStore.setState({ bots: {}, activeTurnsByBot: {}, liveTurnInfo: {}, turnCompletions: {} });
@@ -70,4 +71,28 @@ test("running turns are asked for without an age limit, and a failed read is not
   assert.equal(asked[0].searchParams.has("since_hours"), false);
   answer = new Response("down", { status: 502 });
   assert.equal(await fetchRunningTurns(), null);
+});
+
+test("a page opened mid-turn draws the user's unread messages again, with their controls (TASK-5042)", () => {
+  reset();
+  useQueuedSteers.setState({ messages: {}, left: {} });
+  const steers = useQueuedSteers.getState();
+  const row = {
+    id: "turn", bot_id: bot, user_id: "operator",
+    waiting_steers: [
+      { message_id: "waiting", origin: "user", can_escalate: true, can_cancel: true },
+      { message_id: "read", origin: "user", can_escalate: true, can_cancel: true },
+    ],
+  };
+  // It was read while the list was on its way here.
+  steers.lifecycle({ message_id: "read", bot_id: bot, user_id: "operator", turn_id: "turn", state: "started" });
+  trackRunningTurn(bot, row, null);
+  const { waiting, read } = useQueuedSteers.getState().messages;
+  assert.equal(read, undefined);
+  assert.deepEqual([waiting.state, waiting.turnId, waiting.canCancel, waiting.canEscalate], ["queued", "turn", true, true]);
+  // Reading the list again never undoes what the user or the turn did since.
+  steers.cancelling("waiting");
+  trackRunningTurn(bot, row, null);
+  assert.equal(useQueuedSteers.getState().messages.waiting.state, "cancelling");
+  useQueuedSteers.setState({ messages: {}, left: {} });
 });

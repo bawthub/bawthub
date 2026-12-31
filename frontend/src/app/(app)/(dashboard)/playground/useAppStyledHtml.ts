@@ -3,6 +3,7 @@ import { appStylesFor, getAppStyles, getEmojiFont, type AppStyles } from "@/lib/
 import { hasEmoji } from "@/lib/ui/emojiFont";
 import { fillAppStyles } from "@/app/mockupTags/expand";
 import { useMockupTags } from "@/app/mockupTags/useMockupTags";
+import { fetchUploadDataUri, fillFramedUploads, framedUploads } from "./api";
 import { appStyleHead, rootVariables, wantsAppStyles, withAppStyles } from "./appStyled";
 
 /**
@@ -39,14 +40,28 @@ export function useAppStyledHtml(html: string | null | undefined, phone = false)
     return () => { live = false; };
   }, [wanted]);
   const drawn = useMockupTags(wanted ? html : null, phone);
+  // Uploads inside a mockup's own frames, by path; one that can't be read is left out.
+  const framed = useMemo(() => (drawn ? framedUploads(drawn).join(" ") : ""), [drawn]);
+  const [pictures, setPictures] = useState<{ framed: string; uris: Map<string, string> } | null>(null);
+  useEffect(() => {
+    if (!framed) return;
+    const controller = new AbortController();
+    void Promise.all(framed.split(" ").map(async (path) => [path, await fetchUploadDataUri(path, controller.signal).catch(() => null)] as const))
+      .then((read) => {
+        if (controller.signal.aborted) return;
+        setPictures({ framed, uris: new Map(read.filter((one): one is [string, string] => one[1] !== null)) });
+      });
+    return () => controller.abort();
+  }, [framed]);
   return useMemo(() => {
     if (html == null) return null;
     if (!wanted) return html;
-    if (!app || drawn === null || (emoji && emojiCss === null)) return null;
-    if (app === "failed") return fillAppStyles(drawn, "");
+    if (!app || drawn === null || (emoji && emojiCss === null) || (framed && pictures?.framed !== framed)) return null;
+    const page = framed && pictures ? fillFramedUploads(drawn, pictures.uris) : drawn;
+    if (app === "failed") return fillAppStyles(page, "");
     const used = appStylesFor(app, drawn);
     const styles = emoji ? { ...used, css: `${emojiCss}\n${used.css}` } : used;
     const variables = rootVariables();
-    return withAppStyles(fillAppStyles(drawn, appStyleHead(styles, variables)), styles, variables);
-  }, [html, wanted, app, drawn, emoji, emojiCss]);
+    return withAppStyles(fillAppStyles(page, appStyleHead(styles, variables)), styles, variables);
+  }, [html, wanted, app, drawn, emoji, emojiCss, framed, pictures]);
 }

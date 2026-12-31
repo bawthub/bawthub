@@ -5,7 +5,10 @@ export const PLAYBACK_CHECK_MS = 1500;
 /** A reply whose audio hasn't started is checked again until this long after turn start. */
 export const PLAYBACK_GIVE_UP_MS = 30_000;
 
-export type PlaybackState = "playing" | "blocked" | "hidden" | "pending" | "suppressed" | "claimed-elsewhere" | "no-audio" | "queued" | "skipped";
+export type PlaybackState = "playing" | "blocked" | "hidden" | "pending" | "suppressed" | "claimed-elsewhere" | "no-audio" | "queued" | "skipped" | "silent";
+
+/** This many frames in with none reaching the speaker: they don't decode (TASK-5068). */
+const SILENT_AFTER_FRAMES = 5;
 
 /** What the page's speech pipeline looks like at the check. */
 export interface PlaybackSnapshot {
@@ -79,9 +82,10 @@ export class PlaybackCheck {
       // TASK-3468: with no frames there is nothing the browser could have
       // refused; a long silent turn leaves our own idle suspend in place, which
       // must not read as "blocked".
-      const silent = this.received === 0 && state !== "suppressed" && state !== "claimed-elsewhere";
+      const noFrames = this.received === 0 && state !== "suppressed" && state !== "claimed-elsewhere";
       const snap = snapshot();
-      report(ws(), this.turnId, silent ? "no-audio" : state, this.received, this.played, { queue: snap.queue, written: snap.written });
+      const silent = state === "playing" && !snap.held && snap.written === 0 && this.received >= SILENT_AFTER_FRAMES;
+      report(ws(), this.turnId, noFrames ? "no-audio" : silent ? "silent" : state, this.received, this.played, { queue: snap.queue, written: snap.written });
     };
     this.timer = this.timers.set(check, PLAYBACK_CHECK_MS);
     return held;

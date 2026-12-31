@@ -79,7 +79,7 @@ export function refuseSwitch(bot: string, reason: string): void {
   useVoiceCallControls.setState({ switchRefused: { bot, reason } });
   refusedTimer = setTimeout(forgetRefusal, SWITCH_REFUSED_MS);
 }
-/** It no longer holds: another bot is being tried, or the call has moved, ended or connected. */
+/** It no longer holds: another bot is being tried, or the call has moved or ended. */
 export function forgetRefusal(): void {
   clearTimeout(refusedTimer);
   if (useVoiceCallControls.getState().switchRefused) useVoiceCallControls.setState({ switchRefused: null });
@@ -230,6 +230,8 @@ interface VoiceCallControlsState {
   callThread: string | null;
   /** What the caller is saying right now (interim STT); "" between turns. */
   liveUserText: string;
+  /** TASK-5047: the chat message the words sent last become. Null when the server names none (a live voice saves its own lines). */
+  sentMessageId: string | null;
   /** TASK-3527: the heard words alone, and the recognizer's revisable guess
    *  after them (CPU STT); liveUserText shows both. */
   heardUserText: string;
@@ -354,6 +356,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   requestedBot: null,
   callThread: null,
   liveUserText: "",
+  sentMessageId: null,
   heardUserText: "",
   heardItems: [],
   liveUserPartial: "",
@@ -476,14 +479,12 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   },
 }));
 
-const canMove = (c: VoiceCallControls | null) => !!c?.inCall && !c.reconnecting;
 // Every window showing the call has its own copy of the refusal, so each watches the call itself.
 useVoiceCallControls.subscribe(({ controls: now, switchRefused }, { controls: was }) => {
   if (!switchRefused || now === was) return;
   const ended = !!was?.inCall && !now?.inCall;
   const moved = !!was?.callBot && !!now?.callBot && was.callBot !== now.callBot;
-  const connected = switchRefused.reason === "connecting" && !canMove(was) && canMove(now);
-  if (ended || moved || connected) forgetRefusal();
+  if (ended || moved) forgetRefusal();
 });
 
 /** The call to show: the live one, or the one that is ending. */

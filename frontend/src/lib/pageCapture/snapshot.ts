@@ -39,7 +39,7 @@ export type CaptureArgs = {
 
 export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | null> {
   const { prefix, id, source, listener, root } = args;
-  const reply = (body: object) => { if (id) parent.postMessage({ type: "playground:captured", id, ...body }, "*"); };
+  const reply = (body: object) => { if (id) (window as typeof window & { __bhViewer: Window }).__bhViewer.postMessage({ type: "playground:captured", id, ...body }, "*"); };
   reply({ started: true });
 
   /** Wait for something, but no longer than `ms`. */
@@ -86,7 +86,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
     let timer = setTimeout(() => finish(null), ackMs);
     const finish = (value: PageSnapshot | null) => {
       clearTimeout(timer);
-      removeEventListener("message", onMessage);
+      window.removeEventListener("message", onMessage);
       resolve(value);
     };
     const onMessage = (event: MessageEvent) => {
@@ -97,7 +97,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
         timer = setTimeout(() => finish(null), 30_000);
       } else finish(data.snapshot || null);
     };
-    addEventListener("message", onMessage);
+    window.addEventListener("message", onMessage);
     target.postMessage({ type: "playground:capture", id: name, prefix: name, source, listener }, "*");
   });
 
@@ -110,7 +110,7 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
     for (const attr of Array.from(frame.attributes)) if (attr.name === "sandbox" || attr.name === "referrerpolicy") copy.setAttribute(attr.name, attr.value);
     // Unseen, but in the window: a page out of view never draws what waits to be scrolled to.
     copy.style.cssText = `position:fixed;left:0;top:0;opacity:0;pointer-events:none;border:0;width:${frame.clientWidth}px;height:${frame.clientHeight}px`;
-    copy.srcdoc = page + listener;
+    copy.srcdoc = page.replace(/^(?:\s|<!--[\s\S]*?-->|<!doctype\b[^>]*>)*/i, (start) => start + listener);
     const loaded = new Promise<null>((resolve) => { copy.onload = () => resolve(null); });
     document.body.append(copy);
     try {

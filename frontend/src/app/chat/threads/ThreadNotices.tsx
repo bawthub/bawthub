@@ -2,11 +2,13 @@
 
 /**
  * TASK-259: one-line notice for the thread on screen, inside the composer
- * panel. A forked thread links back to where it branched.
+ * panel. A forked thread links back to where it branched. A private one has a
+ * button to leave it, which is what ends it (`usePrivateThreadEnd`).
  */
 import { useEffect, useMemo } from "react";
 import { GitBranch, Lock } from "lucide-react";
-import { SessionBackLink } from "@/lib/SessionBackLink";
+import { useRouter } from "@/lib/routing";
+import { SessionBackLink, sessionBackHref } from "@/lib/SessionBackLink";
 export { usePrivateThreadEnd } from "./usePrivateThreadEnd";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStore";
 
@@ -14,6 +16,9 @@ const EMPTY: ThreadMeta[] = [];
 
 const ROW = "@container/notice mb-1 flex w-full min-w-0 basis-full items-center gap-2 border-b pb-1 text-caption";
 const LINK = "flex min-h-9 shrink-0 items-center gap-1 rounded-md px-2 font-medium hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300";
+/** Taller than its line, so the negative margin keeps the row's height. Its tap
+ *  area grows upwards only: Send is right below, and ending can't be undone. */
+const END = "relative -my-1 flex h-6 shrink-0 items-center whitespace-pre rounded-md border border-amber-300/30 bg-amber-300/10 px-2 font-medium after:absolute after:inset-x-0 after:-top-2 after:bottom-0 after:content-[''] hover:bg-amber-300/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200";
 
 export function ThreadNotices({ botId, userId, threadId }: {
   botId: string;
@@ -21,6 +26,7 @@ export function ThreadNotices({ botId, userId, threadId }: {
   /** Explicit thread on screen; null is the active conversation. */
   threadId: string | null;
 }) {
+  const router = useRouter();
   const scope = threadScopeKey(botId, userId);
   const threads = useThreadStore((s) => s.threadsByBot[scope]) ?? EMPTY;
   const loaded = useThreadStore((s) => !!s.loadedBots[scope]);
@@ -46,6 +52,11 @@ export function ThreadNotices({ botId, userId, threadId }: {
         <span className="min-w-0 flex-1 truncate">
           Private: <span className="@max-md/notice:sr-only">not saved to your history, </span>gone when you leave
         </span>
+        {threadId && (
+          <button type="button" className={END} onClick={() => router.push(sessionBackHref(botId, null))}>
+            End<span className="@max-xs/notice:sr-only"> private chat</span>
+          </button>
+        )}
       </div>
     );
   }

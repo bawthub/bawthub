@@ -20,7 +20,8 @@ async function fileResponse(c: Context<AppEnv>, root: string, relative: string) 
 
 export function createRepoFileRoutes(
   root: string,
-  resolveRepo?: (id: string) => Promise<{ abs: string } | null>,
+  /** `root` when the repository lives in another folder than the mounted one. */
+  resolveRepo?: (id: string) => Promise<{ abs: string; root?: string } | null>,
 ) {
   const routes = new Hono<AppEnv>();
   routes.use("/api/repos/files/*", async (c, next) => { c.header("Cache-Control", "no-store"); await next(); });
@@ -65,12 +66,12 @@ export function createRepoFileRoutes(
   });
   routes.get("/api/repos/files/content", async (c) => {
     const relative = c.req.query("path") ?? "";
-    return fileResponse(c, root, relative);
+    return fileResponse(c, await fs.realpath(root).catch(() => root), relative);
   });
   routes.get("/api/repos/:id/file", async (c) => {
     c.header("Cache-Control", "no-store");
     const repo = await resolveRepo?.(c.req.param("id"));
-    const inside = repo && await realPathInside(root, repo.abs);
+    const inside = repo && await realPathInside(repo.root ?? root, repo.abs);
     if (!inside) return c.json({ error: "Repository unavailable inside the mounted root" }, 404);
     return fileResponse(c, inside, c.req.query("file") ?? "");
   });

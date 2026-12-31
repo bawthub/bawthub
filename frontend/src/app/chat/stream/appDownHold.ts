@@ -17,6 +17,7 @@
 import { UNREACHABLE } from "@/lib/apiClient";
 import { idbStore } from "@/lib/idbStore";
 import type { MessageAttachment } from "../useChatStore";
+import type { SavedCopy } from "../savedAttachments";
 import { onAppResync } from "@/lib/appResync";
 import { SteerRequestError } from "./steerRequest";
 import { sessionDetailsUrl } from "../threads/sessionDetailsApi";
@@ -110,6 +111,8 @@ export interface HeldSend {
   images: { dataUrl: string; filename: string }[];
   /** Images already uploaded before the outage. */
   attachments: MessageAttachment[];
+  /** The box's saved copies of both, for the box if the re-send fails (TASK-5051). */
+  copies?: readonly SavedCopy[];
   heldAt: number;
   /** A send got no answer (dropped, or cut off by a reload): ask the server before sending. */
   inflight?: boolean;

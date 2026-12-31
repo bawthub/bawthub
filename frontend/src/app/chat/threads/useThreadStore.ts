@@ -212,7 +212,7 @@ interface ThreadStore {
 /** PATCH/DELETE on /v1/sessions are bot+user-scoped via QUERY params —
  *  omitting them scopes the ownership check to the service default bot and
  *   404s every other bot's threads. */
-function sessionScopeQuery(botId: string, userId: string | null): string {
+export function sessionScopeQuery(botId: string, userId: string | null): string {
   const params = new URLSearchParams({ bot_id: botId });
   if (userId) params.set("user", userId);
   return params.toString();
@@ -390,17 +390,22 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
     } catch {
       return false;
     }
-    const key = threadScopeKey(botId, userId);
-    set((s) => ({
-      threadsByBot: {
-        ...s.threadsByBot,
-        [key]: (s.threadsByBot[key] ?? []).filter((t) => t.id !== threadId),
-      },
-    }));
-    notifyTimelineWrite(botId, userId);
+    forgetThread(botId, userId, threadId);
     return true;
   },
 }));
+
+/** The server deleted it: take it off this page's lists. */
+export function forgetThread(botId: string, userId: string | null, threadId: string): void {
+  const key = threadScopeKey(botId, userId);
+  useThreadStore.setState((s) => ({
+    threadsByBot: {
+      ...s.threadsByBot,
+      [key]: (s.threadsByBot[key] ?? []).filter((t) => t.id !== threadId),
+    },
+  }));
+  notifyTimelineWrite(botId, userId);
+}
 
 // TASK-3174: after a reconnect or wake the stream may have missed thread
 // events, so loaded lists go stale. Each reloads the next time a chat asks

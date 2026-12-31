@@ -13,7 +13,7 @@ import {
 } from "./appDownHold";
 import { maintenanceQueuedMessage } from "./maintenanceAck";
 import { SteerRequestError } from "./steerRequest";
-import { registerSendAnyway } from "./sendAnyway";
+import { registerSendAnyway, type ResentFiles } from "./sendAnyway";
 
 export function upsertSendNotice(botId: string, id: string, content: string): void {
   useChatStore.getState().upsertMessage(botId, {
@@ -34,7 +34,7 @@ export function showHeldSend(entry: HeldSend): void {
 }
 
 type Resend = (text: string, options?: {
-  attachments?: MessageAttachment[]; sendPastFreeze?: boolean; held?: HeldSend; onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
+  attachments?: MessageAttachment[]; resent?: ResentFiles; sendPastFreeze?: boolean; held?: HeldSend; onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
 }) => Promise<unknown>;
 /** Tells the user a closed chat's message was refused. */
 export type HeldRefusal = (entry: HeldSend, error: HeldSendRefusedError) => void;
@@ -71,7 +71,7 @@ export function useResendRegistrations(botId: string, userId: string | null, sid
   useEffect(() => {
     if (!botId || side || standIn) return undefined;
     // TASK-3484: the third sender is Retry on a failed bubble, an ordinary send.
-    return registerSendAnyway(botId, (text) => handleSendRef.current(text, { sendPastFreeze: true }),
+    return registerSendAnyway(botId, (text, resent) => handleSendRef.current(text, { resent, sendPastFreeze: true }),
       (text, attachments) => handleSendRef.current(text, { attachments }));
   }, [botId, side, standIn]);
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -30,6 +31,8 @@ class Reply:
     scripted: str | None = None
     # TASK-4209: the caller's words this answers, until they go to the bot.
     unsent_words: str = ""
+    # The chat message those words become.
+    message_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     # How long the chat was once the reply had its (empty) message in it.
     message_i: int = 0
     # First audio of the segment playing now; None until it is on the wire.

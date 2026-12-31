@@ -421,6 +421,9 @@ def stub_pocket_package(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, loaded:
     torch: Any = types.ModuleType("torch")
     torch.set_num_threads = lambda n: None
     torch.set_num_interop_threads = lambda n: None
+    torch.backends = types.SimpleNamespace(
+        mkldnn=types.SimpleNamespace(set_flags=lambda on: None)
+    )
     yaml: Any = types.ModuleType("yaml")
     yaml.safe_load = lambda text: {
         "weights_path": MODEL_WEIGHTS,

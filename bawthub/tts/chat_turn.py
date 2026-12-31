@@ -432,11 +432,11 @@ class TurnSynth:
                     complete=self._drained_successfully and self._scrubbed_base == 0
                 )
         if not self._drained_successfully:
-            # The encoder is shared across turns. Discard its partial packet
-            # and lookahead on failure/stop, or the next turn can speak old PCM.
+            # The encoder is shared across turns: after a failure or stop the
+            # next turn must not speak this one's leftover PCM.
             for sink in self.sinks:
                 with contextlib.suppress(Exception):
-                    sink.opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+                    sink.opus.restart()
         await self._speech.__aexit__(None, None, None)
         if self.registry_key is not None and SHARED.get(self.registry_key) is self:
             del SHARED[self.registry_key]
@@ -522,10 +522,7 @@ class TurnSynth:
                 self._recorder.append(pcm)
             if len(pcm):
                 self._audio_samples += len(pcm)
-                for sink in list(self.sinks):
-                    encoded = sink.opus.append_pcm(pcm)
-                    if encoded:
-                        await self._send_audio(sink, encoded)
+                await self._send_pcm(pcm)
             if limited:
                 self._length_limited = True
                 self._text_closed = True
@@ -536,10 +533,15 @@ class TurnSynth:
     async def _flush_tail(self) -> None:
         """Flush the encoder with one frame of silence, so a segment's last
         words aren't stranded in the opus lookahead buffer."""
+        await self._send_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+
+    async def _send_pcm(self, pcm: np.ndarray) -> None:
         for sink in list(self.sinks):
-            tail = sink.opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
-            if tail:
-                await self._send_audio(sink, tail)
+            if sink not in self.sinks:
+                continue  # left while another one was being sent to
+            encoded = sink.opus.append_pcm(pcm)
+            if encoded:
+                await self._send_audio(sink, encoded)
 
     async def _send_audio(self, sink: Sink, encoded: bytes) -> None:
         sink.seq_box[0] += 1
@@ -582,6 +584,9 @@ class TurnSynth:
         """Stop sending to one connection. True when nobody is left."""
         if sink in self.sinks:
             self.sinks.remove(sink)
+            if not self._drained_successfully:
+                with contextlib.suppress(Exception):
+                    sink.opus.restart()
             if sink.on_done is not None:
                 with contextlib.suppress(Exception):
                     sink.on_done(self)

@@ -9,6 +9,7 @@ import {
   type ModelAccessPath,
   type ModelEndpoint,
 } from "@/app/tools/api";
+import { oneOllamaRoute } from "@/app/models/endpointOptions";
 import { AccessEditor, ModelEditor, ValidationError } from "./ModelCatalogFields";
 import { confirmDelete, type CatalogMutation } from "./useCatalogMutation";
 import { type CatalogEditors } from "./useCatalogEditors";
@@ -46,7 +47,7 @@ export function ModelCatalogSystem({ editors, models, accessPaths, endpoints, fr
         </div>
         {adminLane === "models" ? <AdminGrid title="Model records" editor={<><ValidationError message={model.error} /><ModelEditor value={model.value} onChange={model.onChange} onSave={model.onSave} saving={model.saving} /></>} items={models.map((item) => <AdminRow key={item.id} title={item.key} subtitle={`${providerDisplayName(item.vendor)} · ${item.display_name}`} onEdit={() => editors.editCombined(item, endpoints.filter((endpoint) => endpoint.model_key === item.key))} onDelete={() => onDeleteModel(item)} />)} /> : null}
         {adminLane === "access" ? <AdminGrid title="Provider setup records" editor={<><ValidationError message={access.error} /><AccessEditor value={access.value} onChange={access.onChange} onSave={access.onSave} saving={access.saving} /></>} items={accessPaths.map((path) => <AdminRow key={path.id} title={path.key} subtitle={`${path.protocol} · ${path.auth_mechanism}`} onEdit={() => editors.editAccess(path)} onDelete={() => confirmDelete(path.key, "", () => toolsApi.deleteModelAccessPath(path.key), mutation)} />)} /> : null}
-        {adminLane === "endpoints" ? <AdminGrid title="Model routes" editor={<p className="text-caption leading-relaxed text-[var(--text-muted)]">Routes are easier to configure from the provider model list above.</p>} items={endpoints.map((endpoint) => <AdminRow key={endpoint.id} title={endpoint.model_key} subtitle={friendlyAccess(endpoint.access_path_key)} onEdit={() => editors.editEndpoint(endpoint)} onDelete={() => removeRoute(endpoint)} />)} /> : null}
+        {adminLane === "endpoints" ? <AdminGrid title="Model routes" editor={<p className="text-caption leading-relaxed text-[var(--text-muted)]">Routes are easier to configure from the provider model list above.</p>} items={oneOllamaRoute(endpoints).map((endpoint) => <AdminRow key={endpoint.id} title={endpoint.model_key} subtitle={friendlyAccess(endpoint.access_path_key)} onEdit={() => editors.editEndpoint(endpoint)} onDelete={() => removeRoute(endpoint)} />)} /> : null}
       </div>
     </details>
   );

@@ -3,6 +3,7 @@ import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { useSyncExternalStore } from "react";
 
 import { onAppResync } from "@/lib/appResync";
+import { isSameConnection } from "./modelProviders";
 import { sameOllamaModel } from "./ollamaPull";
 import { onAppEvent } from "@/lib/appEvents";
 
@@ -16,6 +17,8 @@ export interface OllamaPull {
   /** Access path key of the Ollama server it downloads to. */
   access: string;
   model: string;
+  /** What to call it on screen; an older server sends none. */
+  name?: string;
   context_length: number | null;
   state: "running" | "done" | "failed";
   error: string | null;
@@ -50,7 +53,7 @@ export async function startOllamaPull(access: string, model: string, contextLeng
     method: "POST",
     body: JSON.stringify({ access, model, context_length: contextLength ?? null }),
   }), "Couldn't start the download");
-  return pulls.find((pull) => pull.access === access && sameOllamaModel(pull.model, model));
+  return pulls.find((pull) => isSameConnection(pull.access, access) && sameOllamaModel(pull.model, model));
 }
 
 /** Cancel a running download, or clear a finished one from the list. */

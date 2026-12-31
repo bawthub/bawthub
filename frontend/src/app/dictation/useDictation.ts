@@ -17,6 +17,7 @@ import { notify } from "@/lib/notifications/notify";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { canAutoSend, type AutoSendState } from "./autoSend";
 import { DictatedText } from "./dictatedText";
+import { beginDictation } from "./dictationActivity";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { gateDictationOnReadAloud } from "./readAloudGate";
 
@@ -69,7 +70,7 @@ type DictationSession = {
   /** Set when a send waits on this session; resolved when it finishes. */
   sendFlush: Promise<void> | null;
   onFinish: () => void;
-  /** Read-aloud gate (TASK-3097). */
+  /** Read-aloud gate (TASK-3097) and new-build hold (TASK-5039). */
   offGate: () => void;
   /** TASK-4823: sends by itself after a pause, into the chat it began in. */
   auto: {
@@ -199,7 +200,9 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     };
     // Never type the app's own read-aloud: stop it now, and drop the
     // dictation if it starts again (TASK-3097).
-    session.offGate = gateDictationOnReadAloud(() => finish(session));
+    const offGate = gateDictationOnReadAloud(() => finish(session));
+    const over = beginDictation();
+    session.offGate = () => { offGate(); over(); };
     field.addEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
     if (auto) {
       session.auto = { botId: chat?.botId, reviewEnds: null };

@@ -36,10 +36,12 @@ function page(body: string, scroll: FrameScroll | null = null) {
   }
   const said: Message[] = [];
   const parent = { postMessage: (message: Message) => { said.push(message); } };
+  Object.defineProperty(window, "parent", { value: parent });
+  Object.defineProperty(window, "history", { get: () => history });
   const script = [...withScrollBridge("", scroll).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((found) => found[1]).join("\n");
   const history = new History((state) => window.dispatchEvent(Object.assign(new window.Event("popstate"), { state })));
-  const names = ["history", "History", "window", "document", "parent", "addEventListener", "getComputedStyle", "requestAnimationFrame", "ResizeObserver", "Element", "URL", "FocusEvent", "__name"];
-  new Function(...names, script)(history, History, window, document, parent, window.addEventListener.bind(window), window.getComputedStyle.bind(window),
+  const names = ["History", "window", "document", "getComputedStyle", "requestAnimationFrame", "ResizeObserver", "Element", "URL", "FocusEvent", "__name"];
+  new Function(...names, `const parent = p => p, name = "page", close = null, history = [], addEventListener = null;\n${script}`)(History, window, document, window.getComputedStyle.bind(window),
     (run: () => void) => run(), undefined, window.Element, URL, window.FocusEvent, (fn: unknown) => fn); // __name: added by the test loader
   const press = (selector: string) => {
     const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
@@ -153,8 +155,9 @@ test("the page never sees the mark on its steps, and its own back button leading
 /** A mockup's screen: runs its script, and passes what it says to `hear`. */
 function screen(hear: (data: unknown) => void) {
   const window = new Window();
-  new Function("document", "parent", "addEventListener", "__name", SCREEN_SCRIPT.replace(/<\/?script>/g, ""))(
-    window.document, { postMessage: hear }, window.addEventListener.bind(window), (fn: unknown) => fn);
+  Object.defineProperty(window, "parent", { value: { postMessage: hear } });
+  new Function("document", "window", "__name", "const parent = null;" + SCREEN_SCRIPT.replace(/<\/?script>/g, ""))(
+    window.document, window, (fn: unknown) => fn);
   const key = async (name: string) => {
     window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
     await new Promise((done) => setTimeout(done, 5));

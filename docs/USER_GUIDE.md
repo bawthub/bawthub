@@ -34,7 +34,7 @@ Pick a bot, type and press **Enter**. **Shift+Enter** starts a new line.
 
 **Conversations:** press **Menu › Chats** to go back to an earlier conversation or start another.
 
-**Private chats:** press **Menu › Private**, or type `/private`. The bar above the message box says **Private** while you're in one. It isn't saved to your history and is gone when you leave it.
+**Private chats:** press **Menu › Private**, or type `/private`. The bar above the message box says **Private** while you're in one. It isn't saved to your history and is gone when you leave it. To leave, choose **End private chat** in that bar.
 
 **More you can do in a chat**
 
@@ -43,7 +43,7 @@ Pick a bot, type and press **Enter**. **Shift+Enter** starts a new line.
 - **See two chats at once:** right-click a bot in the bot list and choose **Add pane**. Your current chat stays open beside it.
 - **Message another bot from here:** type `/msg` and pick one bot, or all of them. You stay in this chat. **Interrupt now** tries to stop each busy bot's current step. Check the results to see which bots have to wait. Before a restart, wait for each bot to say its work is saved.
 - **Save a prompt you use a lot:** type `/` and choose **New command…** to give it a name you can type instead.
-- **Give a bot a password safely:** ask it to request the password with its form. What you enter is stored encrypted and stays out of the chat. A bot can use it in a command only while [computer access](INSTALL.md#what-bots-can-reach) is on, and then any of your bots can read it.
+- **Give a bot a password safely:** ask it to request the password with its form. What you enter is stored encrypted and stays out of the chat. A bot can use it in a command only while [computer access](INSTALL.md#what-bots-can-reach) is on, and then any of your bots can read it. An admin can add, show, change or delete these in **Settings › Bot secrets**.
 
 ### Commands
 
@@ -91,7 +91,7 @@ There's no shared document library that bots search by themselves. Attach the fi
 
 ## Voice
 
-- **Dictate:** press the microphone in the message box and talk. Your words appear as text you can edit before sending.
+- **Dictate:** press the microphone in the message box and talk. Your words appear as text you can edit before sending. To have them sent when you stop talking, turn on **Send after I stop speaking** in the chat **Menu**, under **Settings › Voice**. You get 3 seconds to cancel. The phone app may need an update first; the switch tells you.
 - **Call:** press **Start voice call** to have a spoken conversation. **Mute** and **End call** are in the call controls. You can also just ask: say "put Sam on" to move the call to your bot named Sam, "turn it down", or "hang up".
 - **Read replies aloud:** turn on spoken replies in the chat **Menu**.
 
@@ -108,7 +108,7 @@ Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings �
 
 ## Models and bots
 
-**Add a model** in **Settings › Models › Add model**. Connect a subscription, an API key or a local model server there first if you haven't already.
+**Add a model** in **Settings › Models › Add model**. Connect a subscription, an API key or a local model server there first if you haven't already. With Ollama, the search there also finds models you don't have yet, in Ollama's library and on Hugging Face, and downloads the one you pick. You can paste a Hugging Face link too.
 
 **Add a bot** in **Bots › New Bot**. Give it a name, say what it should do and choose its model. **Write the prompt for me** turns your description into a full prompt, and **Undo** brings your words back. Everything else is already set and waits under **Advanced**, where **Runs as** decides what kind of bot it is:
 
@@ -141,15 +141,17 @@ Ask a bot in chat to take something on, or add it yourself with **New task** in 
 
 **Review** holds finished work that still has to be checked.
 
-Use a project to group related tasks. Its **Context Prompt** tells bots what they should know before working on any of them.
+Use a project to group related tasks. Its **Context Prompt** tells bots what they should know before working on any of them. You can also put labels on a card. Click a label to see every card that has it.
 
 ## Repos
 
 1. Select **Add repository** in **Repos**.
 2. Choose **Clone from URL** and paste the address, or **Browse folders** to pick one that's already there.
-3. Ask an agent bot to work on it. This needs [computer access](INSTALL.md#what-bots-can-reach), because the bots' own space doesn't include your repositories.
+3. Ask an agent bot to work on it. This needs [computer access](INSTALL.md#what-bots-can-reach), because the bots' own space doesn't include repositories you added.
 4. Look over the changes in **Repos › Changes**.
 5. Select the files you want and choose **Commit selected**. You see the request first, then pick the bot that makes the commit.
+
+**A project a bot starts or clones itself** shows up in **Repos** on its own, with the bot's changes. A new project or a public repository works this way even with computer access off.
 
 **For a private GitHub repository**, connect GitHub first in **Settings › Integrations**, under **Code hosting**. If it asks for a token, create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens) for just the repositories you want, with **Contents** set to **Read**, or **Read and write** if bots should push. Don't put a token in the repository address.
 

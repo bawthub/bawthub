@@ -90,7 +90,16 @@ JOIN_SEC = 2.0
 # The caller's last words can also trail a request for work.
 SETTLE_SEC = 0.3
 SETTLE_MAX_SEC = 1.0
+# Words nobody answered or asked work for are saved once the caller has been quiet
+# this long. The model can stop writing while they talk on (TASK-4984).
 UNANSWERED_SEC = 8.0
+# This much sound with nothing written down is words that were missed. After words
+# that were, it takes longer: those go to the bot, and noise mustn't spoil it.
+MISSED_SEC = 1.0
+MISSED_END_SEC = 5.0
+# Quiet this long, what sounded before is over: the voice asks for work sooner than
+# this after they stop. Coughs and a door in a silent room never add up.
+MISSED_GAP_SEC = 4.0
 # The voice starts answering a question within this.
 ANSWER_STARTS_SEC = 2.0
 # News waits this long for a sentence it hasn't answered: the caller may only be
@@ -121,6 +130,15 @@ REPLACED_NOTE = (
     "A newer request replaced this one before it was finished, and nobody is working "
     "on it now. Don't say it's done. If the newer result doesn't cover it, say it "
     "wasn't answered."
+)
+# Sound is no proof of speech, so both say "may".
+MISSED = (
+    "There was sound from the user's side but no words came through, so nothing was "
+    "sent. Say you may have missed something, and ask them to say it again."
+)
+MISSED_END = (
+    "What came through of the user's words was sent, but sound went on after it. Say "
+    "you may have missed the end, and ask them to say that part again if there was more."
 )
 WHOLE_NOTE = "That was the whole reply."
 STILL_WRITING_NOTE = "That is the reply so far. The bot is still working on the rest."
@@ -259,6 +277,9 @@ class Work:
     older: bool = False
     # Handed over, and not yet accepted or refused: nothing else is told meanwhile.
     undecided: bool = False
+    # The bot has it, but the end of what they said was never written down, and
+    # they don't know yet.
+    missed_end: bool = False
     task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def whole(self) -> int:
@@ -320,6 +341,9 @@ class LiveFront:
         self._handed_at = 0.0  # when the last words the bot has came in
         self._last_heard = 0.0
         self._last_words = 0.0  # not counting hums
+        self._last_sound = 0.0  # from their side, not the voice's echo
+        self._unwritten = 0.0  # seconds of it since the last words
+        self._missed_told = 0.0  # when they were last asked to say it again
         # They talked through the longest wait: nothing waits again until a gap.
         self._waited_out = False
         self._last_loud = 0.0
@@ -1116,7 +1140,7 @@ class LiveFront:
     def _on_heard(self, text: str) -> str:
         """Add to the caller's line and give its id; "" if that is already dealt with."""
         now = time.time()
-        self._last_heard = now
+        self._last_heard, self._unwritten = now, 0.0
         spoken = self._spoken
         talked_over = (
             spoken is not None
@@ -1163,8 +1187,15 @@ class LiveFront:
             self._cut.over = True
 
     async def _tick(self) -> None:
+        looked = time.time()
         while True:
             await asyncio.sleep(0.1)
+            before, looked = looked, time.time()
+            if self._gate.sound and not self._speaking(GAP_SEC):
+                self._last_sound = looked
+                self._unwritten += looked - before
+            elif looked - self._last_sound >= MISSED_GAP_SEC:
+                self._unwritten = 0.0
             if not self._caller_talks_on():
                 self._waited_out = False
             if self._silenced_at:
@@ -1183,8 +1214,16 @@ class LiveFront:
                     await self._call.set_phase(
                         "waiting_llm" if self._working else "listening"
                     )
-            elif self._heard and now - self._last_heard >= UNANSWERED_SEC:
+            elif self._heard and now - self._talked_until() >= UNANSWERED_SEC:
                 self._save_heard(before=now)
+
+    def _talked_until(self) -> float:
+        """When the caller stopped, by their words or the sound after them.
+
+        A noisy room can go on for good, so sound alone counts only so long.
+        """
+        longest = self._last_heard + CALLER_TALKS_SEC
+        return max(self._last_heard, min(self._last_sound, longest))
 
     def _save_heard(self, before: float) -> None:
         while self._heard and self._heard[0].start < before:
@@ -1353,12 +1392,13 @@ class LiveFront:
             if not held():  # nothing took over, or this is still to be told
                 await self._quiet(gap)
 
-    async def _quiet(self, gap: float | None = None) -> None:
+    async def _quiet(self, gap: float | None = None, until: float = 0.0) -> None:
         """Wait until nobody is talking and the caller's last question is answered.
 
-        Told something earlier, the voice runs it into that answer.
+        Told something earlier, the voice runs it into that answer. ``until``: when
+        a caller who talks on is no longer waited for.
         """
-        until = time.time() + CALLER_TALKS_SEC
+        until = until or time.time() + CALLER_TALKS_SEC
         while (
             self._speaking(GAP_SEC if gap is None else gap)
             # What it was told last hasn't started to sound.
@@ -1385,8 +1425,18 @@ class LiveFront:
         """Pass the bot's reply on: whole, or in parts when it works or writes long."""
         wait, since, noted = PROGRESS_SEC, time.time(), 0.0
         written_since = since
-        while not work.ended or work.unsaid or work.written.strip():
+        while (
+            not work.ended
+            or work.unsaid
+            or work.written.strip()
+            or work.missed_end  # also when no reply came
+        ):
             await asyncio.sleep(0.05)
+            if work.missed_end:
+                work.missed_end, asked_at = False, time.time()
+                await self._turn_to_tell(work)
+                if self._last_heard < asked_at:  # else they went on by themselves
+                    await self._tell(MISSED_END, work_id)
             if not work.written.strip():
                 written_since = time.time()
             if work.steps and time.time() - noted >= STEPS_NOTE_SEC:
@@ -1456,9 +1506,30 @@ class LiveFront:
         request = work.unsent or await self._settled(work)
         work.items = [item for line in work.lines for item in line.items]
         work.lines, work.unsent = [], request
+        missed, asked_at = 0.0, time.time()
+        if work_id:  # asked for by voice, not typed
+            missed, self._unwritten = self._unwritten, 0.0
         if not _WORD.search(request):
+            logger.info("Live voice: asked for work, no words, %.1f s missed", missed)
+            work.undecided = False  # nothing goes out, so other news needn't wait
+            # Right after a request, one more is mostly the voice's mistake.
+            again = asked_at - self._last_heard < UNANSWERED_SEC and any(
+                other is not work for other in self._work
+            )
+            if missed >= (MISSED_END_SEC if again else MISSED_SEC):
+                until = asked_at + CALLER_TALKS_SEC
+                while self._gate.sound and time.time() < until:
+                    await asyncio.sleep(0.05)  # they may still be talking
+                await self._quiet(until=until)
+                # Unless they said it again already, or were told while this waited.
+                if max(self._last_heard, self._missed_told) < asked_at:
+                    self._missed_told, self._unwritten = time.time(), 0.0
+                    await self._tell(MISSED, work_id)
+                    return
             await self._note("Nothing new was asked, so nothing was started.", work_id)
             return
+        if missed >= MISSED_END_SEC:
+            logger.info("Live voice: %.1f s missed after the words sent", missed)
         await call.switch.settled()
         await call.set_phase("waiting_llm")
         await self._saves.join()
@@ -1497,6 +1568,7 @@ class LiveFront:
         def accepted() -> None:
             carried.settle()
             drop_older()
+            work.missed_end = missed >= MISSED_END_SEC
             work.position = time.time()
             note_chat_moved_on(call.user_id, call.bot_id, work.position)
 
@@ -1554,6 +1626,9 @@ class LiveFront:
         else:
             drop_older()
             open_stream, new_turn = answer_stream(spoken, llm, messages)
+            # A new turn has yet to be accepted, and a tap that came first stands.
+            if not new_turn and not spoken.get("already_answered"):
+                work.missed_end = missed >= MISSED_END_SEC
         if new_turn:
             work.ref = work.prompt = llm.user_message_id
             self._asked = (work.began, llm.user_message_id)

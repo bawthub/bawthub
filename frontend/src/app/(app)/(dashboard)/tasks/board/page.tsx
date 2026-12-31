@@ -50,7 +50,7 @@ import { BoardEmptyState } from "./BoardEmptyState";
 import { InboxTaskRow } from "./InboxTaskRow";
 import { BacklogRow, BacklogSortBar } from "./BacklogRow";
 import { sortBacklog, type BacklogSort } from "./backlogSort";
-import { boardCollision, dropSlot, type BoardDropData } from "./boardDrop";
+import { boardCollision, dropSlot, isBoardGap, type BoardDropData } from "./boardDrop";
 import { BoardFleet } from "./BoardFleet";
 import { useFleetTasks } from "./useFleetTasks";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
@@ -64,6 +64,8 @@ import { ArchiveAllButton, ArchivedUndoBar } from "./ArchiveAllControls";
 import { useBoardChrome } from "./useBoardChrome";
 import { MOBILE_CHROME_ATTR } from "@/lib/mobileChrome";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
+import { SideArrows } from "@/lib/ui/SideArrows";
+import { useMouseDragScroll } from "@/lib/toolbarScroll";
 import { BlockedReasonDialog, WaitingReasonDialog } from "../_components/BlockedReasonDialog";
 import {
   BOARD_DRAWERS,
@@ -282,6 +284,9 @@ export default function TasksBoardPage() {
     setPicked(id);
     scrollToColumn(id, "smooth");
   };
+  // Side by side, the empty space between and under the columns drags the board
+  // sideways; a card there keeps its own drag. The pager's tabs do that job.
+  const dragBoard = useMouseDragScroll((target, strip) => isBoardGap(target, strip) && !isPager(boardRef.current));
   const stripWidth = useRef(0);
   const syncTabToSwipe = () => {
     const strip = scroller.current;
@@ -484,10 +489,12 @@ export default function TasksBoardPage() {
             onDismiss={archiveAll.dismiss}
           />
         )}
+        <div className="relative flex min-h-0 flex-1">
         <div
           ref={scroller}
           onScroll={syncTabToSwipe}
-          className="flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[767px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none"
+          {...dragBoard}
+          className="flex min-w-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[767px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none task-cards:pointer-fine:[mask-image:var(--side-fade)] data-dragging:cursor-grabbing data-dragging:select-none"
         >
           {layout.columns.map((column) => {
             const { lane, items, older } = column;
@@ -559,6 +566,12 @@ export default function TasksBoardPage() {
             />
             );
           })}
+        </div>
+        {/* Level with the column headers and half in the page's side padding,
+            clear of the headers' own buttons. The pager has its tabs instead. */}
+        <div className="hidden task-cards:contents">
+          <SideArrows row={scroller} label="columns" step="item" leftClass="-left-5 top-2" rightClass="-right-5 top-2" />
+        </div>
         </div>
         {/* Portaled: a transformed ancestor would offset the fixed overlay. */}
         {createPortal(

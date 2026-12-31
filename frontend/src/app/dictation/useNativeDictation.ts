@@ -13,6 +13,7 @@ import { onShellEvent, shellCall } from "@/lib/nativeShell";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { canAutoSend, type AutoSendState } from "./autoSend";
 import { DictatedText } from "./dictatedText";
+import { beginDictation } from "./dictationActivity";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { gateDictationOnReadAloud } from "./readAloudGate";
 import { COMPOSER_SUBMIT_EVENT, SEND_FLUSH_MS, submitWaiter, type DictationStatus } from "./useDictation";
@@ -164,9 +165,11 @@ export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: Di
       session.auto = { botId: chat?.botId, stopped: false, reviewEnds: null, held: false };
       setAutoSend("listening");
     }
+    const over = beginDictation();
     session.unsubscribe = () => {
       offEvents();
       offGate();
+      over();
       field.removeEventListener(COMPOSER_SUBMIT_EVENT, onSubmit);
     };
     sessionRef.current = session;

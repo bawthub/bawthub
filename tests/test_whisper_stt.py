@@ -1,6 +1,7 @@
 """Deterministic Whisper adapter checks; real recognition is a live receipt."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import msgpack
 import numpy as np
@@ -307,3 +308,30 @@ def test_one_shot_transcribe_refuses_an_oversized_body():
         streamed = client.post("/api/transcribe", content=chunks())
         assert streamed.status_code == 413
     assert runtime.calls == []
+
+
+def test_an_unclear_reread_is_not_retried_and_leaves_the_live_words():
+    """TASK-5007: retries on an unclear short clip outlasted the call's 2 s."""
+    asked: dict[str, object] = {}
+
+    def segment(*words: tuple[str, float]) -> SimpleNamespace:
+        return SimpleNamespace(
+            words=[
+                SimpleNamespace(word=w, start=0.0, end=0.2, probability=p)
+                for w, p in words
+            ]
+        )
+
+    class Whisper:
+        def transcribe(self, audio: np.ndarray, **options: object):
+            asked.update(options)
+            said = segment((" a", 0.98), (" lighthouse.", 0.45))
+            unsure = segment((" have", 0.17), (" a", 0.45))
+            return iter((said, unsure, segment())), None
+
+    runtime = WhisperRuntime(Path("/nonexistent"))
+    runtime.model = Whisper()
+    heard = runtime.transcribe_words(np.zeros(16000 * 5, np.float32), None)
+    assert [w["text"] for w in heard] == ["a", "lighthouse."]
+    assert asked["temperature"] == 0.0
+    assert asked["max_new_tokens"] == 50

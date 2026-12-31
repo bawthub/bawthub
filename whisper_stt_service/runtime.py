@@ -44,6 +44,17 @@ MAX_UTTERANCE_SEC = 28.0
 MAX_PROMPT_CHARS = 800
 # One-shot transcription (TASK-3252): one Whisper window of 24 kHz audio.
 MAX_FINAL_SAMPLES = 30 * INPUT_RATE
+# Same limits as cpu_stt_service/final_pass.py (the images share no code).
+# Whisper sometimes loops on a word until it has written hundreds. Nobody talks
+# faster than this, so a loop ends here while the caller still waits.
+MAX_TOKENS_PER_SEC = 8
+MAX_TOKENS_EXTRA = 10
+# A re-read segment less certain than this is left out: the live words stay.
+MIN_CONFIDENCE = 0.5
+
+
+def max_tokens(audio: np.ndarray) -> int:
+    return MAX_TOKENS_EXTRA + int(MAX_TOKENS_PER_SEC * audio.size / MODEL_RATE)
 
 
 def resample_to_model_rate(audio: np.ndarray) -> np.ndarray:
@@ -125,6 +136,7 @@ class WhisperRuntime:
                 vad_filter=False,
                 condition_on_previous_text=False,
                 initial_prompt=prompt or None,
+                max_new_tokens=max_tokens(audio),
             )
             return [Segment(s.start, s.text) for s in segments]
 
@@ -144,11 +156,17 @@ class WhisperRuntime:
                 condition_on_previous_text=False,
                 initial_prompt=prompt or None,
                 word_timestamps=True,
+                # TASK-5007: an unclear short clip was retried at five higher
+                # temperatures, past the call's 2 s limit, and blocked the next.
+                temperature=0.0,
+                max_new_tokens=max_tokens(audio),
             )
             return [
                 {"text": w.word.strip(), "start": float(w.start), "end": float(w.end)}
                 for s in segments
-                for w in (s.words or [])
+                if s.words
+                and sum(w.probability for w in s.words) / len(s.words) >= MIN_CONFIDENCE
+                for w in s.words
                 if w.word.strip()
             ]
 
