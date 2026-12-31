@@ -46,7 +46,7 @@ const COMMON_CSP: ReadonlyArray<readonly [string, string]> = [
 ];
 
 export interface CardCspOptions {
-  /** App-styled cards (TASK-1981) embed the app's web fonts as data: URLs. */
+  /** App styles (TASK-1981) and the emoji font (TASK-4764) embed web fonts as data: URLs. */
   dataFonts?: boolean;
 }
 
@@ -122,6 +122,18 @@ export interface CardAppStyles {
   fontFamily: string;
 }
 
+/** The site's emoji font for a frame that shows emoji, with the page's font stack that names it. */
+export interface EmojiFont {
+  css: string;
+  fontFamily: string;
+}
+
+/** Before the author's styles, so a card that sets its own fonts keeps them. */
+export function emojiFontBlock(emoji: EmojiFont): string {
+  const font = safeCssValue(emoji.fontFamily, "");
+  return `<style data-emoji-font="">${escapeStyleText(emoji.css)}${font ? `body{font-family:${font}}` : ""}</style>`;
+}
+
 /** Keep trusted CSS inside its <style>: `<` is only legal CSS inside strings,
  * where the `\3c ` escape means the same character. */
 export function escapeStyleText(css: string): string {
@@ -195,21 +207,24 @@ export interface BuildCardDocumentOptions {
   theme?: CardTheme;
   /** Opt-in app stylesheet (``styles="app"``); trusted parent CSS only. */
   appStyles?: CardAppStyles | null;
+  /** Set when the card shows emoji. */
+  emojiFont?: EmojiFont | null;
 }
 
 /**
  * Build the full srcdoc. Order matters: doctype, charset, then the CSP meta
  * before any author byte. Later author CSP metas can only tighten it.
  */
-export function buildCardDocument({ body, mode, instance, parentOrigin, theme = DEFAULT_CARD_THEME, appStyles = null }: BuildCardDocumentOptions): string {
+export function buildCardDocument({ body, mode, instance, parentOrigin, theme = DEFAULT_CARD_THEME, appStyles = null, emojiFont = null }: BuildCardDocumentOptions): string {
   const head = [
     "<!doctype html>",
     "<html><head>",
-    `<meta http-equiv="Content-Security-Policy" content="${cardCsp(mode, { dataFonts: appStyles !== null })}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${cardCsp(mode, { dataFonts: appStyles !== null || emojiFont !== null })}">`,
     '<meta charset="utf-8">',
     '<meta name="referrer" content="no-referrer">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     appStyles ? appStyleBlocks(theme, appStyles) : `<style>${themeCss(theme)}</style>`,
+    emojiFont ? emojiFontBlock(emojiFont) : "",
     mode === "run" ? `<script>${runBootstrap(instance, parentOrigin)}</script>` : "",
     "</head><body>",
   ].join("");

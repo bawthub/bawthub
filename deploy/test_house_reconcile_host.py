@@ -1,15 +1,25 @@
 """Synthetic host adapter checks; subprocesses and network are stubbed."""
 
+import http.client
 import json
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 from house_reconcile import House
-from house_reconcile_host import Host, definition_hashes, run, write_changed
+from house_reconcile_host import (
+    Host,
+    Loopback,
+    definition_hashes,
+    preview_status,
+    run,
+    write_changed,
+)
 
 
 class HostTests(unittest.TestCase):
@@ -601,6 +611,39 @@ class HostTests(unittest.TestCase):
             ok, probed = self.verify_with_matching_origin(Path(temporary), False)
         self.assertTrue(ok)
         self.assertFalse(probed)
+
+    def test_a_name_the_resolver_has_not_seen_yet_is_asked_on_this_host(self):
+        # TASK-4900: a new free name was still cached as missing.
+        asked = []
+
+        class Preview(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.headers["Host"])
+                self.send_response(401)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Preview) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            host = f"h1.hub.invalid:{server.server_port}"
+            self.assertEqual(preview_status(f"http://{host}"), 401)
+            server.shutdown()
+        self.assertEqual(asked, [host])
+        self.assertEqual(preview_status(f"http://{host}"), 0)
+
+    def test_the_direct_https_check_keeps_the_name_and_its_certificate_check(self):
+        with patch(
+            "house_reconcile_host.socket.create_connection", side_effect=OSError
+        ) as connect:
+            connection = Loopback.pinned(http.client.HTTPSConnection)(
+                "h1.hub.invalid:8443"
+            )
+            self.assertRaises(OSError, connection.connect)
+        self.assertEqual(connect.call_args.args[0], ("127.0.0.1", 8443))
+        self.assertEqual(connection.host, "h1.hub.invalid")
+        self.assertTrue(connection._context.check_hostname)
 
     def test_verification_still_requires_reachable_preview_by_default(self):
         with tempfile.TemporaryDirectory() as temporary:

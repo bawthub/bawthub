@@ -27,16 +27,19 @@ import { chatUploadImage, PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploa
 import { BOTS_QUERY_KEY, fetchBots, type BotRecord } from "@/lib/useBots";
 import { useQuery } from "@tanstack/react-query";
 import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, clearStreamPointers, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
-import { useOptimisticReply } from "./optimisticReply";
+import { beginSend } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { showHeldSend, upsertSendNotice, useResendRegistrations, type HeldRefusal } from "./useResendRegistrations";
+import { sendLink, type SendLink } from "./sendJoin";
 import { SteerRequestError, type SteerPriority } from "./steerRequest";
 import { SelectedSessionUnavailableError, SendUnconfirmedError } from "./streamFailure";
 import { gateRefusalNotice, refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
 import type { DeliveryOutcome } from "./deliveryOutcome";
 import { attachmentsBeforeUpload, uploadAttachmentsForSend, uploadResultToAttachment, type ImageAttachment, type useImageAttachments } from "../useImageAttachments";
-import type { SteerCaps } from "./steerCaps";
+import { maintenanceQueuedMessage } from "./maintenanceAck";
+import { localSteerAnchor } from "./steerAnchor";
+import { runSteerRefusal, type SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
 import {
   isBareNewConversationCommand,
@@ -46,9 +49,11 @@ import {
 import { watchNewConversationStart } from "./deferredNewConversation";
 import { acquireComposerSubmit } from "./composerSubmitGate";
 import { routeTypedTextToCall } from "../../voiceCallControls";
-import { parseQuestions } from "../questionSchema";
-import { answerBySpeech } from "../submitQuestionAnswer";
+import { answerOpenQuestion } from "./answerOpenQuestion";
 import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
+
+/** False: refused before anything ran, so the words are still the caller's. */
+export type SendResult = boolean | void | Promise<boolean | void>;
 
 export interface SendMessageOptions {
   attachments?: MessageAttachment[];
@@ -62,6 +67,8 @@ export interface SendMessageOptions {
   held?: HeldSend;
   /** With `held`: a failed send leaves nothing here, the caller keeps the words. `definite`: it can't have arrived. */
   onNotSent?: (reason: string, definite: boolean, error: unknown) => void;
+  /** For text given in `overrideText`: resolve once the server took or refused it, false if refused, so the caller can give the words back. */
+  confirm?: boolean;
   afterTurn?: boolean; steerPriority?: SteerPriority; // TASK-3514: afterTurn queues a new turn; priority default `next`
 }
 
@@ -159,29 +166,30 @@ export function useSendMessage({
   const handleSend = async (
     overrideText?: string | null,
     options: SendMessageOptions = {},
-  ) => {
+  ): Promise<boolean | void> => {
     const typed = overrideText ?? getChatDraft(draftKey);
     // TASK-3888: /new starts Main over, so it is refused on Side and while the
     // side is still replying. The draft stays where it was typed.
-    if (isNewConversationCommand(emojiizeText(typed.trim())) && refuseNewChat(selectedBot, side, !!options.held)) return;
+    if (isNewConversationCommand(emojiizeText(typed.trim())) && refuseNewChat(selectedBot, side, !!options.held)) return false;
     if (side && !sessionId) {
       notify.warning("This side chat has ended. Your message is still in the message box.", { source: "chat", dedupeKey: `side-ended:${selectedBot}` });
-      return;
+      return false;
     }
     const newChat = isBareNewConversationCommand(typed);
     if (typeof overrideText === "string" && !newChat) return sendNow(overrideText, options);
     const release = acquireComposerSubmit(draftKey);
-    if (!release) return;
+    if (!release) return false;
     const reset = newChat
       ? watchNewConversationSubmit({ botId: selectedBot, userId: selectedUser, release })
       : null;
     try {
       if (options.beforeSend) await options.beforeSend();
-      if (reset && !reset.isActive()) return;
-      await sendNow(overrideText, options, reset);
+      if (reset && !reset.isActive()) return false;
+      return await sendNow(overrideText, options, reset);
     } catch (error) {
-      if (reset) reset.fail(error instanceof Error ? error.message : String(error));
-      else throw error;
+      if (!reset) throw error;
+      reset.fail(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       if (!reset || !reset.isDispatched()) {
         reset?.stop();
@@ -190,39 +198,21 @@ export function useSendMessage({
     }
   };
 
-  const answerOpenQuestion = async (text: string): Promise<boolean> => {
-    const store = useChatStore.getState();
-    const bucket = store.pendingQuestionsByBot[selectedBot];
-    // Only with exactly one open form, so the words can only answer the form
-    // on screen, and only short words.
-    const open = bucket ? Object.keys(bucket) : [];
-    if (open.length !== 1 || text.length > 200) return false;
-    try {
-      const hit = await answerBySpeech({
-        botId: selectedBot, userId: selectedUser ?? null, questionId: open[0], text, chatStream, viewerAuthor,
-      });
-      if (!hit) return false;
-      if (hit.label === null) return true; // a tap answered it first; that answer stands
-      const row = bucket[hit.questionId];
-      const questions = parseQuestions(row?.arguments);
-      const responses = [{ question_id: questions[0]?.header || questions[0]?.question || "", selected: [hit.label] }];
-      store.clearPendingQuestion(selectedBot, { toolUseId: hit.questionId });
-      store.setResolvedQuestion(selectedBot, {
-        toolUseId: hit.questionId, turnId: row?.turnId ?? null, status: "answered",
-        arguments: row?.arguments ?? null, answer: hit.answer, answerJson: responses,
-      });
-      return true;
-    } catch {
-      // The form stays open; send the words as a normal message instead.
-      return false;
-    }
+  const sendNow = async (...args: [string | null | undefined, SendMessageOptions, (NewConversationSubmit | null)?]) => {
+    const link = sendLink();
+    let result: boolean | void = undefined;
+    // Whatever stopped it, the next message no longer waits for it.
+    try { result = await sendAs(link, ...args); } finally { if (!result) link.settle("failed"); }
+    return result === false ? false : undefined;
   };
 
-  const sendNow = async (
+  /** True once a stream owns the send, which then answers `link`; false if it was refused before anything ran. */
+  const sendAs = async (
+    link: SendLink,
     overrideText: string | null | undefined,
-    { attachments: givenAttachments = [], sendPastFreeze = false, held, onNotSent, afterTurn = false, steerPriority }: SendMessageOptions,
+    { attachments: givenAttachments = [], sendPastFreeze = false, held, onNotSent, confirm = false, afterTurn = false, steerPriority }: SendMessageOptions,
     reset: NewConversationSubmit | null = null,
-  ) => {
+  ): Promise<boolean | void> => {
     // TASK-3316: a held send only goes out from its own bot's chat. Checked
     // before any await, against the render this send runs in.
     if (held && (held.botId !== selectedBot || held.userId !== selectedUser)) throw new HeldSenderChangedError();
@@ -259,7 +249,7 @@ export function useSendMessage({
       console.error("[ChatUI] No user_id — auth may not have resolved yet. Check /api/chat/auth.");
       upsertSendNotice(selectedBot, `error-${Date.now()}`,
         "⚠️ No user ID is set. Your session may not have authenticated properly — try refreshing the page.");
-      return;
+      return false;
     }
     // TASK-3360: a private bot takes attachments only as context; refuse what can't be.
     const inlineToPrivate = privateTarget && willAttachImages;
@@ -294,7 +284,7 @@ export function useSendMessage({
     // TASK-3251: a short reply naming an option of the bot's open question
     // ("yes", "two") answers the form, so a question heard aloud can be
     // answered by voice. Anything else is sent as an ordinary message.
-    if (!side && !held && !hasAttachments && !startsNewConversation && await answerOpenQuestion(normalizedInput)) {
+    if (!side && !held && !hasAttachments && !startsNewConversation && await answerOpenQuestion(selectedBot, selectedUser, normalizedInput, chatStream, viewerAuthor)) {
       if (!usingOverride) setInputValue("");
       return;
     }
@@ -342,9 +332,7 @@ export function useSendMessage({
       useChatStore.getState().setLastStreamUserMsgId(selectedBot, null);
     }
 
-    if (!usingOverride) {
-      setInputValue("");
-    }
+    if (!usingOverride) setInputValue("");
     setIsLoading(true);
     unlockAndFollow?.({ settle: true });
 
@@ -399,7 +387,7 @@ export function useSendMessage({
         const { parts, attachments } = await buildInlineParts(taken, isAgentBot);
         imageAttach.releaseImages(taken);
         // Always repainted: inline parts never steer, so nothing else would.
-        useChatStore.getState().upsertMessage(selectedBot, withAttachments(attachments));
+        useChatStore.getState().upsertMessage(selectedBot, maintenanceQueuedMessage(withAttachments(attachments)));
         return { attachmentIds: [], uploadedAttachments: attachments, inlineParts: parts };
       };
       try {
@@ -442,14 +430,6 @@ export function useSendMessage({
 
     // TASK-3888: mark the message before it paints, so it never shows as Main's.
     if (side) useSideChats.getState().recordLane(null, [localUserMessageId]);
-    // TASK-2067: paint before any upload or active-turn lookup, on every path.
-    useChatStore.getState().upsertMessage(selectedBot, optimisticMessage);
-    // Agent sends also show a visual reply placeholder until the lookup settles,
-    // unless this composer already knows it is steering a running turn.
-    const placeholder = isAgentBot && !resolvedSteerTurnId;
-    if (placeholder) useOptimisticReply.getState().begin(selectedBot, localUserMessageId);
-    const endPlaceholder = () => { if (placeholder) useOptimisticReply.getState().end(selectedBot, localUserMessageId); };
-
     // TASK-3406: an image-only send steers too (its images are the steer).
     // Queued as a turn, it also fenced every later typed message behind it.
     // Send anyway is a new ordinary turn: llm-bawt admits it past the freeze.
@@ -460,8 +440,25 @@ export function useSendMessage({
     // TASK-4439: a bot the roster knows is no agent never steers. Two quick
     // sends leave two live turns, and the lookup refused the third.
     const mayHaveRun = isAgentBot || (!targetBot && (useChatStore.getState().activeTurnsByBot[selectedBot]?.length ?? 0) > 0);
-    if (mayHaveRun && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze && !afterTurn
-      && !inlineToPrivate && !heldInlineParts.length) {
+    const maySteer = mayHaveRun && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze && !afterTurn
+      && !inlineToPrivate && !heldInlineParts.length;
+    const canAnchor = !!maySteer && !runSteerRefusal(null, steerFallbackCaps, steerPriority, hasAttachments);
+    // TASK-2067: paint before any upload or active-turn lookup, on every path.
+    // TASK-4839: and in its place in the running reply, not above all of it.
+    // TASK-4901: and as part of the message still waiting, if there is one.
+    // Of the re-sent ones only an edited message may join another.
+    const joinedTo = link.begin({
+      botId: selectedBot, userId: selectedUser, messageId: localUserMessageId, thread: sendSessionId,
+      joins: mayHaveRun && !side && !reset && !normalizedInput.startsWith("/") && !sendPastFreeze && !afterTurn && steerPriority !== "now"
+        && !inlineToPrivate && !heldInlineParts.length && (!held || (!!onNotSent && !onHeldRefused)),
+      attachments: reusesAttachments ? reusedAttachments.length : taken.length, steers: canAnchor,
+    });
+    const anchor = canAnchor ? localSteerAnchor(selectedBot, chatStream.streams, resolvedSteerTurnId) : null;
+    useChatStore.getState().upsertMessage(selectedBot, { ...optimisticMessage, ...anchor, joinedTo });
+    // Agent sends also show a visual reply placeholder until the lookup settles,
+    // unless this composer already knows it is steering a running turn.
+    const endPlaceholder = beginSend(selectedBot, localUserMessageId, isAgentBot && !resolvedSteerTurnId && !joinedTo);
+    if (maySteer) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
       if (hasAttachments) {
         const result = await uploadAttachments({ showBubble: false });
@@ -471,24 +468,22 @@ export function useSendMessage({
           return;
         }
         uploaded = result;
-        if (!uploaded) {
-          endPlaceholder();
-          return;
-        }
+        if (!uploaded) { endPlaceholder(); return; }
       }
       // bot turned private (stale roster): inline parts can't steer; nor can a send with neither text nor stored ids
       if (!uploaded?.inlineParts?.length && (normalizedInput || uploaded?.attachmentIds?.length)) {
-      const steerMessage = uploaded?.uploadedAttachments
-        ? withAttachments(uploaded.uploadedAttachments)
-        : optimisticMessage;
+      const steerMessage = { ...(uploaded?.uploadedAttachments ? withAttachments(uploaded.uploadedAttachments) : optimisticMessage), ...anchor };
       try {
+        const join = await link.target();
         const steered = await queueActiveTurnMessage({
           botId: selectedBot, userId: selectedUser, message: steerMessage,
           streams: chatStream.streams, steerTurnId: resolvedSteerTurnId, fallbackCaps: steerFallbackCaps,
           attachmentIds: uploaded?.attachmentIds ?? [], painted: true, sessionId: sendSessionId, ...(steerPriority ? { priority: steerPriority } : {}),
+          ...(join ? { join, onJoined: () => link.settle("joined") } : {}),
         });
-        if (steered) { endPlaceholder(); setIsLoading(false); return; }
+        if (steered) { link.settle("own"); endPlaceholder(); setIsLoading(false); return; }
       } catch (error) {
+        link.settle("failed");
         endPlaceholder();
         // A freeze or hold refused the steer: a plain state, not a ❌ (TASK-1233).
         // The steer never reached the transcript, so the text goes back in the composer.
@@ -502,7 +497,7 @@ export function useSendMessage({
         if (refusal) {
           settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { restoreDraft: !usingOverride });
           setIsLoading(false);
-          return;
+          return usingOverride ? false : undefined;
         }
         // TASK-3257: the app is restarting and nothing was delivered. Keep the
         // bubble, say it waits, and send it in order when the app is back.
@@ -528,7 +523,7 @@ export function useSendMessage({
         upsertSendNotice(selectedBot, `error-steer-${localUserMessageId}`,
           `❌ ${error instanceof Error ? error.message : String(error)}${retainedUnsentText}`);
         setIsLoading(false);
-        return;
+        return usingOverride && error instanceof SteerRequestError && error.outcome !== "uncertain" ? false : undefined;
       }
       }
     }
@@ -549,11 +544,10 @@ export function useSendMessage({
       }
       uploaded = result;
     }
-    if (!uploaded) {
-      endPlaceholder();
-      return;
-    }
+    if (!uploaded) { endPlaceholder(); return; }
     const { attachmentIds, uploadedAttachments, inlineParts } = uploaded;
+
+    const join = joinedTo ? await link.target() : undefined;
 
     // Install before HTTP dispatch: turn_start can arrive before the first
     // body chunk. The watcher matches this exact user/bot/message and waits
@@ -581,7 +575,7 @@ export function useSendMessage({
     const takeOut = () => { for (const { id } of posted) imageAttach.removeImage(id); return takeOutOfDraft(draftKey, rawText); };
     const returnToBox = () => { withdraw(); putBack(); };
     const giveBackSide = (error: unknown) => side && giveBackRefusedSend(selectedBot, sendSessionId, error, returnToBox);
-    let delivered: (outcome: DeliveryOutcome) => void = () => {}, gaveBack = false;
+    let delivered: (outcome: DeliveryOutcome) => void = () => {}, gaveBack = false, refused = false;
     const delivery = new Promise<DeliveryOutcome>((resolve) => { delivered = resolve; });
     const giveBackHeld = (error: unknown) => {
       if (!onNotSent || chatPostFailedBeforeAppReached(error)) return false;
@@ -612,11 +606,16 @@ export function useSendMessage({
       isAgentBot,
       sessionId: resolveSessionIdForSend(normalizedInput, sendSessionId),
       ...(side ? { lane } : {}), ...(sendPastFreeze ? { sendPastFreeze } : {}),
-      ...(afterTurn ? { afterTurn } : {}), ...(onHeldRefused ? { refuseOnGate: true } : {}),
-      onDelivery: onNotSent ? delivered : reset?.onDelivery,
+      ...(afterTurn ? { afterTurn } : {}), ...(onHeldRefused || confirm ? { refuseOnGate: true } : {}),
+      ...(join ? { join } : {}),
+      onDelivery: (outcome) => {
+        link.settle(!outcome.ok ? "failed" : outcome.joined ? "joined" : "own");
+        delivered(outcome); if (!onNotSent) reset?.onDelivery?.(outcome);
+      },
       onStreamEnd: (outcome) => { streamEnded(); reset?.onDelivery?.(outcome); },
-      onRefused: (error) => giveBackSide(error) || giveBackHeld(error), holds,
+      onRefused: (error) => { if (!giveBackSide(error) && !giveBackHeld(error)) refused = refusedBeforeRun(error); }, holds,
     }).catch(async (error: unknown) => {
+      link.settle("failed");
       if (giveBackSide(error) || giveBackHeld(error)) return;
       if (holds(error)) {
         stopWatchingNew?.();
@@ -636,6 +635,7 @@ export function useSendMessage({
         }
         return holdForApp(uploadedAttachments ?? [], chatPostUnconfirmed(error));
       }
+      refused = refusedBeforeRun(error);
       reset?.fail(error instanceof Error ? error.message : String(error));
       stopWatchingNew?.();
       // Only a typed pre-admission refusal can put a retryable draft back.
@@ -654,6 +654,8 @@ export function useSendMessage({
       if (outcome && !outcome.ok && !gaveBack) giveBackHeld(new SendUnconfirmedError(outcome.error)); // accepted, then lost
       if ((!onNotSent || onHeldRefused) && !isAgentBot && !gaveBack) await ended;
     }
+    if (confirm) { await started; await Promise.race([delivery, ended]); if (refused) return false; }
+    return true;
   };
 
   useResendRegistrations(selectedBot, selectedUser, side, handleSend, onHeldRefused);

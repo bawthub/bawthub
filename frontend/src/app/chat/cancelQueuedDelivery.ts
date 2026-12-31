@@ -1,20 +1,23 @@
 import { apiError } from "@/lib/apiClient";
 import { notify } from "@/lib/notifications/notify";
-import type { TakeBackOutcome } from "./cancelQueuedSteer";
+import { parseTakenBack, type TakeBackOutcome, type TakenBack } from "./cancelQueuedSteer";
 
 /** Ask the server to cancel exactly this durable delivery, and say what it
  * answered: a 409 names the state it was already in. */
-export async function requestDeliveryCancel(deliveryId: string): Promise<{ outcome: TakeBackOutcome; detail: string }> {
+export async function requestDeliveryCancel(deliveryId: string): Promise<{ outcome: TakeBackOutcome; detail: string; taken?: TakenBack }> {
+  const url = `/api/chat/proxy/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}`;
   try {
-    const response = await fetch(`/api/chat/proxy/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/cancel`, {
-      method: "POST",
-    });
+    const response = await fetch(`${url}/cancel`, { method: "POST" });
     // The server also publishes the authoritative CANCELLED lifecycle.
-    if (response.ok) return { outcome: "cancelled", detail: "" };
+    if (response.ok) return { outcome: "cancelled", detail: "", taken: parseTakenBack(await response.json()) };
     const detail = (await apiError(response)).message;
     if (response.status !== 409 || detail.includes("FAILED")) return { outcome: "uncertain", detail };
     // It left the queue: cancelled before (a repeat), or on its way to the bot.
-    return { outcome: detail.includes("CANCELLED") ? "cancelled" : "started", detail };
+    if (!detail.includes("CANCELLED")) return { outcome: "started", detail };
+    const row = await fetch(url, { cache: "no-store" });
+    // Without its words an edit could drop some, so that is worth another try.
+    if (!row.ok) return { outcome: "uncertain", detail: (await apiError(row)).message };
+    return { outcome: "cancelled", detail, taken: parseTakenBack(await row.json()) };
   } catch (error) {
     return { outcome: "uncertain", detail: error instanceof Error ? error.message : String(error) };
   }

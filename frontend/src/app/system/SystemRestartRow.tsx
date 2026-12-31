@@ -1,5 +1,6 @@
 import { forwardRef } from "react";
 import { RotateCw } from "lucide-react";
+import { locksMessaging } from "./liveOpsJobs";
 import { opsElapsed, type RestartBannerRow } from "./opsStrip";
 import { useOpsRequester } from "./useOpsRequester";
 
@@ -21,7 +22,8 @@ export const SystemRestartRows = forwardRef<HTMLDivElement, { rows: readonly Res
           <div
             key={row.job.id}
             data-system-restart-row={row.job.id}
-            className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 px-3 py-1.5 text-label text-[#ffefcb] shadow-[inset_0_1px_#886332,inset_-1px_0_#876634] @min-[600px]:justify-center @min-[600px]:px-4"
+            // Yellow like the strip's jobs when it stops chat (TASK-4971).
+            className={`flex min-h-9 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 px-3 py-1.5 text-label text-[#ffefcb] shadow-[inset_0_1px_#886332,inset_-1px_0_#876634] @min-[600px]:justify-center @min-[600px]:px-4 ${locksMessaging(row.job) ? "bg-[#6b5306]" : ""}`}
           >
             <span className="flex min-w-0 basis-full items-center gap-2 text-body text-[#fffbeb] @min-[600px]:basis-auto">
               <RotateCw className="h-4 w-4 shrink-0 animate-spin text-[#ffd574] motion-reduce:animate-none" aria-hidden />

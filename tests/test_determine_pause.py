@@ -144,7 +144,7 @@ def test_paused_blocks_vad_end_of_turn():
 # ── TASK-2612: a mid-sentence pause waits longer before ending the turn ──
 
 from bawthub.constants import MIN_SILENCE_INCOMPLETE_SEC  # noqa: E402
-from bawthub.handler import ends_sentence  # noqa: E402
+from bawthub.turn_end import ends_sentence  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -233,7 +233,7 @@ from bawthub.constants import (  # noqa: E402
     MIN_SILENCE_UNFINISHED_SEC,
     VOICE_WITHOUT_WORDS_MAX_SEC,
 )
-from bawthub.handler import leaves_unfinished  # noqa: E402
+from bawthub.turn_end import leaves_unfinished  # noqa: E402
 
 
 @pytest.mark.parametrize(

@@ -20,13 +20,22 @@ test("the server's frame reaches the page as a window event", () => {
   const target = new EventTarget();
   const original = globalThis.window;
   Object.assign(globalThis, { window: target });
-  let seen: string | null = null;
+  let seen: unknown = null;
   target.addEventListener("app:avatar-model-changed", (e) => { seen = parseAvatarModelChanged((e as CustomEvent).detail); });
   try {
     assert.equal(relayWindowFrame({ _type: "avatar_model_changed", modelPath: "/models/B.vrm" } as { _type: string }), true);
-    assert.equal(seen, "/models/B.vrm");
+    assert.deepEqual(seen, { scope: "default", modelPath: "/models/B.vrm" });
     assert.equal(parseAvatarModelChanged({ _type: "avatar_model_changed" }), null);
   } finally {
     Object.assign(globalThis, { window: original });
   }
+});
+
+test("a frame for one bot's pin or its avatar for now names the bot", () => {
+  const frame = (more: object) => parseAvatarModelChanged({ _type: "avatar_model_changed", modelPath: "/models/B.vrm", ...more });
+  assert.deepEqual(frame({ scope: "pin", bot: "a" }), { scope: "pin", bot: "a", modelPath: "/models/B.vrm" });
+  assert.deepEqual(frame({ scope: "pin", bot: "a", modelPath: null }), { scope: "pin", bot: "a", modelPath: null });
+  assert.deepEqual(frame({ scope: "now", bot: "a" }), { scope: "now", bot: "a", modelPath: "/models/B.vrm" });
+  assert.equal(frame({ scope: "now" }), null, "never taken for the default");
+  assert.equal(frame({ scope: "later", bot: "a" }), null);
 });

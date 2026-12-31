@@ -16,12 +16,14 @@ import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
 import { pinnedChatPageLink } from "./pinnedChatLink";
 import { useAvatarChatSide, useWorkspaceChatPane } from "./workspaceChatPane";
-import { isStartRoute } from "../start/startPane";
+import dynamic from "@/lib/lazyImport";
+import { isStartRoute, useStartPane } from "../start/startPane";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { ChatRecoveryContext } from "@/lib/RecoverySurface";
 
 /** Layout changes (a resize, the page beside it) never re-render the chat. */
 const ChatUI = memo(LazyChatUI);
+const ChatVoiceEngine = dynamic<{ selectedBot: string }>(() => import("./voice/ChatVoiceEngine"), { loading: () => null });
 
 const paneButton =
   "flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/55 text-white/70 shadow-lg shadow-black/25 backdrop-blur-md transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80";
@@ -85,6 +87,10 @@ export default function WorkspaceSplitLayout({
   const recovery = useMemo(() => (onChat && urlBot ? { returnToChat } : null), [onChat, urlBot, returnToChat]);
 
   const chats = onChat ? chatSplit.panes : sidePanes.length > 0 ? sidePanes : split && pinnedBot ? [pinnedBot] : [];
+  // TASK-4909: a phone's start page has no chat pane, so nothing there would
+  // speak the bot's first hello.
+  const startBot = useStartPane((state) => state.bot);
+  const unseenStartBot = isStartRoute(pathname) && startBot && !chats.includes(startBot) ? startBot : null;
   const [paneKeys, setPaneKeys] = useState(NO_PANE_KEYS);
   const keys = assignPaneKeys(paneKeys, chats, urlBot);
   if (keys !== paneKeys) setPaneKeys(keys);
@@ -238,6 +244,7 @@ export default function WorkspaceSplitLayout({
       >
         {children}
       </section>
+      {unseenStartBot && <ChatVoiceEngine key={unseenStartBot} selectedBot={unseenStartBot} />}
     </div>
     </ChatRecoveryContext.Provider>
   );

@@ -15,11 +15,12 @@
 // A move never dispatches a bot.
 //
 // Layout: the board fills the viewport below the Tasks toolbar and each column
-// scrolls on its own, so the page itself never scrolls. At the task-cards
-// breakpoint the fleet strip sits on top and all columns show side by side.
-// Below it, a pager row of status tabs sits above one full-width column at a
-// time; swiping the column strip and tapping a tab stay in step. There the
-// chrome above the tabs scrolls away with the active column (useBoardChrome).
+// scrolls on its own, so the page itself never scrolls. With room for it (the
+// task-cards variant, globals.css: the pane's width beside a chat, else the
+// window's) all columns show side by side under the fleet strip. With less, a
+// pager row of status tabs sits above one full-width column at a time; swiping
+// the column strip and tapping a tab stay in step. On phones the chrome above
+// the tabs also scrolls away with the active column (useBoardChrome).
 
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -36,6 +37,7 @@ import {
 } from "@dnd-kit/core";
 import { createPortal } from "react-dom";
 import { useBotColors } from "@/lib/bots/useBotColors";
+import { MOUSE_DRAG_START_PX } from "@/lib/mouseDragStart";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useTasksGrid, type AllTasksRow } from "../_components/useTasksGrid";
@@ -106,10 +108,9 @@ const NOTICE_VARS = ["--ops-strip-offset", "--event-row-offset"];
  */
 const EDGE_SCROLL = { threshold: { x: 0.08, y: 0.2 } };
 
-/** Side-by-side columns from the task-cards breakpoint (globals.css). */
-const SIDE_BY_SIDE_QUERY = "(min-width: 768px)";
-/** Below the task-cards breakpoint the board is a one-column pager. */
-const isPager = () => !window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
+/** Whether the board is a one-column pager: its tabs show only then, so the CSS (task-cards) decides. */
+const isPager = (board: HTMLElement | null) =>
+  (board?.querySelector("[data-board-pager]")?.getClientRects().length ?? 0) > 0;
 
 /**
  * Height that makes the board end exactly at its PageShell's bottom padding,
@@ -284,7 +285,7 @@ export default function TasksBoardPage() {
   const stripWidth = useRef(0);
   const syncTabToSwipe = () => {
     const strip = scroller.current;
-    if (!strip || strip.clientWidth === 0 || !isPager()) return;
+    if (!strip || strip.clientWidth === 0 || !isPager(boardRef.current)) return;
     // A width change scrolls the strip too; that is not a swipe, so put the
     // active column back instead of picking a tab from the new offset.
     if (strip.clientWidth !== stripWidth.current) {
@@ -297,33 +298,38 @@ export default function TasksBoardPage() {
     if (id && id !== active) setPicked(id);
   };
   // The pager shows the active tab's column: once the columns exist, and again
-  // whenever the window narrows into pager mode (side by side, the strip may
-  // sit anywhere). Side by side, the board starts at the first column.
+  // whenever the board narrows into pager mode: a smaller window, or a chat
+  // opened beside it (side by side, the strip may sit anywhere). Side by side,
+  // the board starts at the first column.
   const activeRef = useRef(active);
   useEffect(() => {
     activeRef.current = active;
   }, [active]);
   useEffect(() => {
-    if (!pagerReady) return;
-    const sideBySide = window.matchMedia(SIDE_BY_SIDE_QUERY);
+    const board = boardRef.current;
+    if (!pagerReady || !board) return;
+    let wasPager = false;
     const align = () => {
-      if (!sideBySide.matches) scrollToColumn(activeRef.current, "instant");
+      const pager = isPager(board);
+      if (pager && !wasPager) scrollToColumn(activeRef.current, "instant");
+      wasPager = pager;
     };
     align();
-    sideBySide.addEventListener("change", align);
-    return () => sideBySide.removeEventListener("change", align);
-  }, [pagerReady, view, scrollToColumn]);
+    const resize = new ResizeObserver(align);
+    resize.observe(board);
+    return () => resize.disconnect();
+  }, [pagerReady, view, scrollToColumn, boardRef]);
 
   // Drag a card to another column to change its status, or within and into
   // To do to place it in the focus order. The mouse needs a
-  // 4px move and touch a short hold, so a click still opens the card and a
+  // small move and touch a short hold, so a click still opens the card and a
   // swipe still scrolls.
   const [moveError, setMoveError] = useState<string | null>(null);
   const { onColumnScroll } = useBoardChrome({ board: boardRef, strip: scroller, active, ready: pagerReady, layoutKey: !!moveError });
   const move = useTaskMutation((m, message) => setMoveError(`Couldn’t move ${m.shortId}: ${message}`));
   const archiveAll = useArchiveAll((message) => setMoveError(`Couldn’t archive all: ${message}`));
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: MOUSE_DRAG_START_PX } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 120, tolerance: 12 } }),
   );
   const [dragging, setDragging] = useState<{ task: AllTasksRow; width: number } | null>(null);

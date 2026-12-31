@@ -19,9 +19,11 @@ import { isHousePreview } from "./lib/isHousePreview";
 import { createOriginUpgradeHandler } from "./lib/originRequest";
 import { createStreamUpgradeHandler } from "./lib/streamSocket";
 import { prisma } from "./lib/prisma";
+import { NewRepos } from "./lib/work/newRepos";
 import { repoWork } from "./lib/work/service";
 import { bootstrapDeps } from "./routes/auth";
 import { startSystemHealthTimer } from "./lib/systemHealth";
+import { awayAccess } from "./lib/awayAccess";
 import { startTaskDispatchSweep } from "./lib/taskDispatchDelivery";
 import { recordBootRelease } from "./lib/releaseBoot";
 import { releaseInfo } from "./lib/releaseInfo";
@@ -69,7 +71,11 @@ startSystemHealthTimer();
 startTaskDispatchSweep();
 // TASK-3722: read every repository now, so the Repos page has its answer before anyone opens it.
 // A house preview reads them only while its page is open (F126).
-if (!isHousePreview()) repoWork().start();
+if (!isHousePreview()) {
+  repoWork().start();
+  // TASK-4927: a project a bot downloads or starts is listed without anyone adding it.
+  new NewRepos({ onAdded: () => void repoWork().refresh().catch((err) => console.error("[repos] refresh failed:", err)) }).start();
+}
 
 const internalServer = serve(
   { fetch: internalApp.fetch, port: internalPort },
@@ -93,5 +99,7 @@ recordBootRelease(releaseInfo()).then((r) => {
 // TASK-2532: server-side release feed check at startup and every few hours.
 // A house preview may not write what it finds; the main server does.
 if (!isHousePreview()) startUpdateDiscovery();
+// TASK-4777: a remote access setup that was going on carries on.
+if (!isHousePreview()) void awayAccess.watch();
 // TASK-2924: announce host update runner progress on the app stream.
 watchUpdateRunner(announceToClients);

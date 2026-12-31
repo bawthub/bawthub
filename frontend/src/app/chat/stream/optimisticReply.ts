@@ -33,3 +33,22 @@ export function optimisticReplyStartedAt(
 ): number | null {
   return userMessageId ? state.startedAt[key(botId, userMessageId)] ?? null : null;
 }
+
+/** Message id → bot, for sends painted but not yet handed to a steer or a stream. */
+const starting = new Map<string, string>();
+
+/** TASK-4870: messages on screen that no request may have carried yet. */
+export function sendsStarting(botId: string): string[] {
+  return [...starting].filter(([, bot]) => bot === botId).map(([id]) => id);
+}
+
+/** A send was painted; the returned call says a steer, a stream or a refusal has
+ * taken it over. `placeholder` also shows the reply placeholder until then. */
+export function beginSend(botId: string, userMessageId: string, placeholder: boolean): () => void {
+  starting.set(userMessageId, botId);
+  if (placeholder) useOptimisticReply.getState().begin(botId, userMessageId);
+  return () => {
+    starting.delete(userMessageId);
+    useOptimisticReply.getState().end(botId, userMessageId);
+  };
+}

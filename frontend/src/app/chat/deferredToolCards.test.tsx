@@ -23,6 +23,14 @@ function Card({ id, running = false }: { id: number; running?: boolean }) {
 /** Cards sit 100 px apart in a 500 px view scrolled to the end. */
 async function mount(t: TestContext, { running, view = VIEW, pane = true }: { running?: number; view?: number; pane?: boolean } = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  // A frame is painted at the end of every tick unless a test holds them.
+  const frames = new Map<number, () => void>();
+  let lastFrame = 0;
+  Object.assign(globalThis, {
+    requestAnimationFrame: (run: () => void) => { frames.set(++lastFrame, run); return lastFrame; },
+    cancelAnimationFrame: (id: number) => { frames.delete(id); },
+  });
+  const paint = () => { const due = [...frames.values()]; frames.clear(); for (const run of due) run(); };
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div");
   document.body.append(host);
@@ -52,7 +60,8 @@ async function mount(t: TestContext, { running, view = VIEW, pane = true }: { ru
     drawn: () => [...host.querySelectorAll("[data-card]")].map((card) => Number(card.getAttribute("data-card"))),
     boxText: () => [...host.querySelectorAll("[data-tool-card-box]")].map((box) => box.textContent),
     boxes: () => host.querySelectorAll("[data-tool-card-box]").length,
-    tick: (ms: number) => act(async () => t.mock.timers.tick(ms)),
+    paint: () => act(async () => paint()),
+    tick: (ms: number, { painted = true } = {}) => act(async () => { t.mock.timers.tick(ms); if (painted) paint(); }),
     scrollTo: (top: number) => act(async () => {
       scrolled = top;
       host.querySelector("[data-scroller]")!.dispatchEvent(new window.Event("scroll") as unknown as Event);
@@ -91,6 +100,15 @@ test("the pane scrolling itself does not hold the fill back", async (t) => {
   await ui.tick(5000);
   for (let i = 0; i < 60; i++) { await ui.scrollTo(CARDS * STEP - VIEW); await ui.tick(100); }
   assert.equal(ui.boxes(), 0);
+});
+
+test("a card due to fill waits for the frame, so a scroll before it is heard first", async (t) => {
+  const ui = await mount(t);
+  const waiting = ui.boxes();
+  await ui.tick(5000, { painted: false });
+  assert.equal(ui.boxes(), waiting);
+  await ui.paint();
+  assert.ok(ui.boxes() < waiting);
 });
 
 test("the browser's find shortcut draws every card", async (t) => {

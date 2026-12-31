@@ -19,35 +19,26 @@ import { useAppStore } from "@/lib/useAppStore";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { useRouter } from "@/lib/routing";
-import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
-import { usePreference } from "@/lib/preferences";
+import { useBots, type BotRecord } from "@/lib/useBots";
 import { notify } from "@/lib/notifications/notify";
-import { useInjectUserPrefix } from "@/app/chat/chatPreferences";
-import { sendDirectMessage } from "@/app/chat/directMessage/sendDirectMessage";
-import { useChatStreamActions } from "@/app/chat/stream/chatStreamActions";
-import { sendsInlineAttachments } from "@/app/chat/stream/privateAttachments";
-import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
-import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
+import { useAskBot } from "@/app/chat/directMessage/useAskBot";
 import { getArtifact, recordApproval, revisionOf, type PlaygroundArtifact } from "./api";
 import { ApprovePopup } from "./ApprovePopup";
-import { approvalOf, approveArtifact, keyOf, setComment, useApprovals } from "./approveArtifact";
+import { approvalOf, approveArtifact, approverName, keyOf, setComment, useApprovals } from "./approveArtifact";
 import { artifactReference } from "./artifactReply";
 import { replyInChat } from "./replyInChat";
 import { useMailbox } from "./mailbox";
 
 type Anchor = { left: number; top: number; width: number; height: number };
-type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id" | "approved_revisions">;
+type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id" | "approved_revisions" | "approvals">;
 
 /**
  * Approving this revision, for any control that offers it. `press(button)`
  * opens the comment popup beside `button`; render `popup` next to it.
  */
 export function useApproval(artifact: Artifact, bot: BotRecord, onSent?: () => void) {
-  const userId = useAppStore((s) => s.selectedUser);
-  const viewerAuthor = useViewerAuthor(userId);
-  const [injectUserPrefix] = useInjectUserPrefix();
-  const [ttsByBot] = usePreference<Record<string, boolean>>(STREAMING_VOICE_PREF_KEY, {});
-  const chatStream = useChatStreamActions();
+  const askBot = useAskBot();
+  const { bots } = useBots();
   const { refresh } = useMailbox();
   const step = useApprovals((s) => approvalOf(artifact, s.steps));
   const approved = step === "approved";
@@ -74,10 +65,7 @@ export function useApproval(artifact: Artifact, bot: BotRecord, onSent?: () => v
     if (inert) return;
     const error = await approveArtifact(artifact, {
       look: getArtifact,
-      send: (body) => sendDirectMessage({
-        recipient: { ...bot, isAgent: isAgentBot(bot), isPrivate: sendsInlineAttachments(bot) },
-        body, userId, viewerAuthor, injectUserPrefix, ttsMode: ttsByBot[bot.slug] ?? false, chatStream,
-      }),
+      send: (body) => askBot(bot, body),
       record: recordApproval,
     });
     // Not sent: the popup keeps the comment (and comes back if it was closed meanwhile).
@@ -98,11 +86,13 @@ export function useApproval(artifact: Artifact, bot: BotRecord, onSent?: () => v
     setCommenting(key);
   };
 
+  const by = approved ? approverName(artifact, (slug) => bots.find((b) => b.slug === slug)?.name || slug) : null;
   const version = `version ${revisionOf(artifact)} of ${artifact.title}`;
   return {
     step, approved, inert, open, press,
-    label: approved ? `Approved ${version}` : `Approve ${version} and tell ${bot.name || bot.slug}`,
+    label: approved ? `Approved ${version}${by ? `, by ${by}` : ""}` : `Approve ${version} and tell ${bot.name || bot.slug}`,
     word: approved ? "Approved" : step === "busy" ? "Sending…" : "Approve",
+    title: by ? `Approved by ${by}` : undefined,
     popup: (
       <ApprovePopup open={open} anchorRef={anchor} popupRef={popup} label={`Approve ${version}`} comment={comment} sending={step === "busy"}
         onComment={(text) => setComment(key, text)} onApprove={() => void approve()} onClose={close} />
@@ -121,7 +111,7 @@ export function ApproveButton({ artifact, bot, variant, className, style, onSent
   className: string;
   style?: CSSProperties;
 }) {
-  const { step, approved, inert, open, press, label, word, popup } = useApproval(artifact, bot, onSent);
+  const { step, approved, inert, open, press, label, word, title, popup } = useApproval(artifact, bot, onSent);
   // Green means approved, never "press me" (TASK-3916).
   const approvedLook = `!text-emerald-300 cursor-default ${variant === "tool" ? "!border-emerald-400/40 !bg-emerald-800/40" : ""}`;
   const iconSize = variant === "tool" ? "h-5 w-5" : "h-3.5 w-3.5";
@@ -131,7 +121,7 @@ export function ApproveButton({ artifact, bot, variant, className, style, onSent
     <button type="button" onClick={(event) => { event.stopPropagation(); press(event.currentTarget); }}
       aria-disabled={inert} aria-haspopup={approved ? undefined : "dialog"} aria-expanded={approved ? undefined : open} style={style}
       className={`${className} ${approved ? approvedLook : step === "busy" ? "opacity-60" : ""}`}
-      aria-label={label} title={word} data-testid="playground-approve" data-approval={step}>
+      aria-label={label} title={title ?? word} data-testid="playground-approve" data-approval={step}>
       {/* The icon changes once approved, so the state never rests on color alone. */}
       {approved && variant === "tool"
         ? <Check className={iconSize} aria-hidden />

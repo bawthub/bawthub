@@ -18,11 +18,13 @@ export interface AppEvents {
   "app:call-moved": { botId: string; from: string | null };
   "app:chat-queued": { botId: string; userMessageId: string; deliveryId: string | null };
   "app:open-event-log": undefined;
-  /** Claimed by a mounted chat; see openThreadSwitcher. */
-  "app:open-thread-switcher": { botId?: string };
   "app:provider-balance-saved": undefined;
   /** Feature code uses onAppResync, which can spread its refresh. */
   "app:resync": { reason: "connect" | "reconnect" | "wake" | "online"; gapMs: number };
+  /** The person is back on a page that was hidden, and the stream has caught up.
+   *  `rereading`: an app:resync just went out, so the lists are being read again.
+   *  For what a new visit arranges afresh, never to read data. */
+  "app:returned": { rereading: boolean };
   "app:sse-error": { attempt: number };
   "app:sse-long-gap": { gapMs: number; userId: string };
   "app:timeline-write": { botId?: string; userId?: string };
@@ -47,6 +49,7 @@ export interface AppEvents {
   "app:coming-up-changed": unknown;
   "app:companion-memory-changed": unknown;
   "app:computer-access-changed": unknown;
+  "app:away-network-changed": unknown;
   "app:computer-use": unknown;
   "app:feedback-changed": unknown;
   "app:health-changed": unknown;

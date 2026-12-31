@@ -11,6 +11,7 @@
 import type { Context } from "hono";
 import { cardStateOf, namesArtifact } from "@/lib/playgroundCardState";
 import { readSpecArtifacts, type SpecArtifact } from "@/lib/taskSpecArtifacts";
+import { resolveActor, type Actor } from "./agentActivity";
 import { requestUser } from "./identity/requestUser";
 import { llmFetch, logLlmFailure } from "./llmFetch";
 import { prisma } from "./prisma";
@@ -65,6 +66,23 @@ export function settledBy(before: CardStanding | null, after: CardStanding, name
   return [...new Set([...attached, ...asked])];
 }
 
+/** Who an approval is recorded as: `user`, the bot's slug, or undefined for the system or an unknown caller. */
+export function approverOf(actor: Actor): string | undefined {
+  if (!actor.actorId) return undefined;
+  return actor.actorType === "user" ? "user" : actor.actorType === "bot" ? actor.actorId : undefined;
+}
+
+/**
+ * The approval to record for one revision (TASK-4946): the user's when a card
+ * says the yes was theirs, which also corrects one recorded as a bot's; else
+ * that of whoever made the write.
+ */
+export function approvalFor(id: string, revision: number, cards: CardRow[], by: string | undefined) {
+  const theirs = cards.some((card) => readSpecArtifacts(card.specArtifacts)
+    .some((spec) => spec.id === id && spec.revision === revision && spec.approved_by === "user"));
+  return theirs ? { revision, approved_by: "user", correct: true } : { revision, ...(by && { approved_by: by }) };
+}
+
 /**
  * TASK-4547: a yes given in chat or on a call reaches the Playground as a
  * design spec. Record it the way pressing Approve does, so llm-bawt archives
@@ -74,13 +92,13 @@ export function settledBy(before: CardStanding | null, after: CardStanding, name
 export async function recordSpecApprovals(
   c: Context, before: CardStanding | null, after: CardStanding, named?: readonly SpecArtifact[],
 ): Promise<void> {
-  await approveSpecs(c, settledBy(before, after, named), [...approvalRetryMs]);
+  await approveSpecs(c, settledBy(before, after, named), approverOf(resolveActor(c)), [...approvalRetryMs]);
 }
 
 export const approvalRetryMs = [5_000, 30_000, 120_000, 600_000];
 
 /** Reads the cards afresh each time, so a retry never approves what a card has since asked about. */
-async function approveSpecs(c: Context, ids: string[], retries: number[]): Promise<void> {
+async function approveSpecs(c: Context, ids: string[], by: string | undefined, retries: number[]): Promise<void> {
   if (!ids.length) return;
   let failed = false;
   try {
@@ -91,7 +109,7 @@ async function approveSpecs(c: Context, ids: string[], retries: number[]): Promi
       applyCards(artifact, cards);
       for (const revision of (artifact.approved_revisions ?? []) as number[]) {
         const response = await llmFetch(c, `/v1/playground/${id}/approve${user ? `?${new URLSearchParams({ user })}` : ""}`, {
-          method: "POST", timeoutMs: 5_000, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }),
+          method: "POST", timeoutMs: 5_000, headers: { "Content-Type": "application/json" }, body: JSON.stringify(approvalFor(id, revision, cards, by)),
         });
         if (response.ok) continue;
         console.warn(`[playground] spec approval of ${id} v${revision} not recorded: ${response.status}`);
@@ -103,7 +121,7 @@ async function approveSpecs(c: Context, ids: string[], retries: number[]): Promi
     failed = true;
   }
   const [wait, ...later] = retries;
-  if (failed && wait !== undefined) setTimeout(() => void approveSpecs(c, ids, later), wait).unref();
+  if (failed && wait !== undefined) setTimeout(() => void approveSpecs(c, ids, by, later), wait).unref();
 }
 
 /** Fill in every artifact from its cards; a lookup failure leaves them as they are. */

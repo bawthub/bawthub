@@ -3,7 +3,7 @@ import test from "node:test";
 import { Virtualizer } from "@tanstack/react-virtual";
 import { configureChatVirtualizer } from "./configureChatVirtualizer";
 import { followRoomFloor, isBrowserJumpUp, isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
-import { resolveChatScrollSnapshot } from "./useChatScrollLock";
+import { resolveChatScrollSnapshot } from "./scrollSnapshot";
 
 test("shrink below a reader with sufficient content leaves no artificial floor", () => {
   assert.equal(requiredScrollFloor(3000, 1000, 600), 0);

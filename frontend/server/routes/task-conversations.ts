@@ -1,3 +1,4 @@
+import { settlePendingHandoff, withdrawOvertakenHandoff } from "../lib/taskHandoff";
 import { TaskUpdateHandler } from "../lib/taskWrites/handler";
 import type { TaskAssociationSource } from "@prisma/client";
 import { Hono, type Context } from "hono";
@@ -182,10 +183,17 @@ internalTaskConversationRoutes.put("/internal/tasks/:taskRef/associations", asyn
     // on it. Best-effort: the association stands if the status write fails.
     if (source === "AGENT" && turn) {
       try {
-        await TaskUpdateHandler.run({ actorType: "bot", actorId: botId }, (ctx) => ctx.startWork(association.taskId));
+        await TaskUpdateHandler.run({ actorType: "bot", actorId: botId }, async (ctx) => {
+          await ctx.startWork(association.taskId);
+          // TASK-4789: the bot has the card, so a notice of it must not follow.
+          await settlePendingHandoff(ctx, association.taskId, botId);
+        });
       } catch (err) {
         console.error("task association: start-work status write failed", { taskId: association.taskId, err });
       }
+      void withdrawOvertakenHandoff(association.taskId, botId, turn.triggerMessageId).catch((err) => {
+        console.error("task association: waiting handoff withdrawal failed", { taskId: association.taskId, botId, err });
+      });
     }
     return c.json({ association });
   } catch (error) {

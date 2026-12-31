@@ -31,6 +31,13 @@ test("the old long-context name is the same model, and an unknown price stays nu
   assert.deepEqual(chat.map((r) => [r.model, r.turns, r.unpriced, r.cost]), [["claude-opus-5-6", 2, 2, null]]);
   assert.deepEqual(spendOf(chat), { api: null, subscription: null });
 });
+test("a turn that switched accounts is charged to each for its own part", () => {
+  const earlier = turn({ billing_mode: "unknown", vendor: null, model: "claude-opus-5-6@anthropic-oauth", cost_usd: "3" });
+  const switched = withBilling(paid({ cost_usd: "2", earlier }), charges.paths);
+  const rows = spendRows([switched], charges, () => true, false).filter((r) => r.source === "chat");
+  assert.deepEqual(rows.map((r) => [r.path, r.kind, r.turns, r.cost]),
+    [["anthropic-oauth", "subscription", 1, 3], ["anthropic-api", "api", 1, 2]]);
+});
 test("a filter keeps only matching bots' background work, never work that names no bot", () => {
   const cost = (matches: boolean, everyone: boolean) =>
     spendRows([], charges, () => matches, everyone).reduce((n, r) => n + r.cost!, 0).toFixed(1);

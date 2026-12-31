@@ -1,12 +1,14 @@
 import { requestJson } from "@/lib/apiClient";
-import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import {
-  DEFAULT_SLASH_COMMANDS,
-  toSlashCommand,
+  BUILT_IN_SLASH_COMMANDS,
+  bindCommand,
+  mergeSlashCommands,
   type SlashCommand,
 } from "@/lib/slashCommands";
-import type { SlashCommandRecord } from "@/lib/slashCommandRecords";
+import type { SavedSlashCommands } from "@/lib/slashCommandRecords";
+import { useChatUiStore } from "./useChatUiStore";
 
 const ENDPOINT = "/api/preferences/slash-commands";
 const QUERY_KEY = ["slash-commands"];
@@ -26,17 +28,17 @@ export interface SlashCommandInput {
 }
 
 async function fetchCommands(): Promise<SlashCommand[]> {
-  const data = await requestJson<{ commands?: SlashCommandRecord[] }>(ENDPOINT, undefined, "Failed to load slash commands");
-  return (data.commands ?? []).map(toSlashCommand);
+  return mergeSlashCommands(await requestJson<SavedSlashCommands>(ENDPOINT, undefined, "Failed to load slash commands"));
 }
 
 const writeJson = (url: string, method: string, body?: unknown) =>
   requestJson<unknown>(url, { method, body: body ? JSON.stringify(body) : undefined });
 
+const commandUrl = (id: string) => `${ENDPOINT}/${encodeURIComponent(id)}`;
+
 /**
- * Load the slash commands (DB-backed, add-on-demand) plus CRUD mutations for
- * the inline editor. Falls back to DEFAULT_SLASH_COMMANDS if the fetch fails so
- * the menu still works offline (edits just won't persist in that state).
+ * The slash commands (saved ones, then built-ins) plus CRUD mutations for the
+ * inline editor. The built-ins stand in until the saved ones load, or if they can't.
  */
 export function useSlashCommands() {
   const qc = useQueryClient();
@@ -45,8 +47,6 @@ export function useSlashCommands() {
     queryKey: QUERY_KEY,
     queryFn: fetchCommands,
     staleTime: 5 * 60_000,
-    // Keep the menu usable before the first fetch resolves / if it fails.
-    placeholderData: DEFAULT_SLASH_COMMANDS,
   });
 
   const invalidate = () => qc.invalidateQueries({ queryKey: QUERY_KEY });
@@ -57,18 +57,20 @@ export function useSlashCommands() {
   });
   const update = useMutation({
     mutationFn: ({ id, input }: { id: string; input: Partial<SlashCommandInput> }) =>
-      writeJson(`${ENDPOINT}/${id}`, "PUT", input),
+      writeJson(commandUrl(id), "PUT", input),
     onSuccess: invalidate,
   });
   const remove = useMutation({
-    mutationFn: (id: string) => writeJson(`${ENDPOINT}/${id}`, "DELETE"),
+    mutationFn: (id: string) => writeJson(commandUrl(id), "DELETE"),
     onSuccess: invalidate,
   });
 
-  const commands = useMemo(
-    () => query.data ?? DEFAULT_SLASH_COMMANDS,
-    [query.data],
-  );
+  return { commands: query.data ?? BUILT_IN_SLASH_COMMANDS, isLoaded: !!query.data, create, update, remove };
+}
 
-  return { commands, isLoading: query.isLoading, create, update, remove };
+/** The commands as one chat's draft sees them (see `DraftBinding`), plus the CRUD of `useSlashCommands`. */
+export function useDraftSlashCommands(draftKey: string) {
+  const { commands, ...rest } = useSlashCommands();
+  const binding = useChatUiStore((s) => s.byBot[draftKey]?.binding);
+  return { ...rest, commands: useMemo(() => bindCommand(commands, binding), [commands, binding]) };
 }

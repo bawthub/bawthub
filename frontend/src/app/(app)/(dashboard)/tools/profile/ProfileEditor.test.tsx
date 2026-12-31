@@ -8,9 +8,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, useNavigate, useSearchParams, type NavigateFunction } from "react-router-dom";
 
 const nothing = () => null;
-let bots: { slug: string; aliases: string[] }[] = [];
+let bots: { slug: string; aliases: string[]; portrait?: string }[] = [];
 for (const path of ["@/app/_components/IdentityColorPicker", "./ProfileSummaryCard"]) mock.module(path, { defaultExport: nothing });
-mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots }) } });
+mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots }), setBotPortrait: () => {} } });
 mock.module("./PortraitEditor", { namedExports: { PortraitEditor: nothing } });
 mock.module("./ProfileAvatarEditor", {
   namedExports: {

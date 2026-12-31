@@ -29,10 +29,10 @@ import { create } from "zustand";
 import { toolsApi } from "@/app/tools/api";
 import { notify } from "@/lib/notifications/notify";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
-import { BOTS_QUERY_KEY } from "@/lib/useBots";
+import { BOTS_QUERY_KEY, useBots } from "@/lib/useBots";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { usePreference, usePreferences } from "@/lib/preferences";
-import { chatVoiceId } from "./voice/botVoice";
+import { botVoice, chatVoiceId } from "./voice/botVoice";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
@@ -220,6 +220,21 @@ export function useClearVoiceOverrides() {
     const kept = Object.entries(overrides).filter(([, id]) => !voiceIds.has(id));
     if (kept.length < Object.keys(overrides).length) setOverrides(Object.fromEntries(kept));
   }, [overrides, setOverrides]);
+}
+
+/** TASK-4894: whether the engine a bot speaks with is down. False while that isn't known. */
+export function useBotVoiceDown(): (botId: string) => boolean {
+  const backendServerUrl = useBackendServerUrl();
+  const { data: health } = useSystemHealth();
+  const { bots } = useBots({ includeInactive: true });
+  const [overrides] = usePreference<Record<string, string>>(ACCOUNT_PREF_KEYS.voiceOverrides, NO_OVERRIDES);
+  const { data: owners = NO_VOICES } = useQuery(ttsOwnersQueryOptions(backendServerUrl));
+  const providers = providersFromHealth(health);
+  return (botId) => {
+    if (!providers || owners.length === 0) return providers?.length === 0;
+    const voice = overrides[botId] ?? botVoice(bots.find((bot) => bot.slug === botId)).voice;
+    return selectedVoiceUnavailableReason(voice, owners) === null && selectedVoiceProviderUp(voice, owners, providers) === false;
+  };
 }
 
 export function useChatVoiceControls(

@@ -146,6 +146,22 @@ test("outcome labels: started, waiting until idle, failed with reason", () => {
   assert.equal(outcomeHeadline([], 2), "Refused 2");
 });
 
+test("Interrupt now says who was interrupted, who started and who can't be", () => {
+  const read = (row: Record<string, unknown>) => deliveryOutcome(row, "interrupt");
+  const steer = { delivery_mode: "steer", metadata: { steer_interrupts: true } };
+  const codex = { delivery_mode: "steer", metadata: { steer_interrupts: false } };
+  const outcomes = [
+    read({ ...steer, status: "DELIVERED" }),
+    read({ status: "DELIVERED", delivery_mode: "turn" }),
+    read({ ...codex, status: "STEERING" }),
+    read({ status: "QUEUED", last_error: "Waiting for the target's running turn to end" }),
+  ];
+  assert.deepEqual(outcomes.map((o) => o.kind), ["interrupted", "started", "uninterruptible", "uninterruptible"]);
+  assert.ok(outcomes.every((o) => o.settled));
+  assert.equal(outcomeHeadline(outcomes, 0), "Interrupted 1 · Started 1 turn · 2 can't be interrupted");
+  assert.equal(read({ ...steer, status: "STEERING" }).kind, "pending", "not interrupted until the bot took it");
+});
+
 test("unsteerable bots and client omissions are counted apart from 'not running'", () => {
   const unsteerable = deliveryOutcome({ status: "CANCELLED", last_error: "not_needed:unsupported_backend" }, "steer_only");
   const notRunning = deliveryOutcome(stored("a1"), "steer_only");

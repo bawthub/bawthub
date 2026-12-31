@@ -13,6 +13,7 @@
 // per status.
 
 import { ARCHIVABLE_STATUSES, isArchived } from "./taskArchive";
+import { hasLabel, normalizeLabel, parseLabelQuery } from "./taskLabels";
 import { ALL_TASK_ROWS, matchesTaskRowFilters, type TaskRowFilters } from "./taskRowFilters";
 import { priorityOrder, TASK_STATUS_INFO, type TaskPriority, type TaskStatus } from "./taskStatuses";
 
@@ -32,6 +33,7 @@ export interface BoardRow {
   updatedAt: string;
   /** TASK-2115: set while WAITING. */
   waitingOn?: string | null;
+  labels?: readonly string[];
   /** Latest transition into this status, not the most recent card edit. */
   statusSince?: string | null;
   /** TASK-4359: how many cards this row stands for, when the server folded finished ones into it. */
@@ -193,10 +195,13 @@ export function focusOrder(rows: readonly BoardRow[]): string[] {
 
 export type BoardGroups<T extends BoardRow = BoardRow> = Map<string, T[]>;
 
-/** Lower-cased search terms: words split on whitespace, with a "quoted phrase" kept as one term. */
+/**
+ * Lower-cased search terms: words split on whitespace, with a "quoted phrase"
+ * kept as one term. `label:` terms are not text (parseLabelQuery).
+ */
 export function queryTerms(query: string): string[] {
   const terms: string[] = [];
-  for (const m of query.toLowerCase().matchAll(/"([^"]*)"|(\S+)/g)) {
+  for (const m of parseLabelQuery(query).text.toLowerCase().matchAll(/"([^"]*)"|(\S+)/g)) {
     const term = (m[1] ?? m[2] ?? "").trim();
     if (term) terms.push(term);
   }
@@ -204,13 +209,15 @@ export function queryTerms(query: string): string[] {
 }
 
 /**
- * Case-insensitive match on TASK-ID, title, project name and assigned bot.
- * Every term must appear in at least one of those fields, in any order.
+ * Case-insensitive match on TASK-ID, title, project name, assigned bot and labels.
+ * Every term must appear in at least one of those fields, in any order; a
+ * `label:` term names a label the task must have.
  */
 export function matchesQuery(task: BoardRow, query: string): boolean {
+  if (!parseLabelQuery(query).labels.every((label) => hasLabel(task, label))) return false;
   const terms = queryTerms(query);
   if (!terms.length) return true;
-  const fields = [task.shortId, task.title, task.project?.name, task.agentBotId]
+  const fields = [task.shortId, task.title, task.project?.name, task.agentBotId, ...(task.labels ?? [])]
     .filter((f): f is string => !!f).map((f) => f.toLowerCase());
   return terms.every((term) => fields.some((field) => field.includes(term)));
 }
@@ -282,6 +289,7 @@ export function boardFilterCount({ updated, filters }: Pick<BoardScope, "updated
     Number(filters.project !== ALL_TASK_ROWS.project) +
     Number(filters.priority !== ALL_TASK_ROWS.priority) +
     Number(!!filters.waiting && filters.waiting !== "all") +
+    Number(!!filters.label) +
     Number(updated !== "default")
   );
 }
@@ -296,6 +304,7 @@ export function boardScopeOf(get: (key: string) => string | null | undefined): B
   const rawView = get("view");
   const view = BOARD_VIEWS.find((v) => v === rawView) ?? DEFAULT_BOARD_VIEW;
   const lane = BOARD_LANES[view].find((entry) => entry.id === get("lane"));
+  const label = normalizeLabel(get("label") ?? "");
   return {
     view,
     ...(lane && { lane: lane.id }),
@@ -306,6 +315,7 @@ export function boardScopeOf(get: (key: string) => string | null | undefined): B
       bot: get("bot") ?? ALL_TASK_ROWS.bot,
       priority: get("priority") ?? ALL_TASK_ROWS.priority,
       ...(get("waiting") && get("waiting") !== "all" && { waiting: get("waiting") as string }),
+      ...(label && { label }),
     },
   };
 }

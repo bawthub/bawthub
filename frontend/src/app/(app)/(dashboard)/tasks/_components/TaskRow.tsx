@@ -29,6 +29,8 @@ import { PRIORITY_OPTIONS } from "@/app/tasks/taskPriority";
 import PriorityBadge from "./PriorityBadge";
 import { useMutationFlash } from "./useMutationFlash";
 import { useTaskCopyActions } from "./useTaskCopyActions";
+import { TaskLabels } from "@/app/tasks/TaskLabels";
+import { taskMatchesQuery } from "../projects/projectFilters";
 import type { ProjectTask } from "../projects/projectsView";
 import HighlightMatch from "./HighlightMatch";
 import TaskDetailView from "./TaskDetailView";
@@ -381,14 +383,7 @@ export default function TaskRow({
     onOpenAppContextMenu(t, { x: e.clientX, y: e.clientY });
   }, [onOpenAppContextMenu, missing, t]);
 
-  const taskSearchMatch = Boolean(searchQuery?.trim()) && (
-    t.textMatch ||
-    t.title.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
-    t.shortId.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
-    t.description?.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
-    t.outcome?.toLowerCase().includes((searchQuery ?? "").toLowerCase()) ||
-    t.status.toLowerCase().includes((searchQuery ?? "").toLowerCase())
-  );
+  const taskSearchMatch = !!searchQuery?.trim() && taskMatchesQuery(t, searchQuery);
 
   return (
     <>
@@ -488,6 +483,9 @@ export default function TaskRow({
               disabled={missing}
               variant="badge"
             />
+
+            {/* Open, the card's own label editor shows them. */}
+            {!expanded && <TaskLabels labels={t.labels} max={3} />}
 
             <span className="text-white/30">
               {timeAgo(t.updatedAt)}

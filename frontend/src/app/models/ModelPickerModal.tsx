@@ -52,8 +52,12 @@ export interface EndpointPickerProps extends PickerCommonProps {
   error?: string | null;
   /** Header line naming the runtime the list is for. */
   subtitle?: string;
+  /** What a pick leads to, shown in full above the list. */
+  headerNote?: string;
   /** Label for a saved endpoint that is not in this list. */
   currentLabel?: string | null;
+  /** Report picking the model that is already set too, where that confirms it. */
+  confirmsCurrent?: boolean;
 }
 
 export type ModelPickerModalProps = AliasPickerProps | EndpointPickerProps;
@@ -90,7 +94,7 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
       : backendLabel(props.agentBackend);
 
   return (
-    <ModelPickerShell subtitle={subtitle} query={query} onQuery={setQuery} onClose={onClose} onAddModel={onAddModel} footerNote={footerNote}>
+    <ModelPickerShell subtitle={subtitle} headerNote={props.mode === "endpoint" ? props.headerNote : undefined} query={query} onQuery={setQuery} onClose={onClose} onAddModel={onAddModel} footerNote={footerNote}>
       {includeNone && !query && (
         <div className="mb-1">
           <PickerRow title={<span className="text-white/60">{noneLabel}</span>} selected={noneSelected} onClick={pickNone} />
@@ -106,7 +110,7 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
           loading={props.loading}
           error={props.error}
           onPick={(endpoint) => {
-            if (endpoint.id !== props.value) props.onChange(endpoint);
+            if (props.confirmsCurrent || endpoint.id !== props.value) props.onChange(endpoint);
             onClose();
           }}
         />

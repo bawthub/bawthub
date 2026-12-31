@@ -1,32 +1,31 @@
 import { apiError } from "@/lib/apiClient";
-import { notify } from "@/lib/notifications/notify";
+import { STILL_QUEUED, useSendNowClicks } from "./turns/sendNowClicks";
 
-// TASK-3718: plain words for a running turn that can't take this message.
-const SEND_NOW_REFUSAL: Record<string, string> = {
-  steer_images_unsupported: "this run can't take images mid-turn; it sends when the turn ends",
-  steer_not_possible: "this message has to wait for the turn to end",
-  steer_unsupported_transport: "this bot can't take messages mid-turn; it sends when the turn ends",
+const REFUSALS: Record<string, string> = {
+  steer_images_unsupported: "This reply can't take images. It's still queued.",
+  steer_unsupported_transport: "This bot can't take a message while it replies. It's still queued.",
+  system_held: "This message is on hold for now. It's still queued.",
 };
 
-/** TASK-1749: force the user's own system-held message past the hold. Only
- * the click is acknowledged here; the delivery lifecycle (SSE) retires the row. */
-export async function sendQueuedDeliveryNow(deliveryId: string): Promise<boolean> {
+/** Ask for one queued message to go now: into the running reply (TASK-3718), or
+ * past a hold for the user's own (TASK-1749). The delivery's events say whether
+ * it did (turns/sendNowClicks.ts); a refusal shows on the message. */
+export async function sendQueuedDeliveryNow(messageId: string, botId: string, deliveryId: string): Promise<void> {
+  const clicks = useSendNowClicks.getState();
+  clicks.begin(messageId, botId, deliveryId);
   try {
     const response = await fetch("/api/chat/delivery/send-now", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deliveryId }),
     });
-    if (!response.ok) {
-      const refusal = await apiError(response);
-      if (refusal.detail === "not_held") return true; // the hold already lifted; it sends on its own
-      throw new Error(SEND_NOW_REFUSAL[String(refusal.detail)] ?? refusal.message);
-    }
-    return true;
-  } catch (error) {
-    notify.warning(`Could not send now: ${error instanceof Error ? error.message : String(error)}`, {
-      source: "Chat",
-    });
-    return false;
+    if (response.ok) return;
+    const { detail } = await apiError(response);
+    // Nothing holds it any more: it goes, or went, by itself.
+    if (detail === "not_held") clicks.clear(messageId, deliveryId);
+    else clicks.refuse(messageId, deliveryId, response.status === 409 ? REFUSALS[String(detail)] ?? STILL_QUEUED : "Couldn't send it now. It's still queued.");
+  } catch {
+    // No answer: it may have gone in, so don't claim either.
+    clicks.refuse(messageId, deliveryId, "Couldn't reach BawtHub. Check your connection and try again.");
   }
 }

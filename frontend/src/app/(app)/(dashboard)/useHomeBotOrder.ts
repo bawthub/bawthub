@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { usePreferences } from "@/lib/preferences";
-import { useBots } from "@/lib/useBots";
+import { useBotsToDraw } from "@/lib/useBots";
 import { HOME_PINNED_BOTS_KEY, pinnedFirst, readHomePins, sortBotsByRecentActivity } from "./homeBotGroups";
 import { useHomeBotActivity } from "./useHomeBotActivity";
 import { useHiddenBots } from "@/lib/hiddenBots";
@@ -14,17 +14,17 @@ import { useHiddenBots } from "@/lib/hiddenBots";
  * `enabled: false` skips the activity request (the order falls back to pins and saved order).
  */
 export function useHomeBotOrder({ enabled = true }: { enabled?: boolean } = {}) {
-  const { bots, isLoading } = useBots();
+  const { bots, isLoading } = useBotsToDraw();
   const prefs = usePreferences();
   const { hiddenBots } = useHiddenBots(bots);
   const visibleBots = useMemo(() => bots.filter((bot) => !hiddenBots.has(bot.slug)), [bots, hiddenBots]);
   const order = useBotOrder();
-  const activity = useHomeBotActivity(enabled ? bots : []);
+  const { activity, activityReadAt } = useHomeBotActivity(enabled ? bots : []);
   const busyIds = useStreamingBotIds();
   const pinsRaw = prefs.get<unknown>(HOME_PINNED_BOTS_KEY, []);
   const pins = useMemo(() => readHomePins(pinsRaw), [pinsRaw]);
   const sortedBots = useMemo(() => pinnedFirst(sortBotsByRecentActivity(
     sortBySavedOrder(visibleBots, order), activity, busyIds,
   ), pins), [visibleBots, order, activity, busyIds, pins]);
-  return { bots, isLoading, visibleBots, sortedBots, pins, busyIds, activityReady: activity.size > 0 };
+  return { bots, isLoading, visibleBots, sortedBots, pins, busyIds, activityReadAt };
 }

@@ -37,6 +37,7 @@ export class LongPressGesture {
   private readonly tolerance: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pointerId: number | null = null;
+  private target: HTMLElement | null = null;
   private startX = 0;
   private startY = 0;
   private didFire = false;
@@ -78,15 +79,28 @@ export class LongPressGesture {
     this.pointerId = e.pointerId;
     this.startX = e.clientX;
     this.startY = e.clientY;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.didFire = true;
-      if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-        try { navigator.vibrate?.(10); } catch { /* haptics are optional */ }
-      }
-      this.handler(target);
-    }, this.delayMs);
+    this.target = target;
+    this.timer = setTimeout(() => this.fire(), this.delayMs);
     return true;
+  }
+
+  /**
+   * A `contextmenu` event arrived. Android raises one for a touch hold, before
+   * or after our own timer: a pending hold fires now. Returns whether the event
+   * belongs to a touch press, so the caller doesn't treat it as a right-click.
+   */
+  contextMenu(): boolean {
+    if (this.timer) this.fire();
+    return this.active || this.didFire;
+  }
+
+  private fire(): void {
+    this.clearTimer();
+    this.didFire = true;
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+      try { navigator.vibrate?.(10); } catch { /* haptics are optional */ }
+    }
+    if (this.target) this.handler(this.target);
   }
 
   /** A pending hold becomes a pan once the finger moves past the tolerance. */

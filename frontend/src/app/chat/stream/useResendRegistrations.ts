@@ -5,29 +5,31 @@
  */
 import { useEffect, useRef } from "react";
 import { emojiizeText } from "@/lib/chatUtils";
-import { resolvedAuthorOr } from "../messageAuthor";
+import { BAWTHUB_AUTHOR, resolvedAuthorOr } from "../messageAuthor";
 import { useChatStore, type MessageAttachment } from "../useChatStore";
 import {
   AppStillDownError, chatPostUnconfirmed, HeldSenderChangedError, HeldSendRefusedError, HeldSendUnconfirmedError, HELD_SEND_NOTICE,
   registerHeldSender, registerHeldStandIn, UNCONFIRMED_SEND_NOTICE, type HeldSend, type HeldSender,
 } from "./appDownHold";
+import { maintenanceQueuedMessage } from "./maintenanceAck";
 import { SteerRequestError } from "./steerRequest";
 import { registerSendAnyway } from "./sendAnyway";
 
 export function upsertSendNotice(botId: string, id: string, content: string): void {
   useChatStore.getState().upsertMessage(botId, {
-    id, role: "assistant", content, localNotice: true, timestamp: new Date().toISOString(),
+    id, role: "assistant", content, author: BAWTHUB_AUTHOR, localNotice: true, timestamp: new Date().toISOString(),
   });
 }
 
 /** TASK-3316: a held message's bubble and its waiting notice. */
 export function showHeldSend(entry: HeldSend): void {
-  useChatStore.getState().upsertMessage(entry.botId, {
+  // Not in any reply yet: it left the one it was painted into.
+  useChatStore.getState().upsertMessage(entry.botId, maintenanceQueuedMessage({
     id: entry.messageId, role: "user", content: emojiizeText(entry.text.trim()),
     author: resolvedAuthorOr("user", entry.userId, null), timestamp: entry.timestamp, uploading: undefined,
     imageDataUrls: entry.images.length ? entry.images.map((image) => image.dataUrl) : undefined,
     attachments: entry.attachments.length ? entry.attachments : undefined,
-  });
+  }));
   upsertSendNotice(entry.botId, `held-${entry.messageId}`, `⏳ ${entry.inflight ? UNCONFIRMED_SEND_NOTICE : HELD_SEND_NOTICE}`);
 }
 

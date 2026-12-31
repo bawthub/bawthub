@@ -45,3 +45,9 @@ test("stored values read defensively", () => {
   assert.deepEqual(readSpecArtifacts(null), []);
   assert.deepEqual(readSpecArtifacts([{ id: A, revision: 2 }, { id: "bad" }, 7]), [{ id: A, revision: 2 }]);
 });
+
+test("only the user's own yes can be named, and only for a revision", () => {
+  assert.deepEqual(parseSpecArtifacts([{ id: A, revision: 2, approved_by: "user" }]), { ok: true, value: [{ id: A, revision: 2, approved_by: "user" }] });
+  assert.equal(parseSpecArtifacts([{ id: A, revision: 2, approved_by: "scout" }]).ok, false);
+  assert.equal(parseSpecArtifacts([{ id: A, approved_by: "user" }]).ok, false);
+});

@@ -22,7 +22,8 @@ test("Unconfigured card asks for every required field and offers no removal", ()
   assert.match(html, /Server URL/);
   assert.match(html, /API key/);
   assert.equal(html.match(/required=""/g)?.length, 2);
-  assert.match(html, /type="password"/);
+  assert.match(html, /<input[^>]*data-secret-field=""/);
+  assert.doesNotMatch(html, /type="password"/);
   assert.doesNotMatch(html, /Remove Sample/);
 });
 

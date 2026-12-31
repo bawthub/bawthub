@@ -34,6 +34,9 @@ import { sendsInlineAttachments } from "../stream/privateAttachments";
 import type { ImageAttachment } from "../useImageAttachments";
 
 import { runAppAction } from "@/app/appActions/appActionStore";
+import { commandNames } from "@/lib/slashCommands";
+import { useDraftSlashCommands } from "../useSlashCommands";
+import { useChatUiStore } from "../useChatUiStore";
 import { recipientPaneOpen } from "./recipientPane";
 import { useDirectReplies } from "./directReplies";
 
@@ -48,6 +51,8 @@ export function optionKey(option: RecipientOption | undefined): string | null {
 
 export interface UseDirectMessageArgs {
   draft: string;
+  /** Where the draft is kept. */
+  draftKey: string;
   setDraft: (value: string) => void;
   /** The pane's own bot: excluded from recipients. */
   selectedBot: string;
@@ -62,6 +67,7 @@ export interface UseDirectMessageArgs {
 
 export function useDirectMessage({
   draft,
+  draftKey,
   setDraft,
   selectedBot,
   selectedUser,
@@ -75,7 +81,11 @@ export function useDirectMessage({
   /** `/msg all` reaches every agent bot `/msg` may address (never the pane's own or a protected bot). */
   const allRecipients = useMemo(() => recipients.filter(isAgentBot), [recipients]);
   const allowAll = allowsAll(recipients, allRecipients.length);
-  const parsed = useMemo(() => parseDirectMessage(draft, recipients, allowAll), [draft, recipients, allowAll]);
+  const { commands } = useDraftSlashCommands(draftKey);
+  const names = useMemo(() => commandNames(commands, "direct-message"), [commands]);
+  /** A message already in the box when `/msg` was typed over it: never read for recipients. */
+  const under = useChatUiStore((s) => s.byBot[draftKey]?.under ?? null);
+  const parsed = useMemo(() => parseDirectMessage(draft, names, recipients, allowAll, under), [draft, names, recipients, allowAll, under]);
   /** Bots already listed before the name being typed (`/msg snark,ro`). */
   const chosen = useMemo(() => (parsed.kind === "picking" ? parsed.chosen ?? [] : []), [parsed]);
   const matches = useMemo(
@@ -126,14 +136,19 @@ export function useDirectMessage({
   const choose = useCallback(
     (option: RecipientOption, more = false) => {
       if (parsed.kind !== "picking") return;
+      const { rest = "" } = parsed;
       // TASK-3565: "all" opens the Message bots dialog so recipients are picked there.
+      // A message that was here first also stays here: closing the dialog drops its text.
       if (option === ALL_RECIPIENT) {
-        setDraft("");
+        setDraft(under ?? "");
         setError(null);
-        runAppAction("message-bots");
+        runAppAction("message-bots", { text: rest });
         return;
       }
-       setDraft(addRecipientDraft(parsed.trigger, parsed.chosen ?? [], option.slug, more));
+      const head = addRecipientDraft(parsed.trigger, parsed.chosen ?? [], option.slug, more);
+      // The next name goes above the message already written.
+      const text = rest && more ? `${head}\n${rest}` : head + rest;
+      setDraft(text);
       setActiveIdx(0);
       setMenuClosed(false);
       setError(null);
@@ -141,15 +156,16 @@ export function useDirectMessage({
         const el = textareaRef.current;
         if (!el) return;
         el.focus();
-        el.setSelectionRange(el.value.length, el.value.length);
+        const caret = more ? head.length : text.length;
+        el.setSelectionRange(caret, caret);
       });
     },
-    [parsed, setDraft, textareaRef],
+    [parsed, under, setDraft, textareaRef],
   );
 
   /** Drop the recipient; the typed body stays as an ordinary draft. */
   const clearRecipient = useCallback(() => {
-    setDraft(parsed.kind === "addressed" ? parsed.body : "");
+    setDraft(parsed.kind === "addressed" ? parsed.body : parsed.kind === "picking" ? parsed.rest ?? "" : "");
     setError(null);
     textareaRef.current?.focus();
   }, [parsed, setDraft, textareaRef]);
@@ -166,7 +182,7 @@ export function useDirectMessage({
     // TASK-3565: `/msg all <text>` opens the Message bots dialog with the text
     // prefilled; the recipients are picked there, nothing is sent from here.
     if (toAll) {
-      setDraft("");
+      setDraft(under ?? "");
       setError(null);
       runAppAction("message-bots", { text: parsed.body });
       return null;
@@ -222,7 +238,7 @@ export function useDirectMessage({
       if (result.reason === "failed") notify.error(result.message, { source: "Chat" });
     }
     return result;
-  }, [parsed, sending, toAll, options.length, recipient, group, selectedUser, attachments, clearAttachments, viewerAuthor,
+  }, [parsed, under, sending, toAll, options.length, recipient, group, selectedUser, attachments, clearAttachments, viewerAuthor,
     injectUserPrefix, ttsByBot, streamActions, setDraft, navigateToBot, recipients]);
 
   /** Returns true when the key was a direct-message key and is handled. */
@@ -233,7 +249,7 @@ export function useDirectMessage({
       // `/msg snark,` + Space: the list is done, start the message.
       if (e.key === " " && parsed.kind === "picking" && parsed.chosen?.length && !parsed.query) {
         e.preventDefault();
-        setDraft(`/${parsed.trigger} ${parsed.chosen.join(",")} `);
+        setDraft(`/${parsed.trigger} ${parsed.chosen.join(",")} ${parsed.rest ?? ""}`);
         return true;
       }
       if (parsed.kind === "picking" && menuVisible) {

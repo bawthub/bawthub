@@ -119,7 +119,7 @@ export default function FloatingReasoningWindow({
         onTogglePlacement={onDock}
         bodyMaxHeight="none"
         className={open && reasoning.trim() ? "flex h-full flex-col" : "flex flex-col"}
-        surfaceClassName="flex-1 bg-black/[0.04] pb-10"
+        surfaceClassName="flex-1 bg-black/[0.04]"
         variant="floating"
         floatingTitle={title}
         floatingBotAvatar={botAvatar}

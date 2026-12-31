@@ -19,6 +19,13 @@ test("saved favorites and shortcuts with retired keys resolve to the new pages",
     { kind: "DESTINATION", destinationKey: "ops.approvals", search: "?tab=rules", hash: "#x" });
 });
 
+test("TASK-4968: every Studio and Playground address lands on its Media page", () => {
+  for (const [from, to] of [["/studio", "/media"], ["/studio/image", "/media/image"], ["/studio/video", "/media/video"],
+    ["/studio/media", "/media/saved"], ["/tools/media", "/media/saved"], ["/bots/playground", "/media/playground"], ["/chat/playground", "/media/playground"]]) {
+    assert.equal(legacyRedirectTarget(from!, "?open=pg_1&pgItem=pg_2", "#x"), `${to}?open=pg_1&pgItem=pg_2#x`, from);
+  }
+});
+
 test("old URLs redirect with their query and hash", () => {
   assert.equal(legacyRedirectTarget("/tools"), "/ops");
   assert.equal(legacyRedirectTarget("/tools/settings/quotas", "?provider=x", "#top"), "/ops/limits?provider=x#top");
@@ -54,10 +61,10 @@ test("the section bar and lit section follow the URL", () => {
   assert.equal(section("/chat/some-bot"), "main-chat");
   assert.equal(section("/bots"), "main-bots");
   assert.equal(section("/users"), "main-tools-settings");
-  assert.equal(section("/studio/image"), "main-studio");
+  assert.equal(section("/media/image"), "main-studio");
   assert.equal(section("/"), "main-home");
   const tabs = (path: string) => activeMainSection(path, main)!.children.map((entry) => entry.label);
-  assert.deepEqual(tabs("/bots/skills"), ["Bots", "Campus", "Playground", "Tags", "Tuning", "Prompts", "Memory", "Skills"]);
+  assert.deepEqual(tabs("/bots/skills"), ["Bots", "Campus", "Tags", "Tuning", "Prompts", "Memory", "Skills"]);
   // TASK-3485: Voices is a Settings page, beside the mixer and avatar settings.
   assert.deepEqual(tabs("/voice/voices").slice(-3), ["Voices", "Voice mixer", "Avatar settings"]);
   const lit = (path: string) => activeMainSection(path, main)!.children.find((entry) => entry.kind === "LINK" && isMainMenuItemActive(path, entry))?.label;

@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// What survives a restart, in updates.json beside servers.json.
@@ -45,6 +45,11 @@ struct Inner {
     /// The automatic check runs once per start, not once per page load.
     checked: bool,
     found: Option<Update>,
+    /// About is open, and shows what was found instead of the avatar window.
+    about: bool,
+    /// The version the avatar window was last given to show: what an Update
+    /// click there means when its page doesn't say.
+    shown: Option<String>,
 }
 
 /// The second lock is held for a whole install, so a page that reloads and
@@ -96,7 +101,11 @@ pub fn update_status(app: tauri::AppHandle, state: State<'_, Updates>) -> Status
     if let Ok(mut p) = app.state::<crate::page::Shared>().lock() {
         p.runs(); // servers older than hiding call this, not avatar_hidden
     }
-    let s = state.0.lock().unwrap();
+    tell(&app); // a page that just loaded doesn't know whether About is open
+    let mut s = state.0.lock().unwrap();
+    if s.failed.is_some() {
+        s.shown = s.failed.clone(); // the page offers to try that one again
+    }
     Status { version: app.package_info().version.to_string(), auto: s.saved.auto, failed: s.failed.clone() }
 }
 
@@ -116,6 +125,42 @@ pub fn skip_update(version: String, app: tauri::AppHandle, state: State<'_, Upda
     save(&app, &s.saved);
 }
 
+impl Inner {
+    fn version(&self) -> Option<String> {
+        self.found.as_ref().map(|u| u.version.clone())
+    }
+}
+
+/// Tell both windows which version is on offer, and the avatar window whether
+/// About is the one showing it.
+fn tell(app: &tauri::AppHandle) {
+    let (version, about) = {
+        let state = app.state::<Updates>();
+        let s = state.0.lock().unwrap();
+        (s.version(), s.about)
+    };
+    if about {
+        let _ = app.emit_to(crate::about::ABOUT, "offer", version.clone());
+    }
+    if let Some(win) = app.get_webview_window("avatar") {
+        let offer = serde_json::json!({ "version": version, "about": about });
+        let _ = win.eval(format!("window.__setUpdateOffer && window.__setUpdateOffer({offer})"));
+    }
+}
+
+/// About opened or closed. The answer is the version on offer, if any.
+pub fn about(app: &tauri::AppHandle, open: bool) -> Option<String> {
+    let (changed, version) = {
+        let state = app.state::<Updates>();
+        let mut s = state.0.lock().unwrap();
+        (std::mem::replace(&mut s.about, open) != open, s.version())
+    };
+    if changed {
+        tell(app);
+    }
+    version
+}
+
 async fn look(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
     let updater = app.updater_builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
     let mut found = updater.check().await.map_err(|e| {
@@ -132,7 +177,7 @@ async fn look(app: &tauri::AppHandle) -> Result<Option<Update>, String> {
 /// The newer version to offer, if any. Opening the app asks with
 /// `manual: false`, which respects the switch and "Later".
 #[tauri::command]
-pub async fn check_update(manual: bool, app: tauri::AppHandle, state: State<'_, Updates>) -> Result<Option<String>, String> {
+pub async fn check_update(manual: bool, window: tauri::WebviewWindow, app: tauri::AppHandle, state: State<'_, Updates>) -> Result<Option<String>, String> {
     let ask = {
         let mut s = state.0.lock().unwrap();
         if !manual && !s.saved.auto {
@@ -144,22 +189,50 @@ pub async fn check_update(manual: bool, app: tauri::AppHandle, state: State<'_, 
     if ask {
         let found = look(&app).await?;
         state.0.lock().unwrap().found = found;
+        tell(&app);
     }
-    let s = state.0.lock().unwrap();
-    Ok(s.found.as_ref().map(|u| u.version.clone()).filter(|v| s.saved.offers(v, manual)))
+    let (version, about) = {
+        let mut s = state.0.lock().unwrap();
+        let version = s.version().filter(|v| s.saved.offers(v, manual));
+        if version.is_some() && window.label() == "avatar" {
+            s.shown = version.clone();
+        }
+        (version, s.about)
+    };
+    // About has the answer, and may be behind other windows.
+    if manual && about && version.is_some() && window.label() == "avatar" {
+        crate::about::open(&app, false);
+    }
+    Ok(version)
 }
 
 /// Download, verify and install. On Windows setup closes and reopens this app;
 /// on a Mac the app is swapped in place and restarts itself. Either way, an
-/// answer means it did not install.
+/// answer means it did not install. `version` is the one the user said yes to;
+/// if another has taken its place, the answer is that one, to be asked about.
+/// Pages from servers older than this don't say which they showed, and ignore
+/// the answer: for them About opens with the new one, to be agreed to there.
 #[tauri::command]
-pub async fn install_update(app: tauri::AppHandle, state: State<'_, Updates>) -> Result<(), String> {
+pub async fn install_update(version: Option<String>, app: tauri::AppHandle, state: State<'_, Updates>) -> Result<Option<String>, String> {
     let _one_at_a_time = state.1.lock().await;
     let known = state.0.lock().unwrap().found.clone();
     let update = match known {
         Some(u) => u,
-        None => look(&app).await?.ok_or("There is no newer version.")?,
+        None => {
+            let u = look(&app).await?.ok_or("There is no newer version.")?;
+            state.0.lock().unwrap().found = Some(u.clone());
+            tell(&app);
+            u
+        }
     };
+    match version {
+        Some(v) if v != update.version => return Ok(Some(update.version)),
+        None if state.0.lock().unwrap().shown.as_ref() != Some(&update.version) => {
+            crate::about::open(&app, false);
+            return Err(format!("{} is the newest version now.", update.version));
+        }
+        _ => {}
+    }
     let fail = |e: tauri_plugin_updater::Error| {
         crate::diag_line(&format!("update to {} failed: {e}", update.version));
         e.to_string()
@@ -178,7 +251,7 @@ pub async fn install_update(app: tauri::AppHandle, state: State<'_, Updates>) ->
         app.restart(); // the mark stays, for the new version to check
     }
     mark(None);
-    result
+    result.map(|()| None)
 }
 
 #[cfg(test)]

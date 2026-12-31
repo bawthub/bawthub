@@ -71,8 +71,19 @@ export async function renameCardBot(
 }
 
 /**
- * TASK-4685: a deleted bot stops coordinating open cards; the next one to reach
- * REVIEW is given another. Raw, so "updated" stays. Returns the cards.
+ * TASK-4811: set the card's coordinator, and when it was given the card (the
+ * tie-break of the next pick). Raw, so "updated" stays: filling one in is not
+ * an edit of the card.
+ */
+export async function writeCoordinator(s: WriteScope, taskId: string, slug: string | null): Promise<void> {
+  await s.tx.$executeRaw`
+    UPDATE "AgentTask" SET "coordinatorBotId" = ${slug}, "coordinatorSetAt" = ${slug === null ? null : new Date()} WHERE "id" = ${taskId}`;
+  s.touch(taskId);
+}
+
+/**
+ * TASK-4685: a deleted bot stops coordinating open cards; the chain check asks
+ * for another. Raw, so "updated" stays. Returns the cards.
  */
 export async function clearDeletedCoordinator(tx: Prisma.TransactionClient, slug: string, before: Date): Promise<string[]> {
   const rows = await tx.$queryRaw<{ id: string }[]>`

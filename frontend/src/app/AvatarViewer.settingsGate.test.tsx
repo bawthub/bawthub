@@ -53,7 +53,7 @@ mock.module("@react-three/fiber", { namedExports: {
 } });
 mock.module("./avatar/AvatarModel", { defaultExport: Object.assign(FakeModel, { clearAvatarModelCache: () => {} }) });
 let switchModel: (path: string) => void = () => {};
-type Toolbar = { onModelSwitch: (path: string) => void; conversationOpen: boolean; studioOpen: boolean; onToggleConversation: () => void; onToggleStudio: () => void };
+type Toolbar = { onModelSwitch: (path: string) => void; conversationOpen: boolean; studioOpen: boolean; onToggleConversation: () => void; onToggleStudio: () => void; onModelPickerOpen: (open: boolean) => void };
 let toolbar: Toolbar | null = null;
 let sheet: { open: boolean; covered?: boolean } | null = null;
 mock.module("./AvatarToolbar", { defaultExport: (p: Toolbar) => { toolbar = p; switchModel = p.onModelSwitch; return null; } });
@@ -69,7 +69,7 @@ type LoaderProps = { error: string | null; onRetry: () => void; onPickModel: (pa
 let loader: LoaderProps | null = null;
 mock.module("./avatar/FullScreenLoader", { defaultExport: (p: LoaderProps) => { loader = p; return null; } });
 mock.module("./avatar/AvatarSubtitles", { defaultExport: Object.assign(() => null, { CallHeardBubble: () => null }) });
-mock.module("./SceneLighting", { defaultExport: Object.assign(() => null, { DEFAULT_SCENE_SETTINGS: {}, TONE_CURVES: {} }) });
+mock.module("./SceneLighting", { defaultExport: Object.assign(() => null, { defaultSceneSettings: () => ({}), TONE_CURVES: {} }) });
 mock.module("./VoiceCallContext", { namedExports: { useVoiceCall: () => ({ outputAnalyserRef: { current: null }, callBot: null, isInCall: false }) } });
 mock.module("./voiceCallControls", { namedExports: { useVoiceCallControls: (sel: (s: object) => unknown) => sel({ botReply: "", pendingSubmit: null, liveUserText: "", controls: null }) } });
 mock.module("./useBackendServerUrl", { namedExports: { useBackendServerUrl: () => "/api" } });
@@ -359,4 +359,175 @@ test("an avatar that can't be loaded stays picked, named in the message, and Try
   assert.equal(loader!.error, null);
   assert.equal(lastModel!.modelPath, "/models/B.vrm");
   await act(async () => root.unmount());
+});
+
+test("a pinned bot wears its own avatar; another is just for now until kept (TASK-4741)", async (t) => {
+  const { default: AvatarViewer } = await import("./AvatarViewer");
+  const { useAppStore } = await import("@/lib/useAppStore");
+  const { emitAppEvent } = await import("@/lib/appEvents");
+  const { createRoot } = await import("react-dom/client");
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (input: unknown) => new Response(String(input).includes("presets") ? "[]" : "null"));
+  const [A, B, C] = ["/models/A.vrm", "/models/B.vrm", "/models/C.vrm"];
+  avatarStore.availableModels = [...models, { name: "C", path: C }];
+  t.after(() => { avatarStore.availableModels = models; });
+  let store: Record<string, unknown> = { "avatar-model-path": A, "avatar-bot-pins": { ada: B } };
+  const host = document.createElement("div");
+  const root = createRoot(host as unknown as Element);
+  const render = async () => {
+    prefs = {
+      get: (key: string) => store[key],
+      set: (key: string, value: unknown) => { store = { ...store, [key]: value }; },
+      setEntry: (key: string, entry: string, value: unknown) => {
+        const entries = { ...store[key] as Record<string, unknown>, [entry]: value };
+        if (value === null) delete entries[entry];
+        store = { ...store, [key]: entries };
+      },
+      loading: false,
+    } as never;
+    await act(async () => root.render(<AvatarViewer />));
+    await settle();
+  };
+  const bot = async (slug: string) => { await act(async () => useAppStore.setState({ selectedBot: slug })); await settle(); };
+  const pick = async (path: string) => { await act(async () => switchModel(path)); await render(); };
+  const press = async (label: string) => {
+    const button = [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+    assert.ok(button, `${label} in: ${host.textContent}`);
+    await act(async () => button.click());
+    await render();
+  };
+  const shown = () => lastModel!.modelPath;
+  useAppStore.setState({ selectedBot: "ada" });
+  await render();
+  assert.equal(shown(), B, "its pin, not the default");
+  assert.ok(!host.querySelector("[data-avatar-pin-notice]"), "nothing was changed");
+  await bot("bob");
+  assert.equal(shown(), A);
+  await bot("ada");
+
+  await pick(C);
+  assert.equal(shown(), C, "worn at once");
+  assert.match(host.textContent!, /C · Just for now/);
+  const slots = () => [...host.querySelectorAll("[data-avatar-pin-notice] button")].map((b) => b.textContent).filter(Boolean);
+  const later = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 750)); }); };
+  assert.deepEqual(slots(), ["Keep for ada", "Just for now"]);
+  const hidden = () => host.querySelector("[data-avatar-pin-notice]")!.classList.contains("invisible");
+  await act(async () => toolbar!.onModelPickerOpen(true));
+  assert.equal(hidden(), true, "one Keep at a time while the avatar list is open");
+  await act(async () => toolbar!.onModelPickerOpen(false));
+  assert.equal(hidden(), false);
+  await press("Just for now");
+  assert.deepEqual(slots(), ["Keep for ada", "Back to B"], "Keep stays where it was");
+  await press("Back to B");
+  assert.equal(shown(), C, "a double tap only says just for now");
+  await later();
+  await press("Back to B");
+  assert.equal(shown(), B);
+  await pick(C);
+  await bot("bob");
+  await bot("ada");
+  assert.equal(shown(), B, "switching bots ended it");
+  assert.deepEqual(store, { "avatar-model-path": A, "avatar-bot-pins": { ada: B } }, "none of that was saved");
+
+  const close = async () => { await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()); await render(); };
+  const noted = () => !!host.querySelector("[data-avatar-pin-notice]");
+  await pick(C);
+  await close();
+  assert.deepEqual([noted(), shown(), store["avatar-bot-pins"]], [false, C, { ada: B }], "closing saves nothing and changes nothing");
+  await pick(C);
+  assert.equal(noted(), true, "picked again: says so again");
+  await press("Keep for ada");
+  assert.deepEqual(store["avatar-bot-pins"], { ada: C });
+  assert.match(host.textContent!, /C pinned to ada/);
+
+  await bot("bob");
+  await pick(B);
+  assert.equal(store["avatar-model-path"], B, "an unpinned bot changes the default");
+  await close();
+  assert.deepEqual([noted(), shown(), store["avatar-model-path"]], [false, B, B], "closing keeps the new default");
+  await pick(A);
+  await pick(B);
+  await press("Undo default");
+  assert.deepEqual([shown(), store["avatar-model-path"]], [A, A]);
+  await pick(B);
+  await press("Pin to bob");
+  assert.deepEqual(store["avatar-bot-pins"], { ada: C, bob: B });
+
+  // Bob asks for another himself; a frame for a bot that isn't shown changes nothing.
+  const ask = async (slug: string, modelPath: string) => {
+    await act(async () => { emitAppEvent("app:avatar-model-changed", { _type: "avatar_model_changed", scope: "now", bot: slug, modelPath }); });
+    await settle();
+  };
+  await ask("ada", A);
+  assert.equal(shown(), B);
+  await ask("bob", C);
+  assert.equal(shown(), C);
+  assert.match(host.textContent!, /B returns when you switch bots/);
+
+  // The pinned avatar is deleted: the bot goes back to the default.
+  await press("Just for now");
+  await later();
+  await press("Back to B");
+  store = { ...store, "avatar-model-path": A };
+  await render();
+  avatarStore.availableModels = avatarStore.availableModels.filter((m) => m.path !== B);
+  await act(async () => panel!.onModelDeleted(B));
+  await render();
+  assert.deepEqual([shown(), store["avatar-bot-pins"], store["avatar-model-path"]], [A, { ada: C }, A]);
+  await act(async () => root.unmount());
+});
+
+test("the just-for-now and default notices go by themselves, wait under a pointer, and close at once (TASK-4741)", async (t) => {
+  const { default: AvatarPinNotice } = await import("./avatar/AvatarPinNotice");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  document.body.appendChild(host as never);
+  const root = createRoot(host as unknown as Element);
+  t.after(async () => { await act(async () => root.unmount()); });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let closed = 0;
+  const closeNote = () => { closed++; };
+  const show = async (over: object, listOpen = false) => {
+    closed = 0;
+    const avatar = { path: "C", pins: {}, pin: null, defaultPath: "C", trying: null, settled: false, undoTo: null, justPinned: false, noteClosed: false,
+      closeNote, choose() {}, settle() {}, back() {}, undo() { assert.fail("undone"); }, pinTo() { assert.fail("pinned"); }, unpin() {}, forget: () => null, ...over };
+    await act(async () => root.render(<AvatarPinNotice avatar={avatar} botSlug="ada" botName="Ada" bots={[]} nameOf={(path) => path} listOpen={listOpen} />));
+  };
+  const wait = async (ms: number) => { await act(async () => t.mock.timers.tick(ms)); };
+  const pointer = async (type: string) => {
+    await act(async () => { host.querySelector("[role=status]")!.dispatchEvent(new window.PointerEvent(type, { bubbles: true }) as never); });
+  };
+  const kinds: [string, object, object][] = [["default", { undoTo: "A" }, { undoTo: "A", defaultPath: "D" }], ["for now", { trying: "C", pin: "B" }, { trying: "D", pin: "B" }]];
+  for (const [name, over, next] of kinds) {
+    await show(over);
+    await wait(7000);
+    await show(next);
+    await wait(7000);
+    assert.equal(closed, 0, `${name}: another change starts over`);
+    await pointer("pointerover");
+    await wait(20000);
+    assert.equal(closed, 0, `${name}: waits under the pointer`);
+    await pointer("pointerout");
+    await wait(7900);
+    assert.equal(closed, 0);
+    await wait(500);
+    assert.equal(closed, 1, `${name}: gone`);
+    await show(over);
+    await act(async () => { document.documentElement.toggleAttribute("data-desktop-hover", true); });
+    await pointer("pointerover");
+    await wait(20000);
+    assert.equal(closed, 0);
+    await act(async () => { document.documentElement.toggleAttribute("data-desktop-hover", false); });
+    await wait(8400);
+    assert.equal(closed, 1, `${name}: gone after the cursor left the desktop window without a pointerleave`);
+    await show(over, true);
+    await wait(20000);
+    assert.equal(closed, 0, `${name}: waits while the avatar list covers it`);
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label=Close]" as never)!.click());
+    assert.equal(closed, 1, `${name}: X`);
+    await act(async () => root.render(null));
+  }
+  await show({ trying: "C", pin: "B", noteClosed: true });
+  assert.equal(host.textContent, "");
 });

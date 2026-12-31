@@ -150,27 +150,25 @@ export function speakingRow(voices: MoshiRows, path: string) {
   return rows.find((v) => v.enabled) ?? rows[0] ?? null;
 }
 
-/** The saved voice a reply on this recording uses, with its speed; null when nobody saved it. */
-async function readMoshiSpeed(backendServerUrl: string, path: string): Promise<{ id: string; name: string; speed: number } | null> {
-  const row = speakingRow((await createTtsSettingsApi(backendServerUrl).getConfig()).providers.moshi.voices, path);
-  return row && { id: row.id, name: row.name, speed: row.config.speed ?? 1 };
-}
-
-/** A voice's own speed, for a bot with none of its own: only a Moshi voice saves one. Null when it can't be read. */
+/** What a bot with no speed of its own speaks at: its Moshi voice's saved one, else the site's. Null when it can't be told. */
 export async function voiceOwnSpeed(backendServerUrl: string | null, moshiPath: string | undefined): Promise<number | null> {
-  if (!moshiPath) return 1;
   if (!backendServerUrl) return null;
-  return readMoshiSpeed(backendServerUrl, moshiPath).then((saved) => saved?.speed ?? 1, () => null);
+  const config = await createTtsSettingsApi(backendServerUrl).getConfig().catch(() => null);
+  if (!config) return null;
+  const { moshi, azure, playback } = config.providers;
+  // An Azure default rate is Azure's own wording ("+10%", "slow"), not a speed.
+  if (!moshiPath && azure?.settings.default_rate) return null;
+  return (moshiPath && speakingRow(moshi.voices, moshiPath)?.config.speed) || playback?.settings.speech_speed || 1;
 }
 
-/** Save one voice's speed over its latest saved row, so a rename made meanwhile is kept. */
-async function saveMoshiSpeed(backendServerUrl: string, savedId: string, speed: number) {
+/** Save one voice's speed, or null for none, over its latest saved row, so a rename made meanwhile is kept. */
+async function saveMoshiSpeed(backendServerUrl: string, savedId: string, speed: number | null) {
   const api = createTtsSettingsApi(backendServerUrl);
   const rows = (await api.getConfig()).providers.moshi.voices;
   const row = rows.find((v) => v.id === savedId);
   if (!row) throw new Error("This voice was already deleted.");
   const saved = await api.putVoice<typeof row.config>("moshi", row.id, {
-    name: row.name, enabled: row.enabled, config: { ...row.config, speed: speed === 1 ? undefined : speed },
+    name: row.name, enabled: row.enabled, config: { ...row.config, speed: speed ?? undefined },
   });
   forgetListedClips();
   return { rows, saved };
@@ -186,9 +184,9 @@ export interface VoiceManagement {
   /** These act on `savedId`, the row the panel was opened on, or fail if it's gone. */
   rename: (voice: MultiProviderVoice, name: string, savedId: string) => Promise<void>;
   remove: (voice: MultiProviderVoice, savedId: string) => Promise<void>;
-  /** The saved playback speed, 1 being normal. */
-  speed: (savedId: string) => number;
-  setSpeed: (voice: MultiProviderVoice, speed: number, savedId: string) => Promise<void>;
+  /** The saved playback speed; null follows the site's. */
+  speed: (savedId: string) => number | null;
+  setSpeed: (voice: MultiProviderVoice, speed: number | null, savedId: string) => Promise<void>;
   /** The saved row whose speed this voice's replies use; null when it has none to set. */
   speaking: (voice: MultiProviderVoice) => { savedId: string; name: string } | null;
 }
@@ -200,7 +198,7 @@ export const voiceActions = (manage: VoiceManagement, voice: MultiProviderVoice,
   onDelete: (id) => manage.remove(voice, id),
   ...(voice.provider === "moshi" && {
     speed: manage.speed(savedId),
-    onSpeed: (speed: number, id: string) => manage.setSpeed(voice, speed, id),
+    onSpeed: (speed: number | null, id: string) => manage.setSpeed(voice, speed, id),
   }),
 });
 
@@ -240,7 +238,7 @@ export function useVoiceManagement(
     await reload();
   }, [backendServerUrl, reload]);
 
-  const setSpeed = useCallback(async (voice: MultiProviderVoice, speed: number, savedId: string) => {
+  const setSpeed = useCallback(async (voice: MultiProviderVoice, speed: number | null, savedId: string) => {
     if (!backendServerUrl) throw new Error("Voice settings are unavailable");
     if (voice.provider !== "moshi") throw new Error("This voice was already deleted.");
     const { rows, saved } = await saveMoshiSpeed(backendServerUrl, savedId, speed);
@@ -265,7 +263,7 @@ export function useVoiceManagement(
       savedId: (voice) => savedOf(voice)?.id ?? null,
       inUse: (voice) => !!guard && (guard.protectedIds.has(voice.id) || guard.protectedIds.has(savedOf(voice)?.id ?? "")),
       deleteBlocked: (voice) => (guard ? removeBlockReason(voice, guard.config, guard.protectedIds) ?? null : null),
-      speed: (savedId) => moshi?.find((row) => row.id === savedId)?.config.speed ?? 1,
+      speed: (savedId) => moshi?.find((row) => row.id === savedId)?.config.speed ?? null,
       speaking: (voice) => {
         const row = voice.provider === "moshi" && moshi ? speakingRow(moshi, engineVoiceArg(voice)) : null;
         return row && { savedId: row.id, name: row.name };

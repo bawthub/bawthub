@@ -57,6 +57,12 @@ export class NavigationRevisionNotFoundError extends Error {
   }
 }
 
+/** What this install's pages are called and where they are, the same for everyone. */
+export async function listPages(): Promise<Pick<NavigationDestinationDefinition, "path" | "label" | "description">[]> {
+  const pages = availablePages<NavigationDestinationDefinition>(NAVIGATION_CATALOG, await installCapabilities());
+  return pages.map(({ path, label, description }) => ({ path, label, description }));
+}
+
 export async function loadNavigationPayload(entityId: string): Promise<NavigationPayload> {
   await seedNavigationIfEmpty();
   const [homeConfig, mainConfig, customDestinations, admin, capabilities, favoritePreference, shortcutRows] = await Promise.all([

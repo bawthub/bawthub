@@ -8,7 +8,7 @@
  * recent skips with why. Rows skip one reply; Clear all empties it.
  * A popover on wide screens, a bottom sheet on phones.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
@@ -18,9 +18,11 @@ import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useOptionalVoiceCall } from "../../VoiceCallContext";
 import type { OutputArbiterHandle } from "./useOutputArbiter";
-import { useNow } from "../agentDock/FloatingAgentPill";
+import { useNow } from "@/lib/useNow";
 import { useChatStore, type Message } from "../useChatStore";
+import { useBotVoiceDown } from "../useChatVoiceControls";
 import { findTurnReply } from "../turns/settleTurn";
+import { useSecondaryPress } from "./useSecondaryPress";
 import { clock, queueView, skipReasonText, type QueueRow } from "./playbackQueueModel";
 
 /** The reply a voice turn speaks, when this page has it loaded. */
@@ -72,22 +74,20 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
   // clears the composer's stacking layer and the bot rail.
   const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const open = anchor !== null;
-  const openQueue = () => {
-    const r = rootRef.current?.getBoundingClientRect();
-    if (r) setAnchor({ right: Math.max(8, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 8 });
-  };
+  const rootRef = useRef<HTMLDivElement>(null);
+  const onOpenChange = useCallback((next: boolean) => {
+    const r = next ? rootRef.current?.getBoundingClientRect() : null;
+    setAnchor(r ? { right: Math.max(8, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 8 } : null);
+  }, []);
+  const press = useSecondaryPress({ onPress: () => arbiter.skip(), open, onOpenChange });
   const panelRef = useRef<HTMLDivElement>(null);
   const [showSkipped, setShowSkipped] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
-  // Press and hold on touch opens the queue; the click that follows the hold is not a skip.
-  const holdRef = useRef<{ timer: number; fired: boolean } | null>(null);
-  const endHold = () => { if (holdRef.current) window.clearTimeout(holdRef.current.timer); };
   const busy = Boolean(state.speaking) || state.queued.length > 0;
   // UI clock for the seconds on the rows. The arbiter runs on
   // performance.now(), which is wall time minus the page's timeOrigin.
   const now = useNow(busy) - performance.timeOrigin;
-  const view = queueView(state, (key) => arbiter.detail(key), now);
+  const view = queueView(state, (key) => arbiter.detail(key), now, useBotVoiceDown());
 
   useEffect(() => {
     if (!open) return;
@@ -108,28 +108,8 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
 
   return (
     <div ref={rootRef} data-playback-queue className="relative flex-shrink-0">
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => {
-          if (holdRef.current?.fired) { holdRef.current = null; return; }
-          arbiter.skip();
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          // A touch hold also raises contextmenu: it opens, never toggles shut.
-          if (holdRef.current) { endHold(); holdRef.current.fired = true; if (!open) openQueue(); return; }
-          if (open) setAnchor(null); else openQueue();
-        }}
-        onPointerDown={(e) => {
-          if (e.pointerType === "mouse") return;
-          endHold();
-          const hold = { fired: false, timer: 0 };
-          hold.timer = window.setTimeout(() => { hold.fired = true; openQueue(); }, 500);
-          holdRef.current = hold;
-        }}
-        onPointerUp={endHold} onPointerCancel={endHold} onPointerLeave={endHold}
-        style={{ WebkitTouchCallout: "none" }}
-        className={`touch-manipulation relative h-7 w-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 ${
+      <button type="button" {...press} aria-label={label} title={label}
+        className={`touch-manipulation select-none relative h-7 w-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 ${
           view.stuck ? "text-amber-300" : "text-white/60 hover:text-white/85"}`}>
         <SkipForward aria-hidden="true" className="h-4 w-4 [&>polygon]:fill-current" strokeWidth={1.75} />
         {count > 0 && (

@@ -33,7 +33,7 @@ import {
   isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withMediaBridge,
   withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
-import { approvalOf, useApprovals } from "./approveArtifact";
+import { approvalOf, approverName, useApprovals } from "./approveArtifact";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
 import { lockOverlayScroll } from "@/lib/ui/overlayScrollLock";
 import { closeTopOverlay } from "@/lib/ui/overlayStack";
@@ -335,7 +335,11 @@ function VersionPicker({ artifact, viewing, width, onPick }: {
       {open && (
         <div role="menu" aria-label="Versions" data-testid="playground-version-menu"
           className="absolute left-0 top-full z-10 mt-1 max-h-[60vh] w-64 max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border border-white/10 bg-slate-900 py-1 shadow-xl">
-          {choices.map((choice) => (
+          {choices.map((choice) => {
+            const version = { ...artifact, revision: choice.revision };
+            const approved = approvalOf(version, approvals) === "approved";
+            const approver = approved ? approverName(version, nameOf) : null;
+            return (
             <button key={choice.revision} type="button" role="menuitemradio" aria-checked={choice.revision === viewing}
               onClick={() => { onPick(choice); setOpen(false); }}
               className="flex min-h-11 w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-white/10">
@@ -347,13 +351,15 @@ function VersionPicker({ artifact, viewing, width, onPick }: {
                     <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-1.5 text-caption text-emerald-100">Latest</span>
                   )}
                 </span>
-                <span className="block truncate text-caption text-white/55">{formatWhen(choice.at)} · {nameOf(choice.bot)}</span>
+                <span className="block break-words text-caption text-white/55">{formatWhen(choice.at)} · {nameOf(choice.bot)}</span>
+                {approver && <span className="block break-words text-caption text-emerald-300">Approved by {approver}</span>}
               </span>
-              {approvalOf({ ...artifact, revision: choice.revision }, approvals) === "approved" && (
+              {approved && (
                 <ThumbsUp role="img" aria-label="Approved" aria-hidden={false} className="h-4 w-4 shrink-0 fill-current text-emerald-300" />
               )}
             </button>
-          ))}
+            );
+          })}
           {versions.isLoading && (
             <div className="flex items-center gap-2 px-3 py-2 text-caption text-white/55">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading earlier versions

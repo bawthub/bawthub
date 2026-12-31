@@ -122,6 +122,9 @@ test("a queued send shows only on an idle agent bot without a system hold", () =
   assert.deepEqual(ids({ m1: entry() }), ["m1"]);
   assert.deepEqual(ids({ m1: entry() }, { isAgentBot: true, botBusy: true }), []);
   assert.deepEqual(ids({ m1: entry({ waitReason: { kind: "system_hold", gate: "quiesce" } }) }), []);
+  const onCall = entry({ waitReason: { kind: "live_call", gate: null } });
+  assert.deepEqual(ids({ m1: onCall }), [], "TASK-4824: a call holds it, so it keeps its row and Send now");
+  assert.deepEqual(ids({ m1: onCall, m2: entry() }), ["m2"], "the one sent on goes past those still held");
   assert.deepEqual(ids({ m1: entry({ botId: "other" }) }), []);
   assert.deepEqual(ids({ m1: entry() }, { isAgentBot: false, botBusy: false }), []);
 });

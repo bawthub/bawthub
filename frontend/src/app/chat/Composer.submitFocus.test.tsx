@@ -3,6 +3,7 @@ import test, { before, mock } from "node:test";
 import React, { act, useState } from "react";
 import { Window } from "happy-dom";
 import type { ComposerProps } from "./Composer";
+import { testChat } from "../appActions/testChat";
 
 const win = new Window({ url: "http://localhost/chat" });
 const frames = new Map<number, FrameRequestCallback>();
@@ -41,10 +42,12 @@ mock.module("./useChatStore", { namedExports: { useChatStore: (fn: (s: object) =
 mock.module("./turns/useTurnActive", { namedExports: { useTurnActive: () => turnActive } });
 mock.module("./turns/stopTurn", { namedExports: { selectBotStopping: () => noop, useStopRequests: () => false } });
 mock.module("./useThreadSwitcherControl", { namedExports: { useThreadSwitcherControl: () => ({ open: false, close: noop, show: noop }) } });
+mock.module("./threads/useStartPrivateChat", { namedExports: { useComposerPrivateChat: () => noop } });
 mock.module("./useTouchComposerResizeFollow", { namedExports: { useTouchComposerResizeFollow: noop } });
 mock.module("./stream/useComposerSubmitPending", { namedExports: { useComposerSubmitPending: () => pending } });
+mock.module("./useChatPaneActions", { namedExports: { useChatPaneActions: () => ({ actions: testChat(), onFocus: noop }) } });
 mock.module("./useComposerSlash", { namedExports: { useComposerSlash: () => ({
-  slash: { active: slashActive }, activeCmd: slashActive ? {} : null,
+  slash: { active: slashActive }, submitRow: slashActive ? { cmd: {} } : undefined,
   handleKeyDown: (e: React.KeyboardEvent) => { if (!slashOwnsKey) return false; e.preventDefault(); return true; },
   runSlashCommand: () => { slashSends++; }, onDraftEdited: noop, reopenMenu: noop, closeMenu: noop,
 }) } });

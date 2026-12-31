@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowRight, Search, Tag } from "lucide-react";
+import { useKnownLabels } from "@/app/tasks/TaskLabels";
+import { completeLabelDraft, labelDraft, parseLabelQuery, suggestLabels } from "@/lib/taskLabels";
 import { useRouter } from "@/lib/routing";
 import { usePreferences } from "@/lib/preferences";
 import { useNavigationQuery } from "@/lib/navigation/client";
@@ -115,12 +117,20 @@ export default function Spotlight({ startQuery = "" }: {
   // from:/in: are message filters; other sources sit out rather than search the tokens as text.
   const messageFilters = hasMessageFilters(trimmed);
   const parsedMessages = useMemo(() => parseMessageQuery(trimmed, messageContext), [trimmed, messageContext]);
-  const otherRequest = messageFilters ? { ...request, open: false } : request;
+  // TASK-4931: label: is a task filter, the same way.
+  const typedLabel = isOpen ? labelDraft(query) : null;
+  const labelSearch = typedLabel !== null || parseLabelQuery(trimmed).labels.length > 0;
+  const knownLabels = useKnownLabels(typedLabel !== null);
+  const labelSuggestions = typedLabel === null ? [] : suggestLabels(knownLabels, typedLabel, parseLabelQuery(trimmed).labels);
+  // Enter finishes a half-typed label; a whole one already searches, so Enter opens its result.
+  const enterLabel = knownLabels.some(({ label }) => label === typedLabel) ? undefined : labelSuggestions[0]?.label;
+  const paused = { ...request, open: false };
+  const otherRequest = messageFilters || labelSearch ? paused : request;
   const locationSection = useProviderResults(locations, otherRequest);
   const sessionSection = useProviderResults(sessions, otherRequest);
-  const taskSection = useProviderResults(SEARCH_PROVIDERS[0], otherRequest);
+  const taskSection = useProviderResults(SEARCH_PROVIDERS[0], messageFilters && !labelSearch ? paused : request);
   const projectSection = useProviderResults(SEARCH_PROVIDERS[1], otherRequest);
-  const messageSection = useProviderResults(messages, request);
+  const messageSection = useProviderResults(messages, labelSearch ? paused : request);
   const sections = [locationSection, sessionSection, taskSection, projectSection, messageSection].filter((section) => activeSources.includes(section.provider.id));
   const flat = sections.flatMap((section) => section.results.map((result) => ({ result, key: resultKey(section.provider.id, result) })));
   const selected = (selection?.query === trimmed && flat.find((item) => item.key === selection.key)) || flat[0];
@@ -132,7 +142,8 @@ export default function Spotlight({ startQuery = "" }: {
   const contentActive = activeSources.some((id) => id !== "locations");
   const dateActive = providers.some((provider) => activeSources.includes(provider.id) && provider.timeRanges?.length);
   const filterSummary = [
-    messageFilters ? (activeSources.includes("messages") ? describeMessageFilters(parsedMessages) : "from:/in: filters search Messages only") : "",
+    labelSearch && !activeSources.includes("tasks") ? "label: searches Tasks only" : "",
+    messageFilters && !labelSearch ? (activeSources.includes("messages") ? describeMessageFilters(parsedMessages) : "from:/in: filters search Messages only") : "",
     scope === "all" && sources.length < SOURCE_IDS.length ? `Searching ${sources.map((id) => providers.find((provider) => provider.id === id)?.label).join(", ")}` : "",
     dateActive && timeRange !== "all" ? TIME_RANGES.find((range) => range.id === timeRange)?.description : "",
     contentActive && sortBy !== DEFAULT_SORT_BY ? { recent: "Newest first", oldest: "Oldest loaded", title: "A–Z loaded" }[sortBy] : "",
@@ -235,6 +246,11 @@ export default function Spotlight({ startQuery = "" }: {
     // Don't steal Enter/arrow keys from filter controls, retry, copy or load more.
     const target = event.target as HTMLElement;
     if (target !== inputRef.current && !target.dataset.resultKey) return;
+    if (event.key === "Enter" && target === inputRef.current && enterLabel) {
+      event.preventDefault();
+      pickLabel(enterLabel);
+      return;
+    }
     if (!flat.length) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -264,6 +280,12 @@ export default function Spotlight({ startQuery = "" }: {
     setQuery((current) => setMessageFilter(current, key, value));
     setActionError(undefined);
     setHelp("closed");
+    inputRef.current?.focus();
+  }
+
+  function pickLabel(label: string) {
+    setQuery((current) => completeLabelDraft(current, label));
+    setActionError(undefined);
     inputRef.current?.focus();
   }
 
@@ -300,11 +322,18 @@ export default function Spotlight({ startQuery = "" }: {
         {actionError && <p role="status" className="mb-3 rounded-lg bg-white/[0.05] px-3 py-2 text-body text-white/80">{actionError}</p>}
         {messageFilters && parsedMessages.error && activeSources.includes("messages") && <p role="status" className="mb-2 px-1 text-caption text-amber-100">{parsedMessages.error}</p>}
         {activeSources.includes("sessions") && !messageFilters && !userId && <p className="mb-2 px-1 text-caption text-white/60">Select a user to search sessions.</p>}
-        <SearchResults sections={sections} query={trimmed} selectedKey={selected?.key} expansion={expansion} onSelect={selectResult}
+        {labelSuggestions.length > 0 && <div role="group" aria-label="Labels in use" className="mb-3 flex flex-wrap gap-2">
+          {labelSuggestions.map(({ label, count }) => <button key={label} type="button" onClick={() => pickLabel(label)}
+            title={label === enterLabel ? "Enter picks this one" : undefined}
+            className={`${CONTROL} inline-flex max-w-full items-center gap-2 border ${label === enterLabel ? "border-sky-300/40 bg-sky-300/[0.09] text-white" : "border-white/10 bg-white/[0.04]"}`}>
+            <Tag className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden /><span className="truncate">{label}</span><span className="text-caption tabular-nums text-white/55">{count}</span>
+          </button>)}
+        </div>}
+        <SearchResults onLabel={close} sections={sections} query={trimmed} selectedKey={selected?.key} expansion={expansion} onSelect={selectResult}
           onDetails={(result) => { if (result.session?.userId === userId) { setDetails(result); close(); } }} />
-        {trimmed && !loading && !flat.length && !failed && <div className="px-4 py-10 text-center">
+        {trimmed && !loading && !flat.length && !failed && !labelSuggestions.length && <div className="px-4 py-10 text-center">
           <Search className="mx-auto mb-3 h-6 w-6 text-white/50" aria-hidden /><p className="break-words text-reading text-white/90">No matches for “{trimmed}”</p>
-          <p className="mt-2 text-body text-white/65">Try a page name, keyword, task ID, or a phrase from a conversation. Filter messages with from:&lt;bot or user&gt; and in:&lt;bot&gt;.</p>
+          <p className="mt-2 text-body text-white/65">Try a page name, keyword, task ID, or a phrase from a conversation. Filter messages with from:&lt;bot or user&gt; and in:&lt;bot&gt;, tasks with label:&lt;name&gt;.</p>
           {(scope !== "all" || filtered) && <button type="button" className={`${CONTROL} mt-4 inline-flex items-center gap-2 bg-white/[0.06]`} onClick={() => { changeScope("all"); resetFilters(); }}>Search everywhere <ArrowRight className="h-4 w-4" /></button>}
         </div>}
       </div>

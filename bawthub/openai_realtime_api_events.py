@@ -19,6 +19,10 @@ from pydantic import BaseModel, Field, model_validator
 
 T = TypeVar("T", bound=str)
 
+# Who speaks on a call (TASK-4751): the bot reading out its reply, the bot saying a
+# short version of a reply it writes in full, or OpenAI's live voice doing that.
+Speaker = Literal["bot", "narrator", "openai"]
+
 
 def random_id(prefix: str) -> str:
     """e.g. event_BJhGUIswO2u7vA2Cxw3Jy"""
@@ -81,6 +85,8 @@ class ResumedCall(BaseModel):
     last_response: str | None = None
     # TASK-4301: how many words of that reply reached the caller's speakers.
     heard_words: int | None = Field(default=None, ge=0)
+    # TASK-4805: the page the call ran on until now, when it moves to this one.
+    from_page: str = Field(default="", max_length=64)
 
 
 class SessionConfig(BaseModel):
@@ -111,11 +117,11 @@ class SessionConfig(BaseModel):
     animations: list[AnimationDescriptor] | None = None
     avatar_visible: bool | None = None
     resumed: ResumedCall | None = None
-    # TASK-4732: true puts Narrator on this call and false the bot's own voice,
-    # whatever the bot's setting; None = unchanged. During a call the change waits
-    # for a quiet moment, and `bawthub.narrator` answers (TASK-4742). It lasts until
-    # the call moves to another bot. A caller that reconnects sends it again.
-    narrator: bool | None = None
+    # TASK-4732: who speaks on this call, whatever the bot's setting; None =
+    # unchanged. During a call the change waits for a quiet moment, and
+    # `bawthub.speaker` answers (TASK-4742). It lasts until the call moves to
+    # another bot. A caller that reconnects sends it again.
+    speaker: Speaker | None = None
 
 
 class SessionUpdate(BaseEvent[Literal["session.update"]]):
@@ -220,8 +226,8 @@ class ResponseTextDelta(BaseEvent[Literal["response.text.delta"]]):
     end: float | None = None
     # The text has its own spaces and may be part of a word; otherwise it is a word.
     spaced: bool = False
-    # The id Narrator's line is saved in the chat under (TASK-4692); "" when the
-    # bot's own voice reads a reply the chat already has.
+    # The id this line is saved in the chat under when it is a short version
+    # (TASK-4692, TASK-4751); "" when it reads a reply the chat already has.
     line_id: str = ""
     # The chat message whose reply that line tells, when it tells one (TASK-4742).
     tells: str = ""
@@ -273,14 +279,14 @@ class BawtHubVoiceNotice(BaseEvent[Literal["bawthub.voice_notice"]]):
     failed: bool = False
 
 
-class BawtHubNarrator(BaseEvent[Literal["bawthub.narrator"]]):
-    """TASK-4742: whether Narrator speaks on this call, or the bot itself.
+class BawtHubSpeaker(BaseEvent[Literal["bawthub.speaker"]]):
+    """TASK-4742: who speaks on this call.
 
-    Sent when that changes, and to answer a caller who asked for either. It then
+    Sent when that changes, and to answer a caller who asked for one. It then
     counts from the next line on. ``error``: why what they asked for can't be.
     """
 
-    on: bool
+    speaker: Speaker
     error: str = ""
 
 
@@ -445,7 +451,7 @@ ServerEvent = Union[
     BawtHubCallSwitchPrepare,
     BawtHubCallSwitched,
     BawtHubCallSwitchRefused,
-    BawtHubNarrator,
+    BawtHubSpeaker,
 ]
 
 # Client events (from client to OpenAI)

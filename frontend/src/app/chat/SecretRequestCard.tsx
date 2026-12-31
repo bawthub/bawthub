@@ -14,14 +14,17 @@ import { Link } from "react-router-dom";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, listBotSecrets, saveBotSecret, type ExpiryChoice } from "@/lib/botSecrets";
 import type { ToolActivityCall } from "./activity/agentActivity";
+import { EmailAccountForm } from "./EmailAccountForm";
 import { ProviderKeyForm } from "./ProviderKeyForm";
 import { SecretCardFrame, SecretInput, SecretSaveButton } from "./secretCardParts";
 import { savedSecretMessage, secretRequest, type SecretRequest } from "./secretRequest";
+import { useChatPaneBot } from "./chatPaneBot";
 import { useSendFromCard } from "./useSendFromCard";
 
 export default function SecretRequestCard({ call }: { call: ToolActivityCall }) {
   const request = secretRequest(call);
   if (!request) return null;
+  if (request.email) return <EmailAccountForm request={request.email} purpose={request.purpose} />;
   return request.providerKey
     ? <ProviderKeyForm request={request.providerKey} purpose={request.purpose} />
     : <SecretForm request={request} />;
@@ -30,6 +33,7 @@ export default function SecretRequestCard({ call }: { call: ToolActivityCall }) 
 function SecretForm({ request }: { request: SecretRequest }) {
   const inputId = useId();
   const send = useSendFromCard();
+  const botId = useChatPaneBot();
   const queryClient = useQueryClient();
   const stored = useQuery({ queryKey: BOT_SECRETS_QUERY_KEY, queryFn: listBotSecrets, staleTime: 10_000 });
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: BOT_SECRETS_QUERY_KEY }); }, {
@@ -52,7 +56,7 @@ function SecretForm({ request }: { request: SecretRequest }) {
     setSaving(true);
     setError(null);
     try {
-      await saveBotSecret(request.name, value, expiry);
+      await saveBotSecret(request.name, value, expiry, { purpose: request.purpose, askedBy: botId });
       void queryClient.invalidateQueries({ queryKey: BOT_SECRETS_QUERY_KEY });
       // The bot waits on this message, so send it even if the card unmounted
       // mid-save (the user navigated away); only the local form reset is skipped.

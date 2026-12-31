@@ -13,7 +13,7 @@
 import webpush from "web-push";
 import { prisma } from "./prisma";
 import { secretStore } from "./auth/secrets";
-import { isAppleDevice, readAppleKey, sendApplePush, type AppleKey, type ApplePush } from "./applePush";
+import { isAppleDevice, readAppleKey, relayApplePush, sendApplePush, type AppleKey, type ApplePush } from "./applePush";
 
 export const VAPID_SECRET_NAME = "web-push/vapid";
 /** The push services' contact for this sender. A product URL, not a person. */
@@ -104,6 +104,7 @@ export interface WebPushDeps {
   subject: () => string;
   appleKey: () => Promise<AppleKey | null>;
   sendApple: (key: AppleKey, push: ApplePush) => Promise<void>;
+  relayApple: (sealKey: string, push: ApplePush) => Promise<void>;
 }
 
 export function parseVapid(raw: string): VapidKeys {
@@ -150,6 +151,7 @@ const defaultDeps: WebPushDeps = {
   subject: () => DEFAULT_SUBJECT,
   appleKey: readAppleKey,
   sendApple: sendApplePush,
+  relayApple: relayApplePush,
 };
 
 function statusOf(err: unknown): number | null {
@@ -196,11 +198,14 @@ export async function pushToUsers(
     };
     return { payload, ringing, options };
   });
-  const apple = once(async () => {
-    const key = await deps.appleKey();
-    if (!key) throw new Error("no Apple push key");
-    return key;
-  });
+  const appleKey = once(deps.appleKey);
+  /** Straight to Apple with this server's own key; without one, through the relay for a phone that agreed to it. */
+  const sendApple = async (row: SubscriptionRow, push: ApplePush): Promise<void> => {
+    const key = await appleKey();
+    if (key) return deps.sendApple(key, push);
+    if (!row.auth) throw new Error("no Apple push key");
+    return deps.relayApple(row.auth, push);
+  };
   /** Whether it rings there. */
   const sendTo = async (row: SubscriptionRow): Promise<boolean> => {
     if (isAppleDevice(row.endpoint)) {
@@ -208,7 +213,7 @@ export async function pushToUsers(
       const push = { endpoint: row.endpoint, topic: row.apnsTopic ?? "", server: row.appServer ?? "", title, body, url, tag, image, ttl: TTL_SECONDS };
       if (message.ring && row.ringEndpoint) {
         try {
-          await deps.sendApple(await apple(), { ...push, endpoint: row.ringEndpoint, ringUntil: Date.now() + RING_MS });
+          await sendApple(row, { ...push, endpoint: row.ringEndpoint, ringUntil: Date.now() + RING_MS });
           return true;
         } catch (err) {
           // Without Apple's answer it may ring after all, and a call never comes as both.
@@ -216,7 +221,7 @@ export async function pushToUsers(
           console.warn(`[web-push] Apple refused a call: ${statusOf(err)}`);
         }
       }
-      await deps.sendApple(await apple(), push);
+      await sendApple(row, push);
       return false;
     }
     const { payload, ringing, options } = await web();

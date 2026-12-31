@@ -13,11 +13,11 @@ import { OpsJobsOverview } from "./OpsJobsOverview";
 import { useOpsRequester } from "./useOpsRequester";
 import { TaskLink } from "@/app/tasks/TaskLink";
 
-function ToneMark({ tone }: { tone: OpsStripTone }) {
+function ToneMark({ tone, locks = false }: { tone: OpsStripTone; locks?: boolean }) {
   if (tone === "waiting") return <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-300" />;
   if (tone === "passed") return <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-300" />;
   if (tone === "failed") return <CircleAlert aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-red-300" />;
-  return <span aria-hidden="true" className="h-[7px] w-[7px] shrink-0 rounded-full bg-emerald-300 motion-safe:animate-status-pulse" />;
+  return <span aria-hidden="true" className={`h-[7px] w-[7px] shrink-0 rounded-full ${locks ? "bg-[#ffe066]" : "bg-emerald-300"} motion-safe:animate-status-pulse`} />;
 }
 
 const toneText: Record<OpsStripTone, string> = {
@@ -47,13 +47,19 @@ const openTone: Record<OpsStripTone, string> = {
   failed: "bg-[#301b2b] text-[#ffbabb] hover:bg-[#3b2235]",
 };
 
+/** A job that stops messages to bots (TASK-4971) is yellow, and so is the
+ * header while one is open. */
+const LOCKS_RAISED = "text-[#fffbeb] before:bg-[#6b5306] hover:before:bg-[#785e0a]";
+const LOCKS_OPEN = "bg-[#6b5306] text-[#fffbeb] hover:bg-[#785e0a]";
+const LOCKS_ROW = "bg-[#6b5306] focus-within:bg-[#785e0a] hover:bg-[#785e0a]";
+
 /** A turning ring says work is happening; other states keep their own icon. */
-function HeaderMark({ tone }: { tone: OpsStripTone }) {
+function HeaderMark({ tone, locks }: { tone: OpsStripTone; locks: boolean }) {
   if (tone !== "running") return <ToneMark tone={tone} />;
   return (
     <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" strokeWidth="2" className="h-[15px] w-[15px] shrink-0 motion-safe:animate-[spin_1.4s_linear_infinite]">
-      <circle cx="8" cy="8" r="6" className="stroke-teal-300/20" />
-      <path d="M8 2a6 6 0 0 1 6 6" strokeLinecap="round" className="stroke-teal-300" />
+      <circle cx="8" cy="8" r="6" className={locks ? "stroke-[#ffe066]/25" : "stroke-teal-300/20"} />
+      <path d="M8 2a6 6 0 0 1 6 6" strokeLinecap="round" className={locks ? "stroke-[#ffe066]" : "stroke-teal-300"} />
     </svg>
   );
 }
@@ -80,6 +86,7 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
   const counts = opsStripCounts(rows);
   const single = rows.length === 1 ? rows[0] : null;
   const tone: OpsStripTone = single ? single.tone : counts.running ? "running" : counts.waiting ? "waiting" : counts.failed ? "failed" : "passed";
+  const locks = rows.some((row) => row.locks);
   // A lone job says its exact phase ("building", "waiting for a slot").
   const parts: [OpsStripTone, string][] = single
     ? [[single.tone, single.phase]]
@@ -102,17 +109,17 @@ function JobsHeader({ rows, now, expanded, listId, onToggle }: {
         aria-controls={expanded ? listId : undefined}
         aria-label={`${expanded ? "Hide" : "Show"} ops jobs: ${single ? `${sentence(single.label)}, ` : `${total}, `}${summary}`}
         title={names}
-        className={`flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-left text-label font-normal transition-colors @min-[600px]:text-body motion-reduce:transition-none ${expanded ? `pl-[18px] pr-2.5 @min-[600px]:pl-6 @min-[600px]:pr-4 ${FOCUS} ${openTone[tone]}` : `${RAISED} ${raisedTone[tone]}`}`}
+        className={`flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-left text-label font-normal transition-colors @min-[600px]:text-body motion-reduce:transition-none ${expanded ? `pl-[18px] pr-2.5 @min-[600px]:pl-6 @min-[600px]:pr-4 ${FOCUS} ${locks ? LOCKS_OPEN : openTone[tone]}` : `${RAISED} ${locks ? LOCKS_RAISED : raisedTone[tone]}`}`}
       >
-        <HeaderMark tone={tone} />
+        <HeaderMark tone={tone} locks={locks} />
         {single?.phase === "running" ? (
-          <span className="shrink-0 text-[#9de7d2]">1 job<span className="hidden @min-[336px]:inline"> running</span></span>
+          <span className={`shrink-0 ${locks ? "text-[#ffe066]" : "text-[#9de7d2]"}`}>1 job<span className="hidden @min-[336px]:inline"> running</span></span>
         ) : (
           <>
             <strong className="hidden shrink-0 font-medium @min-[600px]:inline">{total}</strong>
             <span className="shrink-0">
               {parts.map(([part, text], index) => (
-                <Fragment key={part}>{index > 0 && " · "}<span className={part === "running" ? "text-[#b8dacf]" : toneText[part]}>{text}</span></Fragment>
+                <Fragment key={part}>{index > 0 && " · "}<span className={part !== "running" ? toneText[part] : locks ? "text-[#ffe066]" : "text-[#b8dacf]"}>{text}</span></Fragment>
               ))}
             </span>
           </>
@@ -149,14 +156,15 @@ function JobsList({ id, rows, now }: { id: string; rows: readonly OpsStripRow[];
           <li
             key={row.job.id}
             data-ops-job={row.job.id}
-            className={`@container min-w-0 border-b border-[#23324a] shadow-[inset_-1px_0_#32435d] focus-within:bg-[#13243c] hover:bg-[#13243c] ${row.tone === "waiting" ? "bg-amber-500/[0.03]" : ""}`}
+            data-locks-messaging={row.locks ? "" : undefined}
+            className={`@container min-w-0 border-b border-[#23324a] shadow-[inset_-1px_0_#32435d] ${row.locks ? LOCKS_ROW : `focus-within:bg-[#13243c] hover:bg-[#13243c] ${row.tone === "waiting" ? "bg-amber-500/[0.03]" : ""}`}`}
           >
             <div className="grid h-full grid-cols-[minmax(0,1fr)_82px_64px] items-center gap-x-1.5 px-3 pb-0.5 pt-1.5 [grid-template-areas:'info_timing_action'_'who_task_action'] @min-[600px]:min-h-[54px] @min-[600px]:grid-cols-[minmax(0,1fr)_96px_90px_62px_70px] @min-[600px]:gap-x-2 @min-[600px]:py-1 @min-[600px]:pl-4 @min-[600px]:pr-2.5 @min-[600px]:[grid-template-areas:'info_who_task_timing_action'] @min-[790px]:grid-cols-[minmax(0,1fr)_118px_98px_100px_74px] @min-[790px]:gap-x-3.5 @min-[790px]:px-4 @min-[960px]:min-h-12 @min-[960px]:py-0.5">
               <div className="min-w-0 [grid-area:info] [overflow-wrap:anywhere] @min-[960px]:flex @min-[960px]:flex-wrap @min-[960px]:items-center @min-[960px]:gap-x-4">
                 <div className="text-body font-medium text-[#eaf1fc]">
-                  {repo}<span className={`font-normal ${row.tone === "waiting" ? "text-[#fde3a8]" : "text-[#cfdbef]"}`}>{repo && " · "}{what}</span>
+                  {repo}<span className={`font-normal ${row.locks || row.tone === "waiting" ? "text-[#fde3a8]" : "text-[#cfdbef]"}`}>{repo && " · "}{what}</span>
                 </div>
-                <div className="text-caption text-[#aebfd7]">
+                <div className={`text-caption ${row.locks ? "text-[#ffefb8]" : "text-[#aebfd7]"}`}>
                   {facts.map((fact, index) => <Fragment key={index}><span className="inline-block max-w-full">{fact}{index < facts.length - 1 && " ·"}</span>{" "}</Fragment>)}
                   {row.error && <span className="text-red-300">{row.error}</span>}
                 </div>
@@ -164,7 +172,7 @@ function JobsList({ id, rows, now }: { id: string; rows: readonly OpsStripRow[];
               <span className="flex min-w-0 text-label text-[#eaf1fc] [grid-area:who]">{requester(row.requester)}</span>
               {row.card && <TaskLink taskRef={row.card} className={`inline-flex min-h-11 items-center justify-center rounded-md [grid-area:task] hover:bg-white/5 ${FOCUS}`} />}
               <div className="text-right [grid-area:timing]">
-                <div className={`flex items-center justify-end gap-1.5 text-caption ${toneText[row.tone]}`}><ToneMark tone={row.tone} />{stateWord(row)}</div>
+                <div className={`flex items-center justify-end gap-1.5 text-caption ${row.locks ? "text-[#ffe066]" : toneText[row.tone]}`}><ToneMark tone={row.tone} locks={row.locks} />{stateWord(row)}</div>
                 <div className="text-body font-medium text-[#f1f5f9]">{opsRowElapsed(row, now)}</div>
               </div>
               <Link

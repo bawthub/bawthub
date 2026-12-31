@@ -53,7 +53,7 @@ test("a bot moves to the row it is dropped on, rows sharing an endpoint stay apa
   const drag = async (slug: string, onto: string) => {
     const from = rowOf(slug) * ROW_HEIGHT + 25; const to = rowOf(onto) * ROW_HEIGHT + 25;
     await mouse(host.querySelector(`[aria-label="Move ${slug} to another model"]`)!, "mousedown", from);
-    await mouse(document, "mousemove", from + 10);
+    await mouse(document, "mousemove", from + 15);
     await mouse(document, "mousemove", to);
     const lit = rows().map((row, index) => row.className.includes("ring-cyan") ? index : -1).filter((index) => index >= 0);
     await mouse(document, "mouseup", to);

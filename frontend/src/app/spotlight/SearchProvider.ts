@@ -57,6 +57,8 @@ export interface SearchResult {
     /** TASK-1401: with an id, the row shows a one-click Focus (or its #rank). */
     id?: string;
     focusRank?: number | null;
+    /** TASK-4931: its labels, each a button that filters by it. */
+    labels?: readonly string[];
   };
   /** Small tag at the row right (bot slug, project name, …). Optional. */
   badge?: string;

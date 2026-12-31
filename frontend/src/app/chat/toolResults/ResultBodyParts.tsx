@@ -70,7 +70,7 @@ export function ParsedResultBody<T>({ call, expanded, fallback, parse, notes, la
     return (
       <ToolResultFrame requestCall={expanded ? call : undefined}>
         <ToolResponse call={call}>
-          <p className="flex items-center gap-1.5 text-caption text-white/60">
+          <p aria-busy="true" className="flex items-center gap-1.5 text-caption text-white/60">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Loading the complete result…
           </p>
         </ToolResponse>

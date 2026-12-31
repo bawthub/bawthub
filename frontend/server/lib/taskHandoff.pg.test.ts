@@ -311,3 +311,93 @@ test("the server's own timer settles a lost handoff with the monitor writer off,
     else process.env.BAWTHUB_MONITORS_WRITER = writer;
   }
 });
+
+/** llm-bawt answering what the bot is doing, and taking or refusing sends and cancels. */
+function llm(state: { turn?: { id: string; ref: string }; cancel?: number; down?: boolean }) {
+  const cancels: string[] = [];
+  const impl = (async (url: string, init?: { method?: string; body: string }) => {
+    if (url.includes("/cancel")) {
+      cancels.push(url);
+      return new Response("{}", { status: state.cancel ?? 200 });
+    }
+    if (init?.method === "POST") return fetchImpl(url, init as never);
+    if (state.down) throw new Error("connection refused");
+    const bot = new URL(url).searchParams.get("bot") ?? new URL(url).searchParams.get("bot_id");
+    if (url.includes("/v1/turn-tasks")) {
+      return Response.json({ turns: state.turn ? [{ turn_id: state.turn.id, bot_id: bot, task_ref: state.turn.ref, source: "association", started_at: null, ended_at: null }] : [] });
+    }
+    return Response.json({ turns: state.turn ? [{ id: state.turn.id, bot_id: bot }] : [] });
+  }) as unknown as typeof fetch;
+  return { impl, cancels };
+}
+
+async function claimOf(id: string): Promise<string | null> {
+  return (await db!.raw.query<{ claim: string | null }>(`SELECT "dispatchClaimId" AS claim FROM "AgentTask" WHERE id=$1`, [id])).rows[0].claim;
+}
+
+test("TASK-4789: a bot whose running turn is already on the card gets no notice and keeps the card", { skip }, async () => {
+  for (const [bot, status] of [["onit-queued", "QUEUED"], ["onit-direct", "IN_PROGRESS"]] as const) {
+    const card = await assign(bot, status);
+    const { impl } = llm({ turn: { id: "turn-1", ref: card.shortId.toLowerCase() } });
+    assert.deepEqual(await handoff.pumpHandoffs(bot, { ...opts(card.id), fetchImpl: impl }), { state: "already_on_it", botId: bot });
+    assert.equal(sentTo(bot).length, 0);
+    assert.equal(await statusOf(card.id), "IN_PROGRESS");
+    assert.equal(await claimOf(card.id), null, "no claim is left for the sweep to undo");
+    assert.equal(await handoff.pumpHandoffs(bot, opts(card.id)), null, "nor does it follow later");
+  }
+});
+
+test("TASK-4789: the same while the bot also holds another card", { skip }, async () => {
+  const other = await assign("onit-busy");
+  await handoff.pumpHandoffs("onit-busy", opts(other.id));
+  const card = await assign("onit-busy");
+  const { impl } = llm({ turn: { id: "turn-1", ref: card.id } });
+  assert.equal((await handoff.pumpHandoffs("onit-busy", { ...opts(card.id), fetchImpl: impl }))?.state, "already_on_it");
+  assert.equal(await statusOf(card.id), "IN_PROGRESS");
+  assert.equal(sentTo("onit-busy").length, 1);
+});
+
+test("TASK-4789: a bot on another card, or no answer from llm-bawt: the notice goes", { skip }, async () => {
+  const cases = { "elsewhere-bot": { turn: { id: "turn-1", ref: "TASK-999999" } }, "unknown-bot": { down: true } };
+  for (const [bot, state] of Object.entries(cases)) {
+    const card = await assign(bot);
+    assert.equal((await handoff.pumpHandoffs(bot, { ...opts(card.id), fetchImpl: llm(state).impl }))?.state, "delivered", bot);
+    assert.equal(sentTo(bot).length, 1, bot);
+  }
+});
+
+test("TASK-4789: linking a turn withdraws a waiting notice; the card stays with the bot", { skip }, async () => {
+  const { reconcileTaskDispatchDelivery } = await import("./taskDispatchDelivery");
+  const card = await assign("linking-bot");
+  await handoff.pumpHandoffs("linking-bot", opts(card.id));
+  const receipt = (await receiptOf(card.id))!;
+  const live = llm({});
+  globalThis.fetch = (async () => Response.json({
+    delivery_id: receipt.deliveryId, target_bot_id: "linking-bot", user_message_id: receipt.triggerMessageId,
+    author: { entity_type: "bot", entity_id: "coord" }, status: "CANCELLED", dispatch_started_at: null,
+  })) as typeof fetch;
+  try {
+    const target = { llmUrl: "http://llm", fetchImpl: live.impl };
+    assert.equal(await handoff.withdrawOvertakenHandoff(card.id, "linking-bot", String(receipt.triggerMessageId), target), null, "the notice's own turn");
+    assert.deepEqual(live.cancels, []);
+    assert.equal(await handoff.withdrawOvertakenHandoff(card.id, "linking-bot", "another-message", target), receipt.deliveryId);
+    assert.deepEqual(live.cancels, [`http://llm/v1/inter-bot-deliveries/${receipt.deliveryId}/cancel?notify=false`]);
+    assert.equal((await receiptOf(card.id))?.status, "cancelled");
+    assert.equal(await statusOf(card.id), "IN_PROGRESS");
+    await reconcileTaskDispatchDelivery(card.id);
+    assert.equal(await statusOf(card.id), "IN_PROGRESS");
+    assert.equal(await handoff.withdrawOvertakenHandoff(card.id, "linking-bot", "another-message", target), null, "once");
+  } finally { globalThis.fetch = fetchImpl; }
+});
+
+test("TASK-4789: a notice that already started, or a dispatch a person asked for, is left alone", { skip }, async () => {
+  const card = await assign("started-bot");
+  await handoff.pumpHandoffs("started-bot", opts(card.id));
+  const target = { llmUrl: "http://llm", fetchImpl: llm({ cancel: 409 }).impl };
+  assert.equal(await handoff.withdrawOvertakenHandoff(card.id, "started-bot", "another-message", target), null);
+  assert.deepEqual([(await receiptOf(card.id))?.status, await statusOf(card.id)], ["queued", "IN_PROGRESS"]);
+  await db!.raw.query(`UPDATE "AgentActivity" SET meta = jsonb_set(meta::jsonb, '{origin}', '"manual"') WHERE "taskId"=$1 AND type='task.dispatch_delivery'`, [card.id]);
+  const manual = llm({});
+  assert.equal(await handoff.withdrawOvertakenHandoff(card.id, "started-bot", "another-message", { llmUrl: "http://llm", fetchImpl: manual.impl }), null);
+  assert.deepEqual(manual.cancels, []);
+});

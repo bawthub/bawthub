@@ -16,6 +16,7 @@ import {
 import { notify } from "@/lib/notifications/notify";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { isSideMessage } from "../sideChat/sideChatStore";
+import { BAWTHUB_AUTHOR } from "../messageAuthor";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
 import { sendAnywayAction } from "./sendAnyway";
@@ -115,6 +116,7 @@ export function upsertGateNotice(botId: string, userMessageId: string, refusal: 
     id: noticeId,
     role: "assistant",
     content: gateRefusalNotice(refusal),
+    author: BAWTHUB_AUTHOR,
     timestamp: new Date().toISOString(),
   });
   // The notice row is in view already; a toast only backs up Send anyway.

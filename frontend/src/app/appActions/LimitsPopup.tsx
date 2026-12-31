@@ -1,15 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { usePathname } from "@/lib/routing";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import QuotaSummary from "../(app)/(dashboard)/tools/_components/QuotaSummary";
+import { useCloseOnNavigate } from "./useCloseOnNavigate";
 
 /** Home's Limits section over whatever page is open; going to another page closes it. */
 export default function LimitsPopup({ onClose }: { onClose: () => void }) {
-  const pathname = usePathname();
-  const openedOn = useRef(pathname);
-  useEffect(() => { if (pathname !== openedOn.current) onClose(); }, [pathname, onClose]);
+  useCloseOnNavigate(onClose);
   return (
     // On a phone, live notices sit along the bottom edge: the popup ends above them.
     <PopupShell label="Limits" onClose={onClose} dataAttribute="limits"

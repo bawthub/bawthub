@@ -35,7 +35,22 @@ class Release(NamedTuple):
     heard_text: str | None = None
 
 
-# Replies a call left unspoken, by the call's message or the turn handed to it.
+# How much later in the chat each further bubble of one turn stands: a turn's
+# bubbles stay in order and before any newer turn (TASK-4963).
+BUBBLE_STEP = 1e-6
+
+
+def bubble_ref(turn_id: str, number: int) -> str:
+    """What a call calls the ``number``-th piece it is handed of one turn."""
+    return f"{turn_id}#{number}" if number else turn_id
+
+
+def turn_of(ref: str) -> str:
+    """The turn a call's ``ref`` is a bubble of."""
+    return ref.partition("#")[0]
+
+
+# Replies a call left unspoken, by the call's message or the bubble handed to it.
 _released: "OrderedDict[str, Release]" = OrderedDict()
 
 

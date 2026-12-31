@@ -323,8 +323,6 @@ function Connected({ connection, onConnection, check }: {
   const [browsing, setBrowsing] = useState(false);
   const [trying, setTrying] = useState<{ name: string; minutes?: number } | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
-  // The offer stays on screen once a key answers it, to say that it's on.
-  const [offersSmallJobs] = useState(!connection.small_jobs);
 
   const inUse = connection.options.find((option) => option.model_id === connection.model_id);
   const picked = connection.options[0]?.model_id === connection.model_id;
@@ -389,7 +387,7 @@ function Connected({ connection, onConnection, check }: {
             void change({ endpoint_id: endpoint.id }, alias);
           }} />
       </section>
-      {offersSmallJobs && <SmallJobsCard text={smallJobsText(connection)} />}
+      <SmallJobsCard text={smallJobsText(connection)} expected={connection.small_jobs} />
     </div>
   );
 }

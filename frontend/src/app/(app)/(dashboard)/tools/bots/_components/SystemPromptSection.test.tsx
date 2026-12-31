@@ -18,7 +18,7 @@ Object.defineProperties(globalThis, {
 const PROMPT = "You look after a garden.";
 
 async function mount(t: TestContext, answers: Response[], readOnly = false) {
-  const asked: Array<{ text: string; change?: string }> = [];
+  const asked: Array<{ text: string; change?: string; usage_bot_id?: string }> = [];
   t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
     asked.push(JSON.parse(String(init?.body)));
     return answers.shift()!;
@@ -28,7 +28,7 @@ async function mount(t: TestContext, answers: Response[], readOnly = false) {
     const [form, setForm] = useState<BotEditorForm | null>({ ...blankBotDraft(), name: "Fern", system_prompt: PROMPT });
     const promptRef = useRef<HTMLTextAreaElement | null>(null);
     prompt = form!.system_prompt;
-    return <SystemPromptSection form={form!} setForm={setForm} saved={{ prompt: PROMPT, settled: 1 }} readOnly={readOnly}
+    return <SystemPromptSection slug="fern" form={form!} setForm={setForm} saved={{ prompt: PROMPT, settled: 1 }} readOnly={readOnly}
       promptPreview={false} setPromptPreview={() => {}} setPromptFullscreen={() => {}} promptRef={promptRef}
       revisions={[]} setRevisions={() => {}} revisionsOpen={false} setRevisionsOpen={() => {}}
       onSaveRevision={() => {}} onInsertSnippet={() => {}} />;
@@ -67,7 +67,7 @@ test("an existing bot's prompt is refined in place, and Undo takes the changes b
   await ui.press("Refine");
   assert.ok(document.activeElement === ui.request());
   await ui.ask("Be brief");
-  assert.deepEqual(ui.asked[0], { text: PROMPT, change: "Be brief" });
+  assert.deepEqual(ui.asked[0], { text: PROMPT, change: "Be brief", usage_bot_id: "fern" });
   assert.equal(ui.request()!.value, "", "ready for the next change");
   assert.match(ui.host.textContent ?? "", /It's kept when you press Save\./);
   await ui.ask("Ask first");

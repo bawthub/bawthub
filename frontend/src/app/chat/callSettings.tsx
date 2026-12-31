@@ -2,6 +2,7 @@
  * Call settings and the audio route switch for the call menu (TASK-3046).
  */
 import { Switch } from "@/lib/ui/Switch";
+import { DefaultSpeedButton } from "@/lib/ui/SpeedRange";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
 import { chimesEnabled, onChimesChange, setChimesEnabled } from "../nativeShell/earcons";
@@ -16,7 +17,8 @@ import { hasCapability, shellInfo } from "@/lib/nativeShell";
 import { usePreference } from "@/lib/preferences";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { phoneMicOn, savePhoneMic } from "../nativeShell/handsFree";
-import { CALL_VOLUME_KEY, loadCallVolume, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import type { Speaker } from "@/lib/wire/voice";
+import { CALL_VOLUME_KEY, loadCallVolume, SPEAKER_NOT_SAVED, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
   // The app's usual speaker icon (read-aloud uses it too), not the box speaker.
@@ -104,47 +106,65 @@ export function SettingRow({ label, caption, hint, children }: { label: string; 
   );
 }
 
-/** The bot's own speech speed, blank for its voice's (TASK-4523); hidden for voices that would ignore it. */
+/** The bot's own speech speed, blank for its voice's or the site's (TASK-4523); hidden for voices that would ignore it. */
 export function SpeechSpeedChoices({ controls }: { controls: VoiceCallControls }) {
   const { botLabel, speed, setSpeed } = controls;
   const voice = controls.voices.find((v) => v.id === controls.voiceId);
   const url = useBackendServerUrl();
   const path = voice?.moshiPath;
+  const hasSpeed = !!voice?.speed;
+  const select = useRef<HTMLSelectElement>(null);
   const [own, setOwn] = useState<{ path?: string; speed: number | null } | null>(null);
   useEffect(() => {
+    if (!hasSpeed) return;
     let live = true;
     void voiceOwnSpeed(url, path).then((read) => { if (live) setOwn({ path, speed: read }); });
     return () => { live = false; };
-  }, [url, path]);
-  if (!voice?.speed) return null;
+  }, [url, path, hasSpeed]);
+  if (!hasSpeed) return null;
+  const fallback = own?.path === path ? own?.speed ?? null : null;
   return (
-    <SettingRow label={settingLabel("speech_speed")} caption="This bot only" hint={`Only ${botLabel}; other bots with this voice keep their speed. Applies from ${botLabel}'s next reply.`}>
-      <select aria-label="Speech speed, this bot only" value={speed ?? ""} onChange={(e) => setSpeed(e.target.value === "" ? null : Number(e.target.value))} className={ROW_SELECT}>
-        {botSpeedOptions(own?.path === path ? own?.speed ?? null : null, speed).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
-      </select>
-    </SettingRow>
+    <>
+      <SettingRow label={settingLabel("speech_speed")} caption="This bot only" hint={`Only ${botLabel}; other bots with this voice keep their speed. Applies from ${botLabel}'s next reply.`}>
+        <select ref={select} aria-label="Speech speed, this bot only" value={speed ?? ""} onChange={(e) => setSpeed(e.target.value === "" ? null : Number(e.target.value))} className={ROW_SELECT}>
+          {botSpeedOptions(fallback, speed).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+        </select>
+      </SettingRow>
+      {/* On its own line: beside the select it left no room for the row's name. */}
+      {speed !== null && (
+        <div className="flex justify-end px-4 pb-2">
+          <DefaultSpeedButton speed={fallback} onClick={() => { select.current?.focus(); setSpeed(null); }} />
+        </div>
+      )}
+    </>
   );
 }
 
-/** TASK-4742: Narrator or the bot itself, for this call. The pick shows at once, and goes back if it can't be. */
-export function WhoSpeaksRow({ controls: { botLabel, setNarrator } }: { controls: VoiceCallControls }) {
-  const narrator = useVoiceCallControls((s) => s.narrator === true);
-  const [picked, setPicked] = useState<boolean | null>(null);
-  const pick = async (on: boolean) => {
-    setPicked(on);
+/** TASK-4742: who speaks on calls with this bot. The pick shows at once, and goes back if it can't be. */
+export function WhoSpeaksRow({ controls: { botLabel, setSpeaker } }: { controls: VoiceCallControls }) {
+  const speaker = useVoiceCallControls((s) => s.speaker ?? "bot");
+  const [picked, setPicked] = useState<Speaker | null>(null);
+  const pick = async (to: Speaker) => {
+    setPicked(to);
     try {
-      await setNarrator(on);
+      if (!(await setSpeaker(to))) notify.info(SPEAKER_NOT_SAVED, { source: "voice" });
     } catch (error) {
       notify.warning((error as Error).message, { source: "voice" });
     }
     setPicked(null);
   };
   return (
-    <SettingRow label={settingLabel("voice_mode")} caption="This call" hint={`OpenAI Narrator is a separate voice that tells you the short version of what ${botLabel} writes. A change applies once ${botLabel} or OpenAI Narrator stops talking, and lasts for this call.`}>
-      <select aria-label="Who speaks on this call" value={String(picked ?? narrator)} disabled={picked !== null} onChange={(e) => void pick(e.target.value === "true")} className={ROW_SELECT}>
-        {speakerOptions(botLabel).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
-      </select>
-    </SettingRow>
+    <>
+      <SettingRow label={settingLabel("voice_mode")} caption="This bot only" hint={`The full reply is always in chat. A change holds for this and later calls with ${botLabel}.`}>
+        <select aria-label="Who speaks on calls" value={picked ?? speaker} disabled={picked !== null} onChange={(e) => void pick(e.target.value as Speaker)} className={ROW_SELECT}>
+          {speakerOptions(botLabel).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+        </select>
+      </SettingRow>
+      {/* Read before choosing: a pick already changes the next reply, and a phone has no tooltip. */}
+      <p className="px-4 pb-3 text-caption text-white/60">
+        Narrator tells you the short version in {botLabel}&apos;s voice. OpenAI Narrator tells it in a separate voice. {botLabel}&apos;s own voice reads the full reply.
+      </p>
+    </>
   );
 }
 

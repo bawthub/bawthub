@@ -7,6 +7,7 @@
 import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
 import { Clock, Eye, GripVertical, LayoutGrid, Plus, RefreshCw, Table2 } from "lucide-react";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { LabelFilterSelect } from "@/app/tasks/TaskLabels";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { CONTROL, SearchControl, toolButton } from "../board/BoardViewControls";
@@ -148,6 +149,8 @@ export default function ProjectsControls() {
     return items;
   }, [projects, unassigned]);
 
+  const labeledRows = useMemo(() => [...projects.flatMap((p) => p.tasks), ...unassigned], [projects, unassigned]);
+
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -163,6 +166,7 @@ export default function ProjectsControls() {
       <Segments label="Task status" options={STATUS_FILTERS} value={view.status} onChange={view.pickStatus} />
       {/* SearchControl owns its draft text; a page-side clear remounts it so the box empties too. */}
       <SearchControl key={view.clearCount} query={view.query} setQuery={view.setQuery} />
+      <LabelFilterSelect rows={labeledRows} />
       <Segments label="Task layout" options={VIEW_OPTIONS} value={view.view} onChange={view.setView} />
       <Segments label="Task order" options={SORT_OPTIONS} value={view.sort} onChange={view.setSort} />
       <ReviewMenu items={reviewItems} />

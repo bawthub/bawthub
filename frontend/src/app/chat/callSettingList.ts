@@ -8,6 +8,7 @@
  * data don't belong here.
  */
 import { hasCapability, shellInfo } from "@/lib/nativeShell";
+import type { Speaker } from "@/lib/wire/voice";
 import { audioDeviceView, type DeviceKind, pickAudioDevice } from "../audioDeviceView";
 import { canChooseMic, canChooseSpeaker, listAudioDevices, useAudioDeviceChoice } from "../audioDevices";
 import { useOpenMic } from "../micSignal";
@@ -16,6 +17,7 @@ import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
 import { phoneMicOn, savePhoneMic } from "../nativeShell/handsFree";
 import { MAX_KEYWORD_CHARS, usableKeyword } from "../spokenKeyword";
 import { QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { defaultSpeedLabel } from "@/lib/ui/SpeedRange";
 import { savedSpeedChoices } from "./voice/VoiceRowForms";
 
 export type SettingValue = string | number | boolean;
@@ -35,7 +37,7 @@ export interface CallSettingContext {
   saveWorkingTone: (on: boolean) => void;
   /** Whether the user starred this voice (`provider:id`). */
   isStarred: (key: string) => boolean;
-  /** The speed a voice has of its own, by its Moshi recording if it has one; null when it can't be read. */
+  /** The speed a bot with none of its own gets with a voice, by its Moshi recording if it has one; null when it can't be read. */
   ownSpeed: (moshiPath: string | undefined) => Promise<number | null>;
   /** Voices the user's other bots speak with. */
   takenVoices: () => ReadonlySet<string>;
@@ -53,6 +55,7 @@ interface Live {
   /** Where "up" and "down" start, when `value` has no place of its own in `steps`. */
   stepFrom?: SettingValue;
   range?: { min: number; max: number; step: number };
+  /** May give a note on what came of it. */
   write: (value: SettingValue) => unknown;
   /** What "next" moves to. */
   next?: () => SettingValue | null;
@@ -74,16 +77,37 @@ const seconds = (s: number) => (s < 60 ? `${s} second${s === 1 ? "" : "s"}` : `$
 export const REVIEW_OPTIONS = REVIEW_SECONDS_CHOICES.map((value) => ({ value, label: value === 0 ? "Off" : seconds(value) }));
 export const QUIET_CHECK_OPTIONS = QUIET_CHECK_CHOICES.map((value) => ({ value, label: value === 0 ? "Off" : `After ${seconds(value)}` }));
 export const speedOptions = (choices: readonly number[]) => choices.map((value) => ({ value, label: value === 1 ? "Normal" : `${value}×` }));
-/** TASK-4523: a bot's own speed, or its voice's (`own`, null while unknown). `set` is the one it has. */
+/** TASK-4523: a bot's own speed, or the default it goes back to (`own`, null while unknown): its voice's, else the site's. `set` is the one it has. */
 export const botSpeedOptions = (own: number | null, set: number | null): SettingOption[] => [
-  { value: "", label: `Voice default${own === null ? "" : ` (${speedOptions([own])[0].label})`}`, also: ["default"] },
+  { value: "", label: defaultSpeedLabel(own), also: ["default", "voice default", "back to default"] },
   ...speedOptions(savedSpeedChoices(own ?? 1, ...(set === null ? [] : [set]))),
 ];
-/** TASK-4742: Narrator, a separate voice that tells what the bot writes, or the bot itself. */
+/** TASK-4742: the bot saying a short version of what it writes, OpenAI's separate voice doing that, or the bot reading it all out. */
 export const speakerOptions = (bot: string): SettingOption[] => [
-  { value: true, label: "OpenAI Narrator", also: ["narrator", "on"] },
-  { value: false, label: `${bot}'s own voice`, also: ["your own voice", "native", "normal", "bot", "off"] },
+  { value: "narrator", label: "Narrator", also: ["short", "on"] },
+  { value: "openai", label: "OpenAI Narrator", also: ["openai"] },
+  { value: "bot", label: `${bot}'s own voice`, also: ["your own voice", "native", "normal", "bot", "full", "off"] },
 ];
+/** Shorter than the tool waits for an answer (`ANSWER_SECONDS` in llm-bawt). */
+const SPEAKER_MS = 8_000;
+
+/** A change that was asked for and may or may not have happened. */
+class Unconfirmed extends Error {}
+
+/** Change who speaks. The bot must never say it happened while another voice still talks, or
+ *  that it didn't when only saving it is slow (TASK-4918). */
+async function changeSpeaker(ctx: CallSettingContext, speaker: Speaker): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), SPEAKER_MS);
+  });
+  const saved = await Promise.race([ctx.call().setSpeaker(speaker), late]).finally(() => clearTimeout(timer));
+  if (saved === "late" && store().speaker !== speaker) throw new Unconfirmed("I asked to switch voices, but I can't confirm the change yet.");
+  const when = speaker === "openai" ? "It takes over once this reply is over; until then the user hears the old voice."
+    : speaker === "bot" ? "Narrator is off for this call." : "Narrator is on for this call.";
+  if (saved === "late") return `${when} I can't confirm yet whether that's saved for later calls.`;
+  return `${when} ${saved ? "Saved: your next calls start this way too." : "It couldn't be saved, so it is for this call only."}`;
+}
 const SWITCH: SettingOption[] = [{ value: true, label: "On", also: ["true", "yes"] }, { value: false, label: "Off", also: ["false", "no"] }];
 
 const onOff = (value: boolean, write: (on: boolean) => void, note?: string): Live =>
@@ -161,10 +185,9 @@ export const CALL_SETTINGS: readonly CallSetting[] = [
     label: "Who speaks",
     also: ["narrator", "speaker"],
     live: (ctx) => ({
-      value: store().narrator === true,
+      value: store().speaker ?? "bot",
       options: speakerOptions(ctx.call().botLabel),
-      write: (on) => ctx.call().setNarrator(on === true),
-      note: "This call only. The change comes once this reply is over; until then the user hears the old voice.",
+      write: (speaker) => changeSpeaker(ctx, speaker as Speaker),
     }),
   },
   {
@@ -415,9 +438,11 @@ export async function answerCallSetting(
     const stuck = ["up", "down"].includes(plain(asked.value)) ? "That is as far as it goes." : "It was already set to that.";
     return { ...head, value: shown(live, live.value), changed: false, note: stuck };
   }
+  let outcome: unknown;
   try {
-    await live.write(want.value);
+    outcome = await live.write(want.value);
   } catch (error) {
+    if (error instanceof Unconfirmed) return { error: error.message };
     return { error: `${setting.label} wasn't changed: ${reason(error)}` };
   }
   const deadline = Date.now() + settleMs;
@@ -429,5 +454,5 @@ export async function answerCallSetting(
   if (typeof now === "string") return { error: `${setting.label} was sent, but can't be confirmed. ${now}` };
   if (now.value !== want.value) return { error: `The device didn't take it: ${setting.label} is still ${shown(now, now.value)}.` };
   earlier.set(key, live.value);
-  return { ...head, value: shown(now, now.value), was: shown(live, live.value), changed: true, note: now.note };
+  return { ...head, value: shown(now, now.value), was: shown(live, live.value), changed: true, note: typeof outcome === "string" ? outcome : now.note };
 }

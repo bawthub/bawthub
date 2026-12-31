@@ -60,6 +60,12 @@ export function parseUsageWithoutIteration(value: unknown): TokenUsage | null {
   };
 }
 
+function parseRouteSwitch(value: unknown): Pick<TokenUsage, "route_switch"> {
+  const raw = value as { at_ms?: unknown; from?: unknown; to?: unknown } | null | undefined;
+  return raw && finiteNumber(raw.at_ms) !== null && raw.from && typeof raw.from === "object"
+    && raw.to && typeof raw.to === "object" ? { route_switch: raw as TokenUsage["route_switch"] } : {};
+}
+
 function parseTokenUsage(value: unknown): TokenUsage | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
@@ -101,6 +107,7 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
       && typeof (raw.access_path as Record<string, unknown>).vendor === "string"
       && typeof (raw.access_path as Record<string, unknown>).protocol === "string"
       ? { access_path: raw.access_path as TokenUsage["access_path"] } : {}),
+    ...parseRouteSwitch(raw.route_switch),
     usage_status: typeof raw.usage_status === "string" ? raw.usage_status : "partial",
     ...(totals ? { turn_request_totals: totals } : {}),
     ...(compactions ? { compactions } : {}),

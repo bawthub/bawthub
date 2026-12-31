@@ -1,5 +1,6 @@
 /** TASK-2019: shared deterministic accounting. Null is unmeasured, not zero. */
 import { addAmounts, billedKind, largerOf, type Spend, type SpendRow } from "./usageSpend";
+import type { UsageTimeline } from "./usageTimeline";
 
 export const RETRO_METRICS = [
   "cost_usd", "fresh_input_tokens", "cache_read_tokens", "cache_write_tokens",
@@ -7,14 +8,22 @@ export const RETRO_METRICS = [
 ] as const;
 export type RetroMetric = typeof RETRO_METRICS[number];
 export type UsageValues = Record<RetroMetric, number | string | null>;
-export type RetroTurn = UsageValues & {
-  id: string; bot_id: string; task_ref: string | null; created_at: string;
-  ended_at: string | null; attribution_source: string; trigger_message_id: string | null;
-  candidate_task_refs: string[]; linked_tasks: string[]; message_kind: string | null;
+/** Usage on one account. */
+export type RetroPart = UsageValues & {
   billing_mode: string; vendor: string | null;
   /** `model@access_path`; null when none was recorded. */
   model: string | null;
 };
+export type RetroTurn = RetroPart & {
+  id: string; bot_id: string; task_ref: string | null; created_at: string;
+  ended_at: string | null; attribution_source: string; trigger_message_id: string | null;
+  candidate_task_refs: string[]; linked_tasks: string[]; message_kind: string | null;
+  /** Used before the turn moved to the bot's fallback account (TASK-4798); not in the turn's own values. */
+  earlier?: RetroPart | null;
+};
+/** What a turn used on each account, first account first. */
+export const turnParts = (turn: RetroPart & Pick<RetroTurn, "earlier">): RetroPart[] =>
+  turn.earlier ? [turn.earlier, turn] : [turn];
 export type RetroTotals = {
   turns: number;
   metrics: Record<RetroMetric, { value: number | null; measured: number; coverage: number | null }>;
@@ -46,6 +55,8 @@ export type WeeklyRetro = RetroSummary & {
   start: string; end: string; warnings: string[];
   tasks: Array<{ shortId: string; title: string; status: string; totals: RetroTotals }>;
   unattributed: RetroTotals;
+  /** Task work over the range, by hour or day (TASK-4821). Adds up to `totals`. */
+  timeline: UsageTimeline;
   /** All matching work, linked to a task or not, with background work and deleted chats (TASK-4556). */
   spend: SpendRow[];
   /** Bots named here that no longer exist, under any name. */
@@ -76,22 +87,32 @@ export const byCost = (a: { totals: RetroTotals }, b: { totals: RetroTotals }) =
   (largerOf(b.totals.spend) ?? -1) - (largerOf(a.totals.spend) ?? -1);
 const percent = (n: number, d: number) => d ? Math.round(1000 * n / d) / 10 : null;
 
-export function retroTotals(turns: ReadonlyArray<UsageValues & Pick<RetroTurn, "billing_mode">>): RetroTotals {
+export function retroTotals(turns: ReadonlyArray<RetroPart & Pick<RetroTurn, "earlier">>): RetroTotals {
+  const parts = turns.flatMap(turnParts);
   const metrics = Object.fromEntries(RETRO_METRICS.map((key) => {
-    const values = turns.map((turn) => measured(turn[key])).filter((v): v is number => v !== null);
+    const values = parts.map((part) => measured(part[key])).filter((v): v is number => v !== null);
+    // A turn on two accounts is one turn, measured only when both parts are.
+    const complete = turns.filter((turn) => turnParts(turn).every((part) => measured(part[key]) !== null)).length;
     return [key, { value: values.length ? values.reduce((a, b) => a + b, 0) : null,
-      measured: values.length, coverage: percent(values.length, turns.length) }];
+      measured: complete, coverage: percent(complete, turns.length) }];
   })) as RetroTotals["metrics"];
   // Same measured cohort for numerator AND denominator. No independent partial sums.
-  const paired = turns.filter((t) => measured(t.fresh_input_tokens) !== null && measured(t.cache_read_tokens) !== null);
+  const paired = parts.filter((t) => measured(t.fresh_input_tokens) !== null && measured(t.cache_read_tokens) !== null);
   const fresh = paired.reduce((s, t) => s + measured(t.fresh_input_tokens)!, 0);
   const cached = paired.reduce((s, t) => s + measured(t.cache_read_tokens)!, 0);
   const spend: Spend = { api: null, subscription: null };
-  for (const turn of turns) {
-    const kind = billedKind(turn.billing_mode);
-    if (kind) spend[kind] = addAmounts(spend[kind], measured(turn.cost_usd));
+  for (const part of parts) {
+    const kind = billedKind(part.billing_mode);
+    if (kind) spend[kind] = addAmounts(spend[kind], measured(part.cost_usd));
   }
   return { turns: turns.length, metrics, cacheReadPct: percent(cached, cached + fresh), spend };
+}
+
+/** Fresh input already includes cache writes, so writes are never added again. */
+const TOKEN_METRICS: RetroMetric[] = ["cache_read_tokens", "fresh_input_tokens", "output_tokens"];
+export function tokenTotal(totals: RetroTotals): number | null {
+  const known = TOKEN_METRICS.map((key) => totals.metrics[key].value).filter((v): v is number => v !== null);
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
 }
 
 export function canonicalRef(ref: string, aliases: ReadonlyMap<string, string>): string {
@@ -125,9 +146,10 @@ export function summarizeRetro(
     // Only the assigned work done inside the quota week, not its lifetime spend.
     const cohort = assigned.filter((t) => {
       const at = Date.parse(t.created_at);
-      return t.billing_mode === "subscription" && !!t.model?.endsWith(`@${quota.access_path}`)
-        && at >= quota.start * 1000 && at < quota.fetched_at * 1000;
-    });
+      return at >= quota.start * 1000 && at < quota.fetched_at * 1000;
+    }).flatMap(turnParts).filter((part) =>
+      part.billing_mode === "subscription" && !!part.model?.endsWith(`@${quota.access_path}`))
+      .map((part) => ({ ...part, earlier: null }));
     const cost = retroTotals(cohort).metrics.cost_usd.value;
     const denominator = measured(quota.fleet.cost_usd);
     // The fleet total is a decimal sum and this one is floating point, so equal

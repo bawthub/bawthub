@@ -48,9 +48,11 @@ function reasonFor(error: unknown): string {
  * The model's help with a bot's prompt. It only ever runs when asked, saves
  * nothing, and never loses the user's own words.
  */
-export function usePromptWriter({ text, name, onText, saved }: {
+export function usePromptWriter({ text, name, bot, onText, saved }: {
   text: string;
   name: string;
+  /** The existing bot whose prompt this is, so an automatic model stays one that may see it. */
+  bot?: string;
   /** Replace the box's text. Other fields may have changed since the request began. */
   onText: (text: string) => void;
   /** An existing bot's saved prompt. Once saved or discarded there is nothing to undo; matching it isn't enough. */
@@ -87,7 +89,7 @@ export function usePromptWriter({ text, name, onText, saved }: {
       // The reason is shown beside the button, so the global error toast stays quiet.
       const { prompt } = await requestJson<{ prompt: string }>("/api/chat/proxy/v1/bots/prompt/write", backgroundRequest({
         method: "POST",
-        body: JSON.stringify({ text, ...body }),
+        body: JSON.stringify({ text, ...body, ...(bot ? { usage_bot_id: bot } : {}) }),
         signal: controller.signal,
       }));
       if (request.current !== controller) return false;

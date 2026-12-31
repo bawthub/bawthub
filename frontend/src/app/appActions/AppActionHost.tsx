@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import dynamic from "@/lib/lazyImport";
+import type { SurfaceName } from "@/lib/appActionTypes";
 import { LoadingPopup } from "@/lib/ui/LoadingPopup";
-import { useAppActionStore } from "./appActionStore";
+import { useAppActionStore, type OpenSurface } from "./appActionStore";
 
 const MessageBotsDialog = dynamic(() => import("../(app)/(dashboard)/tasks/_components/MessageBotsDialog"), {
   preload: true,
@@ -15,28 +16,31 @@ const LimitsPopup = dynamic(() => import("./LimitsPopup"), {
   loading: ({ onClose }) => <LoadingPopup label="limits" onClose={onClose} />,
 });
 
+function useSurface(surface: SurfaceName): [OpenSurface | undefined, () => void] {
+  const open = useAppActionStore((state) => state.surfaces[surface]);
+  const close = useAppActionStore((state) => state.close);
+  return [open, useCallback(() => close(surface), [close, surface])];
+}
+
 function LoadingFeedback() {
-  const open = useAppActionStore((state) => state.feedback !== null);
-  const close = useAppActionStore((state) => state.closeFeedback);
+  const [open, close] = useSurface("feedback");
   return open ? <LoadingPopup label="feedback" onClose={close} /> : null;
 }
 const FeedbackDialog = dynamic(() => import("../(app)/FeedbackDialog"), { preload: true, loading: () => <LoadingFeedback /> });
 
-/** App-level surfaces opened by app actions, so they open from any page. */
+/** App-level surfaces opened by app actions, so they open from any page. The ones about a chat's bot are in `ChatActionPopups`. */
 export default function AppActionHost() {
-  const messageBots = useAppActionStore((state) => state.messageBots);
-  const closeMessageBots = useAppActionStore((state) => state.closeMessageBots);
-  const feedbackOpen = useAppActionStore((state) => state.feedback !== null);
-  const limitsOpen = useAppActionStore((state) => state.limitsOpen);
-  const closeLimits = useAppActionStore((state) => state.closeLimits);
+  const [messageBots, closeMessageBots] = useSurface("message-bots");
+  const [feedback] = useSurface("feedback");
+  const [limits, closeLimits] = useSurface("limits");
   const [feedbackUsed, setFeedbackUsed] = useState(false);
-  if (feedbackOpen && !feedbackUsed) setFeedbackUsed(true);
+  if (feedback && !feedbackUsed) setFeedbackUsed(true);
   return (
     <>
       {messageBots && (
         <MessageBotsDialog key={messageBots.openId} initialMessage={messageBots.prefill} onClose={closeMessageBots} />
       )}
-      {limitsOpen && <LimitsPopup onClose={closeLimits} />}
+      {limits && <LimitsPopup onClose={closeLimits} />}
       {/* Stays mounted once opened: renders nothing while closed and keeps an unsent draft. */}
       {feedbackUsed && <FeedbackDialog />}
     </>

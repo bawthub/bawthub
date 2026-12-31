@@ -33,9 +33,9 @@ test("a mouse drag scrolls the row and does not press the control under it; a cl
     const fire = (type: string, clientX: number, buttons: number) => act(async () => {
       button.dispatchEvent(new window.PointerEvent(type, { bubbles: true, clientX, clientY: 10, buttons, button: 0, pointerType: "mouse" }) as unknown as Event);
     });
-    await fire("pointerdown", 300, 1); await fire("pointermove", 298, 1); await fire("pointerup", 298, 0);
+    await fire("pointerdown", 300, 1); await fire("pointermove", 290, 1); await fire("pointerup", 290, 0);
     await act(async () => button.click());
-    assert.equal(clicks, 1, "a small wobble is still a click");
+    assert.equal(clicks, 1, "a 10px slip is still a click");
     assert.equal(row.scrollLeft, 0);
 
     await fire("pointerdown", 300, 1); await fire("pointermove", 180, 1); await fire("pointerup", 180, 0);

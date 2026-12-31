@@ -11,12 +11,19 @@
 import { prisma } from "../lib/prisma";
 import { resetOwnerSetup } from "../lib/auth/bootstrap";
 
-try {
+async function main(): Promise<number> {
   const result = await resetOwnerSetup({ db: prisma, presetCode: process.env.BAWTHUB_OWNER_SETUP_CODE });
   if (result.state === "done") console.log("Owner setup is complete.");
-} catch (err) {
-  console.error(`setup:reset failed: ${(err as Error).message}`);
-  process.exitCode = 1;
-} finally {
-  await prisma.$disconnect();
+  return 0;
 }
+
+// Not top-level await: tsx compiles these scripts to CommonJS, which refuses it.
+main()
+  .catch((err) => {
+    console.error(`setup:reset failed: ${(err as Error).message}`);
+    return 1;
+  })
+  .then(async (code) => {
+    await prisma.$disconnect();
+    process.exit(code);
+  });

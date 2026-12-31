@@ -72,20 +72,20 @@ const reviewCard = (checkLinks: unknown) => ({ shortId: "TASK-7", title: "Pose e
 
 test("TASK-3630: review items come only from Playground item links, labelled by the link", () => {
   const items = reviewLookAtItems([reviewCard([
-    { label: "Mockup", path: "/bots/playground?open=pg_01ABC", steps: ["Is this it?"] },
+    { label: "Mockup", path: "/media/playground?open=pg_01ABCDEFGH", steps: ["Is this it?"] },
     { label: "Tasks", path: "/tasks/tasks/TASK-7", steps: [] },
-    { label: "", path: "/bots/playground?x=1&open=pg_02DEF", steps: [] },
+    { label: "", path: "/bots/playground?x=1&open=pg_02DEFGHIJK", steps: [] },
   ])]);
   assert.deepEqual(items.map((i) => [i.text, i.ask, i.task, i.link]), [
-    ["Mockup", "Is this it?", "TASK-7", "/bots/playground?open=pg_01ABC"],
-    ["Pose editor", null, "TASK-7", "/bots/playground?x=1&open=pg_02DEF"],
+    ["Mockup", "Is this it?", "TASK-7", "/media/playground?open=pg_01ABCDEFGH"],
+    ["Pose editor", null, "TASK-7", "/bots/playground?x=1&open=pg_02DEFGHIJK"],
   ]);
   assert.ok(items.every((i) => isReviewItemId(i.id)));
 });
 
 test("TASK-3630: a changed link gives a new id, so a dismissal doesn't hide it", () => {
-  const a = reviewLookAtItems([reviewCard([{ label: "M", path: "/bots/playground?open=pg_1", steps: [] }])])[0];
-  const b = reviewLookAtItems([reviewCard([{ label: "M", path: "/bots/playground?open=pg_2", steps: [] }])])[0];
+  const a = reviewLookAtItems([reviewCard([{ label: "M", path: "/media/playground?open=pg_0000000001", steps: [] }])])[0];
+  const b = reviewLookAtItems([reviewCard([{ label: "M", path: "/media/playground?open=pg_0000000002", steps: [] }])])[0];
   assert.notEqual(a.id, b.id);
 });
 

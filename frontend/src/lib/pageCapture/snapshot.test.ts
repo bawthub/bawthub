@@ -128,3 +128,11 @@ test("an upload the page is still waiting for is in the copy, and one it never g
   assert.match(html, /src="data:image\/png;base64,AAAA"/);
   assert.equal(missing, 1);
 });
+
+test("a key in a secret field, and an account password, are copied as dots", async () => {
+  open("", "", '<input type="text" data-secret-field="" value="sk-sample"><input type="password" value="sample-pass"><input type="text" value="shown">');
+  const { html } = (await capturePage({ prefix: "p-" }))!;
+  assert.doesNotMatch(html, /sk-sample|sample-pass/);
+  assert.match(html, /value="•{9}"/);
+  assert.match(html, /value="shown"/);
+});

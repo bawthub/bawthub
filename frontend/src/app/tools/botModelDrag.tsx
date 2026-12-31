@@ -19,6 +19,7 @@ import { createContext, type ReactNode, useCallback, useContext, useRef, useStat
 import { BotChip } from "@/lib/bots/BotChip";
 import type { MovableBot } from "@/app/tools/useBotModelMove";
 import { derivePalette } from "@/lib/botColorUtils";
+import { MOUSE_DRAG_START_PX } from "@/lib/mouseDragStart";
 
 /**
  * Bot-chip drag between model rows. Pointer-event based (dnd-kit) so it works
@@ -26,7 +27,6 @@ import { derivePalette } from "@/lib/botColorUtils";
  * after a few pixels; touch drags start on a short hold, so a swipe still
  * scrolls the page and a quick tap still opens the "Move to…" picker.
  */
-const MOUSE_DRAG_DISTANCE_PX = 4;
 const TOUCH_HOLD_MS = 250;
 const TOUCH_HOLD_TOLERANCE_PX = 8;
 
@@ -75,7 +75,7 @@ const DragStateContext = createContext<DragState>({ consumeDragClick: () => fals
 
 export function BotModelDragProvider({ bots, onDrop, readOnly = false, children }: { bots: MovableBot[]; readOnly?: boolean; onDrop: (bot: MovableBot, target: BotDropTarget) => void; children: ReactNode }) {
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: MOUSE_DRAG_DISTANCE_PX } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: MOUSE_DRAG_START_PX } }),
     useSensor(TouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_HOLD_TOLERANCE_PX } }),
   );
   const [active, setActive] = useState<MovableBot | null>(null);

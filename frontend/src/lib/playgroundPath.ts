@@ -1,5 +1,8 @@
 /** Address of the bots Playground page. Shared by the bell UI and the server. */
-export const PLAYGROUND_PATH = "/bots/playground";
+export const PLAYGROUND_PATH = "/media/playground";
+
+/** Where it used to be. Old messages, cards and pushes still link here. */
+const OLD_PLAYGROUND_PATHS = ["/bots/playground", "/chat/playground"];
 
 /** The Playground's parameter naming one artifact to open (TASK-3034). */
 export const PLAYGROUND_OPEN_PARAM = "open";
@@ -27,7 +30,7 @@ export function artifactIdFromLink(
   } catch {
     return null;
   }
-  if (url.origin !== current.origin || url.pathname.replace(/\/$/, "") !== PLAYGROUND_PATH) return null;
+  if (url.origin !== current.origin || ![PLAYGROUND_PATH, ...OLD_PLAYGROUND_PATHS].includes(url.pathname.replace(/\/$/, ""))) return null;
   return playgroundArtifactIdFrom(url.searchParams);
 }
 

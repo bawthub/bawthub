@@ -10,6 +10,7 @@ import { ClipFeedbackHistory } from "../AvatarToolbar";
 import { desktopCommand, desktopOpenChat, desktopServers, desktopSetServer, useAvatarHidden } from "@/lib/desktopMode";
 import { computerReady, openComputerSwitch, type ComputerReady } from "./computerUse";
 import { pickOverlayBot } from "./overlayBotPick";
+import type { BotAvatar } from "./useBotAvatar";
 import { isMac } from "../spotlight/SpotlightContext";
 import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
@@ -65,12 +66,14 @@ function BarPicker({ label, value, options, onChange }: {
  * space beside it drags the window, ⋯ has options, ✕ hides it (older apps quit).
  */
 export default function DesktopAvatarChrome<P extends { id: string; name: string }>({
-  botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings, app,
+  botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, avatar, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings, app,
 }: {
   /** Avatar models this bot can wear; picking one switches it, as in the full client. */
   models: ReadonlyArray<{ name: string; path: string }>;
   modelPath: string;
   onModel: (path: string) => void;
+  /** TASK-4741: the bot's pinned avatar, the default, and pinning. */
+  avatar: BotAvatar;
   botName: string;
   activeBot: string | null;
   bots: BotRecord[];
@@ -180,6 +183,12 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
     background: on ? "rgba(138,124,255,.35)" : "transparent",
   });
   const item = { padding: "6px 10px", cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+  /** An avatar's name, with whether it's this bot's own or everyone's default. */
+  const labelled = ({ name, path }: { name: string; path: string }) =>
+    path === avatar.pin ? `${name} · Pinned` : path === avatar.defaultPath ? `${name} · Default` : name;
+  /** What picking one does, said before it's picked. */
+  const pickEffect = avatar.pin ? `Just for now on ${botName}` : "Changes every unpinned bot";
+  const nameOf = (path: string) => models.find((m) => m.path === path)?.name ?? "it";
   const divider = <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />;
 
   return (
@@ -224,7 +233,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           <div key={`pickers-${hover}`} style={{ display: "contents" }}>
             {models.length > 0 && (
               <BarPicker label="Avatar" value={modelPath}
-                options={models.map((m) => ({ value: m.path, label: m.name }))}
+                options={models.map((m) => ({ value: m.path, label: labelled(m), group: pickEffect, wrap: true }))}
                 onChange={(path) => { if (path !== modelPath) onModel(path); }} />
             )}
             {presets.length > 0 && (
@@ -325,7 +334,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           </div>
           {!pickersInBar && models.length > 0 && (<>
             {divider}
-            <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Avatar</div>
+            <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Avatar · {pickEffect}</div>
             <div>
               {models.map((m) => {
                 const current = m.path === modelPath;
@@ -337,11 +346,16 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
                     style={{ ...item, cursor: current ? "default" : "pointer" }}
                     onClick={() => { if (!current) onModel(m.path); }}
                   >
-                    {current ? "✓ " : "\u00a0\u00a0\u00a0"}{m.name}
+                    {current ? "✓ " : "\u00a0\u00a0\u00a0"}{labelled(m)}
                   </div>
                 );
               })}
             </div>
+          </>)}
+          {activeBot && models.length > 0 && (<>
+            {pickersInBar && divider}
+            {modelPath !== avatar.pin && <div role="menuitem" style={item} onClick={() => avatar.pinTo(modelPath)}>{"\u00a0\u00a0\u00a0"}📌 Pin {nameOf(modelPath)} to {botName}</div>}
+            {avatar.pin && <div role="menuitem" style={item} onClick={avatar.unpin}>{"\u00a0\u00a0\u00a0"}Unpin · Use {nameOf(avatar.defaultPath)}</div>}
           </>)}
           {!pickersInBar && presets.length > 0 && (<>
             <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />

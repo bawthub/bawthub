@@ -69,7 +69,7 @@ export default function NavigationSettingsPage() {
             <div className="min-w-0">
               <h2 className="text-reading font-semibold text-[var(--text-primary)]">Favorites</h2>
               <p className="mt-1 text-caption text-[var(--text-secondary)]">
-                Pin up to 10 pages. They show as chips on Home and in the top bar.
+                Pin up to 10 pages. They show in the top bar.
               </p>
             </div>
             <Notice tone="info" size="sm">Active immediately. Refresh other tabs to see changes.</Notice>

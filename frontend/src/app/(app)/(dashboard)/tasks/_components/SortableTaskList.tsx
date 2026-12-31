@@ -24,6 +24,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { GripVertical } from "lucide-react";
 import TaskRow from "./TaskRow";
 import { agentsApi } from "@/app/tasks/api";
+import { MOUSE_DRAG_START_PX } from "@/lib/mouseDragStart";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { changeCachedTasks } from "@/app/tasks/taskEdits";
 import { createReorderReconciler } from "./reorderReconciler";
@@ -135,7 +136,7 @@ export default function SortableTaskList({
   }
 
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: MOUSE_DRAG_START_PX } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 120, tolerance: 12 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );

@@ -25,7 +25,7 @@ from bawthub.tts.utterance import (
     stream_engine_voice,
 )
 from bawthub.tts.voice_level import VoiceLevel, level_clip
-from bawthub.tts.voice_speed import saved_voice_config
+from bawthub.tts.voice_speed import default_speed, saved_voice_config
 
 router = APIRouter()
 MAX_AUDITION_CHARS = 400
@@ -83,9 +83,10 @@ async def voice_sample(body: PreviewRequest) -> Response:
         raise HTTPException(503, exc.detail) from exc
     text = (body.text or "").strip() or PREVIEW_TEXT
     # Keyed by what actually speaks, so a voice re-pointed elsewhere re-renders.
-    # A Moshi voice's saved speed or mix changes how the same path sounds.
+    # The site's speed, and a Moshi voice's saved speed or mix, change how the
+    # same voice sounds.
     level = VoiceLevel(template.provider_name, engine_voice)
-    key = f"{template.provider_name}\n{engine_voice}\n{level.gain:.2f}\n{text}"
+    key = f"{template.provider_name}\n{engine_voice}\n{level.gain:.2f}\n{default_speed()}\n{text}"
     if template.provider_name == "moshi":
         key += f"\n{saved_voice_config(engine_voice)}"
     cached = preview_cache.get(key)

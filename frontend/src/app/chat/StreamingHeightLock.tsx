@@ -52,8 +52,8 @@ const RELEASE_EVENT = "streaming-height-release";
 
 /** Give back height that folded away above the visible area (TASK-3962). The
  *  floor is for parse flicker: holding a real fold would leave the gap at the
- *  bottom and throw the visible lines up until it settled. */
-export function releaseStreamingHeight(el: Element, amount: number): void {
+ *  bottom and throw the visible lines up until it settled. All of it by default. */
+export function releaseStreamingHeight(el: Element, amount = Infinity): void {
   el.closest("[data-streaming-height-lock]")?.dispatchEvent(new CustomEvent<number>(RELEASE_EVENT, { detail: amount }));
 }
 

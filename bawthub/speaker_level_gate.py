@@ -20,6 +20,9 @@ import numpy as np
 DEFAULT_MARGIN_DB = 15.0
 ENV_MARGIN_DB = "VOICE_SPEAKER_GATE_DB"
 SILENCE_DB = -100.0
+# TASK-4832: a microphone giving less than this is muted or sending digital
+# silence (about 3 steps of 16-bit audio). No voice is this quiet, whoever it is.
+NO_SOUND_DB = -80.0
 # How much audio around a word's start counts as that word. The STT reports a
 # start up to ~0.35 s after the word's sound begins.
 WORD_WINDOW_BEFORE_SEC = 0.4
@@ -111,6 +114,15 @@ class SpeakerLevelGate:
         recovery = min(RECOVERY_MAX_DB, max(0.0, idle) * RECOVERY_DB_PER_SEC)
         return reference - recovery - self.margin_db
 
+    def voice_in_last(self, seconds: float, now_sec: float) -> bool:
+        """Audio at the caller's level arrived in the last ``seconds``; False
+        while that level isn't known."""
+        threshold = self.threshold_db(now_sec)
+        return (
+            threshold is not None
+            and self.peak_db(now_sec - seconds, now_sec) >= threshold
+        )
+
     def word_level_db(self, word_start_sec: float) -> float:
         return self.peak_db(
             word_start_sec - WORD_WINDOW_BEFORE_SEC,
@@ -157,6 +169,20 @@ class SpeakerLevelGate:
         sound = self.ended_sound(word_start_sec)
         return level if sound is None else max(level, self.peak_db(*sound))
 
+    def no_sound(self, word_start_sec: float) -> bool:
+        """The recognizer made this word up: the mic gave nothing it could be.
+
+        Needs no caller's level, so it also covers a call's first word. Looks
+        back as far as a word reported late can have been said.
+        """
+        return (
+            self.peak_db(
+                word_start_sec - MAX_WORD_LATE_SEC - ENDED_SOUND_SEC,
+                word_start_sec + WORD_WINDOW_AFTER_SEC,
+            )
+            < NO_SOUND_DB
+        )
+
     def accept_word(self, word_start_sec: float) -> bool:
         """Decide whether a transcribed word is the caller; learn if it is."""
         if not any(
@@ -168,6 +194,8 @@ class SpeakerLevelGate:
             # TASK-2826: no input recorded around this word means its time
             # doesn't line up with ours; with no level to judge, let it in.
             return True
+        if self.no_sound(word_start_sec):
+            return False
         level = self.judged_level_db(word_start_sec)
         threshold = self.threshold_db(word_start_sec)
         if threshold is not None and level < threshold:

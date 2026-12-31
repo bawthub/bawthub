@@ -6,6 +6,10 @@ the new bot's voice and which of its conversations is open. Then the old bot's
 reply ends early, its turn left to finish on its own, and in one step the call is
 the new bot's.
 
+The call itself says who is on now (TASK-4754). The bot isn't asked for that: it may be
+in the middle of long work, which goes on. The line is the call's, so it is never kept
+as the bot's message; the bot is told of it with the caller's first words.
+
 Until that step the words said still belong to the old bot; nothing is sent to
 either one meanwhile, so each word goes out exactly once.
 """
@@ -23,7 +27,12 @@ from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
 import bawthub.openai_realtime_api_events as ora
-from bawthub.bot_profile import call_bot_profile, has_live_voice, is_private
+from bawthub.bot_profile import (
+    call_bot_profile,
+    is_private,
+    pickup_line,
+    usual_speaker,
+)
 from bawthub.call_windows import call_windows
 from bawthub.llm.llm_utils import stop_read
 from bawthub.reply import Reply
@@ -52,8 +61,8 @@ Refused = Literal[
 class _Pending:
     bot_id: str
     agent_bot: bool
-    live_voice: bool
-    # Lets the new bot speak first. None when picked by hand: it only listens.
+    speaker: ora.Speaker
+    # Carries the old bot's note. None when picked by hand.
     ticket: str | None
     bare_ticket: str | None
     switch_id: str = field(default_factory=lambda: uuid.uuid4().hex)
@@ -75,6 +84,9 @@ class CallSwitch:
         self._tasks: set[asyncio.Task[None]] = set()
         # Goes out with the first message to the bot this call was moved to.
         self.ticket: str | None = None
+        # What the call said when that bot came on, once it has said it.
+        self.pickup_said: str | None = None
+        self._moved_by = ""  # the move that put this bot on the call
         self._last_pick = ""
 
     def can_go_to(self, profile: dict[str, Any] | None) -> bool:
@@ -105,6 +117,10 @@ class CallSwitch:
     def asked_in(self, message_ids: list[str]) -> bool:
         return any(message_id in self._asked for message_id in message_ids)
 
+    def brought_by(self, switch_id: str) -> bool:
+        """Whether the call is still where this move put it."""
+        return self._pending is None and self._moved_by == switch_id
+
     def ticket_used(self, ticket: str) -> None:
         if self.ticket == ticket:
             self.ticket = None
@@ -114,7 +130,7 @@ class CallSwitch:
         bot_id: str,
         *,
         agent_bot: bool,
-        live_voice: bool,
+        speaker: ora.Speaker,
         ticket: str | None,
         bare_ticket: str | None,
     ) -> Refused | None:
@@ -122,7 +138,7 @@ class CallSwitch:
         if self._pending is not None:
             return "busy"
         pending = self._pending = _Pending(
-            bot_id, agent_bot, live_voice, ticket, bare_ticket
+            bot_id, agent_bot, speaker, ticket, bare_ticket
         )
         await self._call.output_queue.put(
             ora.BawtHubCallSwitchPrepare(switch_id=pending.switch_id, bot_id=bot_id)
@@ -166,7 +182,7 @@ class CallSwitch:
             reason = await self.request(
                 bot_id,
                 agent_bot=bool(profile.get("agent_backend")),
-                live_voice=has_live_voice(profile),
+                speaker=usual_speaker(profile),
                 ticket=None,
                 bare_ticket=None,
             )
@@ -188,7 +204,8 @@ class CallSwitch:
 
     def cancel(self) -> None:
         """The caller chose a bot by hand meanwhile."""
-        self.ticket = None
+        self.ticket = self.pickup_said = None
+        self._moved_by = ""
         self._asked.clear()
         if self._pending is not None:
             self._settle(self._pending)
@@ -223,7 +240,7 @@ class CallSwitch:
                     await call.change_bot(
                         pending.bot_id,
                         agent_bot=pending.agent_bot,
-                        live_voice=pending.live_voice,
+                        speaker=pending.speaker,
                         voice=page.voice,
                         speech_rate=page.bot_speed,
                         session_id=page.session_id,
@@ -231,6 +248,7 @@ class CallSwitch:
                     call_windows.call_changed_bot(call.page_id, pending.bot_id)
                     call_follow.follow_call(call.user_id or "", pending.bot_id)
                     self._asked.clear()
+                    self._moved_by, self.pickup_said = pending.switch_id, None
                     self.ticket = pending.bare_ticket if private else pending.ticket
                     await call.output_queue.put(
                         ora.BawtHubCallSwitched(
@@ -242,10 +260,11 @@ class CallSwitch:
             acting = bool(pending.waiting)
             self._settle(pending)
         logger.info("Call moved to bot=%s", pending.bot_id)
-        if call.tts_mode:
-            await call.prepare_voice()
-        if not acting and not by_hand:
-            await call.generate_response(opening=True)
+        if not call.tts_mode:
+            return
+        await call.prepare_voice()
+        if not acting and (line := await pickup_line(pending.bot_id)):
+            await call.generate_response(line, pickup_for=pending.switch_id)
 
     async def _let_finish(self, reply: Reply, last_words_sec: float) -> None:
         """End the reply after the words it has said so far."""
@@ -365,7 +384,7 @@ async def switch_call(body: SwitchRequest) -> dict[str, Any]:
     reason = await asked.switch.request(
         body.to_bot,
         agent_bot=bool(profile.get("agent_backend")),
-        live_voice=has_live_voice(profile),
+        speaker=usual_speaker(profile),
         ticket=body.ticket,
         bare_ticket=body.bare_ticket,
     )

@@ -5,7 +5,7 @@ import { resolveActor } from "../lib/agentActivity";
 import { resolveTaskId } from "../lib/taskLookup";
 import { prisma } from "../lib/prisma";
 import * as taskStore from "../lib/taskStore";
-import { taskTextSearchOr } from "../lib/taskTextSearch";
+import { normalizeLabel } from "@/lib/taskLabels";
 import { parseImageUrlsEdit } from "../lib/taskImageEdits";
 import { parseSpecArtifacts, parseSpecArtifactsEdit, type SpecArtifact } from "@/lib/taskSpecArtifacts";
 import { applyImageLabelsEdit, parseImageLabelsEdit } from "@/lib/taskImageLabels";
@@ -51,6 +51,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const projectId = c.req.query("projectId");
     const agentBotId = c.req.query("agentBotId");
     const q = c.req.query("q")?.trim() || null;
+    const label = normalizeLabel(c.req.query("label") ?? "") || null;
     // TASK-1380: focused=true lists the focus order (default sort=focus);
     // focused=false lists unfocused tasks.
     const focusedParam = c.req.query("focused");
@@ -99,9 +100,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     if (focusedParam !== undefined) where.focusRank = focusedParam === "true" ? { not: null } : null;
     if (archivedParam !== undefined) where.archivedAt = archivedParam === "true" ? { not: null } : null;
 
-    if (q) {
-      where.OR = taskTextSearchOr(q);
-    }
+    const search = q ? await taskStore.taskSearchWhere(q) : null;
+    if (search) Object.assign(where, search.where);
+    if (label) where.AND = [{ labels: { has: label } }];
 
     const orderBy: Prisma.AgentTaskOrderByWithRelationInput[] =
       sort === "position"
@@ -110,10 +111,10 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
           ? [{ focusRank: { sort: "asc", nulls: "last" } }, { focusedAt: "asc" }, { id: "asc" }]
           : [{ updatedAt: "desc" }];
 
-    const { tasks, total } = sort === "relevance" && q
+    const { tasks, total } = sort === "relevance" && search
       ? await taskStore.listTasksByRelevance({
         where: where as Prisma.AgentTaskWhereInput,
-        query: q,
+        query: search.text,
         take: limit,
         skip: offset,
       })
@@ -128,13 +129,12 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       ...t,
       url: `/tasks/tasks/${t.shortId}`,
     }));
-    // focusFilter and archiveFilter echo the filters this server applied
-    // (null = none), always present, so a client can tell it from a server
-    // that predates TASK-1380 and silently ignores ?focused= or ?archived=
-    // (even on an empty list).
+    // focusFilter, archiveFilter and labelFilter echo the filters this server
+    // applied (null = none), always present, so a client can tell it from an
+    // older server that silently ignores one (even on an empty list).
     const focusFilter = focusedParam === undefined ? null : focusedParam === "true";
     const archiveFilter = archivedParam === undefined ? null : archivedParam === "true";
-    return c.json({ tasks: tasksWithUrls, total, focusFilter, archiveFilter });
+    return c.json({ tasks: tasksWithUrls, total, focusFilter, archiveFilter, labelFilter: label });
   });
 
   // POST /api/tasks/tasks
@@ -190,7 +190,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       );
     }
 
-    const coordinator = await requestedCoordinator(createActor, fields.value.coordinatorBotId, agentBotId, null);
+    const coordinator = await requestedCoordinator(fields.value.coordinatorBotId, Boolean(agentBotId), null);
     if (!coordinator.ok) return c.json({ error: coordinator.error }, coordinator.status);
 
     let position = 0;
@@ -208,6 +208,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         description: description ?? null,
         outcome: outcome ?? null,
         imageUrls,
+        labels: fields.value.labels,
         ...(createdLabels.labels && { imageLabels: createdLabels.labels }),
         status: status ?? "QUEUED",
         blockedReason: rawBlockedReason,
@@ -398,7 +399,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     }
 
     const coordinator = await requestedCoordinator(
-      patchActor, fields.value.coordinatorBotId, agentBotId !== current.agentBotId ? agentBotId : undefined, current.coordinatorBotId,
+      fields.value.coordinatorBotId,
+      Boolean(previewOwner) && (previewOwner !== current.agentBotId || (status !== undefined && status !== current.status)),
+      current.coordinatorBotId,
     );
     if (!coordinator.ok) return c.json({ error: coordinator.error }, coordinator.status);
 
@@ -627,8 +630,8 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   });
 }
 
-/** A sent or refused handoff moved the card after the write: show it as it now stands. */
+/** A sent, refused or unneeded handoff moved the card after the write: show it as it now stands. */
 async function afterHandoff<T extends { id: string }>(task: T, handoff: HandoffResult | null): Promise<T> {
-  if (handoff?.state !== "delivered" && handoff?.state !== "failed") return task;
+  if (!handoff || handoff.state === "queued_behind" || handoff.state === "held") return task;
   return ((await taskStore.getTaskFull(task.id)) as T | null) ?? task;
 }

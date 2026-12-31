@@ -1,5 +1,6 @@
 "use client";
 
+import { SecretField } from "@/lib/ui/SecretField";
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/lib/ui";
@@ -97,8 +98,8 @@ function TokenForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () =
     <form onSubmit={(e) => void submit(e)} className="space-y-2" autoComplete="off">
       <label className="block space-y-1 text-body text-white/80">
         <span>Hugging Face token</span>
-        <input
-          type="password" name="hf-token" value={value} autoComplete="off" spellCheck={false} placeholder="hf_…"
+        <SecretField
+          value={value} placeholder="hf_…"
           onChange={(e) => { setValue(e.target.value); setResult(null); }}
           aria-invalid={result !== null} aria-describedby={result ? "voice-cloning-token-error" : undefined}
           className="min-h-11 w-full rounded-md border border-white/15 bg-black/25 px-3 font-mono text-body text-white focus:border-cyan-300/60 focus:outline-none"

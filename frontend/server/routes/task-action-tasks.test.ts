@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { Prisma, TaskStatus } from "@prisma/client";
 import type { AppEnv } from "../lib/env";
 import type { BotActionTasks } from "@/lib/botActionTasks";
-import type { TurnTask } from "./task-fleet";
+import type { TurnTask } from "../lib/turnTasks";
 
 const task = (n: number, status: TaskStatus, owner: string | null = "sample", archivedAt: Date | null = null) => ({
   id: `row-${n}`, shortId: `TASK-${n}`, title: `Title ${n}`, status, agentBotId: owner, archivedAt,

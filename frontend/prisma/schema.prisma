@@ -8,9 +8,9 @@ datasource db {
   extensions = [vector]
 }
 
-// Chat slash-commands, editable at runtime (add-on-demand). Seeded from the
-// former hardcoded SLASH_COMMANDS array; the client falls back to that array
-// if the table is empty or the fetch fails.
+// Slash commands someone saved: their own, and built-ins they changed. The
+// built-ins themselves live in code (src/lib/appActions.ts) and are never
+// stored here (TASK-4896).
 model SlashCommand {
   id          String   @id @default(cuid())
   trigger     String   @unique
@@ -30,6 +30,13 @@ model SlashCommand {
   updatedAt   DateTime @default(now()) @updatedAt
 
   @@index([sortOrder])
+}
+
+// Built-in slash commands this install removed, or replaced with a saved copy
+// in SlashCommand. Holds no name, so it never keeps a name from being used.
+model RemovedSlashCommand {
+  actionId  String   @id
+  createdAt DateTime @default(now())
 }
 
 model UnraidContainer {
@@ -460,6 +467,7 @@ model WebPushSubscription {
   entityId    String
   endpoint    String    @unique
   p256dh      String
+  /// iPhone app: the key its notifications are sealed with for the relay; empty when it didn't turn that on (TASK-4766).
   auth        String
   apnsTopic   String?
   appServer   String?
@@ -588,6 +596,8 @@ model AgentTask {
   // { [url]: { role: "requirement" | "result" | "history", caption?: string } }.
   // An image without an entry is Unsorted (legacy, unknown provenance).
   imageLabels Json        @default("{}")
+  // TASK-4931: free-form labels anyone can put on the card, in their stored spelling (src/lib/taskLabels.ts).
+  labels     String[]     @default([])
   status     TaskStatus   @default(QUEUED)
   // TASK-1368: what the operator must do or decide. Non-null exactly while status is
   // BLOCKED: the API requires it on entry and every exit clears it (server/lib/taskWrites/rows.ts).
@@ -609,6 +619,8 @@ model AgentTask {
   agentBotId String?
   // TASK-4685: the bot that checks the finished work (server/lib/taskCoordinator.ts); never agentBotId.
   coordinatorBotId String?
+  // TASK-4811: when that bot was given the card; equal coordinators take turns by it.
+  coordinatorSetAt DateTime?
   // Internal dispatch-attempt identity; lifecycle/response/owner writes clear it.
   dispatchClaimId String?
   createdAt  DateTime     @default(now())
@@ -1139,6 +1151,9 @@ model MonitorEpisode {
   wakeAttemptAt DateTime?
   /// The exact wake request in flight; resent unchanged until accepted.
   wakePending Json?
+  /// TASK-4894: when phones were told it is down, and that it is back.
+  pushedAt   DateTime?
+  recoveryPushedAt DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @default(now()) @updatedAt
 

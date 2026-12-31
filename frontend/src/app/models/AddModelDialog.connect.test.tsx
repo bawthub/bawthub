@@ -51,7 +51,7 @@ async function open(t: test.TestContext, start: { provider: string; accessKey?: 
   /** The model's own row, by its id. */
   const model = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(b => b.textContent!.includes("sample/model-a"));
   const type = async (value: string) => {
-    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="password"]');
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[data-secret-field]');
     assert.ok(input, "a field for the key");
     await act(async () => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);

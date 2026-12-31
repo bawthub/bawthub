@@ -6,7 +6,7 @@ import type { HomeRowConfig, HomeTileConfig } from "@/lib/navigation/types";
 import { moveTile, resolveTargetRowId } from "./homeRows";
 
 const tile = (id: string): HomeTileConfig => ({ id, target: { kind: "DESTINATION", destinationKey: `k.${id}` } } as HomeTileConfig);
-const row = (id: string, ids: string[]): HomeRowConfig => ({ id, label: id, columns: 4, tileSize: "standard", items: ids.map(tile) });
+const row = (id: string, ids: string[]): HomeRowConfig => ({ id, label: id, columns: 4, items: ids.map(tile) });
 const ids = (rows: HomeRowConfig[], rowId: string) => rows.find((r) => r.id === rowId)!.items.map((item) => item.id);
 
 test("dragging forward within a row lands on the target slot", () => {

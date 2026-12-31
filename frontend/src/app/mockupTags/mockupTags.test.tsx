@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import test, { after, before } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { Window } from "happy-dom";
-import { APP_STYLES_MARK, closeSelfClosing, dedent, expandPage, fillAppStyles, hasMockupTags, type RenderTag } from "./expand";
+import { APP_STYLES_MARK, closeSelfClosing, dedent, expandPage, fillAppStyles, FRAME_HEAD_END, hasMockupTags, type RenderTag } from "./expand";
 import { SCREEN_SCRIPT } from "./innerScroll";
 
 const window = new Window({ url: "http://localhost/" });
@@ -157,6 +157,24 @@ test("a page shows each state in a phone and a desktop frame", () => {
   assert.doesNotMatch(frames[1], /data-phone-nav/);
   const after = doc.querySelector('[data-bh-state="After"]');
   assert.match(after?.getAttribute("data-bh-phone") ?? "", /shared.*two/);
+});
+
+test("the page's own styles reach every frame from above, inside or below it", () => {
+  const css = '<style>.mine>b{content:"&"}</style>';
+  const page = "<bh-page><bh-state name=\"A\">a</bh-state><bh-state name=\"B\">b</bh-state></bh-page>";
+  const inside = page.replace("<bh-page>", `<bh-page>${css}`);
+  for (const source of [`${css}${page}`, inside, `${page}${css}`, `${css}${page}${page}`]) {
+    const doc = new DOMParser().parseFromString(expandPage(source, draw), "text/html");
+    const frames = Array.from(doc.querySelectorAll("iframe"), (el) => el.getAttribute("srcdoc") ?? "");
+    assert.equal(frames.length, source.split("<bh-page>").length * 2 - 2);
+    for (const frame of frames) {
+      assert.equal(frame.split(css).length, 2, "once per frame");
+      assert.ok(!frame.includes(".bh-frames{"), "not the frames' own scaffolding");
+    }
+    if (source === inside) continue;
+    // The picker reuses the first frame's head, so the other states have the styles too.
+    for (const frame of frames) assert.ok(frame.indexOf(css) < frame.indexOf(FRAME_HEAD_END));
+  }
 });
 
 test("a page's note can be opened in full, with or without states", () => {

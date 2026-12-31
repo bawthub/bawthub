@@ -34,6 +34,7 @@ import { BotAvatar } from "@/lib/bots/BotAvatar";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, STATUS_ORDER } from "@/app/tasks/taskStatus";
 import { PRIORITY_META } from "@/app/tasks/taskPriority";
+import { TaskLabels } from "@/app/tasks/TaskLabels";
 import type { AllTasksRow } from "./useTasksGrid";
 import { compareTaskIds } from "./taskIdSort";
 import { useAllTasksView } from "../all/allTasksView";
@@ -161,6 +162,10 @@ function ShortIdCell({ data, context }: ICellRendererParams<AllTasksRow> & { con
     </button>
   );
 }
+function LabelsCell({ data }: ICellRendererParams<AllTasksRow>) {
+  // One line tall (1lh): the grid centers cells by line height, which chips don't follow.
+  return <TaskLabels labels={data?.labels} max={2} oneLine className="h-[1lh]" />;
+}
 function BoolCell({ value }: ICellRendererParams<AllTasksRow, boolean>) {
   return <span className={value ? "text-emerald-400" : "text-white/25"}>{value ? "✓" : "—"}</span>;
 }
@@ -225,6 +230,7 @@ export default function AllTasksTable({ rows, bots, colorMap, onOpenTask: openTa
       },
     },
     { field: "project.name", headerName: "Project", width: 170, cellRenderer: ProjectCell, valueGetter: (p) => p.data?.project?.name ?? "" },
+    { colId: "labels", headerName: "Labels", width: 190, cellRenderer: LabelsCell, valueGetter: (p) => p.data?.labels.join(", ") ?? "" },
     {
       colId: "steps", headerName: "Steps", width: 130, cellRenderer: StepsCell,
       valueGetter: (p: ValueGetterParams<AllTasksRow>) => (p.data?.stepsTotal ? p.data.stepsDone / p.data.stepsTotal : -1),
@@ -302,7 +308,12 @@ export default function AllTasksTable({ rows, bots, colorMap, onOpenTask: openTa
           onColumnVisible={persistColumns}
           onColumnPinned={persistColumns}
           onSortChanged={persistColumns}
-          onRowClicked={(event) => { if (event.data) openTask(event.data.id); }}
+          onRowClicked={(event) => {
+            // The grid listens below React, so a label's stopPropagation doesn't reach it.
+            const target = event.event?.target;
+            if (target instanceof Element && target.closest("[data-task-label]")) return;
+            if (event.data) openTask(event.data.id);
+          }}
         />
       </div>
     </div>

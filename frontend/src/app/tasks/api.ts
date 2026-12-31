@@ -4,6 +4,7 @@ import { notifyTimelineWrite } from "../chat/timeline/timelineEvents";
 import type { BotActionTasks } from "@/lib/botActionTasks";
 import type { FocusOp } from "@/lib/taskFocus";
 import type { ImageLabelChange } from "@/lib/taskImageLabels";
+import type { LabelCount } from "@/lib/taskLabels";
 import type { AgentActivity } from "@/lib/taskActivity";
 export type { AgentActivity } from "@/lib/taskActivity";
 
@@ -46,6 +47,8 @@ export interface AgentTask {
   waitingSince?: string | null;
   /** TASK-4685: the bot that checks the finished work; null = the app picks one at REVIEW. */
   coordinatorBotId?: string | null;
+  /** TASK-4931: free-form labels, in the order they were added. */
+  labels: string[];
   /** TASK-1422: stored "Where to look" links, read with readCheckLinks (@/lib/taskCheckLinks). */
   checkLinks?: unknown;
   /** TASK-3558: Playground artifacts that are the design spec, read with readSpecArtifacts (@/lib/taskSpecArtifacts). */
@@ -317,6 +320,9 @@ export const agentsApi = {
       init,
     ),
 
+  /** TASK-4931: every label in use, most used first. */
+  listLabels: (init?: { signal?: AbortSignal }) => requestTask<{ labels: LabelCount[] }>("/api/tasks/labels", init),
+
   getTask: (id: string, init?: RequestInit) =>
     requestTask<AgentTask>(`/api/tasks/tasks/${id}`, init),
 
@@ -339,7 +345,7 @@ export const agentsApi = {
     }),
 
   /** `hold`: the server doesn't message the bot this write gives the card to; the caller does. */
-  updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "outcome" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "coordinatorBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { hold?: boolean; imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
+  updateTask: (id: string, data: Partial<Pick<AgentTask, "title" | "description" | "outcome" | "status" | "priority" | "response" | "modelId" | "projectId" | "agentBotId" | "coordinatorBotId" | "imageUrls" | "planned" | "blockedReason" | "waitingOn" | "waitingReason">> & { hold?: boolean; labelsAdd?: string[]; labelsRemove?: string[]; imageUrlsAdd?: string[]; imageUrlsRemove?: string[]; imageLabelsSet?: Record<string, ImageLabelChange>; replaceResults?: boolean; dependsOnIds?: string[]; position?: number; focus?: FocusOp; archived?: boolean }) =>
     requestTask<AgentTask>(`/api/tasks/tasks/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
@@ -352,7 +358,7 @@ export const agentsApi = {
     }),
 
   /** TASK-1679: archive the confirmed `ids` the board scope still puts in Done, any age. */
-  archiveAllDone: (scope: { ids: readonly string[]; view: string; q: string; project: string; bot: string; priority: string }) =>
+  archiveAllDone: (scope: { ids: readonly string[]; view: string; q: string; project: string; bot: string; priority: string; label?: string }) =>
     requestTask<BulkArchiveResult>("/api/tasks/tasks/archive-all", {
       method: "POST",
       body: JSON.stringify(scope),

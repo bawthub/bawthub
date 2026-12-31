@@ -65,7 +65,8 @@ test("an API key's usage account is found from the key; the chat offers its firs
 test("X reuses masked key flow with bearer label, instructions and console link", () => {
   const html = renderToStaticMarkup(<ApiKeyFlow providerId="x" credentialLabel={descriptor.credential_label}
     credentialHelp={descriptor.credential_help} setupUrl={descriptor.setup_url} />);
-  assert.match(html, /type="password"/);
+  assert.match(html, /<input[^>]*data-secret-field=""/);
+  assert.doesNotMatch(html, /type="password"/);
   assert.match(html, /for="provider-key-x"/);
   assert.match(html, /aria-label="Bearer token"/);
   assert.match(html, /Searches spend X API credits/);
@@ -127,7 +128,7 @@ test("GitHub PAT reuses masked credentials and never displays inference credit",
   assert.doesNotMatch(html, /API credit left/);
   const form = renderToStaticMarkup(<ApiKeyFlow providerId="github"
     credentialLabel={github.credential_label} credentialHelp={github.credential_help} />);
-  assert.match(form, /type="password"/);
+  assert.match(form, /<input[^>]*data-secret-field=""/);
   assert.match(form, /GitHub personal access token/);
   assert.match(form, /Contents: Read/);
 });

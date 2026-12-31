@@ -60,8 +60,8 @@ export function MediaModelPicker({ kind, use, value, onPick, onClose, onAddModel
 
   return (
     <ModelPickerShell query={query} onQuery={setQuery} onClose={onClose} onAddModel={onAddModel}
-      subtitle={studio ? `For ${words.many} you make in Studio` : kind === "image" ? "Default for pictures · bots, selfies and Studio" : "Default for video · used by Studio"}
-      footerNote={`${studio ? "Only changes Studio. The default for bots is in Settings → Models." : `Applies from the next ${words.one}.`}${facts && kind === "image" ? " Times come from your own recent pictures. A price shows only if the provider's model list includes it." : ""}`}>
+      subtitle={studio ? `For ${words.many} you make in Media` : kind === "image" ? "Default for pictures · bots, selfies and Media" : "Default for video · used by Media"}
+      footerNote={`${studio ? "Only changes Media. The default for bots is in Settings → Models." : `Applies from the next ${words.one}.`}${facts && kind === "image" ? " Times come from your own recent pictures. A price shows only if the provider's model list includes it." : ""}`}>
       {studio && !needle && fallback ? <div className="mb-1">
         <PickerRow title={`Default · ${fallback.display_name}`} selected={!current && !hasEnded(fallback)} disabled={hasEnded(fallback)}
           detail={modelWarning(fallback) ? amber(modelWarning(fallback)!) : "Follows Settings → Models"} onClick={() => pick(null)} />

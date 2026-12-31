@@ -21,7 +21,7 @@ export function ForYouMark() {
 /** "via" when that bot is to tell the user, which a phone's card leaves to the body; "for" when only it is woken. */
 function OtherBot({ slug, how }: { slug: string; how: "for" | "via" }) {
   const { name } = useRelayParty(slug);
-  return <span title={`Wakes ${name}`} className={`max-w-[30%] truncate text-tool-header text-white/85 ${how === "via" ? "min-w-0 @max-[28rem]/tool-card:hidden" : "shrink-0"}`}>{how} {name}</span>;
+  return <span title={`Wakes ${name}`} className={`min-w-0 max-w-[30%] truncate text-tool-header text-white/85 ${how === "via" ? "@max-[28rem]/tool-card:hidden" : ""}`}>{how} {name}</span>;
 }
 
 /** Beside a schedule_wakeup chip. A bot waking itself has no mark: the chat already says which bot. */

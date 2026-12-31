@@ -1,3 +1,4 @@
+import { SecretField } from "@/lib/ui/SecretField";
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { useSaveSection } from "@/lib/ui/SaveBar";
 import { useState } from "react";
@@ -74,7 +75,7 @@ export default function IntegrationCard({ item, returnTo, onChanged }: { item: I
     {editing && <form onSubmit={(event) => void save(event)} className="space-y-3">
       <p className="text-body leading-6 text-white/75">One-time application setup: enter a Google Web application OAuth client. Register the exact callback URL below in Google Cloud. Account authorization follows after saving.</p>
       <label className="block space-y-1 text-body text-white/75"><span>OAuth client ID</span><input className={input} value={clientId} onChange={(e) => setClientId(e.target.value)} required autoComplete="off" /></label>
-      <label className="block space-y-1 text-body text-white/75"><span>Client secret {item.client.has_client_secret ? "(leave blank to keep stored secret)" : ""}</span><input type="password" className={input} value={secret} onChange={(e) => setSecret(e.target.value)} required={!item.client.has_client_secret} autoComplete="new-password" /></label>
+      <label className="block space-y-1 text-body text-white/75"><span>Client secret {item.client.has_client_secret ? "(leave blank to keep stored secret)" : ""}</span><SecretField className={input} value={secret} onChange={(e) => setSecret(e.target.value)} required={!item.client.has_client_secret} /></label>
       <label className="block space-y-1 text-body text-white/75"><span>Authorized redirect URI</span><input type="url" className={input} value={redirect} onChange={(e) => setRedirect(e.target.value)} required /></label>
       <p className="break-all text-body text-white/60">Requested {keep ? "Keep" : item.label} permissions: {item.scopes?.join(", ")}</p>
       <div className="flex flex-wrap gap-2"><button type="submit" className={button} disabled={busy}>{busy ? "Saving…" : "Save OAuth configuration"}</button>{item.configured && <button type="button" className={button} disabled={busy} onClick={() => { reset(); setError(null); setEditing(false); }}>Cancel</button>}</div>

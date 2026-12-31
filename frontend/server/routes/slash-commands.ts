@@ -1,21 +1,18 @@
 import { Hono } from "hono";
 import { prisma } from "../lib/prisma";
 import type { AppEnv } from "../lib/env";
-import { isHousePreview } from "../lib/isHousePreview";
-import { isReservedSlashTrigger } from "@/lib/reservedSlashTriggers";
-import { isAppActionId } from "@/lib/appActions";
-import { DEFAULT_SLASH_RECORDS } from "@/lib/slashCommandRecords";
+import { applyOnce } from "../lib/dataChanges/applyOnce";
+import { BUILT_IN_SLASH_COMMANDS_CHANGE, moveBuiltInSlashCommands } from "../lib/dataChanges/builtInSlashCommands";
+import { findAppAction, isAppActionId } from "@/lib/appActions";
+import { builtInActionId, type SavedSlashCommands, type SlashCommandRecord } from "@/lib/slashCommandRecords";
 
 /**
- * Slash-command CRUD — runtime-editable chat commands (add-on-demand).
- *
- * The table is seeded once from DEFAULT_SLASH_RECORDS,
- * which the client also shows as its offline fallback.
+ * Saved slash commands. The built-ins live in code (src/lib/appActions.ts) and
+ * are merged in by the client (src/lib/slashCommands.ts); this stores the
+ * user's own commands and which built-ins they removed. A built-in is
+ * addressed as `builtin:<action id>`: changing one saves a copy and retires
+ * the original together, deleting one only retires it (TASK-4896).
  */
-
-function reservedTriggerError(trigger: string): string {
-  return `/${trigger} is built in and can't be used for a custom command`;
-}
 
 /** Normalize an optional app-action binding: null/"" clears it; unknown ids are invalid. */
 function parseActionId(raw: unknown): { ok: true; value: string | null } | { ok: false } {
@@ -41,34 +38,62 @@ function normalizeTrigger(raw: unknown): string {
 }
 
 /** The slice of Prisma this router uses; injectable for route tests. */
-export type SlashCommandDb = Pick<typeof prisma, "slashCommand" | "$transaction">;
+export type SlashCommandDb = Pick<typeof prisma, "slashCommand" | "removedSlashCommand" | "$transaction">;
 
-async function seedIfEmpty(db: SlashCommandDb) {
-  if (isHousePreview()) return;
-  const count = await db.slashCommand.count();
-  if (count > 0) return;
-  await db.slashCommand.createMany({
-    data: DEFAULT_SLASH_RECORDS.map((d) => ({ ...d, args: d.args ?? undefined })),
-    skipDuplicates: true,
-  });
+const nextSortOrder = async (tx: Pick<SlashCommandDb, "slashCommand">) =>
+  ((await tx.slashCommand.aggregate({ _max: { sortOrder: true } }))._max.sortOrder ?? -1) + 1;
+
+/** The columns of a new command, or why it can't be saved. */
+function newCommand(body: Record<string, unknown>) {
+  const trigger = normalizeTrigger(body.trigger);
+  const template = String(body.template ?? "").trim();
+  if (!trigger) return { error: "trigger is required" };
+  const actionId = parseActionId(body.actionId);
+  if (!actionId.ok) return { error: "Unknown action" };
+  const invalid = bindingError({ template, actionId: actionId.value });
+  if (invalid) return { error: invalid };
+  return {
+    data: {
+      trigger,
+      title: String(body.title ?? trigger).trim() || trigger,
+      description: String(body.description ?? "").trim(),
+      template,
+      promptShort: body.promptShort ? String(body.promptShort).trim() : null,
+      color: String(body.color ?? "text-white/70").trim() || "text-white/70",
+      icon: String(body.icon ?? "Sparkles").trim() || "Sparkles",
+      args: Array.isArray(body.args) && body.args.length ? body.args : undefined,
+      actionId: actionId.value,
+    },
+  };
 }
 
-export function createSlashCommandRoutes(db: SlashCommandDb = prisma) {
-  const routes = new Hono<AppEnv>();
-  let seed: Promise<void> | undefined;
-  const ensureSeeded = () => {
-    seed ??= seedIfEmpty(db).catch((error) => { seed = undefined; throw error; });
-    return seed;
-  };
+const retire = (tx: Pick<SlashCommandDb, "removedSlashCommand">, actionId: string) =>
+  tx.removedSlashCommand.createMany({ data: [{ actionId }], skipDuplicates: true });
 
-  // GET — list all commands (seeds defaults on first call).
+/** Lists read before the built-ins moved to code would show two of each. */
+const builtInsMoved = () => applyOnce(BUILT_IN_SLASH_COMMANDS_CHANGE, moveBuiltInSlashCommands);
+
+export function createSlashCommandRoutes(db: SlashCommandDb = prisma, ready: () => Promise<void> = builtInsMoved) {
+  const routes = new Hono<AppEnv>();
+  // Before a write too: a first saved row would make an untouched list look used.
+  routes.use("/api/preferences/slash-commands/*", async (c, next) => {
+    try {
+      await ready();
+    } catch (err) {
+      console.error("slash commands: one-time change failed:", err);
+      return c.json({ error: "Slash commands aren't ready yet. Try again." }, 503);
+    }
+    await next();
+  });
+
+  // GET — the saved commands, and the built-ins that are gone.
   routes.get("/api/preferences/slash-commands", async (c) => {
     try {
-      await ensureSeeded();
-      const commands = await db.slashCommand.findMany({
-        orderBy: [{ sortOrder: "asc" }, { trigger: "asc" }],
-      });
-      return c.json({ commands });
+      const [commands, removed] = await Promise.all([
+        db.slashCommand.findMany({ orderBy: [{ sortOrder: "asc" }, { trigger: "asc" }] }),
+        db.removedSlashCommand.findMany({ select: { actionId: true } }),
+      ]);
+      return c.json({ commands: commands as unknown as SlashCommandRecord[], removed: removed.map((row) => row.actionId) } satisfies SavedSlashCommands);
     } catch (err) {
       console.error("GET /api/preferences/slash-commands error:", err);
       return c.json({ error: "Failed to load slash commands" }, 500);
@@ -79,29 +104,9 @@ export function createSlashCommandRoutes(db: SlashCommandDb = prisma) {
   routes.post("/api/preferences/slash-commands", async (c) => {
     try {
       const body = await c.req.json();
-      const trigger = normalizeTrigger(body.trigger);
-      const template = String(body.template ?? "").trim();
-      if (!trigger) return c.json({ error: "trigger is required" }, 400);
-      if (isReservedSlashTrigger(trigger)) return c.json({ error: reservedTriggerError(trigger) }, 400);
-      const actionId = parseActionId(body.actionId);
-      if (!actionId.ok) return c.json({ error: "Unknown action" }, 400);
-      const invalid = bindingError({ template, actionId: actionId.value });
-      if (invalid) return c.json({ error: invalid }, 400);
-      const max = await db.slashCommand.aggregate({ _max: { sortOrder: true } });
-      const command = await db.slashCommand.create({
-        data: {
-          trigger,
-          title: String(body.title ?? trigger).trim() || trigger,
-          description: String(body.description ?? "").trim(),
-          template,
-          promptShort: body.promptShort ? String(body.promptShort).trim() : null,
-          color: String(body.color ?? "text-white/70").trim() || "text-white/70",
-          icon: String(body.icon ?? "Sparkles").trim() || "Sparkles",
-          args: Array.isArray(body.args) && body.args.length ? body.args : undefined,
-          actionId: actionId.value,
-          sortOrder: (max._max.sortOrder ?? -1) + 1,
-        },
-      });
+      const parsed = newCommand(body);
+      if (parsed.error !== undefined) return c.json({ error: parsed.error }, 400);
+      const command = await db.slashCommand.create({ data: { ...parsed.data, sortOrder: await nextSortOrder(db) } });
       return c.json(command, 201);
     } catch (err: unknown) {
       if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "P2002") {
@@ -112,7 +117,7 @@ export function createSlashCommandRoutes(db: SlashCommandDb = prisma) {
     }
   });
 
-  // PUT — update a command by id.
+  // PUT — update a command by id. A built-in becomes a saved command.
   routes.put("/api/preferences/slash-commands/:id", async (c) => {
     try {
       const id = c.req.param("id");
@@ -120,11 +125,22 @@ export function createSlashCommandRoutes(db: SlashCommandDb = prisma) {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return c.json({ error: "Expected a JSON object" }, 400);
       }
+      const builtIn = builtInActionId(id);
+      if (builtIn !== null) {
+        if (!isAppActionId(builtIn)) return c.json({ error: "Command not found" }, 404);
+        // The editor doesn't send argument hints; a prompt copy keeps the built-in's.
+        const parsed = newCommand({ args: body.actionId ? undefined : findAppAction(builtIn)?.command?.args, ...body });
+        if (parsed.error !== undefined) return c.json({ error: parsed.error }, 400);
+        const command = await db.$transaction(async (tx) => {
+          await retire(tx, builtIn);
+          return tx.slashCommand.create({ data: { ...parsed.data, sortOrder: await nextSortOrder(tx) } });
+        });
+        return c.json(command);
+      }
       const data: Record<string, unknown> = {};
       if (body.trigger !== undefined) {
         const trigger = normalizeTrigger(body.trigger);
         if (!trigger) return c.json({ error: "trigger is required" }, 400);
-        if (isReservedSlashTrigger(trigger)) return c.json({ error: reservedTriggerError(trigger) }, 400);
         data.trigger = trigger;
       }
       if (body.title !== undefined) data.title = String(body.title).trim();
@@ -170,10 +186,16 @@ export function createSlashCommandRoutes(db: SlashCommandDb = prisma) {
     }
   });
 
-  // DELETE — remove a command by id.
+  // DELETE — remove a command by id. A built-in stays gone.
   routes.delete("/api/preferences/slash-commands/:id", async (c) => {
     try {
       const id = c.req.param("id");
+      const builtIn = builtInActionId(id);
+      if (builtIn !== null) {
+        if (!isAppActionId(builtIn)) return c.json({ error: "Command not found" }, 404);
+        await retire(db, builtIn);
+        return c.json({ deleted: true });
+      }
       await db.slashCommand.delete({ where: { id } });
       return c.json({ deleted: true });
     } catch (err: unknown) {

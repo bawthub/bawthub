@@ -25,6 +25,7 @@ function row(over: Partial<AllTasksRow>): AllTasksRow {
     priority: "MEDIUM",
     agentBotId: null,
     project: null,
+    labels: [],
     updatedAt: new Date(NOW).toISOString(),
     ...over,
   } as AllTasksRow;
@@ -151,4 +152,14 @@ test("Clear resets every filter and bumps clearCount so the search box remounts 
   store.getState().clearFilters();
   assert.deepEqual(store.getState().filters, DEFAULT_FILTERS);
   assert.equal(store.getState().clearCount, before + 1);
+});
+
+test("labels narrow All Tasks by filter, by label: and by plain words", () => {
+  const labeled = [row({ id: "a", title: "Dark mode", labels: ["bot idea"] }), row({ id: "b", title: "An idea" })];
+  const find = (over: Partial<typeof DEFAULT_FILTERS>) => ids(filterAllTasks(labeled, { ...DEFAULT_FILTERS, ...over }, NOW));
+  assert.deepEqual(find({ query: "idea" }), ["a", "b"]);
+  assert.deepEqual(find({ query: 'label:"bot idea"' }), ["a"]);
+  assert.deepEqual(find({ query: 'label:"bot idea" light' }), []);
+  assert.deepEqual(find({ label: "bot idea" }), ["a"]);
+  assert.equal(advancedFilterCount({ ...DEFAULT_FILTERS, label: "bot idea" }), 1);
 });

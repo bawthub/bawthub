@@ -327,6 +327,7 @@ services:
       - LLM_BAWT_SERVICE_HOST=app
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - CLAUDE_CODE_BAWTHUB_MCP_URL=http://app:8001/mcp
+      - OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL:-}
       - BRIDGE_CLAUDE_TOKEN_SECRET=${BRIDGE_CLAUDE_TOKEN_SECRET:-}
       - ENABLE_TOOL_SEARCH=true
       # This caller's llm-bawt API key (TASK-2380).

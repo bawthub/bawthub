@@ -7,6 +7,8 @@ import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { openArtifactPopup } from "@/lib/openArtifactPopup";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
 import { DESKTOP_AVATAR } from "@/lib/desktopMode";
+import CallSettingRequests from "./CallSettingRequests";
+import { wasSentHere } from "./voice/speakerClaims";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import {
   ackUiNavigate,
@@ -50,6 +52,7 @@ function liveView(): AutopilotView {
     // The floating avatar window runs the computer's call but has no pages to open.
     callHere: localControls?.inCall && !DESKTOP_AVATAR ? localControls.callBot : null,
     callBeside: remoteControls?.inCall ? remoteControls.callBot : null,
+    sentHere: wasSentHere,
   };
 }
 
@@ -57,7 +60,8 @@ function liveView(): AutopilotView {
  * Carries out a bot's `ui_navigate` in this tab (TASK-2626). Mounted once inside
  * the router. It acts only on the event; it never re-asserts a page, so the
  * user's own navigation always wins, and it pushes history so Back returns.
- * The claim/re-check/confirm sequence lives in `runAutopilot`.
+ * The claim/re-check/confirm sequence lives in `runAutopilot`. The other things a
+ * bot does in this window when asked are in CallSettingRequests, mounted here.
  */
 export default function AutopilotNavigator() {
   const router = useRouter();
@@ -95,5 +99,5 @@ export default function AutopilotNavigator() {
     return onAppEvent("app:ui-navigate", (detail) => void handle(detail));
   }, []);
 
-  return null;
+  return <CallSettingRequests />;
 }

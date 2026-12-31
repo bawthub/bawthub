@@ -1,6 +1,7 @@
 "use client";
 
 /** The look shared by the forms a bot opens in chat for a secret or a provider's API key. */
+import { SecretField } from "@/lib/ui/SecretField";
 import type React from "react";
 import { Loader2, LockKeyhole } from "lucide-react";
 
@@ -39,11 +40,8 @@ export function SecretInput({ id, label, placeholder, value, onChange }: {
   return (
     <>
       <label htmlFor={id} className="sr-only">{label}</label>
-      <input
+      <SecretField
         id={id}
-        type="password"
-        autoComplete="new-password"
-        spellCheck={false}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}

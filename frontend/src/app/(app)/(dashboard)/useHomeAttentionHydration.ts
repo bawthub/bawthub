@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { rowToPending } from "@/app/chat/usePendingQuestionsHydration";
 import { fetchPendingQuestions } from "@/app/chat/attentionQueueFetch";
@@ -9,8 +9,11 @@ import { groupRowsByBot } from "./homeAttentionRows";
  * Cross-bot pending-question hydration for the home "Needs you" panel.
  * Approvals are hydrated app-wide by useCrossBotApprovalsHydration (mounted
  * once in the layout via PendingApprovalsSync), so this hook does not fetch them.
+ * True once the questions have been read, or couldn't be.
  */
-export function useHomeAttentionHydration(botIdsKey: string, userId: string) {
+export function useHomeAttentionHydration(botIdsKey: string, userId: string): boolean {
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const readKey = `${userId}\0${botIdsKey}`;
   useEffect(() => {
     const botIds = botIdsKey ? botIdsKey.split("\0") : [];
     if (!botIds.length || !userId) return;
@@ -30,6 +33,7 @@ export function useHomeAttentionHydration(botIdsKey: string, userId: string) {
       } catch {
         // Best effort; unified events still supply live questions.
       }
+      if (!cancelled) setReadFor(`${userId}\0${botIdsKey}`);
     };
 
     void loadQuestions();
@@ -40,4 +44,5 @@ export function useHomeAttentionHydration(botIdsKey: string, userId: string) {
       offResync();
     };
   }, [botIdsKey, userId]);
+  return readFor === readKey;
 }

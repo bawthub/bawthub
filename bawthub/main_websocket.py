@@ -27,13 +27,15 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, computed_fi
 from starlette.requests import Request
 
 import bawthub.openai_realtime_api_events as ora
-from bawthub.bot_profile import call_bot_profile, has_live_voice, is_private
+from bawthub import engine_watch
+from bawthub.bot_profile import call_bot_profile, is_private, usual_speaker
 from bawthub.call_switch import router as call_switch_router
 from bawthub.call_windows import router as call_windows_router
 from bawthub.constants import (
     LLM_SERVER,
     SAMPLE_RATE,
     STT_FALLBACK_SERVER,
+    STT_PROVIDER,
     STT_SERVER,
     TTS_SERVER,
 )
@@ -233,6 +235,9 @@ class HealthStatus(BaseModel):
     tts_power: str = "awake"
     # The last failed sleep or wake, cleared by the next success.
     tts_power_error: str | None = None
+    # TASK-4894: why an engine that still answers counts as down.
+    tts_fault: str | None = None
+    stt_fault: str | None = None
     # TASK-3208: every registered TTS provider's last-known health
     # ({name, configured, healthy}), so the pushed health verdict carries
     # what the chat used to re-read from /v1/tts/providers.
@@ -309,7 +314,7 @@ class HealthStatus(BaseModel):
                 "waking": "Waking up",
             }[self.tts_power]
             return {"name": "tts", "status": "ok", "reason": reason, "asleep": True}
-        reason = (
+        reason = self.tts_fault or (
             f"TTS could not wake: {error}"
             if error
             else f"TTS not responding while {self.tts_power}"
@@ -326,16 +331,16 @@ class HealthStatus(BaseModel):
     def checks(self) -> list[dict[str, Any]]:
         """Per-component verdicts in the health-check `checks` convention."""
 
-        def up(name: str, value: bool) -> dict[str, Any]:
+        def up(name: str, value: bool, fault: str | None = None) -> dict[str, Any]:
             return {
                 "name": name,
                 "status": "ok" if value else "down",
-                "reason": None if value else f"{name.upper()} not responding",
+                "reason": None if value else fault or f"{name.upper()} not responding",
                 "asleep": False,
             }
 
         return [
-            up("stt", self.stt_up),
+            up("stt", self.stt_up, self.stt_fault),
             up("llm", self.llm_up),
             self._tts_check(),
             *self._provider_checks(),
@@ -347,7 +352,8 @@ class HealthStatus(BaseModel):
         # The voice is selected by session.update, after socket admission.
         # Moshi TTS telemetry cannot veto CPU/cloud TTS or text-only output.
         # STT still requires the GPU; its admission/lease guards remain intact.
-        return self.stt_up and self.llm_up
+        # Without a recognizer, whether the bot has a live voice decides.
+        return (self.stt_up or not STT_SERVER) and self.llm_up
 
 
 class TtsRestartOperation(BaseModel):
@@ -433,17 +439,37 @@ async def _run_tts_restart(operation_id: str) -> None:
     operation["finished_at"] = _now_iso()
 
 
-async def check_stt_health() -> bool:
-    servers = [STT_SERVER]
-    if STT_FALLBACK_SERVER:
-        servers.append(STT_FALLBACK_SERVER)
+async def check_stt_health() -> tuple[bool, str | None]:
+    """Whether speech can be heard, and what is wrong with a stuck engine."""
+    servers = [url for url in (STT_SERVER, STT_FALLBACK_SERVER) if url]
     results = await asyncio.gather(
         *(
             asyncio.to_thread(_check_server_status, ws_to_http(url) + "/api/build_info")
             for url in servers
         )
     )
-    return any(results)
+    fault = None
+    if STT_SERVER and STT_PROVIDER == "moshi":
+        metrics = (
+            await asyncio.to_thread(engine_watch.read_metrics, ws_to_http(STT_SERVER))
+            if results[0]
+            else None
+        )
+        if engine_watch.stt_watch.note(metrics):
+            results[0] = False
+            fault = engine_watch.STT_STUCK
+    return any(results), fault
+
+
+async def check_moshi_tts_health() -> tuple[bool, str | None]:
+    """Whether Moshi answers and, while awake, still makes sound."""
+    url = (await asyncio.to_thread(moshi_server)).http_url
+    up = await asyncio.to_thread(_check_server_status, url + "/api/build_info")
+    awake = up and get_tts_power().state == "awake"
+    metrics = await asyncio.to_thread(engine_watch.read_metrics, url) if awake else None
+    if engine_watch.tts_watch.note(metrics):
+        return False, engine_watch.TTS_STUCK
+    return up, None
 
 
 @partial(async_ttl_cached, ttl_sec=0.5)
@@ -451,13 +477,7 @@ async def _get_health(
     _none: None,
 ):  # dummy param _none because caching function expects a single param as cache key.
     async with asyncio.TaskGroup() as tg:
-        tts_up = tg.create_task(
-            asyncio.to_thread(
-                lambda: _check_server_status(
-                    moshi_server().http_url + "/api/build_info"
-                )
-            )
-        )
+        tts_up = tg.create_task(check_moshi_tts_health())
         stt_up = tg.create_task(check_stt_health())
         llm_up = tg.create_task(
             asyncio.to_thread(
@@ -465,8 +485,8 @@ async def _get_health(
                 ws_to_http(LLM_SERVER) + "/v1/models",
             )
         )
-        tts_up_res = await tts_up
-        stt_up_res = await stt_up
+        tts_up_res, tts_fault = await tts_up
+        stt_up_res, stt_fault = await stt_up
         llm_up_res = await llm_up
 
     power = get_tts_power()
@@ -497,12 +517,15 @@ async def _get_health(
             tts_up=default_up,
             stt_up=stt_up_res,
             llm_up=llm_up_res,
+            stt_fault=stt_fault,
             tts_providers=tts_providers,
         )
     return HealthStatus(
         tts_up=tts_up_res,
         stt_up=stt_up_res,
         llm_up=llm_up_res,
+        tts_fault=tts_fault,
+        stt_fault=stt_fault,
         tts_power=power.state,
         tts_power_error=power.last_error,
         tts_providers=tts_providers,
@@ -814,7 +837,10 @@ async def websocket_route(websocket: WebSocket):
             frame = frame.f_back
         _current_profile.start(caller_frame=frame)
 
-    page_id = websocket.query_params.get("page", "")
+    page_id = voice_sessions.claim_page(
+        websocket.query_params.get("page", ""),
+        (websocket.headers.get(VOICE_USER_HEADER) or "").strip(),
+    )
     # TASK-4199: a redial takes the place of this page's dropped connection.
     redial = voice_sessions.replace_page_calls(page_id)
     if SEMAPHORE.locked() and not redial:
@@ -846,7 +872,7 @@ async def websocket_route(websocket: WebSocket):
             handler = BawtHubHandler(page_id)
             voice_sessions.set_speaker(
                 connection_id,
-                handler.speak_delivered,
+                handler.tell_delivered,
                 handler.stop_sending,
                 handler.switch,
             )
@@ -1114,7 +1140,7 @@ async def receive_loop(
                     )
                     message.session.bot_id = admitted_bot = current
                 handler.agent_bot = bool(profile.get("agent_backend"))
-                handler.live_voice = has_live_voice(profile)
+                handler.usual_speaker = usual_speaker(profile)
                 call_follow.follow_call(
                     message.session.user_id or handler.user_id or "", admitted_bot
                 )

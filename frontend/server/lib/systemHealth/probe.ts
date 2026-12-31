@@ -50,29 +50,37 @@ function providerEntry(value: unknown): ProviderCheckDetail | null {
   };
 }
 
+/** `complete`: llm-bawt vouches that this is every provider and account, so an id missing from it no longer exists. */
+export type ProviderReport = { providers: Map<string, ProviderCheckDetail>; complete: boolean };
+
 /** One GET {llm}/v1/providers/health per run, shared by every provider row. */
-export async function fetchProviderHealth(timeoutMs = HEALTH_TIMEOUT_DEFAULT_MS): Promise<Map<string, ProviderCheckDetail>> {
+export async function fetchProviderHealth(timeoutMs = HEALTH_TIMEOUT_DEFAULT_MS): Promise<ProviderReport> {
   const response = await llmFetch(null, "/v1/providers/health", { timeoutMs });
   if (!response.ok) throw new Error(`llm-bawt provider health HTTP ${response.status}`);
-  const body = (await response.json()) as { providers?: unknown };
-  const out = new Map<string, ProviderCheckDetail>();
-  for (const raw of Array.isArray(body.providers) ? body.providers : []) {
-    const entry = providerEntry(raw);
-    if (entry) out.set(entry.id, entry);
-  }
-  return out;
+  return providerReport(await response.json());
+}
+
+/** An entry we can't read leaves the report incomplete: that provider exists. */
+export function providerReport(body: unknown): ProviderReport {
+  const { providers: listed, complete } = (body ?? {}) as { providers?: unknown; complete?: unknown };
+  const entries = (Array.isArray(listed) ? listed : []).map(providerEntry);
+  const readable = entries.filter((entry) => entry !== null);
+  return {
+    providers: new Map(readable.map((entry) => [entry.id, entry])),
+    complete: complete === true && readable.length > 0 && readable.length === entries.length,
+  };
 }
 
 /** One check's verdict. Exported for tests. */
-export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient, providers: () => Promise<Map<string, ProviderCheckDetail>>): Promise<Verdict> {
+export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient, providers: () => Promise<ProviderReport>): Promise<Verdict> {
   const timeoutMs = check.config.timeoutMs ?? HEALTH_TIMEOUT_DEFAULT_MS;
   if (check.kind === "provider") {
     try {
-      return evaluateProvider((await providers()).get(check.target));
+      return evaluateProvider((await providers()).providers.get(check.target));
     } catch (error) {
       // llm-bawt itself being down is reported once, by its own check; don't
-      // invent one outage per provider row.
-      return { status: "ok", reason: `Provider health unavailable: ${fetchFailure(error)}` };
+      // invent one outage per provider row, nor end one that is open.
+      return { status: "ok", reason: `Provider health unavailable: ${fetchFailure(error)}`, unobserved: true };
     }
   }
   if (check.kind === "service") return observeService(ops, check.target, timeoutMs);

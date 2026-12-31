@@ -8,21 +8,22 @@
 // seconds of CPU a page, which starves the checks running beside it.)
 //
 // Checks run side by side, each in a Chrome of its own: tabs of one Chrome share
-// its frame clock, focus and mouse. As many run at once as this machine's (or
-// container's) CPUs and memory carry; BROWSER_CHECK_WORKERS=1 runs them one by one.
+// its frame clock, focus and mouse. As many run at once as this machine's CPUs
+// and free memory (or its container's limit) carry; BROWSER_CHECK_WORKERS=1 runs them one by one.
 //
 // Adding a check: export a function from a *.browser.ts(x) file that returns
 // { ok, checks }, or named results ({ name, ok }) in a list or under `results`
 // or `checks`; append it to CHECKS, then
 //   make ci-browser-checks
 // `once` runs it at the first width only, for a check that sets its own widths
-// or measures no layout. registered.test.mjs fails on a file missing from CHECKS.
+// or measures no layout. `touch` makes the narrow one a touch screen.
+// `plainHttp` opens the app as at a network address without https, where browsers take features away. registered.test.mjs fails on a file missing from CHECKS.
 //
 // Run: node scripts/browser-checks/run.mjs [name ...]   (no name = all)
 // Chrome: $CHROME_PATH, else /usr/bin/google-chrome.
 
 import { mkdtempSync, rmSync } from "node:fs";
-import { availableParallelism, tmpdir, totalmem } from "node:os";
+import { availableParallelism, freemem, tmpdir, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import { build, createServer } from "vite";
 import { chromium } from "playwright-core";
@@ -33,13 +34,17 @@ const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const CHECKS = [
   { name: "sent-message-stays", module: "/src/app/chat/viewport/sentMessageStays.browser.tsx", run: "verifySentMessageStays" },
   { name: "queued-rows-stay", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyQueuedRowsStay", seconds: 70 },
+  { name: "queue-reading", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyReadingTheQueue", seconds: 40 },
+  { name: "divider-stays", module: "/src/app/chat/threads/dividerStays.browser.tsx", run: "verifyDividerStays", seconds: 15 },
+  { name: "queued-edit-stays", module: "/src/app/chat/viewport/queuedEditStays.browser.tsx", run: "verifyQueuedEditStays", seconds: 65 },
+  { name: "queued-send-joins", module: "/src/app/chat/viewport/queuedSendJoins.browser.tsx", run: "verifyQueuedSendJoins" },
   { name: "background-job-list", module: "/src/app/chat/backgroundJobList.browser.tsx", run: "verifyBackgroundJobList" },
   { name: "image-send-stays", module: "/src/app/chat/viewport/imageSendStays.browser.tsx", run: "verifyImageSendStays" },
   { name: "first-message-clears-bar", module: "/src/app/chat/viewport/firstMessageClearsBar.browser.tsx", run: "verifyFirstMessageClearsBar" },
   { name: "nothing-moves", module: "/src/app/chat/viewport/nothingMoves.browser.tsx", run: "verifyAllWidths", seconds: 35 },
   { name: "live-card-folds", module: "/src/app/chat/viewport/liveCardFolds.browser.tsx", run: "verifyLiveCardFolds", seconds: 115 },
   { name: "first-thought-stays", module: "/src/app/chat/viewport/firstThoughtStays.browser.tsx", run: "verifyFirstThoughtStays" },
-  { name: "thought-marker", module: "/src/app/chat/viewport/thoughtMarker.browser.tsx", run: "verifyThoughtMarker", seconds: 35 },
+  { name: "thought-marker", module: "/src/app/chat/viewport/thoughtMarker.browser.tsx", run: "verifyThoughtMarker", seconds: 42 },
   { name: "offscreen-thoughts", module: "/src/app/chat/viewport/offscreenThoughts.browser.tsx", run: "verifyOffscreenThoughts", seconds: 50 },
   { name: "compaction-markers", module: "/src/app/chat/status/inlineCompaction.browser.tsx", run: "verifyCompactionMarkers" },
   { name: "deferred-tool-cards", module: "/src/app/chat/viewport/deferredToolCards.browser.tsx", run: "verifyDeferredToolCards", seconds: 27 },
@@ -47,11 +52,17 @@ const CHECKS = [
   { name: "author-tab-overlap", module: "/src/app/chat/viewport/authorTabOverlap.browser.tsx", run: "verifyAuthorTabOverlap", seconds: 31 },
   { name: "pills-clear-pointer", module: "/src/app/notifications/pillsClearPointer.browser.tsx", run: "verifyPillsClearPointer", seconds: 24 },
   { name: "menu-still-mouse", module: "/src/app/_components/menuStillMouse.browser.tsx", run: "verifyMenuStillMouse" },
+  { name: "settings-page-groups", module: "/src/app/_components/settingsPageGroups.browser.tsx", run: "verifySettingsPageGroups" },
+  { name: "board-beside-chat", module: "/src/app/(app)/(dashboard)/tasks/board/boardBesideChat.browser.tsx", run: "verifyBoardBesideChat" },
   { name: "typing-popup-notices", module: "/src/app/notifications/typingPopupNotices.browser.tsx", run: "verifyTypingPopupNotices" },
   { name: "mermaid-diagram", module: "/src/lib/mermaidDiagram.browser.tsx", run: "verifyMermaidDiagram" },
   { name: "page-chrome", module: "/src/app/pageChrome.browser.tsx", run: "verifyPageChrome" },
   { name: "flush-bars", module: "/src/app/flushBars.browser.tsx", run: "verifyFlushBars", seconds: 30 },
+  { name: "home-edit", module: "/src/app/(app)/(dashboard)/homeEdit.browser.tsx", run: "verifyHomeEdit" },
+  { name: "home-look-at", module: "/src/app/(app)/(dashboard)/homeLookAt.browser.tsx", run: "verifyHomeLookAt" },
   { name: "call-end-taps", module: "/src/app/chat/callEndTaps.browser.tsx", run: "verifyCallEndTaps", seconds: 27 },
+  { name: "page-handoff", module: "/src/app/chat/pageHandoff.browser.tsx", run: "verifyPageHandoff", touch: true },
+  { name: "page-handoff-stream", module: "/src/app/chat/viewport/pageHandoffStream.browser.tsx", run: "verifyPageHandoffStream", seconds: 30 },
   { name: "history-scroll", module: "/src/app/chat/history/historyScroll.browser.tsx", run: "runHistoryScrollBrowserTests", once: true },
   { name: "history-under-stream", module: "/src/app/chat/history/historyUnderStream.browser.tsx", run: "runHistoryUnderStreamBrowserTests", once: true },
   { name: "latest-navigation", module: "/src/app/chat/history/latestNavigation.browser.tsx", run: "runLatestNavigationBrowserTests", once: true },
@@ -62,11 +73,15 @@ const CHECKS = [
   { name: "tool-diff-wrap", module: "/src/app/chat/viewport/toolDiffWrap.browser.tsx", run: "verifyToolDiffWrap", once: true },
   { name: "tab-return", module: "/src/app/chat/viewport/tabReturn.browser.tsx", run: "verifyAllWidths", once: true, seconds: 30 },
   { name: "tool-grid-row", module: "/src/app/chat/toolGridRow.browser.tsx", run: "runToolGridRowBrowserTests" },
+  { name: "picture-cards", module: "/src/app/chat/toolGridRow.browser.tsx", run: "runPictureCardsBrowserTests", once: true, seconds: 25 },
   { name: "completion-handoff", module: "/src/app/chat/viewport/completionHandoff.browser.tsx", run: "verifyCompletionHandoff" },
   { name: "question-bar", module: "/src/app/chat/questionBar.browser.tsx", run: "verifyQuestionBar" },
   { name: "scroll-lock", module: "/src/app/chat/viewport/scrollLock.browser.tsx", run: "runScrollLockBrowserTests", seconds: 25 },
   { name: "load-older-stays", module: "/src/app/chat/viewport/loadOlderStays.browser.tsx", run: "verifyLoadOlderStays", touch: true, seconds: 70 },
+  { name: "dictation-auto-send", module: "/src/app/dictation/dictationAutoSend.browser.tsx", run: "verifyDictationAutoSend", touch: true, seconds: 40 },
   { name: "open-whole-card", module: "/src/app/chat/viewport/openWholeCard.browser.tsx", run: "verifyOpenWholeCard", seconds: 60 },
+  { name: "reply-player", module: "/src/app/audioWorklet.browser.ts", run: "verifyReplyPlayer", once: true },
+  { name: "reply-player-plain-http", module: "/src/app/audioWorklet.browser.ts", run: "verifyReplyPlayer", once: true, plainHttp: true },
 ];
 
 const names = process.argv.slice(2);
@@ -77,6 +92,7 @@ if (unknown.length) {
 }
 const selected = names.length ? CHECKS.filter((check) => names.includes(check.name)) : CHECKS;
 
+const PLAIN_HTTP_HOST = "plain-http.test";
 const started = Date.now();
 const fx = createFixtureBackend();
 const app = await buildApp();
@@ -90,7 +106,7 @@ await server.listen();
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
 const launch = () => chromium.launch({
   executablePath: process.env.CHROME_PATH || "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+  args: ["--no-sandbox", "--disable-dev-shm-usage", `--host-resolver-rules=MAP ${PLAIN_HTTP_HOST} 127.0.0.1`],
 });
 
 const queue = VIEWPORTS.flatMap((viewport) => selected
@@ -108,11 +124,16 @@ console.log(`browser checks: ${failures.length ? `FAIL (${failures.length})` : "
 for (const failure of failures) console.log(`  ✗ ${failure}`);
 process.exit(failures.length ? 1 : 0);
 
-/** A check averages half a CPU with bursts above one, and its Chrome takes about 500 MB beside the 2 GB that isn't a check's. */
+/**
+ * A check averages half a CPU with bursts above one, and its Chrome takes about 500 MB beside the 2 GB that isn't a check's.
+ * On a shared machine only what is free now counts, less 6 GB for everything else running there.
+ */
 function workerCount() {
   const asked = Number(process.env.BROWSER_CHECK_WORKERS);
   if (asked >= 1) return Math.floor(asked);
-  const memoryGb = Math.min(totalmem(), process.constrainedMemory() || Infinity) / 1024 ** 3;
+  const limit = process.constrainedMemory();
+  const contained = limit > 0 && limit < totalmem();
+  const memoryGb = (contained ? limit : Math.min(totalmem(), freemem() - 6 * 1024 ** 3)) / 1024 ** 3;
   return Math.max(1, Math.floor(Math.min(availableParallelism() * 1.25, (memoryGb - 2) / 0.6)));
 }
 
@@ -161,8 +182,9 @@ async function worker() {
   }
 }
 
-async function runCheck(browser, { name, module, run }, viewport) {
-  const page = await browser.newPage({ viewport });
+async function runCheck(browser, { name, module, run, touch, plainHttp }, viewport) {
+  const phone = !!touch && viewport.width < 500;
+  const page = await browser.newPage({ viewport, hasTouch: phone, isMobile: phone });
   // The real mouse, for checks where what is under a resting pointer matters.
   await page.exposeFunction("__movePointer", (x, y) => page.mouse.move(x, y));
   await page.exposeFunction("__tap", (x, y) => page.mouse.click(x, y));
@@ -172,11 +194,20 @@ async function runCheck(browser, { name, module, run }, viewport) {
     await page.setViewportSize({ width: viewport.width, height: height ?? viewport.height });
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets });
   });
+  // One finger along `points`, which the browser may take to scroll with, as on a phone.
+  await page.exposeFunction("__finger", async (points) => {
+    const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+    for (const [i, [x, y]] of points.entries()) await touch(i ? "touchMove" : "touchStart", [{ x, y }]);
+    await touch("touchEnd", []);
+  });
+  // BROWSER_CHECK_SHOTS=<folder> keeps the pictures a check asks for.
+  await page.exposeFunction("__shot", (label) => process.env.BROWSER_CHECK_SHOTS
+    && page.screenshot({ path: join(process.env.BROWSER_CHECK_SHOTS, `${name}-${label}-${viewport.width}.png`) }).then(() => {}));
   await page.exposeFunction("__slowCpu", (rate) => cdp.send("Emulation.setCPUThrottlingRate", { rate }));
   const began = Date.now();
   const took = () => `${((Date.now() - began) / 1000).toFixed(1)}s`;
   try {
-    const result = await evaluate(page, module, run);
+    const result = await evaluate(page, module, run, plainHttp ? origin.replace("127.0.0.1", PLAIN_HTTP_HOST) : origin);
     const problems = describe(result);
     console.log(`${problems.length ? "✗" : "✓"} ${viewport.width}px ${name} (${took()})`);
     for (const problem of problems) failures.push(`${name} at ${viewport.width}px: ${problem}`);
@@ -188,8 +219,8 @@ async function runCheck(browser, { name, module, run }, viewport) {
   }
 }
 
-async function evaluate(page, module, run) {
-  await page.goto(`${origin}/chat/alpha`);
+async function evaluate(page, module, run, address) {
+  await page.goto(`${address}/chat/alpha`);
   await page.waitForSelector("[data-composer-enter-background]", { timeout: 30_000 });
   return await page.evaluate(async ([path, fn]) => (await window.__browserChecks[path]())[fn](), [module, run]);
 }
@@ -205,7 +236,8 @@ function describe(result) {
     const checks = nested ? [] : Object.entries(part.checks ?? {});
     const before = failed.length;
     for (const child of nested ?? []) visit(child, pane);
-    for (const [key, ok] of checks) if (!ok) failed.push(pane ? `${key} (${pane})` : key);
+    const which = [part.name, pane].filter(Boolean).join(", ");
+    for (const [key, ok] of checks) if (!ok) failed.push(which ? `${key} (${which})` : key);
     seen += checks.length;
     if (!("ok" in part)) return;
     seen += 1;

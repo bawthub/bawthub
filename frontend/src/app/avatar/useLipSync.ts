@@ -11,7 +11,7 @@ import type { CreatureMotion } from "./creature/CreatureMotion";
 import type { PoseDriver } from "./pose/poseDriver";
 import { mouthShape, type MouthShape } from "./mouthShape";
 import { frameDrivers } from "./motionRecorder";
-import { GLANCE_HEAD_SHARE, GlanceController, lookUp, type GlanceOffsets } from "./glance";
+import { GLANCE_HEAD_SHARE, GlanceController, type GlanceOffsets } from "./glance";
 import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
 
 // Reused scratch objects for the per-frame camera look-at math (avoid per-frame
@@ -296,12 +296,15 @@ export function useLipSync({
       speaking = gated > 0.01;
 
       // --- Shape: which vowel it sounds like ---
+      // The browser's own smoothing blurs each spectrum with the ones before it, so
+      // the lips came late and hardly followed the vowels (TASK-4808).
+      if (analyser.smoothingTimeConstant) analyser.smoothingTimeConstant = 0;
       const bins = analyser.frequencyBinCount;
       if (freqDataRef.current.length !== bins) freqDataRef.current = new Float32Array(bins);
       analyser.getFloatFrequencyData(freqDataRef.current);
       const heard = speaking ? mouthShape(freqDataRef.current, analyser.context.sampleRate / 2 / bins) : null;
       if (heard) {
-        const shape = shapeRef.current, k = fps60(0.25); // ~60ms low-pass
+        const shape = shapeRef.current, k = fps60(0.5); // ~25ms low-pass
         shape.jaw += (heard.jaw - shape.jaw) * k;
         shape.wide += (heard.wide - shape.wide) * k;
         shape.round += (heard.round - shape.round) * k;
@@ -593,7 +596,6 @@ export function useLipSync({
         const talking = isSpeaking || speaking;
         if (talking) audibleAtRef.current = t;
         glance = glanceRef.current!.update(t, talking || t - audibleAtRef.current < 0.9);
-        glance = { ...glance, pitch: glance.pitch - lookUp.pitch };
         if (!eyeTargetRef.current) eyeTargetRef.current = new THREE.Object3D();
         aimVrmEyes(vrm, state.camera, eyeTargetRef.current, _lookHeadPos, glance);
       }

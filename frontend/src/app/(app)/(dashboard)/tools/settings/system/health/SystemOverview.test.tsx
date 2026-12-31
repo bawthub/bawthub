@@ -124,3 +124,9 @@ test("no checks at all is not reported as All OK", () => {
   assert.match(html, /No checks set up/);
   assert.doesNotMatch(html, /All OK/);
 });
+
+test("a muted check is marked, failing or healthy; others aren't", () => {
+  const marks = (over: Partial<HealthCheckResult>) => render([check({ slug: "job", name: "Job", group: "Home", kind: "http", ...over })]).match(/>Muted</g)?.length ?? 0;
+  assert.ok(marks({ status: "down", reason: "HTTP 500", muted: true }) >= 1);
+  assert.equal(marks({ status: "down", reason: "HTTP 500" }), 0);
+});

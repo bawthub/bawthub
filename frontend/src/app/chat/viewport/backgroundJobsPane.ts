@@ -71,7 +71,7 @@ export function setJobsList(store: StoreApi<PaneState>, turnId: string, change: 
 }
 
 /** Height of the bars floating over the top of the transcript. */
-const topBarsHeight = (scroller: HTMLElement): number =>
+export const topBarsHeight = (scroller: HTMLElement): number =>
   scroller.querySelector<HTMLElement>("[data-transcript-top-bars]")?.offsetHeight ?? 0;
 
 /** Room above a card the reader jumped to, for its focus ring. */

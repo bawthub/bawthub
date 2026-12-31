@@ -186,3 +186,26 @@ async def test_a_window_that_leaves_while_waiting_gets_no_turn():
     hub.leave(avatar)
     _done(hub, browser)
     assert hub.speech.turns == [] and not avatar.may_speak("a1")
+
+
+async def test_a_speaker_box_can_tell_a_reply_is_sounding(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    clock = [100.0]
+    monkeypatch.setattr(speech_turns.time, "monotonic", lambda: clock[0])
+    window = Window("a")
+    hub = _open(window)
+    monkeypatch.setattr(cw, "call_windows", hub)
+
+    async def reading(user_id: str = "user-a") -> bool:
+        return (await cw.get_reading_aloud(user_id))["reading"]
+
+    assert not await reading()
+    _ask(hub, window, "one")
+    assert await reading()
+    assert not await reading("user-b")
+    _done(hub, window)
+    clock[0] += speech_turns.ECHO_S - 0.1
+    assert await reading()  # it still rings in the room
+    clock[0] += 0.2
+    assert not await reading()

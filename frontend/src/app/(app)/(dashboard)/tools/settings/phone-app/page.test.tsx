@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { UPDATES_KEY } from "../updates/useUpdatesView";
 import type { ShellCapability } from "@/lib/nativeShell";
+import AtHome, { deviceOf, type AppBuild, type Device } from "./AtHome";
 import { DownloadCard } from "./page";
 
 const card = (phone: string, server: string, capabilities: ShellCapability[] = []) =>
@@ -68,8 +69,10 @@ test("the download waits until the phone has an address it can open (TASK-4376)"
 
   client.setQueryData(UPDATES_KEY, { address: { origin: "http://localhost:3000" } });
   const needed = page();
-  assert.match(needed, /can&#x27;t open this BawtHub yet/);
-  assert.match(needed, /configure --managed-https/);
+  assert.match(needed, /Give this computer a free HTTPS address/);
+  assert.match(needed, /Check for my address/);
+  // Who runs the address, what goes public and the go-ahead all come before the command.
+  assert.match(needed, /on Cloudflare.*look up the name.*local address.*Only run this if you agree.*configure --managed-https/s);
   assert.doesNotMatch(needed, download);
   assert.doesNotMatch(needed, /localhost|127\.0\.0\.1/);
   assert.equal(awayLinks(needed), 0);
@@ -77,8 +80,9 @@ test("the download waits until the phone has an address it can open (TASK-4376)"
   client.setQueryData(UPDATES_KEY, { address: { origin: "https://hub.example.test" } });
   const ready = page();
   assert.match(ready, download);
-  assert.match(ready, /open <span[^>]*>https:\/\/hub\.example\.test<\/span>/);
+  assert.match(ready, />https:\/\/hub\.example\.test</);
   assert.match(ready, /Settings › Phone app/);
+  assert.doesNotMatch(ready, /About this free address/);
   assert.equal(awayLinks(ready), 1);
 
   // The steps don't depend on the Android download (TASK-4508).
@@ -86,4 +90,40 @@ test("the download waits until the phone has an address it can open (TASK-4376)"
   const noDownload = page();
   assert.doesNotMatch(noDownload, download);
   assert.equal(awayLinks(noDownload), 1);
+});
+
+const home = (device: Device, build: Partial<AppBuild> = {}, free = true) => renderToStaticMarkup(
+  <MemoryRouter><AtHome device={device} free={free} address="https://hub.example.test" onCheck={async () => ({ isError: false })}
+    build={{ available: true, versionName: "1.0.56", ...build }} /></MemoryRouter>);
+
+test("each device gets only its own steps (TASK-4727)", () => {
+  const computer = home("computer");
+  assert.match(computer, /Your address is ready.*https:\/\/hub\.example\.test.*About this free address/);
+  assert.match(computer, /Save Android file to this computer \(v1\.0\.56\)/);
+
+  const android = home("android");
+  assert.match(android, /Download for Android.*file name matches BawtHub.*server address, enter:.*https:\/\/hub\.example\.test/);
+  assert.match(home("android", { available: false }), /BawtHub releases page/);
+
+  const iphone = home("iPhone", { phoneSignedIn: true });
+  assert.match(iphone, /You&#x27;re signed in on this iPhone/);
+  assert.doesNotMatch(iphone, /download|Android/);
+});
+
+test("a computer folds the steps away only once a phone has signed in (TASK-4727)", () => {
+  const folded = home("computer", { phoneSignedIn: true });
+  assert.match(folded, /Signed in.*Phone setup/);
+  assert.doesNotMatch(folded, /Your address is ready/);
+  assert.doesNotMatch(home("computer"), /Signed in/);
+  // The phone in your hand still needs its steps.
+  assert.match(home("android", { phoneSignedIn: true }), /Install BawtHub on Android/);
+});
+
+test("the steps follow the device, not the window", () => {
+  const of = (userAgent: string, maxTouchPoints = 0) => deviceOf({ userAgent, maxTouchPoints });
+  assert.equal(of("Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/143.0 Mobile"), "android");
+  assert.equal(of("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)", 5), "iPhone");
+  assert.equal(of("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5), "iPad");
+  assert.equal(of("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"), "computer");
+  assert.equal(of("Mozilla/5.0 (X11; Linux x86_64)", 10), "computer");
 });

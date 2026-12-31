@@ -9,12 +9,13 @@
  * a running card that scrolls away for 1s is stopped. Full screen is a
  * parent-owned portal (not the browser Fullscreen API) and restarts the frame.
  */
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Check, Code2, Copy, Maximize2, Play, Square, X } from "lucide-react";
 import { HtmlSandboxFrame } from "./HtmlSandboxFrame";
-import { HTML_CARD_MAX_BYTES, utf8ByteLength, type CardAppStyles, type CardStyles } from "./document";
-import { getAppStyles } from "./appStyles";
+import { HTML_CARD_MAX_BYTES, utf8ByteLength, type CardAppStyles, type CardStyles, type EmojiFont } from "./document";
+import { appStylesFor, getAppStyles, getEmojiFont, type AppStyles } from "./appStyles";
+import { hasEmoji } from "@/lib/ui/emojiFont";
 import { HTML_CARD_OVERLAY_ATTR } from "./overlay";
 import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
@@ -74,8 +75,8 @@ export interface HtmlCardProps {
 
 /** The app stylesheet when requested; null while loading, after a failure
  * (the card falls back to the plain theme) or when not requested. */
-function useAppStyles(requested: boolean): { appStyles: CardAppStyles | null; loading: boolean } {
-  const [appStyles, setAppStyles] = useState<CardAppStyles | null>(null);
+function useAppStyles(requested: boolean, source: string): { appStyles: CardAppStyles | null; loading: boolean } {
+  const [appStyles, setAppStyles] = useState<AppStyles | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!requested || typeof document === "undefined") return;
@@ -89,12 +90,33 @@ function useAppStyles(requested: boolean): { appStyles: CardAppStyles | null; lo
     );
     return () => { live = false; };
   }, [requested]);
+  const used = useMemo(() => (requested && appStyles ? appStylesFor(appStyles, source) : null), [requested, appStyles, source]);
   if (!requested) return { appStyles: null, loading: false };
-  return { appStyles, loading: appStyles === null && !failed };
+  return { appStyles: used, loading: appStyles === null && !failed };
+}
+
+/** The site's emoji font for a card that shows emoji; without it the card uses the device's. */
+function useEmojiFont(needed: boolean): { emojiFont: EmojiFont | null; loading: boolean } {
+  const [emojiFont, setEmojiFont] = useState<EmojiFont | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!needed || typeof document === "undefined") return;
+    let live = true;
+    getEmojiFont().then(
+      (value) => { if (live) setEmojiFont(value); },
+      (err) => {
+        console.warn("html-card: emoji font unavailable; using the device's emoji", err);
+        if (live) setFailed(true);
+      },
+    );
+    return () => { live = false; };
+  }, [needed]);
+  return { emojiFont: needed ? emojiFont : null, loading: needed && emojiFont === null && !failed };
 }
 
 export function HtmlCard({ source, title, presentation, readiness, styles = null }: HtmlCardProps) {
-  const { appStyles, loading: stylesLoading } = useAppStyles(styles === "app");
+  const { appStyles, loading: stylesLoading } = useAppStyles(styles === "app", source);
+  const { emojiFont, loading: emojiLoading } = useEmojiFont(readiness === "ready" && hasEmoji(source));
   const id = useId();
   const holdsSlot = useSyncExternalStore(subscribe, getRunning, () => null) === id;
   // Consent is bound to the exact source that was admitted: any edit or
@@ -210,13 +232,14 @@ export function HtmlCard({ source, title, presentation, readiness, styles = null
     </button>
   );
 
-  const frame = (fill: boolean) => stylesLoading ? (
+  const frame = (fill: boolean) => stylesLoading || emojiLoading ? (
     <div style={fill ? { height: "100%" } : { height: frameHeight }} data-html-card-frame="styles-loading" />
   ) : (
     <HtmlSandboxFrame
       source={source}
       mode={mode}
       appStyles={appStyles}
+      emojiFont={emojiFont}
       title={`${title} (${running ? "running" : "scripts off"})`}
       style={fill ? { height: "100%" } : { height: frameHeight }}
       onResize={fill ? undefined : setHeight}

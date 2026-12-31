@@ -33,12 +33,12 @@ test("prompt and actions sit below the media box, never over it", () => {
   }
 });
 
-test("a picture made in chat is removed from Studio, not deleted", () => {
+test("a picture made in chat is removed from the page, not deleted", () => {
   for (const confirmingDelete of [false, true]) {
     const html = (made_in_chat: boolean) => renderToStaticMarkup(
       <GenerationCard {...props} confirmingDelete={confirmingDelete} gen={{ ...gen, made_in_chat }} />);
-    assert.ok(html(true).includes("Remove from Studio") && !html(true).includes("Delete"));
-    assert.ok(html(false).includes("Delete") && !html(false).includes("Remove from Studio"));
+    assert.ok(html(true).includes("Remove from this page") && !html(true).includes("Delete"));
+    assert.ok(html(false).includes("Delete") && !html(false).includes("Remove from this page"));
   }
 });
 

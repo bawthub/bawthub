@@ -38,6 +38,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
+import { TaskLabelEditor, TaskLabels } from "@/app/tasks/TaskLabels";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { BlockedReason, WaitingReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
 import { useTaskMutation, type TaskEdit } from "@/app/tasks/taskEdits";
@@ -341,6 +342,10 @@ export default function TaskDetailView({
           <HighlightMatch text={task.title} query={searchQuery} />
         </h3>
       )}
+
+      {editable
+        ? <TaskLabelEditor labels={task.labels ?? []} onEdit={(edit) => void patchTask(edit)} />
+        : <TaskLabels labels={task.labels} />}
 
       <TaskRoles task={task} worker={workerButton} editable={editable} onChoose={(coordinatorBotId) => void patchTask({ coordinatorBotId })} />
 

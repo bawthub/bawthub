@@ -1,6 +1,8 @@
 import { Compass } from "lucide-react";
-import { APP_ACTIONS, type AppActionDefinition } from "@/lib/appActions";
+import { APP_ACTIONS, actionIconRef, type AppActionId } from "@/lib/appActions";
+import type { AppActionDefinition } from "@/lib/appActionTypes";
 import { runAppAction } from "@/app/appActions/appActionStore";
+import { activeChat } from "@/app/appActions/chatPanes";
 import { normalizeSiteHref, resolveNavigationTarget, targetFromHref } from "@/lib/navigation/targets";
 import { isMainMenuGroup } from "@/lib/navigation/types";
 import type { MainMenuEntryConfig, NavigationPayload, NavigationSectionDefinition, NavigationTarget } from "@/lib/navigation/types";
@@ -78,15 +80,22 @@ export function buildLocationIndex(payload: NavigationPayload): LocationEntry[] 
   return [...entries.values()];
 }
 
-/** App actions that run on any page, so they can be reached without a keyboard. */
-const ACTION_ENTRIES: LocationEntry[] = (APP_ACTIONS as readonly AppActionDefinition[])
-  .filter((action) => !action.routePrefixes)
-  .map((action) => ({
-    id: `action:${action.id}`, href: "", title: action.label, subtitle: action.description,
-    location: { external: false, icon: action.icon }, favorite: false,
-    terms: [action.label, action.description, ...(action.keywords ?? [])],
-    onSelect: () => runAppAction(action.id as (typeof APP_ACTIONS)[number]["id"]),
-  }));
+/**
+ * App actions, so they can be reached without a keyboard: those that work on
+ * any page, and those for a chat while one is on screen that can do them. The
+ * chat is the one being used when Search opened.
+ */
+function actionEntries(): LocationEntry[] {
+  const chat = activeChat();
+  return (APP_ACTIONS as readonly AppActionDefinition[])
+    .filter((action) => (action.scope === "chat" ? !!chat && !action.unavailable?.(chat) && !action.command?.template : !action.routePrefixes))
+    .map((action) => ({
+      id: `action:${action.id}`, href: "", title: action.label, subtitle: action.description,
+      location: { external: false, icon: actionIconRef(action) }, favorite: false,
+      terms: [action.label, action.description, ...(action.keywords ?? [])],
+      onSelect: () => { runAppAction(action.id as AppActionId, chat && action.scope === "chat" ? { chat } : undefined); },
+    }));
+}
 
 export function searchLocations(index: LocationEntry[], query: string, limit: number) {
   const q = normalize(query.trim());
@@ -106,12 +115,11 @@ export function searchLocations(index: LocationEntry[], query: string, limit: nu
 export function createLocationsProvider(payload: NavigationPayload): SearchProvider {
   const pages = buildLocationIndex(payload);
   // First, so an action leads a page with the same name. Suggestions before typing stay pages.
-  const all = [...ACTION_ENTRIES, ...pages];
   return {
     id: "locations", label: "Locations", icon: Compass,
     search: async (query, opts) => {
       opts.signal.throwIfAborted();
-      return searchLocations(query.trim() ? all : pages, query, opts.limit);
+      return searchLocations(query.trim() ? [...actionEntries(), ...pages] : pages, query, opts.limit);
     },
   };
 }

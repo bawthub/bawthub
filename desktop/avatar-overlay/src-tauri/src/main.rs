@@ -5,6 +5,7 @@
 // scrolling fall through to the app behind.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod about;
 mod autostart;
 mod control;
 #[cfg(target_os = "macos")]
@@ -269,6 +270,9 @@ fn main() {
             updates::set_update_check,
             updates::skip_update,
             updates::install_update,
+            about::about_shown,
+            about::about_server_version,
+            about::about_notes,
             control::control_ready,
             control::control_open,
             control::control_act,

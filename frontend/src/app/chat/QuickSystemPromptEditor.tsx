@@ -365,6 +365,7 @@ export default function QuickSystemPromptEditor({
                 {refinedProposal === null && (
                   <RefineButton
                     text={draft}
+                    botId={selectedBot}
                     instructionLoader={loadSystemPromptRefineInstruction}
                     editableInstruction
                     disabled={busy}

@@ -3,7 +3,7 @@
 // bh chat / bh jobs / bh status --service: talk to the installed tenant's
 // llm-bawt API from inside its app container, so the app's key never
 // leaves that container and calls reach the tenant bh selected.
-const { spawn, spawnSync } = require("node:child_process");
+const { execFile, spawn, spawnSync } = require("node:child_process");
 const readline = require("node:readline");
 
 const ADMISSION = ": llm-bawt-admission ";
@@ -11,6 +11,7 @@ const EXTENSION = ": llm-bawt-event ";
 const QUEUED = new Set(["chat.completion.queued", "chat.completion.in_flight"]);
 const TERMINAL = new Set(["DELIVERED", "FAILED", "CANCELLED", "UNRESOLVED"]);
 const R = require("./bh-render.cjs");
+const { trackTurnStatus } = require("./bh-turn-status.cjs");
 
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
 if (!tty) R.setColorDepth(0);
@@ -90,7 +91,12 @@ function connect(container) {
     child.stdout.on("data", onHead);
   });
   const json = async (method, path, opts) => (await request(method, path, opts)).json();
-  return { request, json };
+  // The address people open this install at, or null.
+  const address = () => new Promise((resolve) => {
+    execFile("docker", ["exec", container, "printenv", "BAWTHUB_BROWSER_CHECK_ORIGIN"], { timeout: 8000 },
+      (err, out) => resolve(!err && /^https?:\/\/[^\s/]+\/?$/.test(out.trim()) ? out.trim().replace(/\/$/, "") : null));
+  });
+  return { request, json, address };
 }
 
 // CLI-only install (TASK-3367): the same API over HTTPS on another machine's
@@ -138,7 +144,8 @@ function connectRemote(base, token) {
     return out;
   };
   const json = async (method, path, opts) => (await request(method, path, opts)).json();
-  return { request, json, remote: true, origin: origin.origin };
+  const address = async () => origin.href.replace(/\/+$/, "");
+  return { request, json, address, remote: true, origin: origin.origin };
 }
 
 function parseChat(argv) {
@@ -260,8 +267,11 @@ async function botInfo(api, o) {
 // The reply streams into a live region that is redrawn as markdown: the first
 // paragraph in the bot's panel, then each finished block printed for good and
 // only the block still arriving redrawn. Tool calls print between segments.
+// Under it all, one line says what the bot is doing, in the web chat's words.
 
 const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+/** Someone else's words as one line of text that can't move the cursor. */
+const oneLine = (text) => String(text).replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim();
 
 class LiveReply {
   constructor(o, bot) {
@@ -276,6 +286,8 @@ class LiveReply {
     this.lines = 0;          // lines in the live region
     this.waiting = true;
     this.frame = 0;
+    this.turn = trackTurnStatus();
+    this.statusShown = false; // the live region ends with the status line
     this.any = false;        // anything printed at all
     this.plainEndsNewline = true;
   }
@@ -285,8 +297,28 @@ class LiveReply {
   start() {
     if (!this.rich) return;
     process.stdout.write("\x1b[?25l");
-    this.spinner = setInterval(() => { this.frame++; if (!this.text) this.draw(); }, 100);
+    this.spinner = setInterval(() => { this.frame++; this.tick(); }, 100);
     this.draw();
+  }
+
+  // Only the status line moves by itself, so only it is redrawn.
+  tick() {
+    const status = this.statusLine();
+    if (!status !== !this.statusShown) this.draw();
+    else if (status) process.stdout.write(`\x1b[1F\x1b[2K${status}\n`);
+  }
+
+  // What the bot is doing and for how long, always on one line.
+  statusLine() {
+    const now = this.turn.current(Date.now());
+    if (!now && !this.waiting) return "";
+    const { label, shortLabel, tone, elapsed } = now || { label: `${this.bot.name} is working…`, elapsed: "" };
+    const time = elapsed ? ` · ${elapsed}` : "";
+    const room = (process.stdout.columns || 80) - 3 - time.length;
+    const fits = (words) => R.visibleWidth(words) < room;
+    const words = [label, shortLabel || label].map(oneLine);
+    const text = words.find(fits) || R.truncate(words[1], Math.max(2, room));
+    return R.paintRuns([{ text: `${SPIN[this.frame % SPIN.length]} ${text}${time}`, style: tone === "attention" ? "yellow" : "dim" }]);
   }
 
   write(lines) {
@@ -296,6 +328,7 @@ class LiveReply {
   erase() {
     if (this.lines) process.stdout.write(`\x1b[${this.lines}F\x1b[J`);
     this.lines = 0;
+    this.statusShown = false;
   }
 
   // Print something outside the reply (a warning, a tool line) above the live region.
@@ -363,7 +396,7 @@ class LiveReply {
     const settled = this.commit(false);
     let live = [];
     if (!this.text.trim()) {
-      if (this.waiting) live = [R.paintRuns([{ text: `${SPIN[this.frame % SPIN.length]} ${this.bot.name} is working…`, style: "dim" }])];
+      // Nothing of a reply to show yet.
     } else if (!this.panelDone) {
       live = this.panelLines(this.text, true);
     } else {
@@ -377,11 +410,14 @@ class LiveReply {
     }
     // Only what fits on screen can be redrawn; show the newest part.
     const max = Math.max(3, (process.stdout.rows || 24) - 2);
+    const status = this.statusLine();
+    if (status) live.push(status);
     if (live.length > max) live = live.slice(-max);
     this.erase();
     this.write(settled);
     this.write(live);
     this.lines = live.length;
+    this.statusShown = Boolean(status);
   }
 
   // End the current text segment (before a tool line, or at the end).
@@ -418,25 +454,55 @@ function toolLine(o, name, args) {
   return R.toolCallLine(name || "tool", args, { plain: !o.rich });
 }
 
-/** Recorded tool calls (and results) of a finished turn, for turns that did not stream them. */
-async function recordedTools(api, reply, receipt, o) {
-  if (!reply?.turn_id) return [];
+const asksForAccess = (name) => String(name || "").split("__").pop() === "computer_access_request";
+
+/**
+ * A bot asked to use the computer. Only a signed-in person can allow it, on the
+ * card in the web chat, so the reply ends with what it is for and where that is.
+ */
+function noteAccessRequest(o, { purpose, result, messageId }) {
+  // The result is JSON, sometimes as text inside more JSON.
+  const text = typeof result === "string" ? result : JSON.stringify(result ?? "");
+  if (/\\*"status\\*"\s*:\s*\\*"requested\\*"/.test(text)) o.access.set(oneLine(purpose || ""), messageId);
+}
+
+async function printAccessRequests(api, o, bot) {
+  if (!o.access.size) return;
+  const address = await api.address();
+  const slug = bot.slug || o.bot;
+  // Piped replies stay the reply's own text; this goes beside them.
+  const print = o.rich ? console.log : console.error;
+  print("");
+  for (const [what, messageId] of o.access) {
+    const link = address && (slug ? `${address}/chat/${encodeURIComponent(slug)}${messageId ? `?message=${encodeURIComponent(messageId)}` : ""}` : address);
+    print(`${bot.name} needs computer access${what ? `: ${what}` : ""}`);
+    print(link ? `Allow it here: ${link}` : `Allow it in your chat with ${bot.name} in BawtHub.`);
+  }
+}
+
+/** Print the recorded tool calls (and results) of a finished turn that did not stream them. */
+async function showRecorded(api, live, reply, receipt, o) {
+  if (!reply?.turn_id) return;
+  const messageId = reply.user_message_id || receipt.user_message_id;
+  let events = [];
   try {
-    const { events = [] } = await api.json("GET", "/v1/tool-calls", {
-      params: { message_id: reply.user_message_id || receipt.user_message_id, bot_id: receipt.bot_id || o.bot, user_id: receipt.user_id || o.user },
+    ({ events = [] } = await api.json("GET", "/v1/tool-calls", {
+      params: { message_id: messageId, bot_id: receipt.bot_id || o.bot, user_id: receipt.user_id || o.user },
       signal: o.signal,
-    });
-    const lines = [];
-    for (const event of events) {
-      if (event.turn_id !== reply.turn_id) continue;
-      for (const call of event.tool_calls || []) {
-        const name = call.name || call.tool || "tool";
-        lines.push(toolLine(o, name, call.arguments));
-        if (call.result) lines.push(R.toolResultLine(name, call.result, { plain: !o.rich }));
-      }
+    }));
+  } catch { return; }
+  for (const event of events) {
+    if (event.turn_id !== reply.turn_id) continue;
+    for (const call of event.tool_calls || []) {
+      const name = call.name || call.tool || "tool";
+      live.tool(toolLine(o, name, call.arguments));
+      if (call.result) live.tool(R.toolResultLine(name, call.result, { plain: !o.rich }));
+      if (!asksForAccess(name)) continue;
+      let args = call.arguments;
+      try { if (typeof args === "string") args = JSON.parse(args); } catch {}
+      noteAccessRequest(o, { purpose: args?.purpose, result: call.result, messageId });
     }
-    return lines;
-  } catch { return []; }
+  }
 }
 
 async function resolveQueued(api, receipt, o, bot) {
@@ -456,7 +522,7 @@ async function resolveQueued(api, receipt, o, bot) {
       warn(`Request ${ref} ended with status ${reply.status}.`);
       return false;
     }
-    for (const line of await recordedTools(api, reply, receipt, o)) live.tool(line);
+    await showRecorded(api, live, reply, receipt, o);
     if (reply.model) live.model = reply.model;
     live.add(reply.response_text.replace(/\n*$/, "\n"));
     live.finish();
@@ -509,9 +575,11 @@ async function ask(api, message, opts, bot) {
   // One deadline covers the request and any wait for a queued reply.
   const abort = new AbortController();
   currentAbort = abort;
-  const o = { ...opts, deadline: Date.now() + opts.timeout * 1000, signal: abort.signal };
+  const o = { ...opts, deadline: Date.now() + opts.timeout * 1000, signal: abort.signal, access: new Map() };
   try {
-    return await askOnce(api, message, o, bot);
+    const answered = await askOnce(api, message, o, bot);
+    await printAccessRequests(api, o, bot);
+    return answered;
   } finally {
     if (currentAbort === abort) currentAbort = null;
   }
@@ -548,7 +616,7 @@ async function askOnce(api, message, o, bot) {
     res = await api.request("POST", "/v1/chat/completions", {
       body,
       timeout: Math.max(1, o.deadline - Date.now()),
-      headers: { "X-LLM-Bawt-Extension-Events": "comment", "X-LLM-Bawt-Admission-Events": "comment" },
+      headers: { "X-LLM-Bawt-Extension-Events": "comment", "X-LLM-Bawt-Admission-Events": "comment", "X-LLM-Bawt-Turn-Events": "comment" },
       signal: o.signal,
     });
   } catch (err) {
@@ -559,12 +627,24 @@ async function askOnce(api, message, o, bot) {
   const decoder = new TextDecoder();
   let buffer = "", answered = false, admitted = null, done = false, failure = null, dropped = null;
   let liveTools = 0, recordedShown = false;
-  const seenCalls = new Set();
+  const seenCalls = new Set(), purposes = new Map();
+  const admit = (receipt) => { admitted = receipt; live.turn.follow(receipt.user_message_id); };
+  const onTurnEvent = (event) => {
+    live.turn.feed(event);
+    if (event._type !== "tool_event" || !asksForAccess(event.tool_name)) return;
+    const id = event.tool_use_id || event.call_id;
+    if (event.arguments?.purpose) purposes.set(id, event.arguments.purpose);
+    // Another message's turn can be running; its request belongs to that one.
+    if (event.event !== "tool_end" || (admitted && event.trigger_message_id && event.trigger_message_id !== admitted.user_message_id)) return;
+    noteAccessRequest(o, {
+      purpose: purposes.get(id), result: event.result, messageId: event.trigger_message_id || admitted?.user_message_id,
+    });
+  };
   const handle = async (line) => {
     if (line.startsWith(ADMISSION.trim())) {
       try {
         const receipt = JSON.parse(line.slice(ADMISSION.trim().length));
-        if (QUEUED.has(receipt?.object)) admitted = receipt;
+        if (QUEUED.has(receipt?.object)) admit(receipt);
       } catch {}
       return;
     }
@@ -575,7 +655,8 @@ async function askOnce(api, message, o, bot) {
     let chunk;
     try { chunk = JSON.parse(data); } catch { return; }
     if (!chunk || typeof chunk !== "object") return;
-    if (QUEUED.has(chunk.object)) { admitted = chunk; return; }
+    if (QUEUED.has(chunk.object)) { admit(chunk); return; }
+    if (chunk.object === "service.turn_event") { if (chunk.event) onTurnEvent(chunk.event); return; }
     if (chunk.error && typeof chunk.error === "object") { failure = chunk.error.message || "the reply stream failed"; done = true; return; }
     if (chunk.object === "service.warning") {
       if (chunk.model) live.model = chunk.model;
@@ -597,7 +678,7 @@ async function askOnce(api, message, o, bot) {
       if (admitted && !answered && !liveTools && !recordedShown) {
         recordedShown = true;
         const reply = await waitForReply(api, admitted, o, 5000).catch(() => null);
-        if (reply?.status === "DELIVERED") for (const l of await recordedTools(api, reply, admitted, o)) live.tool(l);
+        if (reply?.status === "DELIVERED") await showRecorded(api, live, reply, admitted, o);
       }
       live.add(delta.content);
       answered = true;

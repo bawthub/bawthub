@@ -61,6 +61,14 @@ test("no credit, a refused key and an unreachable company are different problems
   assert.match(failed("refused", "openrouter").title, /wasn’t accepted/);
   assert.match(failed("refused", "codex").help, /Sign in/);
   assert.match(failed("no_models", "ollama").title, /is running, but it has no model/);
+  const empty = checkProblem({ status: "no_models", provider_id: "ollama", detail: null, starter: { model_id: "tiny:3b", download: "2.1 GB" } });
+  assert.match(empty.help, /\(about 2\.1 GB\), then press Connect again:$/);
+  assert.equal(empty.command, "ollama pull tiny:3b");
+  const noRoom = checkProblem({ status: "no_models", provider_id: "ollama", detail: null, starter: null });
+  assert.match(noRoom.help, /enough memory available for the model we recommend\. Press Change answer/);
+  assert.equal(noRoom.command, undefined);
+  assert.match(failed("no_models", "llama-server").help, /Start llama-server with a model/);
+  assert.equal(failed("no_models", "llama-server").command, undefined);
   assert.match(saveKeyProblem("openrouter", "HTTP 503").title, /couldn’t check the key with OpenRouter/);
   assert.match(saveKeyProblem("openrouter", "invalid key").title, /wasn’t accepted/);
 });

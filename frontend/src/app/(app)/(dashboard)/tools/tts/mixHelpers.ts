@@ -4,8 +4,8 @@ import type { MoshiVoiceConfig, TtsVoice } from "./ttsSettingsApi";
 
 export type Part = { voiceId: string; share: number };
 
-/** An editable mix: `id` is "" until it's saved. Shares are whole percents summing to 100. */
-export type MixDraft = { id: string; name: string; parts: Part[] };
+/** An editable mix: `id` is "" until it's saved. Shares are whole percents summing to 100; no speed follows the site's. */
+export type MixDraft = { id: string; name: string; parts: Part[]; speed: number | null };
 
 export function mixSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
@@ -72,7 +72,7 @@ export function draftFromVoice(voice: TtsVoice<MoshiVoiceConfig>, sources: TtsVo
   const mix = voice.config.mix ?? [];
   const ids = mix.map((m) => sources.find((s) => s.config.path_on_server === m.path)?.id ?? "");
   const shares = toPercents(mix.map((m) => m.weight));
-  return { id: voice.id, name: voice.name, parts: ids.map((voiceId, i) => ({ voiceId, share: shares[i] })) };
+  return { id: voice.id, name: voice.name, parts: ids.map((voiceId, i) => ({ voiceId, share: shares[i] })), speed: voice.config.speed ?? null };
 }
 
 /** A free `mix-<slug>` id: the slug alone, else the first numbered one not taken. */

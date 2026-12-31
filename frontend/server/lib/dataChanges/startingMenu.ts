@@ -5,6 +5,7 @@ import type { HomeMenuConfig, NavigationFavorite } from "@/lib/navigation/types"
 import { currentSeenKeys, parseSeenKeys, withUnseenDefaults } from "@/lib/navigation/unseenDefaults";
 import { menuFromRows, menuItemRows } from "../navigation/menuRows";
 import { applyOnce } from "./applyOnce";
+import { movePlaygroundToMedia } from "./mediaMenu";
 import { savedMenusConverted, writeChangedRows } from "./savedMenus";
 
 const page = (id: string, destinationKey: string) => ({ id, target: { kind: "DESTINATION" as const, destinationKey } });
@@ -12,7 +13,7 @@ const page = (id: string, destinationKey: string) => ({ id, target: { kind: "DES
 /** The Home every install started with before TASK-4027. */
 export const EARLIER_HOME: HomeMenuConfig = {
   rows: [{
-    id: "home-primary", label: "Main menu", columns: 4, tileSize: "standard",
+    id: "home-primary", label: "Main menu", columns: 4,
     items: [
       page("home-tasks", "tasks"),
       page("tile-f9ee12d7-6d5f-405e-93d9-d6f5cc63f727", "bots.campus"),
@@ -35,6 +36,7 @@ export async function startingMenuKept(): Promise<void> {
   await savedMenusConverted();
   await applyOnce("starting-menu-kept", keepStartingMenu);
   await applyOnce("missing-settings-pages-offered", offerMissingSettingsPages);
+  await applyOnce("playground-under-media", movePlaygroundToMedia);
 }
 
 /** Settings pages the default main menu left out until TASK-4376. */

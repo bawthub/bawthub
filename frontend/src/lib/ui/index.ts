@@ -3,6 +3,7 @@ export { SaveBarScope, useCloseEditor, useSaveSection, useUnsavedChanges, type S
 export { Switch, SwitchTrack } from "./Switch";
 export { Notice, type NoticeTone } from "./Notice";
 export { Input, Textarea } from "./Input";
+export { SecretField } from "./SecretField";
 export { Badge } from "./Badge";
 export type { BadgeTone } from "./Badge";
 export { Select } from "./Select";

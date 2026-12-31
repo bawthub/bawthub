@@ -12,6 +12,7 @@ const CHECK_DESCRIPTION: Record<string, string> = {
   "bawthub.frontend-dev": "The test copy of the app, where changes are checked before release.",
   "bawthub.frontend-dev-api": "Answers the test copy's requests.",
   "bawthub.traefik": "Routes web addresses to the right program and handles HTTPS.",
+  "backup.nightly": "Copies your chats, files and settings every night, so you can get them back.",
   "ops.health": "Watches the containers so this page can report on them.",
   "llm-bawt.app": "The bots' brain: runs every chat, memory and tool call.",
   "llm-bawt.internals": "Its own checks of memory, deliveries and the database.",

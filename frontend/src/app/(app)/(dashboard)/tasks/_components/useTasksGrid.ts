@@ -3,6 +3,7 @@ import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 import type { AgentTask } from "@/app/tasks/api";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { failureInWords } from "@/lib/requestError";
+import { parseLabelQuery } from "@/lib/taskLabels";
 
 /**
  * One row of GET /api/tasks/grid (server/lib/taskGridRows.ts). It carries
@@ -56,11 +57,16 @@ export interface GridChange {
 type StreamedRows = Map<string, { row: AllTasksRow | null; at: number }>;
 const streamedRows = new WeakMap<QueryClient, StreamedRows>();
 
-/** `grid` with the changed rows replaced, added or removed, most recently updated first as the server sends it. */
+/**
+ * `grid` with the changed rows replaced, added or removed, most recently updated first as the server sends it.
+ * Another BawtHub on the same database can be an older version whose rows have no
+ * labels (TASK-4931); such a row says nothing about them, so the card keeps its own.
+ */
 function withRows(grid: TasksGrid, changed: StreamedRows): TasksGrid {
   if (changed.size === 0) return grid;
+  const labels = new Map(grid.tasks.map((t) => [t.id, t.labels]));
   const tasks = grid.tasks.filter((t) => !changed.has(t.id));
-  for (const { row } of changed.values()) if (row) tasks.push(row);
+  for (const { row } of changed.values()) if (row) tasks.push(row.labels ? row : { ...row, labels: labels.get(row.id) ?? [] });
   tasks.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
   return { ...grid, tasks, total: tasks.length };
 }
@@ -142,7 +148,8 @@ export interface TaskTextMatches {
  * the results are incomplete instead of passing them off as final.
  */
 export function useTaskTextMatches(query: string): TaskTextMatches {
-  const trimmed = query.trim().toLowerCase();
+  // The page matches `label:` terms on its own rows; only words need the server.
+  const trimmed = parseLabelQuery(query).text.trim().toLowerCase();
   const [debounced, setDebounced] = useState(trimmed);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(trimmed), 250);

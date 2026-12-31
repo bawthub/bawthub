@@ -9,6 +9,7 @@ import {
   EditBodyFullscreen, MultiEditBodyFullscreen,
 } from "./NativeToolBodies";
 import { WrapContext } from "./ToolBodyLayout";
+import ClaudeToolCallCard from "../ClaudeToolCallCard";
 
 const bodies = [
   ["Read", ReadBody, { file_path: "/tmp/requested.ts", offset: 3, limit: 10 }],
@@ -262,4 +263,43 @@ test("a cut WebSearch keeps the rows and prose that were stored", () => {
   assert.match(prose, />the guide<\/a>/);
   assert.doesNotMatch(prose, /the spec|\]\(/, "a half-stored link is dropped, not shown as source");
   assert.match(prose, /…/);
+});
+
+const SHOT = "mcp__playwright__browser_take_screenshot";
+for (const [name, enlarges] of [["Read", true], ["image_view", true], [SHOT, true], ["mcp__bawthub__generate_image", false]] as const) {
+  test(`${name}: a thumbnail while closed${enlarges ? ", the big picture instead once open" : " and once open"}`, () => {
+    const plain = call(name, { file_path: "/tmp/camera.jpg" }, "[image]");
+    const given = { ...plain, attachments: [
+      { assetId: "ma_1", kind: "image" as const, mimeType: "image/webp", width: 1600, height: 900,
+        urls: { original: "/x", preview: "/x/preview", thumb: "/x/thumb" } },
+      { assetId: "ma_2", kind: "file" as const, mimeType: "text/plain", filename: "notes.txt", urls: { original: "/y" } },
+    ] };
+    const card = (of: ToolActivityCall, open: boolean) => markup(<ClaudeToolCallCard call={of} defaultExpanded={open} />);
+    const count = (html: string, src: string) => html.split(`src="${src}"`).length - 1;
+
+    const closed = card(given, false);
+    assert.deepEqual([count(closed, "/x/thumb"), count(closed, "/x/preview")], [1, 0]);
+    const open = card(given, true);
+    assert.deepEqual([count(open, "/x/thumb"), count(open, "/x/preview")], enlarges ? [0, 1] : [1, 0]);
+    for (const html of [closed, open]) assert.match(html, /notes\.txt/, "a file stays under the step");
+    assert.doesNotMatch(card(plain, false) + card(plain, true), /data-step-pictures/);
+  });
+}
+
+test("a Read that only returned a picture says so; real text, failures and missing pictures keep the result", () => {
+  const LEFT_OUT = '[{"media_type":"image/png","omitted":true,"type":"image"}]';
+  const attachments = [{ assetId: "ma_1", kind: "image" as const, mimeType: "image/png", urls: { original: "/x" } }];
+  const body = (result: string, more: Partial<ToolActivityCall> = {}, expanded = false) =>
+    markup(<ReadBody expanded={expanded} call={{ ...call("Read", { file_path: "/tmp/a.png" }, result), attachments, ...more }} />);
+  for (const placeholder of [LEFT_OUT, "[image]"]) {
+    assert.match(body(placeholder), /Image attached/);
+    assert.doesNotMatch(body(placeholder, {}, true), /Image attached|Response/);
+    assert.doesNotMatch(body(placeholder, { attachments: [] }), /Image attached/);
+    assert.doesNotMatch(body(placeholder, { error: true }), /Image attached/);
+  }
+  for (const expanded of [false, true]) {
+    const real = body("12 pages extracted", {}, expanded);
+    assert.match(real, /12 pages extracted/);
+    assert.doesNotMatch(real, /Image attached/);
+  }
 });

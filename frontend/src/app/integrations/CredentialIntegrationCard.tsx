@@ -108,13 +108,14 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
         return <label key={f.name} className={fieldClass}>
           <span>{f.label}{f.required ? "" : " (optional)"}{stored ? <span className="ml-2 normal-case tracking-normal text-emerald-200/80">Saved</span> : null}</span>
           <Input
-            type={f.kind === "secret" ? "password" : f.kind === "url" ? "url" : "text"}
+            secret={f.kind === "secret"}
+            type={f.kind === "url" ? "url" : "text"}
             name={f.name}
             required={required}
             value={values[f.name] ?? ""}
             placeholder={stored ? "Leave blank to keep the saved value" : f.placeholder}
             onChange={(e) => { setTested(null); setValues((v) => ({ ...v, [f.name]: e.target.value })); }}
-            autoComplete={f.kind === "secret" ? "new-password" : "off"}
+            autoComplete="off"
             spellCheck={false}
             className={inputClass}
           />

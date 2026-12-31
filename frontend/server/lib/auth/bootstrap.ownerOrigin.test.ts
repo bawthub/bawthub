@@ -9,6 +9,19 @@ test("the configured sign-in origin and non-browser requests are allowed", () =>
   checkOwnerOrigin(undefined, SIGN_IN);
 });
 
+test("this computer can create the owner at localhost when the HTTPS address doesn't answer", () => {
+  const before = process.env.BAWTHUB_AUTH_LOOPBACK_PORT;
+  process.env.BAWTHUB_AUTH_LOOPBACK_PORT = "3000";
+  try {
+    checkOwnerOrigin("http://localhost:3000", "https://hub.example.test");
+    assert.throws(() => checkOwnerOrigin("http://localhost:3001", "https://hub.example.test"), SetupError);
+    assert.throws(() => checkOwnerOrigin("http://box.example.test:3000", "https://hub.example.test"), SetupError);
+  } finally {
+    if (before === undefined) delete process.env.BAWTHUB_AUTH_LOOPBACK_PORT;
+    else process.env.BAWTHUB_AUTH_LOOPBACK_PORT = before;
+  }
+});
+
 test("another address is refused before anything is created, naming both fixes", () => {
   assert.throws(
     () => checkOwnerOrigin("http://box.example.test:3000", SIGN_IN),

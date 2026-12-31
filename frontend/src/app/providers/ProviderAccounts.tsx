@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { Loader2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactElement } from "react";
 import { Sheet } from "@/app/(app)/(dashboard)/tools/settings/quotas/usageParts";
 import { canSetManualBalance, useUsage } from "@/app/chat/useUsage";
 import { bannerQuotas } from "@/app/chat/usage/providerQuota";
@@ -23,8 +23,12 @@ type KeyAccount = ProviderDescriptor & { key: ProviderKey };
 const isKeyAccount = (account: ProviderDescriptor): account is KeyAccount => !!account.key;
 
 /** Provider accounts: one list of keys per API provider, a card for every other
- * login and for a provider with no key yet. */
-export function ProviderAccountList({ accounts, onChanged }: { accounts: readonly ProviderDescriptor[]; onChanged: () => void }) {
+ * login and for a provider with no key yet. The server lists later Claude
+ * subscriptions last; here they follow the first, then the button for another. */
+export function ProviderAccountList({ accounts: listed, addsClaude = true, onChanged }: { accounts: readonly ProviderDescriptor[]; addsClaude?: boolean; onChanged: () => void }) {
+  const canManage = useIsAdmin();
+  const claude = listed.filter((account) => isClaudeAccountId(account.id));
+  const accounts = listed.flatMap((account) => account === claude[0] ? claude : claude.includes(account) ? [] : [account]);
   const lists = new Map<string, KeyAccount[]>();
   for (const account of accounts.filter(isKeyAccount)) {
     lists.set(account.key.provider, [...(lists.get(account.key.provider) ?? []), account]);
@@ -32,7 +36,10 @@ export function ProviderAccountList({ accounts, onChanged }: { accounts: readonl
   return accounts.map((account) => {
     const keys = account.key ? lists.get(account.key.provider)! : [];
     if (!keys.some((key) => key.connection.status !== "disconnected")) {
-      return <ProviderAccountCard key={account.id} descriptor={account} onChanged={onChanged} />;
+      return <Fragment key={account.id}>
+        <ProviderAccountCard descriptor={account} onChanged={onChanged} />
+        {addsClaude && canManage && account === claude.at(-1) && <AddClaudeAccount onAdded={onChanged} />}
+      </Fragment>;
     }
     return keys[0] === account
       ? <KeySheet key={account.key!.provider} accounts={[...keys].sort((a, b) => a.key.number - b.key.number)} onChanged={onChanged} /> : null;
@@ -175,7 +182,6 @@ export default function ProviderAccountsPanel({
   const shown = (providers ?? []).filter(
     (p) => (!wanted || adapterWanted(wanted, p.id)) && (!only || only.includes(p.id)) && (!include || include(p)),
   );
-  const showsClaude = !only && shown.some((p) => isClaudeAccountId(p.id));
 
   // Vendor-scoped with no matching adapters → nothing to render at all.
   if (wanted && wanted.length === 0) return null;
@@ -188,8 +194,7 @@ export default function ProviderAccountsPanel({
         </div>
       )}
       {error && <div className="text-caption text-red-400/80">{error}</div>}
-      <ProviderAccountList accounts={shown} onChanged={() => void refresh()} />
-      {showsClaude && <AddClaudeAccount onAdded={() => void refresh()} />}
+      <ProviderAccountList accounts={shown} addsClaude={!only} onChanged={() => void refresh()} />
       {!loading && !error && shown.length === 0 && (
         <div className="text-caption text-white/35">No connectable providers.</div>
       )}
@@ -203,8 +208,9 @@ function AddClaudeAccount({ onAdded }: { onAdded: () => void }): ReactElement {
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <button
+      <Button
         type="button"
+        size="sm"
         disabled={busy}
         onClick={async () => {
           setBusy(true);
@@ -218,11 +224,11 @@ function AddClaudeAccount({ onAdded }: { onAdded: () => void }): ReactElement {
             setBusy(false);
           }
         }}
-        className="min-h-11 rounded-md border border-white/10 bg-white/[0.03] px-3 text-caption font-medium text-white/70 transition-colors hover:bg-white/[0.07] disabled:opacity-50"
+        className="min-h-9 pointer-coarse:min-h-11"
       >
-        {busy ? "Adding…" : "+ Add Claude account"}
-      </button>
-      {error && <span className="text-caption text-red-400/80">{error}</span>}
+        {busy ? "Adding…" : "+ Add Claude subscription"}
+      </Button>
+      {error && <span role="alert" className="text-caption text-red-300">{error}</span>}
     </div>
   );
 }

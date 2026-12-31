@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "about",
+  "description": "The app's own About window: its version and its server's, what's new in the browser, and the same signed updates the avatar window offers.",
+  "windows": [
+    "about"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close",
+    "allow-about-shown",
+    "allow-about-server-version",
+    "allow-about-notes",
+    "allow-check-update",
+    "allow-install-update"
+  ]
+}

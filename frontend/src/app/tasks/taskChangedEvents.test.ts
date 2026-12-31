@@ -299,6 +299,19 @@ test("TASK-3987: streamed rows replace, add and remove cards, newest update firs
   assert.equal(grid?.total, 3);
 });
 
+test("TASK-4931: a row from a server without labels keeps the card's own", () => {
+  const client = new QueryClient();
+  const labeled = (id: string, updatedAt: string, labels: string[]) => ({ ...gridRow(id, updatedAt), labels });
+  client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, { tasks: [labeled("a", "1", ["voice"])], total: 1, at: 10 });
+  const shown = () => client.getQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY)?.tasks.map((t) => [t.id, t.labels]);
+  applyGridChanges(client, [{ ids: ["a", "new"], rows: [gridRow("a", "3"), gridRow("new", "2")], at: 20 }]);
+  assert.deepEqual(shown(), [["a", ["voice"]], ["new", []]]);
+  applyGridChanges(client, [{ ids: ["a"], rows: [labeled("a", "4", [])], at: 30 }]);
+  assert.deepEqual(shown(), [["a", []], ["new", []]], "an empty list still clears them");
+  applyGridChanges(client, [{ ids: ["a"], rows: [gridRow("a", "5")], at: 50 }]);
+  assert.deepEqual(reconcileGrid(client, { tasks: [labeled("a", "4", ["late"])], total: 1, at: 40 }).tasks[0].labels, ["late"], "a slower full read brings its own");
+});
+
 test("a streamed row doesn't pass the whole list off as freshly read", () => {
   const client = new QueryClient();
   client.setQueryData<TasksGrid>(TASKS_GRID_QUERY_KEY, { tasks: [gridRow("a", "1")], total: 1, at: 10 }, { updatedAt: 1000 });

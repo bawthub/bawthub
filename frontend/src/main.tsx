@@ -1,7 +1,8 @@
 import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { claimEntryMount } from "@/lib/devEntryGuard";
-import { BrowserRouter, useRoutes } from "react-router-dom";
+import { useRoutes } from "react-router-dom";
+import { AppRouter } from "@/lib/AppRouter";
 import { NavigationGuards } from "@/lib/navigationGuard";
 import { ConfirmHost } from "@/lib/ui/confirmAction";
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
@@ -97,11 +98,11 @@ if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], 
           signed in when sessions are on, then UserGate's identity. */}
       {window.location.pathname === "/playground-picture" ? <Suspense><PlaygroundPicture /></Suspense> : <SignInGate>
         <UserGate>
-          <BrowserRouter>
+          <AppRouter>
             <NavigationGuards>
               <App />
             </NavigationGuards>
-          </BrowserRouter>
+          </AppRouter>
         </UserGate>
       </SignInGate>}
       {/* Answers confirmAction() from every page, setup and sign-in included. */}

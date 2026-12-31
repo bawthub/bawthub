@@ -68,6 +68,8 @@ const HANG_PITCH = { forearm: 0.05, max: 0.7, upper: 0.12, upperMax: 0.25, upper
  * forearms are swung back, which used to cancel it and leave the elbows locked.
  */
 const ELBOW_BEND = { left: 0.14, right: 0.1 };
+/** clearRestingHands: room between the wrist and the body (× hip width). */
+const HAND_CLEAR = 0.12;
 /** clearRestingHands: most shoulder swing it may add (rad). */
 const CLEAR_MAX = 0.8;
 /**
@@ -189,6 +191,13 @@ export class ArmSolver {
   private readonly hipRest: HipRest;
   /** Extra room this body needs between its hands and its sides (× hip width); from its idle adapter. */
   handRoom = 0;
+  /**
+   * How far past the hand the resting elbow hangs (× hip width), from the
+   * model's own arm fit: the elbow is then the widest point and the forearm
+   * comes back in to the thigh, as a man's arm hangs. Null: the elbow stays by
+   * the ribs and the forearm leans out around the hip.
+   */
+  elbowOut: number | null = null;
   private readonly handClearance = { left: 0, right: 0 };
   /** The shoulder swing actually applied for it. */
   private readonly clearSwing = { left: new Spring(CLEAR_FOLLOW.back), right: new Spring(CLEAR_FOLLOW.back) };
@@ -413,7 +422,9 @@ export class ArmSolver {
       // An inward Arm Space asks the hands to rest on the body: let them
       // settle toward the measured outline, not hang off it.
       const fa = this.restIn;
-      const handGap = THREE.MathUtils.lerp(HANG.handGap, 0.065, fa);
+      // Room the last clearance would otherwise find at the shoulder, which
+      // carries the hand out twice as far as the elbow.
+      const handGap = this.elbowOut === null ? THREE.MathUtils.lerp(HANG.handGap, 0.065, fa) : HAND_CLEAR + this.handRoom;
       const handBins = Math.round(THREE.MathUtils.lerp(HANG.handBins, 3, fa));
       const handFrom = Math.round(THREE.MathUtils.lerp(-2, 0, fa));
       const want = Math.max(
@@ -427,7 +438,7 @@ export class ArmSolver {
       const reach = Math.max(rib, want - (fore * Math.sin(HANG.forearmOut)) / this.hipWidth);
       // Keep the elbow near the ribs; what it would still lack, the wrist
       // finds by sitting a little forward along the outer thigh.
-      const elbowWant = Math.min(reach + this.hangCarry[s], rib + HANG.elbowMax);
+      const elbowWant = this.elbowOut === null ? Math.min(reach + this.hangCarry[s], rib + HANG.elbowMax) : Math.max(rib, want + this.elbowOut);
       const bend = THREE.MathUtils.clamp((reach + this.hangCarry[s] - elbowWant) * HANG.depthBend, 0, HANG.depthBendMax) * (1 - busy);
       this.depthBend[s] += (bend - this.depthBend[s]) * k;
       const pull = sil?.measured ? this.restPull * (1 - busy) : 0;
@@ -531,7 +542,7 @@ export class ArmSolver {
           const edge = sil.at(s, p.y, 1, 2, p.z);
           const drop = shoulder.y - p.y;
           if (edge < 0 || drop < width * CLEAR_DROP.from) continue;
-          const gap = (onHip ? 0.06 : part === "Hand" ? 0.12 : 0.09) + this.handRoom;
+          const gap = (onHip ? 0.06 : part === "Hand" ? HAND_CLEAR : 0.09) + this.handRoom;
           const shortfall = (edge + gap) * width - out * (p.x - leg.x);
           angle = Math.max(angle, Math.min(CLEAR_MAX, Math.atan2(shortfall, drop)) * THREE.MathUtils.smoothstep(drop / width, CLEAR_DROP.from, CLEAR_DROP.full));
         }

@@ -26,6 +26,7 @@ import { CoordinatorLine } from "../_components/TaskCoordinator";
 import { showsCoordinator } from "../_components/taskCoordinatorView";
 import { BlockedReason } from "../_components/BlockedReasonDialog";
 import { readCheckLinks } from "@/lib/taskCheckLinks";
+import { TaskLabels } from "@/app/tasks/TaskLabels";
 import type { BoardLane } from "@/lib/taskBoard";
 import type { DropSlot } from "./boardModel";
 import type { CardDropData } from "./boardDrop";
@@ -117,6 +118,11 @@ export function BoardCard({
       {task.stepsTotal > 0 && (
         <TaskCardDetail>
           <TaskStepProgress done={task.stepsDone} total={task.stepsTotal} />
+        </TaskCardDetail>
+      )}
+      {task.labels.length > 0 && (
+        <TaskCardDetail>
+          <TaskLabels labels={task.labels} max={3} />
         </TaskCardDetail>
       )}
       <div className="border-t border-white/[0.06]">

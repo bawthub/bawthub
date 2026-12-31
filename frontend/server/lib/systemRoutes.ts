@@ -8,7 +8,7 @@
 import type { Context } from "hono";
 import type { AppEnv } from "./env";
 
-export type RefusalStatus = 400 | 403 | 404 | 409 | 422 | 503;
+export type RefusalStatus = 400 | 403 | 404 | 409 | 410 | 422 | 503;
 
 export function noStore(c: Context<AppEnv>) {
   c.header("Cache-Control", "no-store");

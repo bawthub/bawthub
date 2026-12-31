@@ -7,6 +7,7 @@
  */
 
 import { asRecord, clip, finishedResult, num, plural, str, toolArgs, unwrapToolResult } from "./parse";
+import type { PageCheck, PageHandoff } from "@/lib/pageHandoff";
 import { normalizeToolName } from "../toolPresentation";
 
 export const BROWSER_TOOLS = [
@@ -156,6 +157,24 @@ function browseView(value: unknown): BrowserView | null {
   return { sections: note ? { Note: note } : {}, result: str(words), pageTitle: str(info.title), pageUrl: str(info.url) };
 }
 
+function pageCheck(value: unknown): PageCheck | null {
+  const given = asRecord(value);
+  const [x, y, width, height, shape] = ["x", "y", "width", "height", "shape"].map((side) => num(given?.[side]));
+  return x != null && y != null && width && height && shape ? { x, y, width, height, shape } : null;
+}
+
+/** The page a `web_browse` handoff put in front of the user, while it can still be open (TASK-4620). */
+export function handedPage(call: { name: string; arguments: unknown; status?: string; error?: boolean; result?: unknown }): PageHandoff | null {
+  if (normalizeToolName(call.name) !== "web_browse" || toolArgs(call.arguments).action !== "handoff") return null;
+  return finishedResult(call, (raw) => unwrapToolResult(raw, (value) => {
+    const facts = asRecord(parseJson(browseBlocks(value)[0] ?? "")?.value);
+    const page = asRecord(facts?.handoff);
+    const [id, site, until] = [str(page?.id), str(page?.site), num(page?.until)];
+    if (!id || !site || until == null || Date.now() >= until * 1000) return null;
+    return { id, site, why: str(page?.why) ?? "", url: str(page?.url) ?? null, check: pageCheck(page?.check) };
+  }));
+}
+
 export function parseBrowser(raw: unknown): BrowserView | null {
   return unwrapToolResult(raw, (value) => sectionsOf(value) ?? browseView(value));
 }
@@ -302,6 +321,8 @@ export function browseStep(call: { name: string; arguments: unknown }): string |
       return clip([action, str(args.text) && `“${args.text}”`, target && (at === target ? at : `in ${target}`)].filter(Boolean).join(" "));
     case "key":
       return clip(`press ${str(args.text) ?? "a key"}`);
+    case "handoff":
+      return "hand it to you";
     case "scroll":
       return (num(args.amount) ?? 1) < 0 ? "scroll up" : "scroll down";
     default:

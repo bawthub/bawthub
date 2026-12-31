@@ -6,7 +6,8 @@ import type { ToolActivityCall } from "../activity/agentActivity";
 import { displayToolName } from "../toolPresentation";
 import { toolDescriptor, toolDetail } from "../toolMeta";
 import type { AgentDockEntry } from "./useAgentDock";
-import { fmtElapsed, tokenText, useNow } from "./FloatingAgentPill";
+import { fmtElapsed, tokenText } from "./FloatingAgentPill";
+import { useNow } from "@/lib/useNow";
 import SubagentModal from "./SubagentModal";
 
 /** What the agent is doing right now (live) or what it reported (done). */

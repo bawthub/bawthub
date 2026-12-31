@@ -14,7 +14,7 @@ function step(over: Partial<AgentStep> = {}): AgentStep {
 function task(over: Partial<AgentTask> = {}): AgentTask {
   return {
     id: "cuid-1", shortId: "TASK-9", title: "Do the thing", description: "Spec text",
-    outcome: null, imageUrls: [], status: "QUEUED", priority: "HIGH", response: null,
+    outcome: null, imageUrls: [], labels: [], status: "QUEUED", priority: "HIGH", response: null,
     modelId: null, planned: true, projectId: null, project: null, agentBotId: null,
     createdAt: "2026-10-18T00:00:00.000Z", updatedAt: "2026-10-18T01:00:00.000Z",
     steps: [], position: 0, dependsOn: [], ...over,

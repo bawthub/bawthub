@@ -8,8 +8,13 @@
  * Apple only takes pushes signed with a key from the developer account that
  * signed the app. The owner enters it in Settings › Phone app; it is kept in
  * the secret store and never sent back.
+ *
+ * A server without that key reaches the App Store app through BawtHub's relay
+ * (TASK-4766, services/push-relay), once the person turned that on in the app.
+ * It only ever gets the message encrypted, with a key that phone made for this
+ * server.
  */
-import { createPrivateKey, sign } from "node:crypto";
+import { createCipheriv, createPrivateKey, randomBytes, sign } from "node:crypto";
 import { connect, constants } from "node:http2";
 import { secretStore } from "./auth/secrets";
 
@@ -18,6 +23,12 @@ const DEVICE = /^https:\/\/api\.(?:sandbox\.)?push\.apple\.com\/3\/device\/[0-9a
 const ID = /^[A-Z0-9]{10}$/;
 /** Apple refuses a larger payload. */
 const MAX_PAYLOAD = 4096;
+/** The relay takes 3840 base64 characters: the nonce, the text and the tag. */
+const MAX_SEALED_TEXT = 3840 / 4 * 3 - 12 - 16;
+/** The app says this address before anyone turns it on. */
+export const PUSH_RELAY = "https://push.bawthub.com/v1/push";
+/** The only app the relay sends to. */
+export const STORE_APP = "com.bawthub.app";
 const TIMEOUT_MS = 10_000;
 /** Apple wants a token reused for 20 to 60 minutes. */
 const TOKEN_MS = 40 * 60_000;
@@ -65,15 +76,21 @@ export function parseAppleKey(raw: unknown): AppleKey | null {
   return { keyId, teamId, key };
 }
 
-/** Null when the owner hasn't added one. */
+export class UnusableAppleKey extends Error {}
+
+/** Null only when the owner hasn't added one: a stored key that can't be used throws, so it never looks like
+ *  a server that needs the relay. */
 export async function readAppleKey(): Promise<AppleKey | null> {
   const raw = await secretStore.readService(APPLE_KEY_SECRET);
-  if (!raw) return null;
+  if (raw === null) return null;
+  let key: AppleKey | null = null;
   try {
-    return parseAppleKey(JSON.parse(raw));
+    key = parseAppleKey(JSON.parse(raw));
   } catch {
-    return null;
+    // Not JSON: as unusable as any other wrong key.
   }
+  if (!key) throw new UnusableAppleKey("the stored Apple push key can't be used");
+  return key;
 }
 
 export async function writeAppleKey(key: AppleKey): Promise<void> {
@@ -104,9 +121,14 @@ export function applePayload(push: Pick<ApplePush, "title" | "body" | "url" | "s
     server: push.server,
     image: push.image,
   });
-  let body = push.body;
+  return fit(build, push.body, MAX_PAYLOAD);
+}
+
+/** Shortens `body` until what `build` makes of it fits. */
+function fit(build: (body: string) => string, text: string, max: number): string {
+  let body = text;
   let payload = build(body);
-  while (Buffer.byteLength(payload) > MAX_PAYLOAD && body) {
+  while (Buffer.byteLength(payload) > max && body) {
     // Whole characters, so an emoji is never cut in half.
     body = Array.from(body).slice(0, -20).join("");
     payload = build(body && `${body}…`);
@@ -162,4 +184,36 @@ export function sendApplePush(key: AppleKey, push: ApplePush): Promise<void> {
     });
     request.end(rings ? appleRingPayload(push) : applePayload(push));
   });
+}
+
+/** What the phone opens with `sealKey`: AES-256-GCM, as Apple's CryptoKit reads it (nonce, text, tag). */
+export function sealApplePush(sealKey: string, push: ApplePush): string {
+  const { title, url, server, tag, ringUntil } = push;
+  const text = ringUntil !== undefined
+    ? appleRingPayload(push)
+    : fit((body) => JSON.stringify({ title, body, url, server, tag }), push.body, MAX_SEALED_TEXT);
+  if (Buffer.byteLength(text) > MAX_SEALED_TEXT) throw new Error("push is too long to seal");
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(sealKey, "base64"), nonce);
+  return Buffer.concat([nonce, cipher.update(text, "utf8"), cipher.final(), cipher.getAuthTag()]).toString("base64");
+}
+
+/** As sendApplePush, for a server without its own Apple key. */
+export async function relayApplePush(sealKey: string, push: ApplePush): Promise<void> {
+  const answer = await fetch(PUSH_RELAY, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      endpoint: push.endpoint, sealed: sealApplePush(sealKey, push), ttl: push.ttl, ring: push.ringUntil !== undefined,
+    }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (answer.ok) return;
+  const said = (await answer.json().catch(() => null)) as { reason?: unknown; error?: unknown } | null;
+  const reason = String(said?.reason || said?.error || "");
+  // Apple may still have taken it, so this counts as no answer.
+  if (reason === "apple_unreachable") throw new Error(reason);
+  // Only Apple's word retires a phone, never the relay's own 404.
+  const gone = answer.status === 410 || reason === "BadDeviceToken";
+  throw Object.assign(new Error(reason || "Push relay failed"), { statusCode: gone ? 410 : answer.status === 404 ? 502 : answer.status, reason });
 }

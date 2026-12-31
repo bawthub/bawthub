@@ -5,7 +5,7 @@ import JsonView from "@uiw/react-json-view";
 
 /** The app's dark theme for @uiw/react-json-view. */
 export const bawthubDarkTheme = {
-  "--w-rjv-font-family": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  "--w-rjv-font-family": "var(--font-mono)",
   "--w-rjv-color": "#e2e8f0",
   "--w-rjv-key-number": "#c084fc",
   "--w-rjv-key-string": "#94a3b8",

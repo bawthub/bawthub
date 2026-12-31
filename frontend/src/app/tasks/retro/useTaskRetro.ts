@@ -13,7 +13,7 @@ export function useTaskRetro(taskRef: string) {
     queryFn: ({ signal }) => read<TaskRetro>(`/api/tasks/retros/task/${encodeURIComponent(taskRef)}`, user!, signal),
   });
 }
-/** `query` is the retro view's URL query (from, to, bots, roles; TASK-2752). */
+/** `query` is the retro view's URL query (from, to, bots, roles; TASK-2752) and the reader's time zone. */
 export function useWeeklyRetro(query: string) {
   const user = useAppStore((s) => s.selectedUser);
   return useQuery({

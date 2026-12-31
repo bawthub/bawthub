@@ -3,7 +3,10 @@ import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 import { BOT_RELAY_PULSE_MS, useBotRelayPulses } from "../notifications/useBotRelayPulses";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { applyHeldLifecycle } from "./turns/heldBotMessages";
+import { applySendNowLifecycle } from "./turns/sendNowClicks";
 import { applyStartingLifecycle, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
+import { normalizeHistoryAttachments } from "./history/normalize";
+import { absorbJoined } from "./turns/joinedMessages";
 import { parseWaitReason } from "./turns/queuedWaitReason";
 import { isModelFailureReason } from "./modelFailure";
 import type { RelayPhase } from "@/lib/notifications/useNotificationStore";
@@ -203,6 +206,12 @@ function showDeliveryLifecycle(event: InterBotDeliveryEvent): boolean {
   // TASK-4004: before the repeat check, since a new wait reason relabels a bot's
   // message in the chat but isn't news for its pill.
   if (!own) applyHeldLifecycle(event, waitReason);
+  // TASK-4901: likewise, a message that grew is still the same QUEUED one.
+  else if (event.joined && event.status === "QUEUED" && event.user_message_id) {
+    const { message_ids: ids, text, attachments } = event.joined;
+    absorbJoined(event.target_bot_id, event.user_message_id, ids, { content: text, attachments: normalizeHistoryAttachments(attachments) });
+  }
+  applySendNowLifecycle(event);
   const state = JSON.stringify([event.status, event.attempt_count, event.last_error, event.delivery_mode,
     uncertain ? event.steer_uncertain?.generation : null, stopped, own ? waitReason : null]);
   const previousStatus = deliveryLifecycleStatus(event.delivery_id);

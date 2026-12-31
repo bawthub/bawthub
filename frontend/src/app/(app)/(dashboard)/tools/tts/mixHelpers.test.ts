@@ -33,7 +33,7 @@ test("mix ids never collide", () => {
 });
 
 test("a deleted voice's slot goes to the first stand-in not already in the mix", () => {
-  const draft = { id: "", name: "", parts: [{ voiceId: "a", share: 60 }, { voiceId: "b", share: 40 }] };
+  const draft = { id: "", name: "", parts: [{ voiceId: "a", share: 60 }, { voiceId: "b", share: 40 }], speed: 1 };
   assert.deepEqual(withoutVoice(draft, "b", ["a", "b", "c"]).parts, [{ voiceId: "a", share: 60 }, { voiceId: "c", share: 40 }]);
   assert.equal(withoutVoice(draft, "z", ["c"]), draft);
 });

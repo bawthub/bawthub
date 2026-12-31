@@ -69,3 +69,8 @@ test("filter tokens never highlight: only the free text does", () => {
   assert.equal(highlightRange(body, ""), null);
   assert.equal(stripMessageFilters("from:me  deploy in:nova"), parseMessageQuery("from:me  deploy in:nova", context).text);
 });
+
+test("a label: term never highlights", () => {
+  assert.equal(highlightRange("a bot idea", 'label:"bot idea"'), null);
+  assert.deepEqual(highlightRange("bot deploy", "label:bot deploy"), [4, 10]);
+});

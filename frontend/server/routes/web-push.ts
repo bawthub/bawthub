@@ -23,7 +23,7 @@ import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
 import { mayUse } from "../middleware/routeGuard";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
-import { isAppleDevice, parseAppleKey, readAppleKey, writeAppleKey } from "../lib/applePush";
+import { isAppleDevice, parseAppleKey, readAppleKey, STORE_APP, UnusableAppleKey, writeAppleKey } from "../lib/applePush";
 import { botPicture, botPicturePath } from "../lib/botPicture";
 import { readRoster, seesEveryBot } from "../lib/hiddenBots";
 import { llmUnavailable } from "../lib/llmFetch";
@@ -33,6 +33,8 @@ import { canRing, isPushServiceEndpoint, loadVapid, pushToUsers, type PushMessag
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
 const KEY = /^[A-Za-z0-9_-]{8,256}={0,2}$/;
 const TOPIC = /^[A-Za-z0-9.-]{1,155}$/;
+/** 32 bytes the phone made for this server. */
+const SEAL_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const TAG = /^[A-Za-z0-9_.:-]{1,80}$/;
 
 function isWebOrigin(value: string): boolean {
@@ -41,7 +43,7 @@ function isWebOrigin(value: string): boolean {
 
 export function parseSubscription(raw: unknown):
   { endpoint: string; p256dh: string; auth: string; apnsTopic: string | null; appServer: string | null; rings: boolean; ringEndpoint: string | null } | { error: string } {
-  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; ring?: unknown; rings?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
+  const body = raw as { endpoint?: unknown; topic?: unknown; server?: unknown; ring?: unknown; sealKey?: unknown; rings?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null;
   const endpoint = body?.endpoint;
   if (typeof endpoint !== "string" || endpoint.length > 2048) return { error: "endpoint is required" };
   if (!isPushServiceEndpoint(endpoint)) return { error: "endpoint must be a browser push service" };
@@ -53,7 +55,10 @@ export function parseSubscription(raw: unknown):
     // An app that can't ring sends none.
     const ring = body?.ring ?? null;
     if (ring !== null && (typeof ring !== "string" || !isAppleDevice(ring))) return { error: "ring must be an Apple device address" };
-    return { endpoint, p256dh: "", auth: "", apnsTopic: topic, appServer: server, rings: ring !== null, ringEndpoint: ring };
+    // Sent only by a person who turned on notifications through the relay.
+    const sealKey = body?.sealKey ?? "";
+    if (sealKey !== "" && (typeof sealKey !== "string" || !SEAL_KEY.test(sealKey) || topic !== STORE_APP)) return { error: "sealKey is invalid" };
+    return { endpoint, p256dh: "", auth: sealKey, apnsTopic: topic, appServer: server, rings: ring !== null, ringEndpoint: ring };
   }
   const p256dh = body?.keys?.p256dh;
   const auth = body?.keys?.auth;
@@ -189,11 +194,14 @@ webPushRoutes.get("/api/notifications/bot-picture", async (c) => {
 webPushRoutes.get("/api/notifications/apple-push",async (c) => {
   const user = boundUser(c);
   if (user instanceof Response) return user;
+  const owner = mayUse(c, "PUT", "/api/notifications/apple-push");
   try {
     const key = await readAppleKey();
-    if (!mayUse(c, "PUT", "/api/notifications/apple-push")) return c.json({ ready: !!key });
+    if (!owner) return c.json({ ready: !!key });
     return c.json({ ready: !!key, owner: true, keyId: key?.keyId ?? null, teamId: key?.teamId ?? null });
   } catch (err) {
+    // Its owner has to replace it; that is no reason to offer the relay.
+    if (err instanceof UnusableAppleKey) return c.json({ ready: false, broken: true, ...(owner ? { owner, keyId: null, teamId: null } : {}) });
     console.error("GET /api/notifications/apple-push:", err instanceof Error ? err.name : "unknown");
     return c.json({ error: "push keys unavailable" }, 503);
   }

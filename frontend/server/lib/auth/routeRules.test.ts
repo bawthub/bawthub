@@ -8,7 +8,7 @@ import { backendPath, BEFORE_SIGN_IN, HUB_RULES, LLM_RULES, PROXIED_ROUTES, rule
 const MIDDLEWARE = new Set([
   "ALL /*", "ALL /api/*", "ALL /api/clog/csp-reports", "ALL /api/auth/oidc/providers", "ALL /api/auth/home-network/*",
   "ALL /api/system/health/checks/*", "ALL /api/tasks/retros/*", "ALL /api/tasks/releases/*", "ALL /api/tasks/releases",
-  "ALL /api/preferences/navigation/*", "ALL /api/repos/files/*",
+  "ALL /api/preferences/navigation/*", "ALL /api/preferences/slash-commands/*", "ALL /api/repos/files/*",
 ]);
 
 let app: (typeof import("../../app"))["app"];

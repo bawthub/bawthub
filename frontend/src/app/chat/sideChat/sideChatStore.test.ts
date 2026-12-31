@@ -166,10 +166,10 @@ test("a reply with no stored session belongs to its prompt's chat", () => {
   ];
   const sessions = sideSessionsOf(rows, { sessions: {}, sideMessages: {} }, () => undefined);
   assert.deepEqual(sessions, [null, null, "S1", "S1", null]);
-  assert.deepEqual(sessionDividers(rows, undefined, (_, index) => !!sessions[index]), rows.map(() => null));
+  assert.deepEqual(sessionDividers(rows.map((message, index) => ({ key: message.id!, message, side: !!sessions[index] }))).starts, rows.map(() => null));
 });
 
 test("side rows never divide Main's own session", () => {
   const rows = [line("m1", 1, { sessionId: "M" }), line("s1", 2, { sessionId: "S1" }), line("m2", 3, { sessionId: "M" })];
-  assert.deepEqual(sessionDividers(rows, undefined, (_, index) => index === 1), [null, null, null]);
+  assert.deepEqual(sessionDividers(rows.map((message, index) => ({ key: message.id!, message, side: index === 1 }))).starts, [null, null, null]);
 });

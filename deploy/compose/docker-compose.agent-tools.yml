@@ -11,7 +11,12 @@
 # agent-bridge image's user (uid 1000, read on every call). Nobody types it,
 # and it survives a repave because the root key does.
 #
-# Neither service publishes a port; agents reach them on the tenant network.
+# Neither service publishes a port. Both open pages strangers wrote, so they sit
+# on a network of their own (TASK-4888): Redis, which carries bot commands with
+# no password, and Postgres are not on it. Only what calls them, or what the
+# browser opens, joins it: app, frontend, agent-bridge and houses. Never add
+# Redis, Postgres or a service that needs neither. The name sorts after
+# "default" because Docker takes a container's outgoing route from the first.
 
 # Container logs are capped at 3 files of 10 MB each (TASK-3985). Every file
 # that defines a service carries this block; tests/test_tenant_dns_isolation.py
@@ -22,6 +27,7 @@ x-logging: &logging
 
 services:
   app:
+    networks: [default, tools]
     environment:
       - LLM_BAWT_CRAWL4AI_URL=http://crawl4ai:11235
       - CRAWL4AI_API_TOKEN_EXPORT_FILE=/run/crawl4ai-token/api_token
@@ -32,7 +38,11 @@ services:
     volumes:
       - crawl4ai-token:/run/crawl4ai-token
 
+  frontend:
+    networks: [default, tools]
+
   agent-bridge:
+    networks: [default, tools]
     environment:
       - CRAWL4AI_API_TOKEN_FILE=/run/bridge-tokens/crawl4ai
     # The bridge writes its MCP settings, Crawl4AI bearer included, once at
@@ -47,6 +57,7 @@ services:
     logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-playwright-mcp
     dns_search: ["."]
+    networks: [tools]
     # Reaps orphaned Chrome children.
     init: true
     # --snapshot-mode none keeps the accessibility tree off every action
@@ -81,6 +92,7 @@ services:
     logging: *logging
     container_name: ${TENANT_NAME:-bawthub}-crawl4ai
     dns_search: ["."]
+    networks: [tools]
     # The image's entrypoint reads its bearer from /run/secrets/api_token.
     volumes:
       - crawl4ai-token:/run/secrets:ro
@@ -111,6 +123,9 @@ services:
     healthcheck:
       start_period: 300s
     restart: unless-stopped
+
+networks:
+  tools:
 
 volumes:
   crawl4ai-token:

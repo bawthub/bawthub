@@ -9,6 +9,7 @@ import type { Message } from "./useChatStore";
 export function messageRenderFieldsEqual(prev: Message, next: Message): boolean {
   return (
     prev.id === next.id &&
+    prev.sentAt === next.sentAt &&
     prev.reasoning === next.reasoning &&
     prev.reasoningSegments === next.reasoningSegments &&
     prev.stopped === next.stopped &&

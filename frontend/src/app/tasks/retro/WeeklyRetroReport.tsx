@@ -11,17 +11,19 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { withTaskModalParam } from "@/app/tasks/taskModalUrl";
 import { getPalette } from "@/lib/botColorUtils";
 import { MOBILE_CHROME_ATTR } from "@/lib/mobileChrome";
-import { RETRO_NOTES, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
+import { RETRO_NOTES, tokenTotal, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
+import { formatShortTimestamp } from "@/lib/dates";
 import { useBots } from "@/lib/useBots";
 import { spendOf, type Spend } from "@/lib/usageSpend";
 import { useProviders, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { PRICED_KINDS, PRICE_COLOR, Price, PriceLegend, Prices, SPOKEN } from "./prices";
 import { retroMoney } from "./RetroView";
 import { USAGE_VIEWS, type UsageView } from "./retroFilters";
+import { UsageOverTime } from "./UsageOverTime";
 import { SpendBreakdown, spendGroups, spendItems } from "./SpendBreakdown";
 import {
-  MISSING, SORT_METRICS, compact, costItem, costSlices, count, dateRange, metricOf, nextSort, percentText, plural, ringOf, roleRows, shareOf,
-  sortRows, taskRow, tokenTotal, utcMoment, type CostItem, type RetroRow, type Sort, type SortMetric,
+  MISSING, SORT_METRICS, compact, costItem, costSlices, count, metricOf, nextSort, percentText, plural, ringOf, roleRows, shareOf,
+  sortRows, taskRow, timeRange, type CostItem, type RetroRow, type Sort, type SortMetric,
 } from "./weeklyRetroRows";
 import styles from "./WeeklyRetroReport.module.css";
 
@@ -182,6 +184,7 @@ function Overview({ data, chart, narrow, all }: { data: WeeklyRetro; chart: Char
         <Gauge label="Linked turns" value={shareOf(assigned, candidates)} whole={assigned === candidates} color="#a895ff" />
       </div>
     </section>
+    <UsageOverTime timeline={data.timeline} all={all} className={`${styles.slab} ${styles.overTime}`} />
   </div>;
 }
 
@@ -207,8 +210,8 @@ function Quota({ quota }: { quota: WeeklyRetro["quota"] }) {
     <div>
       {points === null ? quota.reason
         : <>Estimated share of the first Claude subscription’s weekly limit used by this work, not the remaining
-          balance. Based on the share of recorded costs on that subscription{quota.asOf && ` through ${utcMoment(quota.asOf)}`}.</>}
-      {quota.start && quota.end && ` Week of ${dateRange(quota.start, quota.end)}`}
+          balance. Based on the share of recorded costs on that subscription{quota.asOf && ` through ${formatShortTimestamp(quota.asOf)}`}.</>}
+      {quota.start && quota.end && ` Week of ${timeRange(quota.start, quota.end)}`}
       {quota.pricedCoverage !== null && ` · ${percentText(quota.pricedCoverage)} priced`}
       {quota.start && quota.end && "."}
     </div>
@@ -216,13 +219,13 @@ function Quota({ quota }: { quota: WeeklyRetro["quota"] }) {
 }
 
 export function WeeklyRetroFrame({ range, scope, by, onBy, children }: {
-  range: { from: string; to: string }; scope: string; by: UsageView; onBy: (next: UsageView) => void; children: ReactNode;
+  range: string; scope: string; by: UsageView; onBy: (next: UsageView) => void; children: ReactNode;
 }) {
   return <main className={styles.retro}>
     <div className={`${styles.line} ${styles.heading}`}>
       <h1>Usage</h1>
       <Switch label="Usage view" className={styles.views} items={USAGE_VIEWS} value={by} onChange={onBy} />
-      <span className={styles.light}>{dateRange(range.from, range.to)} · UTC{scope && ` · ${scope}`}</span>
+      <span className={styles.light}>{range}{scope && ` · ${scope}`}</span>
     </div>
     {children}
   </main>;

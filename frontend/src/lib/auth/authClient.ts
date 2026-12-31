@@ -11,6 +11,7 @@ import { passkeySignInProblem } from "./passkeySignInProblem";
 import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
+import { clearLastKnown } from "@/lib/lastKnown";
 import { dropDeviceSubscription } from "@/lib/notifications/webPush";
 
 export const authClient = createAuthClient({
@@ -39,6 +40,24 @@ function failure<T>(result: ClientResult<T>, fallback: string): string | null {
 
 export async function signInWithPassword(email: string, password: string): Promise<string | null> {
   return failure(await authClient.signIn.email({ email, password }), "Sign-in failed");
+}
+
+/** Whether this account has a password; an owner moved over from an older install may only have passkeys. */
+export async function hasPassword(): Promise<boolean> {
+  const result = (await authClient.listAccounts()) as ClientResult<{ providerId: string }[]>;
+  if (result.error || !result.data) throw new Error(result.error?.message || "Couldn't check your password");
+  return result.data.some((account) => account.providerId === "credential");
+}
+
+/** Shown by every form where a new password is typed twice. */
+export const PASSWORDS_DIFFER = "The two passwords don't match. Type them again.";
+
+/** Also signs out every other browser and phone; this one stays signed in. */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const { error } = await authClient.changePassword({ currentPassword, newPassword, revokeOtherSessions: true });
+  if (!error) return;
+  if (error.code === "INVALID_PASSWORD") throw new Error("Your current password isn't right. Nothing was changed.");
+  throw new Error(error.message || "Couldn't change the password");
 }
 
 export async function signInWithPasskey(): Promise<string | null> {
@@ -245,5 +264,6 @@ export async function signOut(): Promise<void> {
   await dropDeviceSubscription();
   const result = (await authClient.signOut()) as ClientResult<unknown>;
   if (result.error) throw new Error(result.error.message || "Couldn't sign out");
+  clearLastKnown();
   showSignInScreen();
 }

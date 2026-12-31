@@ -1,0 +1,251 @@
+/* TASK-4821: tokens over time. Type, buttons and `hidden` come from the page (WeeklyRetroReport.module.css). */
+.graph {
+  container: trend/inline-size;
+  padding: 0 15px 12px;
+}
+
+.graph .top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 50px;
+}
+
+.graph h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.graph h2 small {
+  font-weight: 400;
+}
+
+.graph .toggle {
+  min-width: 52px;
+  margin-right: -5px;
+  padding: 0 6px;
+  font-size: var(--text-label);
+  color: #c0e5ff;
+}
+
+.graph .none {
+  padding-bottom: 8px;
+  color: var(--dim);
+}
+
+.graph .read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 1px 0 14px;
+  font-size: var(--text-label);
+  color: #d4e2f7;
+}
+
+.graph .read strong {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: #f3f8ff;
+}
+
+.graph .plot {
+  position: relative;
+  height: clamp(116px,16cqw,176px);
+  margin: 8px 0 26px 46px;
+  cursor: crosshair;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.graph .plot:focus-visible {
+  outline: 2px solid #95e6ff;
+  outline-offset: 2px;
+}
+
+.graph .rule {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid #c4daff22;
+  pointer-events: none;
+}
+
+.graph .rule:first-child {
+  border-color: #c4daff60;
+}
+
+.graph .rule span {
+  position: absolute;
+  right: calc(100% + 9px);
+  transform: translateY(-55%);
+  font-size: var(--text-label);
+  color: #b9cee6;
+}
+
+.graph .bins {
+  position: relative;
+  display: flex;
+  height: 100%;
+}
+
+.graph .bin {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.graph .bin i {
+  width: min(68%,46px);
+  min-height: 1px;
+  border-radius: 4px 4px 0 0;
+  background: #30a5e4;
+}
+
+.graph .hours .bin i {
+  width: min(calc(100% - 3px),27px);
+  border-radius: 3px 3px 0 0;
+}
+
+.graph .bin[data-on] {
+  background: #7fcaff0e;
+}
+
+.graph .bin[data-on] i {
+  background-color: #85dfff;
+  box-shadow: 0 0 0 1px #bcefff66 inset;
+}
+
+.graph .bin[data-on]:after {
+  content: '';
+  position: absolute;
+  bottom: -4px;
+  width: 8px;
+  height: 3px;
+  border-radius: 6px;
+  background: #bbf0ff;
+}
+
+.graph .bin[data-partial] i {
+  background-image: repeating-linear-gradient(135deg,transparent 0 4px,#09183070 4px 6px);
+}
+
+.graph .bin span {
+  position: absolute;
+  top: calc(100% + 7px);
+  font-size: var(--text-label);
+  color: #c5d5ea;
+  white-space: nowrap;
+}
+
+.graph .hours .bin:first-child span {
+  left: 0;
+}
+
+.graph .bin[data-on] span {
+  font-weight: 700;
+  color: white;
+}
+
+.graph .tip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-top: 6px;
+  font-size: var(--text-label);
+  color: var(--dim);
+}
+
+.graph .tip span:before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(135deg,#30a5e4 0 3px,#213c60 3px 5px);
+}
+
+.graph table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-label);
+}
+
+.graph :is(th,td) {
+  padding: 8px 0;
+  border-top: 1px solid #ffffff1f;
+  text-align: right;
+}
+
+.graph :is(th,td):first-child {
+  text-align: left;
+}
+
+.graph th {
+  color: #bdd2eb;
+  font-weight: 500;
+}
+
+.graph tr[data-on] {
+  background: #2496ed20;
+}
+
+@container trend (min-width:720px) {
+  .graph .read {
+    justify-content: flex-end;
+    gap: 20px;
+    width: max-content;
+    margin: -37px 85px 23px auto;
+  }
+}
+
+@container trend (max-width:480px) {
+  .graph h2 small,.graph .bin .extra {
+    display: none;
+  }
+  .graph .read {
+    margin-bottom: 16px;
+  }
+  .graph .read strong {
+    font-size: var(--text-label);
+  }
+  .graph .plot {
+    margin-left: 42px;
+  }
+}
+
+@container trend (max-width:350px) {
+  .graph .read {
+    gap: 2px 8px;
+  }
+  .graph .read span {
+    flex-basis: 100%;
+  }
+}
+
+@container retro (max-width:665px) {
+  .graph {
+    padding: 0 10px 10px;
+  }
+  .graph .top h2 {
+    font-size: max(var(--text-caption),15px);
+  }
+}
+
+@media(forced-colors:active) {
+  .graph .bin i {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+  .graph .bin[data-on] {
+    outline: 2px solid Highlight;
+  }
+}

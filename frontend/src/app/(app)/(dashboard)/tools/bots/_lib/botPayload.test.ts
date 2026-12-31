@@ -79,6 +79,14 @@ test("TASK-2836: the fallback pick is sent only when edited, so a stale tab can'
   assert.equal(promoted.secondary_endpoint_id, null);
 });
 
+test("TASK-4797: moving the main model to another provider keeps the saved fallback until it is cleared", () => {
+  const existing = { ...profile, harness: "claude-code", agent_backend: "claude-code", endpoint_id: 20, secondary_endpoint_id: 11 };
+  const baseline = toForm(existing);
+  const moved = { ...baseline, harness: "claude-proxy", endpoint_id: 30 };
+  assert.ok(!Object.hasOwn(profilePayload(moved, existing, baseline, null), "secondary_endpoint_id"));
+  assert.equal(profilePayload({ ...moved, secondary_endpoint_id: null }, existing, baseline, null).secondary_endpoint_id, null);
+});
+
 test("TASK-3978: a save sends only the edited fields, so changes made elsewhere survive", () => {
   const loaded = { ...profile, system_prompt: "Old", default_model: "alias-a", agent_backend: "claude-code", harness: "claude-code",
     agent_backend_config: { session_key: "s1", effort: "low" as const, max_turns: 5 } };

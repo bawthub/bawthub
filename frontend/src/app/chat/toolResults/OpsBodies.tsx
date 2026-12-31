@@ -126,7 +126,7 @@ export function DeliveryBody(props: ToolResultBodyProps) {
         {call.status === "completed" && value ? <>
           <DeliveryResultView view={value} expanded={expanded} />
           <ToolNotes notes={deliveryNotes(value)} />
-        </> : loading ? <p className={TEXT}>Loading the complete delivery receipt…</p>
+        </> : loading ? <p aria-busy="true" className={TEXT}>Loading the complete delivery receipt…</p>
           : raw != null ? <GenericToolResultBody value={raw} text={rawText(raw)} structured={false} expanded={expanded} wide={false} />
             : <p className={`${TEXT} text-white/60`}>{call.status === "pending" ? "No delivery receipt yet" : "No delivery receipt recorded"}</p>}
       </section>

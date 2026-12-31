@@ -240,7 +240,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
           <p className="text-body text-white/75">Reconnect <strong>{selectedRoom.name}</strong> using the bot's existing signing secret. BawtHub checks it with one short message in the room before saving anything.</p>
           <div className="grid gap-4 @[36rem]:grid-cols-2">
             <label className={field}>Bot registration<select required value={registration} onChange={(e) => setRegistration(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-slate-900 px-3 text-reading text-white focus-visible:outline-2 focus-visible:outline-sky-300"><option value="">Choose a registration…</option>{(installed.data?.bots ?? []).map((b) => <option key={b.id} value={b.id}>{b.name || `Registration #${b.id}`}</option>)}</select></label>
-            <label className={field}>Signing secret<Input type="password" required autoComplete="off" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)} disabled={!!busy} className="min-h-11 text-reading" /></label>
+            <label className={field}>Signing secret<Input secret required value={secret} onChange={(e) => setSecret(e.target.value)} disabled={!!busy} className="min-h-11 text-reading" /></label>
           </div>
           <p className="text-caption leading-relaxed text-white/55">Stored encrypted and never shown again. If the check fails, your current setup is unchanged.</p>
           <Button type="submit" variant="primary" size="lg" loading={busy === "reconnect"} disabled={!!busy || !registration || !secret || !actorId || !selectedUser}>Verify and reconnect</Button>

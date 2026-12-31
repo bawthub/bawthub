@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after, before, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
+import { testChat } from "../appActions/testChat";
 import type { StatusActionsPopoverProps } from "./StatusActionsPopover";
 
 // TASK-2686: the composer "+" must follow the same "turn running" as Stop
@@ -38,13 +39,10 @@ for (const path of [
   });
 }
 mock.module("./ComposerNewChatButton", { defaultExport: () => <button type="button" data-new-chat="" /> });
-mock.module("./WorkingMemoryDialog", { namedExports: { WorkingMemoryDialog: Null, useWorkingMemoryApplies: () => false } });
 mock.module("@/lib/preferences", { namedExports: { usePreference: (_k: string, d: unknown) => [d, () => {}] } });
 mock.module("./changedFiles/changedFilesVisibility", { namedExports: { useChangedFilesVisible: () => [false, () => {}] } });
 mock.module("./action-tiles/useActionTileOrder", { namedExports: { useActionTileOrder: () => ({ orderedVisibleSeq: [], commitVisibleSeq: () => {} }) } });
 mock.module("./ComposerMenuCallBar", { namedExports: { ComposerMenuCallBar: Null } });
-mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
-mock.module("./voice/useSpeakToggle", { namedExports: { useSpeakToggle: () => ({ enabled: false, toggle: () => {} }) } });
 mock.module("@/lib/routing", { namedExports: { useRouter: () => ({ push: () => {} }) } });
 
 let StatusActionsPopover: typeof import("./StatusActionsPopover").default;
@@ -63,9 +61,9 @@ const props = (local: Partial<StatusActionsPopoverProps>): StatusActionsPopoverP
   compact: false, sseStatus: "connected",
   composerActionsOpen: false, setComposerActionsOpen: noop, selectedBot: "agentbot", selectedUser: "sample-user",
   botColor: null, chatDebugOn: false, setChatDebugOn: noop, isAgentBot: true, injectUserPrefix: false,
-  setInjectUserPrefix: noop, isLoadingHistory: false, onAttachImages: noop, handleSend: noop,
+  setInjectUserPrefix: noop, isLoadingHistory: false, onAttachImages: noop, actions: testChat({ botId: "agentbot" }),
   loadRecentHistory: async () => {}, openSystemPromptEditor: noop, openPersonaSwitcher: noop, hasActivePersona: false,
-  openThreadSwitcher: noop, continuity: { flushWrite: async () => {} } as unknown as StatusActionsPopoverProps["continuity"],
+  continuity: { flushWrite: async () => {} } as unknown as StatusActionsPopoverProps["continuity"],
   ...local,
 });
 

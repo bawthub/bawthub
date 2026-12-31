@@ -7,6 +7,7 @@ import {
   useRecentBotActivity,
   type RecentBotTurn,
 } from "@/app/chat/activity/recentBotActivity";
+import { readLastKnown, saveLastKnown } from "@/lib/lastKnown";
 import { onAppEvent } from "@/lib/appEvents";
 
 export function useHomeBotActivity(bots: readonly { slug: string }[]) {
@@ -16,9 +17,9 @@ export function useHomeBotActivity(bots: readonly { slug: string }[]) {
   const enabled = Boolean(userId && botSlugsKey);
   // Bootstrap history on entry. While connected, turn_start updates the shared
   // projection immediately; no timer or per-turn HTTP requests are needed.
-  const { data, refetch } = useQuery({
+  const { data, isPlaceholderData, dataUpdatedAt, errorUpdatedAt, refetch } = useQuery<{ turns: RecentBotTurn[] }>({
     queryKey: ["home-bot-activity", userId, botSlugsKey],
-    queryFn: async ({ signal }): Promise<{ turns: RecentBotTurn[] }> => {
+    queryFn: async ({ signal }) => {
       const params = new URLSearchParams({
         user_id: userId,
         bot_ids: botSlugsKey,
@@ -30,12 +31,18 @@ export function useHomeBotActivity(bots: readonly { slug: string }[]) {
       return res.json();
     },
     enabled,
+    // The row starts in the order it had last time, not in the saved order.
+    placeholderData: () => readLastKnown<{ turns: RecentBotTurn[] }>(userId, "bot-activity"),
     staleTime: Infinity,
     refetchInterval: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchOnMount: "always",
   });
+
+  useEffect(() => {
+    if (data && !isPlaceholderData) saveLastKnown(userId, "bot-activity", data);
+  }, [data, isPlaceholderData, userId]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -45,5 +52,7 @@ export function useHomeBotActivity(bots: readonly { slug: string }[]) {
     return onAppEvent("app:resync", onConnected);
   }, [enabled, refetch]);
 
-  return useMemo(() => mergeBotActivity(data?.turns ?? [], live), [data, live]);
+  const activity = useMemo(() => mergeBotActivity(data?.turns ?? [], live), [data, live]);
+  /** When the server last answered or the read failed; 0 while only last time's list is shown. */
+  return { activity, activityReadAt: Math.max(dataUpdatedAt, errorUpdatedAt) };
 }

@@ -105,3 +105,20 @@ test("TASK-774: steer forwards uploaded image IDs and validates them", async () 
     assert.equal(invalid.forwarded.length, 0);
   }
 });
+
+test("TASK-4901: the waiting message to join goes along, on both ways to send", async () => {
+  assert.equal((await steer({ ...BASE, join: "m0" })).forwarded[0].join, "m0");
+  for (const join of [undefined, "", 7]) assert.equal("join" in (await steer({ ...BASE, join })).forwarded[0], false);
+  const forwarded: Record<string, unknown>[] = [];
+  const fetchMock = mock.method(globalThis, "fetch", async (_input: string | URL | Request, init?: RequestInit) => {
+    if (init?.body) forwarded.push(JSON.parse(String(init.body)));
+    return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+  });
+  try {
+    for (const join of ["m0", undefined]) {
+      await app.request("/api/chat", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: [{ role: "user", content: "hi" }], botId: "al", user: "operator", join }) });
+    }
+  } finally { fetchMock.mock.restore(); }
+  assert.deepEqual(forwarded.map((body) => body.join), ["m0", undefined]);
+});

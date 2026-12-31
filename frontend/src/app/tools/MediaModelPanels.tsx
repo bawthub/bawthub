@@ -59,7 +59,7 @@ export function MediaDefaultPanel({ kind, onAdd }: { kind: MediaKind; onAdd?: ()
   const words = KIND_WORDS[kind];
   const model = defaultMediaModel(library, kind);
   const warning = model ? modelWarningSentence(model, !!onAdd) : null;
-  return <KindPanel kind={kind} title={words.title} subtitle={kind === "image" ? "Used by bots, selfies and Studio" : "Used by Studio"}>
+  return <KindPanel kind={kind} title={words.title} subtitle={kind === "image" ? "Used by bots, selfies and Media" : "Used by Media"}>
     {!library ? <Unloaded error={error} /> : <div className="flex items-center justify-between gap-3 px-3 py-2.5">
       {model ? <ModelAndRoute group={{ model: model.display_name, provider: mediaVendor(model.provider), route: { label: mediaConnection(model.provider), metered: !isLocalMedia(model.provider) } }} warning={warning} />
         : <p className="min-w-0 text-body text-white/55">{modelsOfKind(library, kind).length ? `None of your ${words.one} models can run yet. ${onAdd ? "Add" : "An admin needs to add"} a provider's key first.` : `No ${words.one} model yet.`}</p>}

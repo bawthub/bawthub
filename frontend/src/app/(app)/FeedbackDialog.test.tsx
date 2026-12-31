@@ -50,7 +50,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
 });
 beforeEach(() => {
-  appActions.useAppActionStore.setState({ feedback: null });
+  appActions.useAppActionStore.setState({ surfaces: {} });
   store.useFeedbackStore.setState({ items: null, error: null });
   document.body.innerHTML = "";
 });
@@ -93,7 +93,7 @@ test("Save posts one line with the page, no task", async (t) => {
   const post = requests.find((r) => r.method === "POST");
   assert.deepEqual(post, { url: "/api/feedback", method: "POST", body: { text: "Review column is too narrow", page: "/tasks/TASK-12", imageAssetId: null } });
   assert.ok(!requests.some((r) => r.url.startsWith("/api/tasks")), "no task card");
-  assert.equal(appActions.useAppActionStore.getState().feedback, null, "closes after saving");
+  assert.equal(appActions.useAppActionStore.getState().surfaces.feedback, undefined, "closes after saving");
   assert.equal(store.useFeedbackStore.getState().items?.[0].id, "fb-new", "the new item is in the list");
 });
 

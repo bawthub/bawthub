@@ -1,15 +1,18 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { toolsApi } from "@/app/tools/api";
 import type { ModelEndpoint } from "@/lib/api-types";
 import { endpointRef } from "@/app/tools/routing/api";
-import { GLOBAL_SETTINGS, runtimeSetting, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
+import { GLOBAL_SETTINGS, patchRuntimeSetting, runtimeSetting, runtimeSettingsKey, saveRuntimeSetting, useRuntimeSettings } from "@/app/tools/runtimeSettings";
+import type { RuntimeSettingsResponse } from "@/lib/api-types";
 
 /** The model background jobs (chat titles, summaries…) use unless a job has its own (TASK-3848). */
 const SETTING_KEY = "maintenance_model";
+/** True once a person saved that model; BawtHub picks one itself while it is empty. */
+const CHOSEN_KEY = `${SETTING_KEY}.chosen`;
 const ENDPOINTS_KEY = ["model-catalog", "endpoints", "scope", "jobs"] as const;
 
 /** The endpoint a saved ref names; a bare model name means its first connection that can run jobs. */
@@ -18,6 +21,33 @@ export function jobModelEndpoint(ref: string, endpoints: readonly ModelEndpoint[
   const model = at < 0 ? ref : ref.slice(0, at);
   const path = at < 0 ? null : ref.slice(at + 1);
   return endpoints.find((endpoint) => endpoint.model_key === model && (path === null || endpoint.access_path_key === path));
+}
+
+/** Shown before any job model is picked: what an online one receives. */
+export const JOB_MODEL_NOTE = "Choosing an online model, even the current one, can send chats from every bot to its provider, including private bots and bots that run locally.";
+
+/** Whose chats the job model gets. Picking it yourself, even the same one again, covers every bot (TASK-4773). */
+export function jobModelReach(settings: Pick<RuntimeSettingsResponse, "settings"> | undefined): string | undefined {
+  if (!runtimeSetting(settings, SETTING_KEY)) return undefined;
+  return runtimeSetting(settings, CHOSEN_KEY) === true
+    ? "You chose this default. It can receive chats from every bot, including private bots and bots that run locally."
+    : "Automatic choice. Local bots' jobs stay local. Private bots' jobs stay with their existing provider.";
+}
+
+type JobRoute = Pick<ModelEndpoint, "model_key" | "access_path_key">;
+
+/** Read the job model again after the server may have picked one, such as when a key is added. */
+export async function refreshJobModel(client: QueryClient): Promise<void> {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: runtimeSettingsKey(GLOBAL_SETTINGS) }),
+    client.invalidateQueries({ queryKey: ENDPOINTS_KEY }),
+  ]);
+}
+
+/** Save the default job model as the user's own choice, as the server records it. */
+export async function saveJobModel(client: QueryClient, endpoint: JobRoute): Promise<void> {
+  await saveRuntimeSetting(client, GLOBAL_SETTINGS, SETTING_KEY, endpointRef(endpoint));
+  patchRuntimeSetting(client, GLOBAL_SETTINGS, CHOSEN_KEY, true);
 }
 
 type Route = Pick<ModelEndpoint, "model_key" | "access_vendor">;
@@ -67,19 +97,21 @@ export interface JobModel {
   ref: string;
   /** The endpoint it names; undefined when unset or no longer in the library. */
   endpoint: ModelEndpoint | undefined;
+  /** Whose chats it gets; undefined when unset. */
+  reach: string | undefined;
   /** Endpoints background jobs can run on. */
   endpoints: ModelEndpoint[];
   saving: boolean;
-  save: (endpoint: ModelEndpoint) => Promise<unknown>;
+  save: (endpoint: JobRoute) => Promise<unknown>;
 }
 
 const NO_ENDPOINTS: ModelEndpoint[] = [];
 
-/** The model connections background jobs can run on. */
-export function useJobEndpoints() {
+/** The model connections background jobs can run on; with `job`, only those that can do that one. */
+export function useJobEndpoints(job?: "narrator") {
   return useQuery({
-    queryKey: ENDPOINTS_KEY,
-    queryFn: () => toolsApi.getModelEndpoints({ harness: "background" }).then((data) => data.endpoints ?? []),
+    queryKey: job ? [...ENDPOINTS_KEY, job] : ENDPOINTS_KEY,
+    queryFn: () => toolsApi.getModelEndpoints({ harness: "background", job }).then((data) => data.endpoints ?? []),
     staleTime: 30_000,
   });
 }
@@ -90,7 +122,7 @@ export function useJobModel(): JobModel {
   const settings = useRuntimeSettings(GLOBAL_SETTINGS);
   const list = useJobEndpoints();
   const { mutateAsync, isPending } = useMutation({
-    mutationFn: (endpoint: ModelEndpoint) => saveRuntimeSetting(qc, GLOBAL_SETTINGS, SETTING_KEY, endpointRef(endpoint)),
+    mutationFn: (endpoint: JobRoute) => saveJobModel(qc, endpoint),
   });
   const ready = Boolean(settings.data && list.data);
   const failed = settings.isError || list.isError;
@@ -108,6 +140,7 @@ export function useJobModel(): JobModel {
       retry: () => { void refetchSettings(); void refetchList(); },
       ref,
       endpoint: ref ? jobModelEndpoint(ref, endpoints) : undefined,
+      reach: jobModelReach(settings.data),
       endpoints,
       saving: isPending,
       save: mutateAsync,

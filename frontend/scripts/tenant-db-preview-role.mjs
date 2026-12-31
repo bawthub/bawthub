@@ -36,7 +36,7 @@ export const PREVIEW_TABLES = {
   read: [
     "DataChange",
     "AuthSettings",
-    "NavigationAdmin", "SlashCommand", "AgentConversationIdentity", "AgentTaskSession", "AgentTaskTurn", "Upload",
+    "NavigationAdmin", "SlashCommand", "RemovedSlashCommand", "AgentConversationIdentity", "AgentTaskSession", "AgentTaskTurn", "Upload",
     "AgentTaskReview", "AgentTaskReviewFinding", "Release", "ReleaseComponent", "TaskRelease", "TrackedRepo",
     "ManagedWorkspace", "HealthCheck", "MonitorHeartbeat", "MonitorState", "MonitorEpisode", "UnraidContainer",
     "UnraidContainerGroup",

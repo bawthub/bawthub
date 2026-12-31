@@ -115,9 +115,13 @@ test("every provider's saved voices can be renamed and deleted on the row, and a
   await settle();
   assert.ok(byLabel("Speed of Warm mix, 1.25×"), "a slower check that began before the save doesn't undo it");
   await pick("1");
-  const normal: { speed?: number } = { ...before.config };
-  delete normal.speed;
-  assert.deepEqual(store.moshi[0], { ...before, config: normal }, "normal speed leaves nothing saved");
+  assert.deepEqual(store.moshi[0], { ...before, config: { ...before.config, speed: 1 } }, "Normal is a choice of its own");
+  await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Default (1×)"));
+  await settle();
+  const unset: { speed?: number } = { ...before.config };
+  delete unset.speed;
+  assert.deepEqual(store.moshi[0], { ...before, config: unset }, "Default leaves nothing saved");
+  assert.ok(byLabel("Speed of Warm mix, Default (1×)"));
 
   await click(byLabel("Rename Demo clone"));
   const field = host.querySelector("form input") as unknown as HTMLInputElement;

@@ -175,3 +175,27 @@ export function anchorRowPresent(container: HTMLElement, anchor: ScrollAnchor): 
   return (anchor.content && contentAnchorTop(container, anchor.content) !== null)
     || !!container.querySelector(rowSelectorFor(anchor.msgId));
 }
+
+const queuedRowSelector = "[data-held-sends] > [data-msg-id]";
+
+/** TASK-4824: where the messages queued below the held one sit now, for the
+ *  moment it leaves the queue. Empty when the reader isn't held by a queued row. */
+export function queuedRowsAfter(container: HTMLElement, anchor: ScrollAnchor | null): ScrollAnchor[] {
+  const rows = [...container.querySelectorAll<HTMLElement>(queuedRowSelector)];
+  const at = rows.findIndex((row) => row.dataset.msgId === anchor?.msgId);
+  const top = container.getBoundingClientRect().top;
+  return at < 0 ? [] : rows.slice(at + 1).map((row) => ({ msgId: row.dataset.msgId!, offset: row.getBoundingClientRect().top - top }));
+}
+
+/** The held message left the queue. One that starts its own turn stays where it
+ *  waited, and still holds the page. One that went into the reply above, or was
+ *  cancelled, must not take the reader along: the next queued row holds instead. */
+export function anchorAfterQueueChange(container: HTMLElement, anchor: ScrollAnchor, after: ScrollAnchor[]): ScrollAnchor {
+  const queued = new Set([...container.querySelectorAll<HTMLElement>(queuedRowSelector)].map((row) => row.dataset.msgId));
+  if (queued.has(anchor.msgId)) return anchor;
+  const next = after.find((row) => queued.has(row.msgId));
+  if (!next) return anchor;
+  const stayed = anchorRowPresent(container, anchor)
+    && Math.abs(measureAnchorDelta(container, anchor)) <= Math.abs(measureAnchorDelta(container, next));
+  return stayed ? anchor : next;
+}

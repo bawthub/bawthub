@@ -113,9 +113,9 @@ test("starting a card that was asking about its design spec approves it", { skip
   const pg = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
   const id = await card("NEEDS_USER", "the last result");
   await db!.raw.query(`UPDATE "AgentTask" SET "specArtifacts"=$2::jsonb, "checkLinks"=$3::jsonb WHERE id=$1`, [
-    id, JSON.stringify([{ id: pg, revision: 2 }]), JSON.stringify([{ label: "Mockup", path: `/bots/playground?open=${pg}`, steps: ["Look"] }])]);
+    id, JSON.stringify([{ id: pg, revision: 2 }]), JSON.stringify([{ label: "Mockup", path: `/media/playground?open=${pg}`, steps: ["Look"] }])]);
   assert.equal((await dispatch(id, { mode: "review", note: "go ahead" })).status, 200);
-  assert.deepEqual(approved, [`/v1/playground/${pg}/approve {"revision":2}`]);
+  assert.deepEqual(approved, [`/v1/playground/${pg}/approve {"revision":2,"approved_by":"user"}`]);
 });
 
 test("a bad mode, and a review without feedback, change nothing", { skip }, async () => {

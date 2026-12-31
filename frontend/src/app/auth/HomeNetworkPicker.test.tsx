@@ -17,6 +17,7 @@ Object.defineProperties(globalThis, {
 let passkeyAttempts = 0;
 mock.module("@/lib/auth/authClient", {
   namedExports: {
+    PASSWORDS_DIFFER: "The two passwords don't match.",
     signInWithPassword: async () => null,
     signInWithPasskey: async () => { passkeyAttempts += 1; return null; },
     listOidcProviders: async () => [{ providerId: "test-provider", displayName: "Test provider" }],

@@ -3,10 +3,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { getSignInPosture, getVoiceStatus } from "@/app/setup/api";
+import ComputerAccessRow from "@/app/computerAccess/ComputerAccessRow";
 import Link from "@/lib/AppLink";
-import ComputerAccess from "./ComputerAccess";
-import { hardwareRows, searchRow, signInRow, voiceRow, type InstallRow, type ModelUse } from "./installRows";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { hardwareRows, jobsRow, searchRow, signInRow, voiceRow, type InstallRow, type ModelUse } from "./installRows";
 import { CARD } from "./styles";
+import { useStartJobModel } from "./useStartJobModel";
 import { useFirstRun } from "./useFirstRun";
 
 async function searchProvider(): Promise<string | null> {
@@ -17,13 +19,15 @@ async function searchProvider(): Promise<string | null> {
 }
 
 /** What the installer found and what this install runs on. */
-export default function InstallCard({ use }: { use: ModelUse | null }) {
+export default function InstallCard({ use, bot }: { use: ModelUse | null; bot?: string }) {
   const facts = useFirstRun().data?.facts ?? {};
   const voice = useQuery({ queryKey: ["start", "voice"], queryFn: () => getVoiceStatus(), staleTime: Infinity });
   const signIn = useQuery({ queryKey: ["start", "sign-in"], queryFn: () => getSignInPosture(), staleTime: Infinity });
   const search = useQuery({ queryKey: ["start", "search"], queryFn: searchProvider, staleTime: Infinity });
+  const isAdmin = useIsAdmin();
+  const jobs = useStartJobModel(bot);
   const hardware = hardwareRows(facts, use);
-  const rows = [...hardware, use?.row, voiceRow(voice.data), searchRow(search.data), signInRow(signIn.data)]
+  const rows = [...hardware, use?.row, jobs && jobsRow(jobs, isAdmin), voiceRow(voice.data), searchRow(search.data), signInRow(signIn.data)]
     .filter((row): row is InstallRow => !!row);
   return (
     <section aria-labelledby="start-install" className={CARD}>
@@ -40,6 +44,7 @@ export default function InstallCard({ use }: { use: ModelUse | null }) {
             <dd className="min-w-0 break-words text-body text-white/85">
               {row.value}
               {row.detail && <span className="mt-0.5 block text-white/55">{row.detail}</span>}
+              {row.link && <Link href={row.link.href} className="inline-flex min-h-11 items-center text-cyan-200 underline-offset-4 hover:underline">{row.link.label}</Link>}
             </dd>
           </div>
         ))}
@@ -47,7 +52,7 @@ export default function InstallCard({ use }: { use: ModelUse | null }) {
       {hardware.length > 0 && (
         <p className="border-t border-white/10 px-4 py-3 text-caption leading-5 text-white/55 sm:px-5">From the check the installer ran. It didn’t look at your files, apps or network.</p>
       )}
-      <div className="border-t border-white/10 px-4 py-4 empty:hidden sm:px-5"><ComputerAccess /></div>
+      <div className="border-t border-white/10 px-4 py-4 empty:hidden sm:px-5"><ComputerAccessRow canTurnOff boxed={false} /></div>
     </section>
   );
 }

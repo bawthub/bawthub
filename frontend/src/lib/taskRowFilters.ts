@@ -3,6 +3,8 @@
 // also takes "none" (no project). Pure, so the views filter the same way and it is
 // unit-tested.
 
+import { hasLabel } from "./taskLabels";
+
 /** The row fields the filters read. */
 export interface FilterableTaskRow {
   agentBotId?: string | null;
@@ -10,6 +12,7 @@ export interface FilterableTaskRow {
   project?: { id: string; name: string } | null;
   status?: string;
   waitingOn?: string | null;
+  labels?: readonly string[];
 }
 
 export interface TaskRowFilters {
@@ -21,6 +24,8 @@ export interface TaskRowFilters {
   priority: string;
   /** TASK-2115: a TaskWaitingOn kind (only WAITING tasks of that kind), or "all"/absent. */
   waiting?: string;
+  /** TASK-4931: a label the task has; empty/absent = any. Any word can be a label, "all" too. */
+  label?: string;
 }
 
 export const ALL_TASK_ROWS: TaskRowFilters = { project: "all", bot: "all", priority: "all" };
@@ -32,13 +37,14 @@ export function matchesTaskRowFilters(row: FilterableTaskRow, filters: TaskRowFi
   if (filters.bot !== "all" && row.agentBotId !== filters.bot) return false;
   if (filters.priority !== "all" && row.priority !== filters.priority) return false;
   if (filters.waiting && filters.waiting !== "all" && (row.status !== "WAITING" || row.waitingOn !== filters.waiting)) return false;
+  if (filters.label && !hasLabel(row, filters.label)) return false;
   return true;
 }
 
-/** How many of the three filters are narrowing the rows. */
+/** How many of the filters are narrowing the rows. */
 export function activeTaskRowFilterCount(filters: TaskRowFilters): number {
   return Number(filters.project !== "all") + Number(filters.bot !== "all") + Number(filters.priority !== "all")
-    + Number(!!filters.waiting && filters.waiting !== "all");
+    + Number(!!filters.waiting && filters.waiting !== "all") + Number(!!filters.label);
 }
 
 /** Project select options: all, none, then each project the rows use, by name. */

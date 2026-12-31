@@ -73,7 +73,7 @@ function homeRows(home: HomeMenuConfig): MenuItemRowData[] {
       parentId: null,
       kind: "GROUP",
       label: row.label,
-      layout: { columns: row.columns, tileSize: row.tileSize },
+      layout: { columns: row.columns },
       sortOrder: rowIndex,
     },
     ...row.items.map((item, itemIndex) => ({
@@ -177,7 +177,6 @@ export function deserializeHome(rows: MenuItemRow[]): HomeMenuConfig {
           id: String(row.id),
           label: typeof row.label === "string" ? row.label : "Menu row",
           columns: asColumns(layout.columns),
-          tileSize: layout.tileSize === "compact" ? "compact" : "standard",
           items: sortedChildren(rows, String(row.id)).flatMap((tile): HomeTileConfig[] => {
             const base = baseItem(tile);
             return base ? [{

@@ -19,8 +19,10 @@ const SCROLLBAR =
  * centered glass dialog on ≥sm, with a search box above the list and "Add
  * model" and a note below it. The caller filters and draws the rows.
  */
-export function ModelPickerShell({ subtitle, query, onQuery, onClose, onAddModel, footerNote, children }: {
+export function ModelPickerShell({ subtitle, headerNote, query, onQuery, onClose, onAddModel, footerNote, children }: {
   subtitle?: string;
+  /** What a pick leads to, in full above the list. */
+  headerNote?: string;
   query: string;
   onQuery: (query: string) => void;
   onClose: () => void;
@@ -39,6 +41,7 @@ export function ModelPickerShell({ subtitle, query, onQuery, onClose, onAddModel
           <div className="min-w-0">
             <h2 className="text-body font-semibold text-white/90">Select model</h2>
             {subtitle ? <p className="truncate text-caption text-white/40">{subtitle}</p> : null}
+            {headerNote ? <p className="mt-1 text-caption leading-snug text-[var(--text-secondary)]">{headerNote}</p> : null}
           </div>
           <button
             type="button"

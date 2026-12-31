@@ -103,6 +103,8 @@ class VoiceSessions:
         # TASK-4440: the messages each page's call sent, so the bot can still act
         # on one ("put Dora on") when the connection dropped right after it.
         self._asked: dict[str, collections.deque[str]] = {}
+        # TASK-4805: whose the call and what is remembered of it are, by page.
+        self._page_users: dict[str, str] = {}
         self._gpu_work: set[str] = set()
         self._real_work: set[str] = set()
         self._park: str | None = None
@@ -142,6 +144,34 @@ class VoiceSessions:
         )
         return connection_id
 
+    def claim_page(self, page_id: str, caller: str) -> str:
+        """The page a new socket may go on from: ``page_id``, or none when
+        someone else's call runs there (TASK-4805).
+
+        ``caller`` is who the proxy says is signed in; empty for one who may
+        call as anyone, whose page is claimed when the call is admitted.
+        """
+        if not page_id or not caller:
+            return page_id
+        if any(c.page_id == page_id for c in self._connections.values()) and (
+            self._page_users.get(page_id) != caller
+        ):
+            logger.warning("Not a redial: that page's call isn't this caller's")
+            return ""
+        self._own_page(page_id, caller)
+        return page_id
+
+    def _own_page(self, page_id: str, user_id: str) -> None:
+        """What a page remembers is its owner's: another starts with nothing."""
+        if self._page_users.pop(page_id, None) != user_id:
+            self.forget_replies(page_id)
+        self._page_users[page_id] = user_id
+        if len(self._page_users) > MAX_REPLY_PAGES:
+            live = {c.page_id for c in self._connections.values()} | {page_id}
+            oldest = next((p for p in self._page_users if p not in live), None)
+            if oldest is not None:
+                del self._page_users[oldest]
+
     def replace_page_calls(self, page_id: str) -> bool:
         """This page dials again: its earlier connection sends nothing more.
 
@@ -159,6 +189,25 @@ class VoiceSessions:
                 connection.stop()
             connection.replaced.set()
         return bool(earlier)
+
+    def move_page_call(self, from_page: str, to_page: str, user_id: str) -> None:
+        """TASK-4805: a call goes on in another page, as a redial from there.
+
+        The page it leaves sends nothing more, and what it knew of its replies
+        and of the caller's messages is the new page's. Only the caller's own
+        call moves: the page names it, so anyone else's is left untouched.
+        """
+        if not from_page or not to_page or from_page == to_page:
+            return
+        if not user_id or self._page_users.get(from_page) != user_id:
+            logger.warning("Not moved: that page's call isn't this caller's")
+            return
+        self.replace_page_calls(from_page)
+        replies = self._replies.pop(from_page, None)
+        if replies is not None:
+            self._replies[to_page] = replies
+        # In place: the call already holds this page's list.
+        self.asked_by(to_page).extend(self._asked.pop(from_page, ()))
 
     async def wait_replaced(self, connection_id: str) -> None:
         connection = self._connections.get(connection_id)
@@ -284,6 +333,8 @@ class VoiceSessions:
         connection.bot_id = bot
         connection.user_id = user
         connection.open_bots_only = open_bots_only
+        if connection.page_id:
+            self._own_page(connection.page_id, user)
         if connection.connected_at is None:
             connection.connected_at = datetime.now(UTC).isoformat()
             connection.opened = time.time()
@@ -462,6 +513,7 @@ class VoiceSessions:
         turn_id: str,
         *,
         before: str = "",
+        unasked: bool = False,
     ) -> bool:
         """Queue ``text`` on the user's live call with ``bot_id`` (TASK-3473).
 
@@ -469,8 +521,9 @@ class VoiceSessions:
         the call itself, after what it is saying now, so it is neither cut
         off nor talked over. ``started_at`` is when its turn began, so the call
         can keep chat order (TASK-3792). ``before`` names the call's message
-        whose reply this leads into, if any (TASK-4091). False when no such
-        call can speak it.
+        whose reply this leads into, if any (TASK-4091). ``unasked``: nothing
+        the user said led to it, so it waits until the call has gone quiet
+        (TASK-4807). False when no such call can speak it.
         """
         if not text.strip():
             return False
@@ -478,6 +531,8 @@ class VoiceSessions:
             if connection.speak is not None:
                 if before:
                     connection.speak(text, started_at, turn_id, before=before)
+                elif unasked:
+                    connection.speak(text, started_at, turn_id, unasked=True)
                 else:
                     connection.speak(text, started_at, turn_id)
                 return True

@@ -6,6 +6,7 @@ from bawthub.websocket_utils import http_to_ws
 HEADERS = {"kyutai-api-key": "public_token"}
 
 # The defaults are already ws://, but make the env vars support http:// and https://
+# An empty BAWTHUB_STT_URL: no recognizer here, only calls a live voice answers.
 STT_SERVER = http_to_ws(os.environ.get("BAWTHUB_STT_URL", "ws://localhost:8090"))
 STT_PROVIDER = os.environ.get("BAWTHUB_STT_PROVIDER", "moshi")
 NATIVE_STT_PROVIDER = "kyutai-mlx"
@@ -100,7 +101,9 @@ SHORT_TURN_WORDS = 3
 # TASK-2785: after the turn ends, the finished transcription waits this long on
 # screen before it is sent, so the caller can cancel or edit a bad one. The
 # client may set its own value per call (session review_seconds); 0 = off.
-REVIEW_BEFORE_SEND_SEC = 3.0
+REVIEW_BEFORE_SEND_SEC = 1.0
+# TASK-4823: the same wait for a dictation that sends by itself.
+DICTATION_REVIEW_SEC = 3.0
 MIN_SPEECH_SEC = 0.3
 MIN_SPEECH_WORDS = 1
 

@@ -15,7 +15,7 @@ import type { BootstrapDeps } from "./bootstrap";
 let db: PgTestDatabase | undefined;
 let prisma: PrismaClient;
 let OE: typeof OwnerEnroll;
-let makeRuntime: (deployment: AuthRuntimeDeps["deployment"]) => AuthRuntime;
+let makeRuntime: (deployment: AuthRuntimeDeps["deployment"], peer?: string) => AuthRuntime;
 let createAuthRoutes: typeof import("../../routes/auth").createAuthRoutes;
 let enrollRuntime: AuthRuntime;
 
@@ -33,12 +33,12 @@ before(async () => {
   const { createAuthRuntime } = await import("./runtime");
   const { prismaDatabase } = await import("./instance");
   const { DEFAULT_AUTH_SETTINGS } = await import("./settings");
-  makeRuntime = (deployment) => createAuthRuntime({
+  makeRuntime = (deployment, peer = "203.0.113.9") => createAuthRuntime({
     deployment,
     secret: async () => "q".repeat(43),
     settings: async () => DEFAULT_AUTH_SETTINGS,
     database: () => prismaDatabase(prisma),
-    peer: () => "203.0.113.9",
+    peer: () => peer,
   });
   enrollRuntime = makeRuntime({ sessions: true, baseURL: ORIGIN, enroll: true });
 });
@@ -67,7 +67,7 @@ async function whoIs(rt: AuthRuntime, setCookies: string[]) {
   const cookie = setCookies.map((h) => h.split(";")[0]).join("; ");
   const app = new Hono();
   app.get("/who", async (c) => c.json(await rt.sessionUser(c)));
-  return (await app.request("/who", { headers: { cookie } })).json();
+  return (await app.request("/who", { headers: { cookie } })).json() as Promise<{ status: string }>;
 }
 
 const tokenOf = (url: string) => new URL(url).searchParams.get("t")!;
@@ -254,6 +254,46 @@ test("the proxy bootstrap refuses untrusted headers, other users, cross-origin a
   const again = await proxyEnroll(enrollRuntime, ok, true);
   assert.equal(again.status, 200);
   assert.equal(await prisma.authSession.count(), 1);
+});
+
+test("a locked-out owner sets a new password: the old one and every session stop working, passkeys stay", { skip }, async () => {
+  await adopt();
+  // Its own address: sign-in attempts are rate limited per address, across tests.
+  const rt = makeRuntime({ sessions: true, baseURL: ORIGIN }, "203.0.113.10");
+  const app = routes(rt);
+  const owner = await prisma.authUser.findUniqueOrThrow({ where: { entityId: OWNER } });
+  await prisma.authPasskey.create({ data: { id: "p1", name: "Phone", publicKey: "pk", userId: owner.id, credentialID: "cred-p1", counter: 0, deviceType: "multiDevice", backedUp: true } });
+  const signIn = (password: string) => app.request("/api/auth/sign-in/email", {
+    method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ email: owner.email, password }),
+  });
+
+  // An adopted owner has no password account: the first call creates it.
+  assert.deepEqual(await OE.setOwnerPassword(prisma, "first-password"), { entityId: OWNER, email: owner.email });
+  const first = await signIn("first-password");
+  assert.equal(first.status, 200);
+  const cookies = first.headers.getSetCookie();
+  assert.equal((await whoIs(rt, cookies)).status, "user");
+
+  await OE.setOwnerPassword(prisma, "second-password");
+  assert.notEqual((await whoIs(rt, cookies)).status, "user");
+  assert.equal((await signIn("first-password")).status, 401);
+  assert.equal((await signIn("second-password")).status, 200);
+  assert.equal(await prisma.authAccount.count(), 1);
+  assert.equal(await prisma.authPasskey.count(), 1);
+});
+
+test("resets at the same moment leave one password account", { skip }, async () => {
+  await adopt();
+  await Promise.all(["password-one", "password-two", "password-three"].map((password) => OE.setOwnerPassword(prisma, password)));
+  assert.equal(await prisma.authAccount.count(), 1);
+});
+
+test("a refused password or a missing owner changes nothing", { skip }, async () => {
+  await assert.rejects(OE.setOwnerPassword(prisma, "long-enough"), OE.EnrollError);
+  await adopt();
+  await assert.rejects(OE.setOwnerPassword(prisma, "short"), /8–128/);
+  await assert.rejects(OE.setOwnerPassword(prisma, "x".repeat(129)), /8–128/);
+  assert.equal(await prisma.authAccount.count(), 0);
 });
 
 test("the proxy bootstrap needs an adopted owner", { skip }, async () => {

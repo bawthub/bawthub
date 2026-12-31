@@ -40,3 +40,8 @@ test("images are counted, dependencies listed by short id, position only when it
   assert.deepEqual(taskFieldChanges({ position: 1 }, { position: 4 }), [{ field: "position", from: 1, to: 4 }]);
   assert.deepEqual(taskFieldChanges({}, {}, { added: [], removed: [] }), []);
 });
+
+test("labels record which were added and removed", () => {
+  assert.deepEqual(taskFieldChanges({ labels: ["a", "b"] }, { labels: ["b", "c"] }), [{ field: "labels", added: ["c"], removed: ["a"] }]);
+  assert.deepEqual(taskFieldChanges({ labels: ["a"] }, { labels: ["a"] }), []);
+});

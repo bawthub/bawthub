@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { evaluateProvider, nextProviderSyncDelayMs } from "./systemHealth";
+import { evaluateProvider, nextProviderSyncDelayMs, providerReport } from "./systemHealth";
 import { validateTarget, type ProviderCheckDetail } from "@/lib/systemHealth";
 import { systemHealthAlerts, systemHealthView } from "@/lib/systemHealthView";
 import { emptyUnreadBySeverity, notificationBadge } from "@/lib/notificationSeverity";
@@ -57,8 +57,16 @@ test("provider preexpiry and auth failures feed the existing bell badge", () => 
   }
 });
 
-test("a provider row llm-bawt doesn't report is degraded, not down", () => {
-  assert.equal(evaluateProvider(undefined).status, "degraded");
+test("a provider missing from the report is not observed, so it is no failure", () => {
+  assert.deepEqual(evaluateProvider(undefined), { status: "ok", reason: "Not reported by llm-bawt", unobserved: true });
+});
+
+test("a report is complete only when llm-bawt says so and every entry is readable", () => {
+  const providers = [{ id: "ollama", state: "ok" }];
+  assert.equal(providerReport({ providers, complete: true }).complete, true);
+  for (const body of [{ providers }, { providers, complete: false }, { providers: [], complete: true }, { providers: [...providers, { id: "x" }], complete: true }, null]) {
+    assert.equal(providerReport(body).complete, false, JSON.stringify(body));
+  }
 });
 
 test("provider targets are provider ids", () => {

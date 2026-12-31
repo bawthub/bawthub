@@ -19,6 +19,7 @@ import type { BotEditorForm, PromptRevision } from "./types";
 import { COMPACT_SIZE_KEY, compactSizeField, compactSizeSetting, useCompactSize, withSavedCompactSize } from "./compactSize";
 import { TIMEOUT_KEY, timeoutSetting, toForm } from "./botForm";
 import { liveVoiceConnected } from "./liveVoice";
+import { checksNarratorModel, narratorDefault, narratorProblem } from "@/app/tools/narratorModel";
 import { runtimeFields, withRemoteRuntime } from "./runtimeSwitch";
 import { profilePayload } from "./botPayload";
 import { PROMPT_CACHE_TTL_KEY, storedRow, type StoredSettingRow } from "./promptCacheTtl";
@@ -281,6 +282,11 @@ export function useBotEditor() {
         notify.error("Connect the OpenAI API before saving, or set Live calls back to the normal voice.");
         return "refused";
       }
+      const narratorBlock = checksNarratorModel(form, baselineForm) && narratorProblem(form, await narratorDefault(slug, form.narrator_model));
+      if (narratorBlock) {
+        notify.error(narratorBlock);
+        return "refused";
+      }
       // Only edited fields are sent, merged onto the bot as it is now. Identity
       // changes are saved only by the shared Profile editor.
       const payload = profilePayload(form, await toolsApi.getBotProfile(slug), baselineForm, selectedUser || null);
@@ -293,17 +299,21 @@ export function useBotEditor() {
       if (isSelectionCurrent(slug, selectedSlugRef.current)) setBaselineForm((current) => current && {
         ...form,
         live_voice_model: current.live_voice_model,
+        narrates_calls: current.narrates_calls,
+        narrator_model: current.narrator_model,
         live_voice_name: current.live_voice_name,
         live_voice_answers: current.live_voice_answers,
+        pronoun: current.pronoun,
         agent_timeout: current.agent_timeout,
         agent_compact_size: current.agent_compact_size,
         agent_prompt_cache_ttl: current.agent_prompt_cache_ttl,
+        job_model_source: current.job_model_source,
         history_scope: current.history_scope,
         history_scope_override: current.history_scope_override,
       });
       // The model last, so it never answers a call with a voice or choice being replaced.
-      for (const key of ["live_voice_name", "live_voice_answers", "live_voice_model"] as const) {
-        if (form[key] === (baselineForm?.[key] ?? "")) continue;
+      for (const key of ["narrator_model", "narrates_calls", "live_voice_name", "live_voice_answers", "pronoun", "live_voice_model"] as const) {
+        if (form[key] === (baselineForm?.[key] ?? (key === "narrates_calls" ? false : ""))) continue;
         if (form[key]) await saveRuntimeSetting(queryClient, scope, key, form[key]);
         else await clearRuntimeSetting(queryClient, scope, key);
       }
@@ -321,6 +331,11 @@ export function useBotEditor() {
       if (JSON.stringify(ttlOverride) !== JSON.stringify(baselineForm?.agent_prompt_cache_ttl ?? null)) {
         if (ttlOverride === null) await clearRuntimeSetting(queryClient, scope, PROMPT_CACHE_TTL_KEY);
         else await saveRuntimeSetting(queryClient, scope, PROMPT_CACHE_TTL_KEY, ttlOverride.value);
+      }
+      // No row is the shared model. After the profile, so the server checks the model just saved.
+      if (form.job_model_source !== baselineForm?.job_model_source) {
+        if (form.job_model_source === "own") await saveRuntimeSetting(queryClient, scope, "job_model_source", "own");
+        else await clearRuntimeSetting(queryClient, scope, "job_model_source");
       }
       // Session-memory continuity family (applies to chat AND agent), the same
       // runtime_settings the chat composer writes. continuity is a MIRROR of

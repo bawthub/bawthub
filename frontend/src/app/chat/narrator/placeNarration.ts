@@ -20,7 +20,9 @@ const isNarrators = (message: Message) => message.role === "assistant" && isLive
  *  with the user's last message. Words that go with no reply keep a row. */
 export function placeNarration(
   messages: Message[],
-  { inFlight, viewer, live }: {
+  { loaded, inFlight, viewer, live }: {
+    /** Every loaded message, the ones inside replies included. */
+    loaded: readonly Message[];
     /** Prompts whose reply is being written. */
     inFlight: ReadonlySet<string>;
     viewer: string;
@@ -37,6 +39,18 @@ export function placeNarration(
     const source = replySourceId(rest, index);
     if (source && message.id) replyTo.set(source, message.id);
   });
+  // What the user says mid-answer joins the reply being written, which answers the
+  // prompt before it (TASK-4833).
+  const joined = new Map<string, string>();
+  for (const { id, interruptSourceMessageId: source } of loaded) if (id && source) joined.set(id, source);
+  const answered = (message: string | undefined) => {
+    const seen = new Set<string>();
+    while (message && !replyTo.has(message) && joined.has(message) && !seen.has(message)) {
+      seen.add(message);
+      message = joined.get(message);
+    }
+    return message;
+  };
   const last = rest.at(-1);
   const hostFor = (prompt: string | undefined) => {
     if (!prompt) return undefined;
@@ -47,13 +61,17 @@ export function placeNarration(
   const shown: Message[] = [];
   const lines = new Map<string, Message[]>();
   const hosts = new Map<string, string>();
-  // A page of history can start after the prompt: its first reply still names it.
-  let prompt = replySourceId(rest, rest.findIndex((message) => message.role !== "system"));
+  // A page of history can start after the prompt: its first reply still names it. Words
+  // before that reply may answer something said later, off the page, so they keep a row.
+  const first = rest.findIndex((message) => message.role !== "system");
+  const before = replySourceId(rest, first);
+  let prompt: string | undefined;
   // The row that has the words for a prompt without a reply here.
   const own = new Map<string | undefined, string>();
   for (const message of all) {
     if (!isNarrators(message)) {
       shown.push(message);
+      if (message === rest[first]) prompt = before;
       if (message.role === "user" && (!message.author || isMessageAuthorSelf(message.author, viewer))) {
         prompt = message.id;
         own.clear();
@@ -61,7 +79,7 @@ export function placeNarration(
       continue;
     }
     const id = message.id!;
-    const about = message.tellsMessageId ?? prompt;
+    const about = answered(message.tellsMessageId ?? prompt);
     const host = hostFor(about) ?? own.get(about);
     if (!host) {
       own.set(about, id);

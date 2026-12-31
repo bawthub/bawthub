@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 # network blip it is still playing, and comes back within it (RETRY_MIN_MS in
 # CallWindows.tsx). One that closed or crashed holds the others up no longer.
 AWAY_S = 3.0
+# A reply that just ended can still be ringing in a microphone, or be the
+# wake phrase a speaker box is only now working out (TASK-4709).
+ECHO_S = 2.0
 
 
 @dataclass(eq=False)
@@ -48,6 +51,14 @@ class SpeechTurns:
     def __init__(self) -> None:
         # At most one per page.
         self.turns: list[SpeechTurn] = []
+        # When each user last had a reply finish, on this server's clock.
+        self._ended: dict[str, float] = {}
+
+    def heard_by(self, user_id: str) -> bool:
+        """Whether a reply is sounding on one of the user's devices, or just was."""
+        return time.monotonic() - self._ended.get(
+            user_id, float("-inf")
+        ) < ECHO_S or any(t.speaking and t.page.user_id == user_id for t in self.turns)
 
     def _of(self, page: "Page") -> SpeechTurn | None:
         return next((turn for turn in self.turns if turn.page is page), None)
@@ -100,6 +111,8 @@ class SpeechTurns:
         if turn.away is not None:
             turn.away.cancel()
         self.turns.remove(turn)
+        if turn.speaking:
+            self._ended[turn.page.user_id] = time.monotonic()
 
     def _next(self) -> None:
         waiting = [turn for turn in self.turns if not turn.speaking]

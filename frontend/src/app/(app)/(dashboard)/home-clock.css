@@ -44,10 +44,9 @@
 .home-look-at { background: linear-gradient(115deg, #0c2343, #081329 70%); }
 .home-look-at__head { display: flex; align-items: center; gap: 2px; min-height: 44px; }
 .home-look-at__pages { display: flex; align-items: center; margin-left: auto; }
-.home-look-at__range { min-width: 84px; text-align: center; white-space: nowrap; }
-.home-look-at__pages > .home-look-at__range:only-child { min-width: 0; padding-right: 8px; }
-/* Six full rows, so a short last page doesn't move the widgets below it. */
-.home-look-at__list--paged { min-height: 413px; }
+.home-look-at__range { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 108px; padding-inline: 4px; white-space: nowrap; }
+/* A full page of rows and the lines between them, so a short last page doesn't move the widgets below it. */
+.home-look-at__list--paged { min-height: calc(var(--rows) * 69px - 1px); }
 .home-look-at__cols { display: none; }
 .home-look-at--full { background: none; }
 .home-look-at__row { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 3px 0; }
@@ -78,7 +77,7 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
 /* Title, arrows and Full list share one line on a phone: the icons give way, never the words. */
 .home-look-at__head h2 { white-space: nowrap; }
 @container home-shell (max-width: 549px) {
-  .home-look-at__range { min-width: 76px; }
+  .home-look-at__range { min-width: 0; gap: 2px; padding-inline: 0; }
   .home-look-at__open svg { display: none; }
 }
 @container home-shell (max-width: 379px) {
@@ -87,10 +86,9 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
 @container home-shell (max-width: 333px) {
   .home-look-at__num,
   .home-look-at__time { display: none; }
-  .home-look-at__range { min-width: 0; }
-  .home-look-at__head h2 { letter-spacing: normal; }
-  .home-look-at__pages > button { width: 32px; }
-  .home-look-at__head > .home-look-at__open { padding-inline: 2px; }
+  /* With arrows there is no room for one line: they go under the title and Full list, at full tap size. */
+  .home-look-at__head--arrows { flex-wrap: wrap; justify-content: space-between; }
+  .home-look-at__head--arrows .home-look-at__pages { order: 1; flex-basis: 100%; justify-content: flex-end; }
 }
 
 @container home-shell (min-width: 550px) {
@@ -110,7 +108,7 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
   .home-look-at__cols { min-height: 32px; border-block: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.016); color: #a8bad4; }
   .home-look-at--full .home-look-at__cols { position: sticky; top: 0; z-index: 2; background: #112441; }
   .home-look-at__num { grid-column: 1; width: auto; height: auto; margin: 0; background: none; color: #94a9c3; font-weight: 400; }
-  .home-look-at__list--paged { min-height: 269px; }
+  .home-look-at__list--paged { min-height: calc(var(--rows) * 45px - 1px); }
   .home-look-at__copy,
   .home-look-at__meta { display: contents; }
   .home-look-at__row > *,
@@ -158,15 +156,17 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
   .home-task-activity__latest { animation: home-task-arrive 200ms ease-out; }
 }
 
+.home-menu { display: flex; flex-direction: column; gap: 16px; }
 .home-launcher {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
-.home-launcher[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.home-launcher__tile { min-height: 140px; }
-.home-launcher__tile--compact { min-height: 112px; }
+/* Four plain tiles go two and two, not three and one. */
+.home-launcher[data-columns="2"],
+.home-launcher[data-columns="3"][data-tiles="4"],
+.home-launcher[data-columns="4"][data-tiles="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* Wide tiles span two columns unless the row only has one. The editor uses a
    sortable wrapper, so both the card and wrapper participate in grid span. */
 .home-launcher__tile--wide,
@@ -174,72 +174,72 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
 .home-launcher[data-columns="1"] .home-launcher__tile--wide,
 .home-launcher[data-columns="1"] .home-launcher__item--wide { grid-column: 1 / -1; }
 
+/* TASK-4857: the person picks Compact or Full size in Edit Home, and it holds at
+   every width. A narrow tile only wraps its words differently. */
+.home-launcher__tile { display: flex; }
+.home-launcher__copy > p { overflow-wrap: anywhere; font-size: var(--text-label); line-height: 18px; }
+
+[data-tile-size="compact"] .home-launcher__tile { align-items: center; gap: 12px; min-height: 54px; padding: 7px 14px; text-align: left; }
+[data-tile-size="compact"] .home-tile-emoji { font-size: 24px; line-height: 1.15; }
+[data-tile-size="compact"] .home-launcher__copy { flex: 1; }
+[data-tile-size="compact"] .home-launcher__title { font-size: var(--text-body); line-height: 20px; }
+
+[data-tile-size="full"] .home-launcher__tile { flex-direction: column; align-items: center; gap: 8px; min-height: 144px; padding: 18px 4px 12px; text-align: center; }
+[data-tile-size="full"] .home-tile-emoji { font-size: 40px; line-height: 1.15; }
+[data-tile-size="full"] .home-launcher__copy { max-width: 100%; }
+[data-tile-size="full"] .home-launcher__title { margin-bottom: 4px; font-size: var(--text-reading); line-height: 21px; }
+[data-tile-size="full"] .home-launcher__tile--wide { flex-direction: row; justify-content: center; gap: 24px; padding: 12px; text-align: left; }
+
 @container home-shell (max-width: 639px) {
-  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) { padding: 12px 4px; }
-  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) .home-tile-emoji { font-size: 2.25rem; }
-  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) .home-launcher__title {
-    font-size: var(--text-body);
-    overflow-wrap: anywhere;
-  }
-  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) .home-launcher__copy p:last-child { font-size: var(--text-caption); }
+  .home-launcher__copy > p { font-size: var(--text-caption); line-height: 16px; }
+  [data-tile-size="full"] .home-launcher__title { font-size: var(--text-body); }
+  /* Icon and name on one line, the description under both. */
+  [data-tile-size="compact"] .home-launcher__tile { flex-wrap: wrap; align-content: flex-start; justify-content: center; gap: 4px; padding: 9px 4px; text-align: center; }
+  [data-tile-size="compact"] .home-launcher__copy { display: contents; }
+  [data-tile-size="compact"] .home-launcher__copy > p { flex-basis: 100%; }
+  [data-tile-size="compact"] .home-launcher__copy > .home-launcher__title { flex-basis: auto; line-height: 18px; }
 }
-.home-launcher__tile--wide {
-  flex-direction: row;
-  gap: 24px;
-  min-height: 116px;
+@container home-shell (max-width: 349px) {
+  [data-tile-size="compact"] .home-launcher__tile { gap: 2px; }
+  [data-tile-size="compact"] .home-launcher__copy > .home-launcher__title { flex-basis: 100%; }
 }
-.home-launcher__tile--wide .home-launcher__copy { text-align: left; }
-.home-launcher__tile--wide .home-launcher__title { margin-top: 0; }
+/* In Settings a tile's handle and Remove sit above it, clear of its words. */
+.home-launcher .home-launcher__item .home-launcher__tile { padding-top: 48px; }
 
 .home-bot-slot { flex: 1 0 80px; }
 .home-bot-slot > button { width: 100%; }
 
 @container home-shell (min-width: 640px) {
   .home-content-grid { gap: 24px; }
-  .home-launcher {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-  }
-  .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
-  .home-launcher[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-launcher__tile { min-height: 152px; }
-  .home-launcher__tile--compact { min-height: 120px; }
-  .home-launcher__tile--wide { min-height: 112px; }
+  .home-launcher { gap: 16px; }
 }
 
 /* TASK-4469: every widget in one view. The launcher is one slim row, Look at and
-   Task activity share the wide column, and the rest stacks beside them. */
-@container home-shell (min-width: 1100px) {
+   Task activity share the wide column, and the rest stacks beside them. That
+   column is a home-shell of its own, so its sections fit its width, not Home's. */
+@container home-shell (min-width: 800px) {
   .home-content-grid { gap: 12px; }
   .home-content-grid__columns { display: flex; order: 5; align-items: flex-start; gap: 14px; }
   .home-content-grid__main,
   .home-content-grid__side { display: flex; flex: 1 1 0; flex-direction: column; gap: 12px; min-width: 0; }
-  .home-content-grid__main { flex-grow: 1.53; }
+  .home-content-grid__main { flex-grow: 1.53; container: home-shell home-column / inline-size; }
   /* With every widget of one column off, the other has the full width. */
   .home-content-grid__main:empty,
   .home-content-grid__side:empty { display: none; }
   .home-content-grid__side > * { order: 0; }
   .home-content-grid__needs { max-width: none; padding: 0; }
 
-  .home-menu { display: flex; align-items: flex-start; gap: 10px; }
-  .home-menu > * { margin: 0; }
-  .home-menu__rows { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; }
-  .home-menu__rows > * { margin: 0; }
-  .home-menu__favorites { order: 2; max-width: 40%; margin-left: auto; justify-content: flex-end; }
-  .home-menu__favorites > a { min-height: 54px; }
+  .home-menu,
   .home-launcher { gap: 10px; }
-  .home-launcher[data-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .home-launcher .home-launcher__tile {
-    flex-direction: row; justify-content: flex-start; gap: 12px;
-    height: 54px; min-height: 0; padding: 0 14px;
-  }
-  .home-launcher .home-tile-emoji { font-size: 24px; line-height: 1; }
-  .home-launcher .home-launcher__copy { flex: 1; text-align: left; }
-  .home-launcher .home-launcher__copy > p { overflow: hidden; margin: 0; line-height: 18px; white-space: nowrap; text-overflow: ellipsis; }
-  .home-launcher .home-launcher__title { font-size: var(--text-body); }
+  .home-launcher[data-columns="3"][data-tiles="4"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .home-launcher[data-columns="4"],
+  .home-launcher[data-columns="4"][data-tiles="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 
-  /* The page of six says what each item is; the question and time are in the full list. */
-  .home-look-at--preview { --num: 24px; --id: 95px; --bot: 88px; --time: 0px; --gap: 10px; padding-block: 3px; }
+/* In the wide column with room for one line per item; a narrower one keeps the phone's two. */
+@container home-column (min-width: 550px) {
+  /* A page on Home says what each item is; the question and time are in the full list. */
+  .home-look-at--preview { --num: 24px; --id: 95px; --bot: 88px; --time: 0px; --gap: 10px; padding: 3px 12px; }
   .home-look-at--preview .home-look-at__cols,
   .home-look-at--preview .home-look-at__time,
   .home-look-at--preview .home-look-at__main .home-look-at__ask { display: none; }
@@ -260,6 +260,134 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
   .home-task-activity__meta { grid-column: 3; }
   .home-task-activity__time,
   .home-task-activity__summary { display: none; }
+}
+
+/* TASK-4712: Home as the person arranged it, and the editor on top of it. Each
+   section is a home-shell of its own, so it fits its own width; beside another, or
+   for Task activity's one-line rows, it is a home-column too. */
+.home-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px; }
+.home-grid--wide { gap: 12px; }
+/* Two columns that stack on their own, so a long section leaves no hole beside it. */
+.home-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.home-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; border-radius: 16px; }
+.home-stack--hot { background: rgba(103, 232, 249, 0.043); outline: 1px dashed rgba(103, 232, 249, 0.47); outline-offset: 3px; }
+.home-unit { container: home-shell / inline-size; position: relative; min-width: 0; border-radius: 16px; }
+.home-unit--half,
+.home-unit--full[data-home-widget="taskActivity"] { container-name: home-shell home-column; }
+.home-unit .home-content-grid__needs { max-width: none; padding: 0; }
+
+/* Limits across the page: cards side by side, each company as wide as its number of cards asks. */
+@container home-shell (min-width: 800px) {
+  .home-unit--full .lim { display: flex; flex-wrap: wrap; gap: 14px 20px; }
+  .home-unit--full .lim-group { display: flex; flex: var(--lim-cards) 1 calc(var(--lim-cards) * 240px); flex-wrap: wrap; align-content: start; gap: 8px; }
+  .home-unit--full .lim-provider { flex: 0 0 100%; margin: 0; }
+  .home-unit--full .lim-keys { display: contents; }
+  .home-unit--full .lim-tile { flex: 1 1 340px; }
+}
+@container home-shell (min-width: 1100px) {
+  .home-unit--full .lim-tile { flex-basis: 240px; }
+}
+
+.home-unit--half .home-menu,
+.home-unit--half .home-launcher { gap: 8px; }
+
+.home-edit-bar {
+  position: sticky; top: var(--app-bars-bottom, 0px); z-index: 20; margin-inline: -8px; padding: 8px 8px 9px;
+  background: rgba(11, 25, 49, 0.985); box-shadow: 0 1px rgba(255, 255, 255, 0.125), 0 -15px #0b1931;
+}
+/* Outlines are drawn, not laid out, so a section is as wide as when it isn't edited. */
+.home-unit--editing { box-shadow: 0 0 0 1px rgba(125, 220, 237, 0.32); background: #0b1830; scroll-margin: calc(var(--app-bars-bottom, 0px) + 110px) 0 20px; }
+.home-unit--dimmed { opacity: 0.33; }
+.home-unit--below { opacity: 0.53; }
+.home-unit__bar { display: flex; align-items: center; gap: 5px; min-height: 48px; padding: 2px 6px; border-radius: 16px 16px 0 0; background: #172b47; }
+.home-unit__bar > button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px;
+  border-radius: 10px; color: #d4e3f6; font-size: var(--text-label); font-weight: 500;
+}
+.home-unit__bar > button:hover { background: rgba(255, 255, 255, 0.07); }
+.home-unit__bar > .home-unit__grip {
+  flex: 0 1 auto; min-width: 0; padding: 0 6px 0 3px; color: #c7eaff; font-size: var(--text-body); font-weight: 600;
+  cursor: grab; touch-action: manipulation; user-select: none; -webkit-touch-callout: none;
+}
+.home-unit__grip > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.home-unit__bar > .home-unit__hide { padding: 0 9px; }
+.home-unit__bar [role="radiogroup"] { flex: none; background: #06172d; }
+.home-unit__bar > [role="radiogroup"] { margin-right: auto; }
+.home-unit__bar [role="radio"] { min-width: 48px; min-height: 40px; color: #d5e3f6; font-size: var(--text-label); }
+.home-unit__bar [role="radio"][aria-checked="true"] { background: #154962; box-shadow: inset 0 0 0 1px #58d6f0; color: #fff; font-weight: 650; }
+.home-unit__bar > button:focus-visible,
+.home-unit__moves > button:focus-visible { outline: 2px solid #67e8f9; outline-offset: -2px; }
+/* App tiles' own settings: the size beside the width, or on a line of its own when there is no room. */
+.home-unit__size { display: flex; align-items: center; gap: 14px; margin-left: 7px; padding-left: 20px; border-left: 1px solid #486079; color: #e5f2ff; font-size: var(--text-label); line-height: 18px; font-weight: 600; white-space: nowrap; }
+.home-unit__size small { display: block; color: #bed2ea; font-size: var(--text-caption); font-weight: 400; }
+.home-unit__bar .home-unit__size [role="radio"] { min-width: 90px; min-height: 44px; }
+.home-unit__bar--tiles > [role="radiogroup"] { margin-right: 0; }
+.home-unit__bar > .home-unit__pages { margin-left: auto; padding: 0 9px; border: 1px solid rgba(255, 255, 255, 0.145); background: rgba(255, 255, 255, 0.03); color: #b9edff; }
+.home-unit__pages[aria-expanded="true"] { border-color: #58d6f0; background: #154962; color: #fff; }
+.home-unit__pages[aria-expanded="true"] svg { transform: rotate(180deg); }
+.home-pages { padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); background: #101f39; }
+.home-pages__top { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+.home-pages__search { flex: 0 1 300px; }
+.home-pages__list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; max-height: 40dvh; overflow: auto; overscroll-behavior: contain; }
+.home-pages__page { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 48px; padding: 0 9px; border-radius: 12px; color: #fff; font-size: var(--text-body); cursor: pointer; }
+.home-pages__page:hover,
+.home-pages__page--on { background: rgba(255, 255, 255, 0.05); }
+.home-pages__page:focus-within { outline: 2px solid #67e8f9; outline-offset: -2px; }
+.home-pages__page input { flex: none; width: 17px; height: 17px; accent-color: #75dcfa; cursor: pointer; }
+.home-pages__emoji { flex: none; font-size: 18px; line-height: 1; }
+.home-unit__moves { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 8px; background: #112746; }
+.home-unit__moves > button { min-height: 44px; padding: 0 12px; border-radius: 10px; color: #b8f4ff; font-size: var(--text-label); font-weight: 500; }
+.home-unit__moves > button:hover { background: rgba(255, 255, 255, 0.07); }
+.home-unit__moves > button:disabled { opacity: 0.48; }
+
+/* The bar above names the section, so its own title would only repeat it. */
+.home-unit--editing .home-unit__body h2,
+.home-unit--editing .home-look-at__head { display: none; }
+.home-unit--editing .home-unit__body > * { border-top-left-radius: 0; border-top-right-radius: 0; }
+.home-unit--editing[data-home-widget="tiles"] .home-unit__body,
+.home-unit--editing[data-home-widget="quotas"] .home-unit__body { padding: 8px; }
+
+.home-grid__well {
+  display: grid; flex: 1; place-items: center; min-height: 60px; padding: 12px; text-align: center;
+  border: 1px dashed rgba(114, 216, 239, 0.53); border-radius: 16px; background: rgba(76, 200, 255, 0.024); color: #b8d7ef;
+}
+.home-grid__well--hot { border-color: #90f1ff; background: rgba(40, 208, 239, 0.15); color: #fff; }
+
+.home-lifted { max-width: 410px; max-height: 138px; overflow: hidden; border-radius: 16px; border: 1px solid #67e8f9; box-shadow: 0 14px 30px rgba(2, 8, 23, 0.5); opacity: 0.96; transform: rotate(-1deg); transform-origin: top left; color: #fff; }
+.home-lifted .home-unit__bar { background: #15516b; }
+.home-lifted .home-unit__bar > :not(.home-unit__grip) { visibility: hidden; }
+.home-drop-mark { position: fixed; z-index: var(--z-index-notice); border-radius: 8px; background: #79edff; box-shadow: 0 0 10px rgba(34, 211, 238, 0.8); pointer-events: none; }
+.home-drop-mark::before,
+.home-drop-mark::after { content: ""; position: absolute; top: -3px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: #79edff; }
+.home-drop-mark::after { left: auto; right: 0; }
+
+@container home-shell (max-width: 700px) {
+  .home-unit__bar--tiles { flex-wrap: wrap; }
+  .home-unit__bar > .home-unit__size { order: 2; flex: 1 0 100%; justify-content: space-between; gap: 6px; margin: 2px 0 0; padding: 6px 4px 4px; border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.125); }
+  .home-unit__size > [role="radiogroup"] { display: grid; flex: 0 1 210px; grid-template-columns: 1fr 1fr; }
+  .home-unit__bar .home-unit__size [role="radio"] { min-width: 0; }
+  .home-pages__top { display: block; }
+  .home-pages__top > p { margin: 6px 2px; }
+  .home-pages__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-pages__page { padding: 0 6px; gap: 5px; }
+}
+@container home-shell (max-width: 324px) {
+  .home-pages__emoji { display: none; }
+  .home-unit__bar > .home-unit__pages { padding: 0 3px; }
+  /* Three across has no room for a name. */
+  .home-launcher:not([data-columns="1"], [data-tiles="1"], [data-tiles="2"], [data-tiles="3"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container home-shell (max-width: 399px) {
+  .home-unit__hide > span { display: none; }
+}
+@container home-shell (max-width: 319px) {
+  .home-unit__bar { gap: 2px; padding-inline: 3px; }
+  .home-unit__bar > .home-unit__hide { padding: 0; }
+  .home-unit__bar [role="radio"] { min-width: 44px; padding-inline: 4px; }
+}
+@container home-shell (max-width: 479px) {
+  .home-edit-bar__title { position: absolute; clip-path: inset(50%); }
+  .home-edit-bar__add { margin-right: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

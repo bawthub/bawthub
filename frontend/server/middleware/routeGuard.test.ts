@@ -196,6 +196,9 @@ const WRITES: readonly (readonly [pattern: RegExp, allowed: readonly string[]])[
   [/ \/api\/chat\/approvals\/:id\/resolve$/, ["member", "admin"]],
   [/ \/api\/playground\/:id\/approve$/, ["member", "admin"]],
   [/ \/api\/computer-access\/dismiss$/, ["member", "admin"]],
+  // Their own phone's test; a bot can't say it passed.
+  [/ \/api\/system\/away\/check$/, ["member", "admin"]],
+  [/ \/api\/page-handoffs\/:id\/(input|end)$/, ["member", "admin"]],
   [/ \/api\/(chat\/ops\/run|system\/bot-grants\/.*|computer-access)$/, ["admin"]],
   // Shared work: tasks, projects, releases, and browser error reports.
   [/ \/api\/tasks\/tasks\/:taskRef\/conversation-context\//, PEOPLE_AND_ACTING_BOTS],

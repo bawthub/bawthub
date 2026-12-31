@@ -8,7 +8,7 @@
  * Measure natural content, never the floored wrapper (SCROLL_LOCK.md).
  */
 
-import { captureRowAnchor, rowAnchorContentTop, type ScrollAnchor } from "./scrollAnchor";
+import { anchorRowPresent, captureRowAnchor, measureAnchorDelta, rowAnchorContentTop, type ScrollAnchor } from "./scrollAnchor";
 import { followRoomFloor } from "./scrollGeometry";
 import { releaseStreamingHeight } from "../StreamingHeightLock";
 
@@ -36,6 +36,21 @@ export function naturalContentBottom(container: HTMLElement): number | null {
 export function contentViewportHeight(container: HTMLElement): number {
   const { paddingTop, paddingBottom } = getComputedStyle(container);
   return container.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+}
+
+/** The end of the transcript is in view or within `slack` below it, whatever
+ *  room a floor holds under it. */
+export function showsContentEnd(container: HTMLElement, slack: number): boolean {
+  const natural = container.querySelector("[data-chat-natural-content]");
+  const paneBottom = container.getBoundingClientRect().bottom - parseFloat(getComputedStyle(container).paddingBottom);
+  return !!natural && natural.getBoundingClientRect().bottom <= paneBottom + slack;
+}
+
+/** Putting the reader back on the line they hold leaves them within `slack` of the end. */
+export function heldAtContentEnd(container: HTMLElement, held: ScrollAnchor | null, slack: number): boolean {
+  const end = (naturalContentBottom(container) ?? container.scrollHeight) - contentViewportHeight(container);
+  const delta = held && anchorRowPresent(container, held) ? measureAnchorDelta(container, held) : 0;
+  return container.scrollTop + delta >= end - slack;
 }
 
 export function writeContentFloor(container: HTMLElement, floor: number): void {

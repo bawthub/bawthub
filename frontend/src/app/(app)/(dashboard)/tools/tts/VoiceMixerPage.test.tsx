@@ -28,10 +28,10 @@ mock.module("@/lib/preferences", { namedExports: {
   ],
 } });
 
-type Row = { id: string; name: string; enabled: boolean; config: { path_on_server: string; mix?: { path: string; weight: number }[] } };
+type Row = { id: string; name: string; enabled: boolean; config: { path_on_server: string; mix?: { path: string; weight: number }[]; speed?: number } };
 const source = (n: number): Row => ({ id: `v${n}`, name: `Voice ${n}`, enabled: true, config: { path_on_server: `p${n}.wav` } });
 let rows: Row[] = [];
-const previews: { voice: string; mix?: { voice: string; weight: number }[] }[] = [];
+const previews: { voice: string; speed?: number; mix?: { voice: string; weight: number }[] }[] = [];
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   const one = /\/admin\/voices\/moshi\/(.+)$/.exec(url);
@@ -181,6 +181,87 @@ test("deleting the open mix keeps its unsaved edits as a new mix", async () => {
   // Still guarded: leaving for another mix asks first.
   await m.press([...library.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Evening")));
   assert.match(m.host.ownerDocument.body.textContent ?? "", /Discard changes\?/);
+  await m.unmount();
+});
+
+const speedMix = (id: string, name: string, speed?: number): Row => ({
+  id, name, enabled: true, config: { path_on_server: `${id}.wav`, mix: [{ path: "p1.wav", weight: 0.6 }, { path: "p2.wav", weight: 0.4 }], speed },
+});
+const speedSlider = (host: Element) => host.querySelector('input[aria-label="Mix speed"]')!;
+const readout = (host: Element) => speedSlider(host).closest("label")!.lastElementChild!.textContent;
+const savedSpeed = (id: string) => rows.find((v) => v.id === id)?.config.speed;
+
+test("a mix opens at its saved speed; a move plays at once but is stored only on Save", async () => {
+  rows = [speedMix("mix-a", "Morning", 1.25), source(1), source(2)];
+  const m = await mount();
+  assert.equal(readout(m.host), "1.25×");
+  await m.type(speedSlider(m.host), "1.4");
+  assert.match(m.host.textContent ?? "", /Unsaved changes/);
+  await m.press(m.label("Play mix"));
+  assert.equal(previews.at(-1)?.speed, 1.4);
+  assert.equal(savedSpeed("mix-a"), 1.25);
+  await m.press(m.named("Discard"));
+  assert.equal(readout(m.host), "1.25×");
+  await m.type(speedSlider(m.host), "1.4");
+  await m.press(m.named("Save"));
+  assert.equal(savedSpeed("mix-a"), 1.4);
+  await m.type(speedSlider(m.host), "1");
+  await m.press(m.named("Save"));
+  assert.equal(savedSpeed("mix-a"), 1, "Normal is a choice, not nothing");
+  assert.equal(readout(m.host), "Normal");
+  const { noteDefaultSpeed } = await import("./defaultSpeed");
+  await act(async () => noteDefaultSpeed(1.1));
+  await m.press(m.named("Default (1.1×)"));
+  assert.equal(readout(m.host), "1.1×");
+  await m.press(m.label("Play mix"));
+  assert.equal(previews.at(-1)?.speed, 1.1);
+  await m.press(m.named("Save"));
+  assert.equal(savedSpeed("mix-a"), undefined);
+  await act(async () => noteDefaultSpeed(1));
+  await m.unmount();
+});
+
+test("a new mix starts at the site's speed, whatever its voices' own speeds", async () => {
+  rows = [{ ...source(1), config: { path_on_server: "p1.wav", speed: 1.3 } }, source(2)];
+  const m = await mount();
+  assert.equal(readout(m.host), "Normal");
+  await m.press(m.label("Play mix"));
+  assert.equal(previews.at(-1)?.speed, 1);
+  await m.unmount();
+});
+
+test("saving under a new name stores the slider's speed and leaves the original's", async () => {
+  rows = [speedMix("mix-a", "Morning", 1.25), source(1), source(2)];
+  const m = await mount();
+  await m.type(speedSlider(m.host), "0.9");
+  await m.type(m.host.querySelector("#mix-name"), "Slow");
+  await m.press(m.named("Save new"));
+  assert.equal(savedSpeed("mix-slow"), 0.9);
+  assert.equal(savedSpeed("mix-a"), 1.25);
+  await m.unmount();
+});
+
+test("a row's Speed moves the open mix's slider and keeps its other unsaved edits", async () => {
+  rows = [speedMix("mix-a", "Morning", 1.25), speedMix("mix-b", "Evening"), source(1), source(2)];
+  const m = await mount();
+  const library = m.host.querySelector("#mix-library")!;
+  const setRowSpeed = async (row: string, value: string) => {
+    await m.press(library.querySelector(`button[aria-label^="Speed of ${row}"]`));
+    const select = library.querySelector("select")!;
+    await act(async () => { select.value = value; select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event); });
+    await settle();
+    await m.press(m.named("Close", library));
+  };
+  await m.press(m.named("40/60"));
+  await setRowSpeed("Evening", "1.1");
+  assert.equal(readout(m.host), "1.25×", "another mix's speed leaves this one alone");
+  await setRowSpeed("Morning", "1.5");
+  assert.equal(savedSpeed("mix-a"), 1.5);
+  assert.equal(readout(m.host), "1.5×");
+  assert.equal(m.named("40/60")?.getAttribute("aria-pressed"), "true");
+  await m.press(m.named("Discard"));
+  assert.equal(readout(m.host), "1.5×", "Discard goes back to the new saved speed");
+  assert.equal(m.named("60/40")?.getAttribute("aria-pressed"), "true");
   await m.unmount();
 });
 

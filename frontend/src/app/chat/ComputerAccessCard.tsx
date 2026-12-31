@@ -25,7 +25,7 @@ export default function ComputerAccessCard({ turnId, anchor, shapeKey }: { turnI
   useRememberedToolCardShape(ref, shapeKey);
   return (
     <div ref={ref} data-scroll-anchor={anchor} data-message-part={ACCESS_PART} data-tool-owns-row className="tool-card rounded-xl border border-white/10 bg-white/[0.03] p-3">
-      <ComputerAccess place="chat" turnIds={[turnId]} />
+      <ComputerAccess turnIds={[turnId]} />
     </div>
   );
 }

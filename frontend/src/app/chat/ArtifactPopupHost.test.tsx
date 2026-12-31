@@ -84,10 +84,10 @@ async function mount(t: { after: (fn: () => Promise<void>) => void; mock: typeof
   const root = createRoot(host);
   await act(async () => root.render(
     <QueryClientProvider client={new QueryClient()}><BrowserRouter>
-      <Link href={`/bots/playground?open=${A}`} id="a">A</Link>
-      <Link href={`/bots/playground?open=${B}`} id="b">B</Link>
-      <Link href={`/bots/playground?open=${GONE}`} id="gone">Gone</Link>
-      <RichMarkdown content={`[From chat](/bots/playground?open=${B})`} />
+      <Link href={`/media/playground?open=${A}`} id="a">A</Link>
+      <Link href={`/media/playground?open=${B}`} id="b">B</Link>
+      <Link href={`/media/playground?open=${GONE}`} id="gone">Gone</Link>
+      <RichMarkdown content={`[From chat](/media/playground?open=${B})`} />
       <Tasks /><Host />
     </BrowserRouter></QueryClientProvider>));
   t.after(async () => { await act(async () => root.unmount()); host.remove(); });
@@ -239,17 +239,17 @@ async function mountPlayground(t: Parameters<typeof mount>[0], address: string) 
 }
 
 test("an item opened from the Playground list closes on Back, and the list stays (TASK-4276)", async (t) => {
-  const { row } = await mountPlayground(t, "/bots/playground");
+  const { row } = await mountPlayground(t, "/media/playground");
   await press(row());
-  assert.equal(at(), `/bots/playground?pgItem=${A}`);
+  assert.equal(at(), `/media/playground?pgItem=${A}`);
   assert.equal(viewer()?.dataset.viewer, A);
   await back();
-  assert.equal(at(), "/bots/playground");
+  assert.equal(at(), "/media/playground");
   assert.ok(!viewer());
 });
 
 test("a Playground row names its task and state, and follows the card live (TASK-4484)", async (t) => {
-  const { row } = await mountPlayground(t, "/bots/playground");
+  const { row } = await mountPlayground(t, "/media/playground");
   const status = () => document.querySelector("[data-testid=playground-row-status]")?.textContent;
   assert.equal(status(), "Needs you", "approving v1 doesn't approve v2");
   const change = async (status: string) => {
@@ -267,15 +267,15 @@ test("a Playground row names its task and state, and follows the card live (TASK
 });
 
 test("a link to one Playground item opens it on the page; Close leaves the plain list", async (t) => {
-  await mountPlayground(t, `/bots/playground?open=${B}`);
+  await mountPlayground(t, `/media/playground?open=${B}`);
   assert.equal(viewer()?.dataset.viewer, B);
   await press(button("Close item"));
   assert.ok(!viewer());
-  assert.equal(at(), "/bots/playground");
+  assert.equal(at(), "/media/playground");
 });
 
 test("a link inside an item opens as it would in a chat (TASK-4276)", async (t) => {
-  const { follow } = await mountPlayground(t, `/bots/playground?pgItem=${A}`);
+  const { follow } = await mountPlayground(t, `/media/playground?pgItem=${A}`);
   const tabs = t.mock.method(window, "open", () => null);
   const pressing = (userActivation: unknown) => Object.defineProperty(navigator, "userActivation", { configurable: true, value: userActivation });
   t.after(() => { Reflect.deleteProperty(navigator, "userActivation"); });
@@ -292,7 +292,7 @@ test("a link inside an item opens as it would in a chat (TASK-4276)", async (t) 
   await follow("javascript:alert(1)");
   assert.equal(tabs.mock.callCount(), 1);
   assert.equal(viewer()?.dataset.viewer, A, "the item stays");
-  await follow(`http://localhost/bots/playground?open=${B}`);
+  await follow(`http://localhost/media/playground?open=${B}`);
   assert.equal(viewer()?.dataset.viewer, B);
   await follow("http://localhost/tasks?taskModal=TASK-7");
   assert.equal(task()?.dataset.task, "TASK-7");

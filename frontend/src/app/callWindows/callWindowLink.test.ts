@@ -44,7 +44,7 @@ function engine(patch: Partial<VoiceCallControls> = {}) {
     stopTalking: press("stop_talking"), micLevel: () => 0, setVoice: () => {},
     speed: 1.2, setSpeed: (v) => { pressed.push(`speed ${v}`); },
     switchBot: (bot) => { pressed.push(`switch ${bot}`); },
-    setNarrator: async (on) => { pressed.push(`narrator ${on}`); },
+    setSpeaker: async (speaker) => { pressed.push(`speaker ${speaker}`); return true; },
     ...patch,
   });
 }
@@ -170,19 +170,19 @@ describe("browser window", () => {
     link.receive({ type: "command", name: "start_over" });
     link.receive({ type: "command", name: "set_speed", value: 1.4 });
     link.receive({ type: "command", name: "set_speed", value: null });
-    link.receive({ type: "command", name: "set_narrator", value: true });
-    assert.deepEqual(pressed, ["start_over", "speed 1.4", "speed null", "narrator true"]);
+    link.receive({ type: "command", name: "set_speaker", value: "narrator" });
+    assert.deepEqual(pressed, ["start_over", "speed 1.4", "speed null", "speaker narrator"]);
   });
 
   it("shows who speaks on the other window's call, and keeps it when the call moves here", () => {
     open(false);
-    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "review", narrator: true } });
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "review", speaker: "narrator" } });
     assert.equal(store.getState().controls!.cancelPending(), true);
-    assert.equal(store.getState().narrator, true, "dropping the words says nothing about who speaks");
-    void store.getState().controls!.setNarrator(false);
-    assert.deepEqual(last(), { type: "command", name: "set_narrator", value: false });
-    link.receive({ type: "run", bot_id: "bot-a", state: { callDuration: 3, narrator: true } });
-    assert.equal(store.getState().resume?.narrator, true);
+    assert.equal(store.getState().speaker, "narrator", "dropping the words says nothing about who speaks");
+    void store.getState().controls!.setSpeaker("bot");
+    assert.deepEqual(last(), { type: "command", name: "set_speaker", value: "bot" });
+    link.receive({ type: "run", bot_id: "bot-a", state: { callDuration: 3, speaker: "narrator" } });
+    assert.equal(store.getState().resume?.speaker, "narrator");
   });
 
   it("has the window running the call move it to a picked bot, and hears why it couldn't", () => {
@@ -265,7 +265,7 @@ describe("browser window", () => {
     const s = store.getState();
     assert.equal(s.startRequested, true);
     assert.equal(s.requestedBot, "bot-a");
-    assert.deepEqual(s.resume, { seconds: 61, muted: true, paused: false, narrator: null });
+    assert.deepEqual(s.resume, { seconds: 61, muted: true, paused: false, speaker: null });
     assert.equal(s.remoteControls, null);
     assert.deepEqual(notices, ["why"]);
     engine();

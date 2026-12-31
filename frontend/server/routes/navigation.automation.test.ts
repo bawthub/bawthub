@@ -12,6 +12,7 @@ class Unused extends Error {}
 before(async () => {
   mock.module("../lib/navigation/store", { namedExports: {
     listNavigationRevisions: async () => [],
+    listPages: async () => [{ path: "/tasks", label: "Tasks", description: "" }],
     loadNavigationPayload: async (entity: string) => ({ entity, catalog: [], customDestinations: [], shortcuts: [] }),
     NavigationPermissionError: Unused,
     NavigationRevisionNotFoundError: Unused,
@@ -71,4 +72,9 @@ test("shortcuts still save when one opens a page this install lacks the feature 
   });
   assert.equal(response.status, 200);
   assert.equal(saves.length, before + 1);
+});
+
+test("the pages are listed by name for a call that opens one (TASK-4746)", async () => {
+  const pages = await app.request("/api/preferences/navigation/pages");
+  assert.deepEqual(await pages.json(), { pages: [{ path: "/tasks", label: "Tasks", description: "" }] });
 });

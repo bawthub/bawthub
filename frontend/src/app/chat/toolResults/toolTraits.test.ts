@@ -4,7 +4,7 @@ import test from "node:test";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { toolDetail } from "../toolMeta";
 import { TOOL_FOOTERS, toolFooterId } from "./registry";
-import { findToolResultEntry, type ToolResultSummaryEntry } from "./summaries";
+import { findToolResultEntry, holdsOnlyPictures, returnsPictures, type ToolResultSummaryEntry } from "./summaries";
 
 const traits = (name: string): ToolResultSummaryEntry | undefined => findToolResultEntry(name);
 const detail = (name: string, args: Record<string, unknown>) =>
@@ -18,6 +18,26 @@ test("a tool's card behaviour comes from its registry entry, for both MCP name f
   assert.equal(traits("mcp__bawthub__secret_show")?.opensItself, true);
   assert.equal(traits("bots_send_message")?.bodyAlwaysShown, true);
   assert.equal(traits("SendMessage")?.bodyAlwaysShown, undefined);
+});
+
+test("a picture tool's card holds only pictures until its result says otherwise", () => {
+  const only = (call: Partial<ToolActivityCall>, name = "mcp__bawthub__attachment_get") =>
+    holdsOnlyPictures({ key: "k", name, arguments: { ref: "ma_a" }, status: "completed", ...call } as unknown as ToolActivityCall);
+  const result = (items: unknown[], extra = {}) => JSON.stringify({ ref: "ma_a", images: items.length, items, ...extra });
+  const image = { ref: "ma_a", bytes: 10 };
+  assert.equal(only({ status: "pending", result: null }), true);
+  assert.equal(only({ status: "pending", result: null, arguments: { ref: "ma_a", text_from: 0 } }), true);
+  assert.equal(only({ status: "pending", result: null, arguments: { ref: "ma_a", text_from: 8000 } }), false);
+  assert.equal(only({ result: result([image]) }), true);
+  assert.equal(only({ result: result([image, image]) }), true);
+  assert.equal(only({ result: result([image, { ref: "ma_b", error: "gone" }]) }), false);
+  assert.equal(only({ result: result([image], { omitted: 3 }) }), false);
+  assert.equal(only({ result: JSON.stringify({ ref: "TASK-1", images: 0, note: "none attached" }) }), false);
+  assert.equal(only({ result: "words from a file" }), false);
+  assert.equal(only({ result: null, error: true }), false);
+  assert.equal(only({ status: "pending" }, "Read"), false);
+  assert.equal(returnsPictures("attachment_get"), true);
+  assert.equal(returnsPictures("Read"), false);
 });
 
 test("footers are keyed by the tool's own name, whatever server prefix it has", () => {

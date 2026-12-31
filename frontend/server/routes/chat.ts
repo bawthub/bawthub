@@ -48,6 +48,8 @@ chatRoutes.post("/api/chat/steer", async (c) => {
     sessionId?: unknown;
     /** TASK-774: uploaded image asset IDs that ride the steer. */
     attachmentIds?: unknown;
+    /** TASK-4901: the waiting message to add it to. */
+    join?: unknown;
   };
   const turnId = (body.turnId || "").trim();
   const message = (body.message || "").trim();
@@ -100,6 +102,7 @@ chatRoutes.post("/api/chat/steer", async (c) => {
         ...(Array.isArray(attachmentIds) && attachmentIds.length
           ? { attachment_ids: attachmentIds.map((id) => (id as string).trim()) }
           : {}),
+        ...(typeof body.join === "string" && body.join ? { join: body.join } : {}),
       }),
     });
     return await relayJson(c, upstream);
@@ -243,6 +246,7 @@ chatRoutes.post("/api/chat", async (c) => {
       lane,
       send_past_freeze,
       after_turn,
+      join,
     } = body;
 
     const normalizedMessages = Array.isArray(messages)
@@ -310,6 +314,8 @@ chatRoutes.post("/api/chat", async (c) => {
     if (send_past_freeze === true) outBody.send_past_freeze = true;
     // TASK-3514: "Send after this turn" waits for its own turn, never steers.
     if (after_turn === true) outBody.after_turn = true;
+    // TASK-4901: the waiting message to add it to, if it still waits.
+    if (typeof join === "string" && join) outBody.join = join;
 
     const response = await llmFetch(c, "/v1/chat/completions", {
       method: "POST",

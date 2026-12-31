@@ -660,7 +660,7 @@ export const toolsApi = {
    * combined with `harness`.
    */
   getModelEndpoints: (
-    filters: { harness?: string; agentBackend?: string; accessPath?: string; model?: string } = {},
+    filters: { harness?: string; agentBackend?: string; accessPath?: string; model?: string; job?: string } = {},
     init?: RequestInit,
   ) =>
     requestJson<{ endpoints: ModelEndpoint[] }>(
@@ -669,6 +669,7 @@ export const toolsApi = {
         agent_backend: filters.agentBackend,
         access_path: filters.accessPath,
         model: filters.model,
+        job: filters.job,
       })}`,
       init,
     ),

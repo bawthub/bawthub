@@ -243,3 +243,84 @@ test("TASK-4439: a failed message leaves once the same one goes out again from a
     assert.ok(useChatStore.getState().getBotState(botId).messages.some(row => row.id === "retried"));
   } finally { await ui.cleanup(); }
 });
+
+test("TASK-4824: a click shows Sending alone, then the refusal under the same buttons, until that turn ends", async () => {
+  const { useSendNowClicks } = await import("./turns/sendNowClicks");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const { createRoot } = await import("react-dom/client");
+  const client = new QueryClient();
+  client.setQueryData(["bots"], [{ slug: botId, name: "Fixture" }]);
+  const root = createRoot(host);
+  const entry: QueuedDelivery = { ...queued, fromOther: true, waitReason: { kind: "turn_running", gate: null } };
+  const labels = () => Array.from(host.querySelectorAll("button"), label);
+  useSendNowClicks.setState({ clicks: {} });
+  useChatStore.getState().addActiveTurn(botId, "turn-1");
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}>
+      <SettledOrdinaryQueuedDeliveryStatus messageId="message-a" entry={entry} message={{ id: "message-a", role: "user", content: "hi" }} run={1} />
+    </QueryClientProvider>));
+    assert.deepEqual(labels(), ["Hide", "Cancel delivery", "Send now"], "another bot's words are never offered for Edit");
+    await act(async () => useSendNowClicks.getState().begin("message-a", botId, "delivery-a"));
+    assert.deepEqual(labels(), ["Sending…"]);
+    assert.equal(host.querySelector("button")!.disabled, true);
+    await act(async () => useSendNowClicks.getState().refuse("message-a", "delivery-a", "This reply can't take a message right now. It's still queued."));
+    assert.deepEqual(labels(), ["Hide", "Cancel delivery", "Send now"]);
+    assert.match(host.textContent!, /still queued/);
+    await act(async () => useChatStore.getState().removeActiveTurn(botId, "turn-1"));
+    assert.doesNotMatch(host.textContent!, /still queued/);
+    for (const gate of ["quiesce", "freeze", "user_stop"] as const) {
+      await act(async () => root.render(<QueryClientProvider client={client}>
+        <SettledOrdinaryQueuedDeliveryStatus messageId="message-a" entry={{ ...entry, waitReason: { kind: "system_hold", gate } }} message={{ id: "message-a", role: "user", content: "hi" }} run={1} />
+      </QueryClientProvider>));
+      assert.deepEqual(labels(), ["Hide", "Cancel delivery"], `${gate}: no button that can't work`);
+      assert.match(host.textContent!, /Held/);
+      assert.ok(host.querySelector("button:last-of-type")!.nextElementSibling!.matches("[data-queued-space][aria-hidden=true]"), `${gate}: Send now's room stays, so Cancel can't slide under the click`);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("TASK-4967: Hide takes a bot's message, and the ones drawn in it, out of the queue until its turn starts", async () => {
+  const { useHeldRows } = await import("./turns/useHeldRows");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  const client = new QueryClient();
+  client.setQueryData(["bots"], [{ slug: botId, name: "Fixture" }]);
+  const root = createRoot(host);
+  const row = (id: string, joinedIds?: string[]) => ({ id, role: "user" as const, content: id, joinedIds });
+  const timeline = [row("a", ["b"]), row("c")];
+  const none = new Set<string>();
+  function Queue() {
+    const held = useOrdinaryQueuedDeliveries((store) => store.messages);
+    const { messages, heldTail } = useHeldRows(timeline, timeline, botId, none, {});
+    return <>
+      <p>{messages.map((message) => message.id).join()}</p>
+      {heldTail.map((message) => <div key={message.id} data-row={message.id}>
+        <SettledOrdinaryQueuedDeliveryStatus messageId={message.id!} entry={held[message.id!]} message={message} run={1} />
+      </div>)}
+    </>;
+  }
+  const waiting = () => Array.from(host.querySelectorAll("[data-row]"), (el) => el.getAttribute("data-row"));
+  const store = useOrdinaryQueuedDeliveries.getState;
+  useOrdinaryQueuedDeliveries.setState({ messages: {}, hidden: new Set() });
+  for (const id of ["a", "b", "c"]) store().held(id, botId, `d-${id}`, false);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><Queue /></QueryClientProvider>));
+    assert.deepEqual(waiting(), ["a", "c"]);
+    await act(async () => host.querySelector("button")!.click());
+    assert.deepEqual(waiting(), ["c"]);
+    assert.deepEqual([...store().hidden], ["a", "b"]);
+    assert.equal(store().messages.a.state, "queued", "still waiting to be delivered");
+    // A reconnect reads the queue again.
+    await act(async () => { store().retire("a", "d-a"); store().held("a", botId, "d-a", false); });
+    assert.deepEqual(waiting(), ["c"]);
+    await act(async () => store().retire("a", "d-a"));
+    assert.equal(host.querySelector("p")!.textContent, "a", "delivered, it shows in the chat");
+  } finally {
+    await act(async () => root.unmount());
+    useOrdinaryQueuedDeliveries.setState({ messages: {}, hidden: new Set() });
+  }
+});

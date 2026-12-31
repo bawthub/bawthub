@@ -27,7 +27,7 @@ let store: typeof import("./lookAtStore");
 before(async () => { store = await import("./lookAtStore"); });
 
 const ID = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
-const LINK = `/bots/playground?open=${ID}`;
+const LINK = `/media/playground?open=${ID}`;
 const line = (id: string, text: string, link: string | null) => ({ id, text, link, setBy: "examplebot", setAt: "2026-01-01T00:00:00Z", dismissedAt: null });
 const review = { shortId: "TASK-1", title: "Card", checkLinks: [{ label: "Mockup", path: LINK }], updatedAt: new Date(0), agentBotId: null };
 const texts = async () => (await store.readActiveLookAt("test-user")).items.map((item) => item.text);
@@ -132,7 +132,7 @@ test("a refresh held up by a slow lookup can't bring back a line approved meanwh
   let clock = 1000;
   t.mock.method(Date, "now", () => ++clock);
   const slow = "pg_01JABCDEFGHJKMNPQRSTVWXYZ7";
-  cards = [{ ...review, shortId: "TASK-7", checkLinks: [{ label: "Slow mockup", path: `/bots/playground?open=${slow}` }] }];
+  cards = [{ ...review, shortId: "TASK-7", checkLinks: [{ label: "Slow mockup", path: `/media/playground?open=${slow}` }] }];
   stored = "";
   let asked = () => {};
   const waiting = new Promise<void>((resolve) => { asked = resolve; });

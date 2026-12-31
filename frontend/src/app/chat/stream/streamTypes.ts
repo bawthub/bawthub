@@ -81,6 +81,8 @@ export interface StartStreamParams {
   sendPastFreeze?: boolean;
   /** TASK-3514: "Send after this turn"; llm-bawt must not steer it into a running turn. */
   afterTurn?: boolean;
+  /** TASK-4901: the waiting message this one is drawn in; llm-bawt adds it there if it still waits. */
+  join?: string;
   /** Exactly one authoritative delivery outcome (see deliveryOutcome.ts). */
   onDelivery?: DeliverySettler;
   /** Body completion/failure, even when delivery was already admitted.

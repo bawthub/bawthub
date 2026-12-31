@@ -97,9 +97,6 @@ function validateHome(value: unknown, errors: string[]): asserts value is HomeMe
     if (![1, 2, 3, 4].includes(Number(row.columns))) {
       errors.push(`row ${rowIndex + 1} columns must be between 1 and 4`);
     }
-    if (row.tileSize !== "standard" && row.tileSize !== "compact") {
-      errors.push(`row ${rowIndex + 1} has an invalid tile size`);
-    }
     if (!Array.isArray(row.items)) {
       errors.push(`row ${rowIndex + 1} items must be an array`);
       return;

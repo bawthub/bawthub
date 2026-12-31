@@ -13,6 +13,9 @@ export type ConversationPhase =
   | "streaming_text"
   | "speaking_tts";
 
+/** The bot reads out its whole reply; it says a short version of it; or OpenAI's live voice does. */
+export type Speaker = "bot" | "narrator" | "openai";
+
 export interface VoiceSessionConfig {
   voice?: string | null;
   voice_name?: string | null;
@@ -35,9 +38,9 @@ export interface VoiceSessionConfig {
   /** Set when a dropped call reconnects, with the words not sent yet and the last reply the page knows of.
    *  `heard_words` of that reply were heard; null if it was cut off, so its rest stays unsaid. */
   resumed?: { unsent_text?: string; last_response?: string | null; heard_words?: number | null } | null;
-  /** Narrator speaks on this call, or the bot itself, whatever the bot's own setting; unset follows that.
-   *  Answered by `bawthub.narrator`. Sent again on a reconnect. */
-  narrator?: boolean | null;
+  /** Who speaks on this call, whatever the bot's own setting; unset follows that.
+   *  Answered by `bawthub.speaker`. Sent again on a reconnect. */
+  speaker?: Speaker | null;
 }
 
 /** Server to caller. */
@@ -46,7 +49,7 @@ export type ServerVoiceEvent =
   | { type: "session.updated"; session: VoiceSessionConfig; audio_format: "opus" | "pcm16" }
   | { type: "bawthub.call_resumed"; last_response: string | null; words_sent: boolean }
   /** Who speaks from the next line on; `error`: why what was asked for can't be. */
-  | { type: "bawthub.narrator"; on: boolean; error: string }
+  | { type: "bawthub.speaker"; speaker: Speaker; error: string }
   | { type: "response.created"; event_id: string; response: { object: "realtime.response"; status: string; voice: string } }
   | { type: "response.text.delta"; delta: string; at: number | null; end: number | null; spaced: boolean; line_id: string; tells: string }
   | { type: "response.audio.delta"; delta: string }

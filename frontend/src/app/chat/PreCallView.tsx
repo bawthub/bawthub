@@ -14,6 +14,7 @@ import { refuseMissedMicTap } from "./callTapNotice";
 import { type DeviceKind, useAudioDeviceView } from "../audioDeviceView";
 import { inNativeShell } from "@/lib/nativeShell";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { BotPortrait } from "@/lib/bots/BotPortrait";
 import { CallDeviceChooser, CallDeviceRows } from "./CallDevices";
 import { useMicTest } from "./useMicTest";
 
@@ -119,7 +120,8 @@ export default function PreCallView({ slug, onClose: close, overlayClassName }: 
         embedded
         startRef={startRef}
         name={name}
-        avatar={<BotAvatar avatar={bot?.avatar} avatarRender={bot?.avatar_render} palette={null} size="hero" />}
+        avatar={<BotPortrait slug={slug} version={bot?.portrait} className="h-36 w-36 [@media(max-height:650px)]:h-24 [@media(max-height:650px)]:w-24"
+          fallback={<BotAvatar avatar={bot?.avatar} avatarRender={bot?.avatar_render} palette={null} size="hero" />} />}
         busyWith={busyWith}
         onStart={() => {
           if (startRequested || controls?.inCall) return;

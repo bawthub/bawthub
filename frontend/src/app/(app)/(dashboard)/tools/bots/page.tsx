@@ -17,6 +17,7 @@ import { useNewBotDraft } from "./_lib/useNewBotDraft";
 import { settingsGroups } from "./_lib/settingsGroups";
 import { getPalette } from "@/lib/botColorUtils";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import BotRosterStrip from "@/app/_components/BotRosterStrip";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { BotEditorHeader } from "./_components/BotEditorHeader";
 import { NewBotEditor } from "./_components/NewBotEditor";
@@ -29,6 +30,8 @@ import { ConfigurationSection } from "./_components/ConfigurationSection";
 import { liveVoiceAccount } from "./_lib/liveVoice";
 import { ConfigurationValues } from "./_components/ConfigurationValues";
 import { CHAT_TOOL_NAMES, ChatToolFlags } from "./_components/FeatureFlagsSection";
+import { checksNarratorModel, narratorProblem, useNarratorDefault } from "@/app/tools/narratorModel";
+import { AvatarPinSection } from "./_components/AvatarPinSection";
 import { VoiceOutputSection } from "./_components/VoiceOutputSection";
 import { ContextIncludedRows } from "./_components/ContextIncludedRows";
 import { parseBotEditorTab, searchWithTab, type BotEditorTab } from "./_lib/editorTabs";
@@ -128,9 +131,13 @@ function ToolsBotsPageInner() {
   // Only switching to live calls needs the connection; a bot already on them saves without it.
   const needsConnection = !!form?.live_voice_model && !baselineForm?.live_voice_model && !!liveVoice && !liveVoice.connection.connected;
 
+  const checksNarrator = !!form && checksNarratorModel(form, baselineForm);
+  const narrator = useNarratorDefault(selectedSlug, baselineForm, checksNarrator, form?.narrator_model).data;
+  const narratorBlock = checksNarrator && narrator ? narratorProblem(form, narrator) ?? undefined : undefined;
+
   // The bot form (prompt, context, model views) is one section of the page's save bar.
   useSaveSection({
-    dirty: hasChanges, save: onSave, discard: editor.discard, blocked: needsConnection && "Connect before saving.",
+    dirty: hasChanges, save: onSave, discard: editor.discard, blocked: needsConnection ? "Connect before saving." : narratorBlock,
     leavesOn: (params) => { const bot = params.get("bot"); return !!bot && bot !== selectedSlug; },
   });
   const unsaved = useUnsavedChanges();
@@ -143,10 +150,9 @@ function ToolsBotsPageInner() {
     setSelectedBot(slug);
   };
 
-  // TASK-2168: the bot picker and the editor's views live in the page header
-  // row, replacing the roster strip and the in-page tab row.
+  // TASK-2168: the editor's views live in the page header row. The bot picker
+  // is the strip of faces that leads the page (TASK-4966).
   useToolsPageControls("/bots", {
-    bot: { value: selectedSlug, onChange: selectBot, includeInactive: true },
     choices: selectedSlug && !newBotOpen ? [{
       label: "Bot settings", value: activeTab, view: true, panelIdBase: BOT_EDITOR_VIEWS_ID,
       options: botEditorViewOptions, onChange: (tab) => setActiveTab(parseBotEditorTab(tab)),
@@ -186,6 +192,8 @@ function ToolsBotsPageInner() {
       contentClassName="block"
       mainClassName="@container space-y-3"
     >
+      <BotRosterStrip selected={newBotOpen ? null : selectedSlug || null} onSelect={(slug) => void selectBot(slug)} includeInactive />
+
       {/* Persistent load and field-validation feedback stays inline. */}
       {error && <Notice tone="error" size="sm">{error}</Notice>}
       {loadNotices.length > 0 && (
@@ -266,6 +274,7 @@ function ToolsBotsPageInner() {
             <ProfileEditor target={{ type: "bot", id: selectedSlug }} aside={
               <SystemPromptSection
                 key={selectedSlug}
+                slug={selectedSlug}
                 form={form}
                 setForm={setForm}
                 saved={baselineForm && { prompt: baselineForm.system_prompt, settled }}
@@ -285,6 +294,11 @@ function ToolsBotsPageInner() {
                   : <BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} row />}
               />
             } />
+            <div className="mt-3">
+              <EditorCard title="Avatar">
+                <AvatarPinSection key={selectedSlug} slug={selectedSlug} name={activeProfile?.name || selectedSlug} />
+              </EditorCard>
+            </div>
           </BotEditorTabPanel>
 
           {/* TASK-3963 Context: what the bot gets. Scope and the chat
@@ -310,6 +324,7 @@ function ToolsBotsPageInner() {
               {readOnly ? (
                 <ConfigurationValues form={form} />
               ) : <ConfigurationSection
+                slug={selectedSlug}
                 form={form}
                 setForm={setForm}
                 onVisibleEndpointsChange={setRouteEndpoints}

@@ -802,7 +802,7 @@ class BootstrapTests(unittest.TestCase):
     )
 
     def test_invalid_core_image_refs_fail_before_docker_in_all_voice_modes(self):
-        for voice in ("pocket", "external", "off"):
+        for voice in ("pocket", "live", "external", "off"):
             self.env.pop("APP_IMAGE_REF", None)
             result = self.run_bootstrap(
                 f"MODE=prod\nVOICE={voice}\nLLM_BAWT_POSTGRES_PASSWORD=sample\n",
@@ -1100,7 +1100,7 @@ class BootstrapTests(unittest.TestCase):
     def test_invalid_voice_settings_fail_before_docker(self):
         base = "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
         for manifest, message in (
-            (base + "VOICE=bogus\n", "VOICE must be pocket, external or off"),
+            (base + "VOICE=bogus\n", "VOICE must be pocket, live, external or off"),
             (base + "VOICE=pocket\n", "POCKET_IMAGE_REF"),
             (
                 base
@@ -2573,6 +2573,15 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("./https/acme-run.sh:/bawthub/acme-run.sh:ro", overlay)
         self.assertRegex(overlay, r"neilpang/acme\.sh:[0-9.]+@sha256:[0-9a-f]{64}")
         self.assertRegex(overlay, r"traefik:v[0-9.]+@sha256:[0-9a-f]{64}")
+        # docs/PRIVACY.md says Traefik and Prisma don't report to their makers.
+        self.assertIn("- --global.checkNewVersion=false", overlay)
+        bootstrap = (self.root / "deploy/bootstrap.sh").read_text()
+        for run in (
+            "--entrypoint /app/node_modules/.bin/prisma",
+            "--entrypoint sh frontend scripts/dev-deps-sync.sh",
+        ):
+            before = bootstrap[: bootstrap.index(run)].splitlines()
+            self.assertIn("-e CHECKPOINT_DISABLE=1", before[-2], run)
         self.assertIn('"${HTTPS_PUBLISH_PORT:-${HTTPS_PORT:-443}}:443"', overlay)
         base = (self.root / "deploy/compose/docker-compose.base.yml").read_text()
         self.assertIn('"${FRONTEND_PUBLISH_PREFIX-}${FRONTEND_PORT:-3000}:3000"', base)

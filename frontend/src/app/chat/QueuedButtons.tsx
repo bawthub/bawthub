@@ -14,7 +14,18 @@ export function QueuedText({ long, short }: { long: string; short?: string }) {
 
 /** The actions of a queued message, always on one line: a new button must not add a row on a phone (TASK-4093). */
 export function QueuedButtons({ children }: { children: ReactNode }) {
-  return <span data-queued-actions className="flex shrink-0 items-center gap-1.5 wide-chat:gap-2">{children}</span>;
+  return <span data-queued-actions className="flex shrink-0 items-center gap-1.5 wide-chat:gap-2 pointer-coarse:my-[5px] wide-chat:pointer-coarse:my-[7px]">{children}</span>;
+}
+
+/** Smaller than a finger needs, so on touch each button's tap area reaches 44px
+ * and the row above keeps that room clear (TASK-4970). */
+const BUTTON_SIZE = "relative min-h-[34px] min-w-11 whitespace-nowrap rounded-[7px] px-2 wide-chat:min-h-[30px] wide-chat:px-[9px] "
+  + "after:absolute after:inset-x-0 after:-inset-y-[5px] after:hidden after:content-[''] wide-chat:after:-inset-y-[7px] pointer-coarse:after:block";
+
+/** The room of a button that can't be offered right now, so the ones beside it
+ * never slide under a click meant for it (TASK-4824). */
+export function QueuedButtonSpace({ label }: { label: string }) {
+  return <span aria-hidden="true" data-queued-space="" className={`invisible inline-flex items-center justify-center ${BUTTON_SIZE}`}>{label}</span>;
 }
 
 export function QueuedButton({ label, short, hint, tone = "plain", onClick, disabled }: {
@@ -28,7 +39,7 @@ export function QueuedButton({ label, short, hint, tone = "plain", onClick, disa
 }) {
   return (
     <button type="button" onClick={onClick} disabled={disabled} aria-label={hint ?? label} title={hint}
-      className={`min-h-11 min-w-11 whitespace-nowrap rounded-lg px-2 ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 wide-chat:px-3 ${TONES[tone]}`}>
+      className={`${BUTTON_SIZE} ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${TONES[tone]}`}>
       <QueuedText long={label} short={short} />
     </button>
   );

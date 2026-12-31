@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
 import AvatarToolbar, { FRAMINGS, findFraming } from "./AvatarToolbar";
 import AvatarControlPanel from "./AvatarControlPanel";
-import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS, TONE_CURVES } from "./SceneLighting";
+import SceneLighting, { type SceneSettings, defaultSceneSettings, TONE_CURVES } from "./SceneLighting";
 import { useVoiceCall } from "./VoiceCallContext";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { useAppStore } from "@/lib/useAppStore";
@@ -54,7 +54,7 @@ export { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 // Import from refactored modules
 import type { Preset, ModelDiscovery, MaterialOverrides, AnimationClipConfig } from "./avatar/types";
 import { morphKeysFor, withMorphPreview } from "./avatar/morphPreview";
-import { FALLBACK_PRESETS, clearOfBars, mergeCameraPresets } from "./avatar/constants";
+import { FALLBACK_PRESETS, clearOfBars, coveredShare, mergeCameraPresets } from "./avatar/constants";
 import { DEFAULT_MATERIAL_OVERRIDES } from "@/lib/avatarSettings";
 import { detectModelType } from "./avatar/utils";
 import {
@@ -70,6 +70,7 @@ import CameraRig from "./avatar/CameraRig";
 import { CameraReadoutText, clearCamera, showCamera, useHasCameraView } from "./avatar/cameraReadout";
 import { ownView, rememberView, startingView, startsAtSavedView, viewKeyFor } from "./avatar/rememberedView";
 import RendererCleanup from "./avatar/RendererCleanup";
+import DrawTimer from "./avatar/DrawTimer";
 import { getActiveMotion, subscribeActiveMotion } from "./avatar/clipReview/activeMotion";
 import PoseLayer from "./avatar/pose/PoseLayer";
 import PoseBar from "./avatar/pose/PoseBar";
@@ -80,28 +81,22 @@ import FullScreenLoader from "./avatar/FullScreenLoader";
 import { beginLoad, diedLoading, LOAD_SETTLE_MS } from "./avatar/loadGuard";
 import { wantModel } from "./avatar/openModels";
 import { dropUploadedShapeKeys, freeDrawing } from "./avatar/modelMemory";
-import { AVATAR_MODEL_PREF_KEY, avatarToFollow } from "@/lib/avatarModelLive";
-import { useHaloTurn } from "./avatar/halo/useHaloTurn";
+import { avatarToFollow } from "@/lib/avatarModelLive";
+import { useBotAvatar } from "./avatar/useBotAvatar";
+import AvatarPinNotice from "./avatar/AvatarPinNotice";
+import { SwitchArcsAnchor, SwitchLight, SwitchName } from "./avatar/switchArcs/SwitchArcs";
+import { useSwitchTurn } from "./avatar/switchArcs/useSwitchTurn";
 import BoneTestEffect from "./avatar/BoneTestEffect";
 import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
 import { randomUuid } from "@/lib/randomUuid";
 import DockedQuestion from "./chat/DockedQuestion";
 import { usePendingQuestionsHydration } from "./chat/usePendingQuestionsHydration";
 
-// TASK-4110: the halo naming the bot after a switch, with its 3D lettering. Without it
-// the page works as before, so a failed download is only a warning.
-const LazyAvatarHalo = React.lazy(() => import("./avatar/halo/AvatarHalo").catch((e) => {
-  console.warn("[avatar] name halo unavailable:", e);
-  return { default: () => null };
-}));
-
 // Scene debugging hooks — lazy-loaded, opt-in via ?experimental=1
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
 
 const EMPTY_CAMERA_PRESETS: Preset[] = [];
-const UNCOVERED = { top: 0, bottom: 0, boxPx: 0, typingHint: null as number | null };
-/** Height of the one-line hint over the message box, with its gap. Fixed, so a spoken reply there never resizes her. */
-const HINT_PX = 28;
+const UNCOVERED = { top: 0, bottom: 0, boxPx: 0, hint: null as number | null };
 
 // Import warning suppression side-effect
 import "./avatar/constants";
@@ -203,6 +198,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // and leaves the chat alone; narrow, it covers the conversation sheet until
   // it closes (TASK-3932). It never changes conversationOpen, which is remembered.
   const [panelOpen, setPanelOpen] = useState(false);
+  const [avatarListOpen, setAvatarListOpen] = useState(false);
   const chatOpen = conversationOpen && !pinnedChat;
   const sheetOpen = chatOpen && !wide;
   const sheetCovered = sheetOpen && panelOpen;
@@ -241,16 +237,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const selectedVoiceId = useChatVoiceControls(
     activeBot, botVoice(activeBotRecord).voice, voiceBotsLoading || !activeBotRecord,
   ).effectiveVoiceId ?? "";
-  const storedAvatarModel = useAppStore((s) => s.selectedAvatarModel);
-  const setSelectedAvatarModel = useAppStore((s) => s.setSelectedAvatarModel);
   const { availableModels, modelsLoaded, animationClips: storeAnimationClips, fetchModels, fetchAnimations, bumpPhotoVersion, pendingAnimation, clearPendingAnimation } = useAvatarStore();
-  // The user's saved avatar. This browser's own copy stands in until the
-  // server's arrives, and may be out of date (picked on another device).
-  const savedModel = prefs.get<string>(AVATAR_MODEL_PREF_KEY, "") || storedAvatarModel;
-  const [modelPath, setModelPath] = useState(
-    initialModelPath ?? (savedModel || DEFAULT_AVATAR_MODEL),
-  );
-  // TASK-3889: the saved choice this viewer last acted on; a newer one is followed below.
+  // TASK-4741: what this bot wears: its pin, or the default.
+  const botAvatar = useBotAvatar(activeBot ?? "");
+  const savedModel = botAvatar.path;
+  const [modelPath, setModelPath] = useState(initialModelPath ?? savedModel);
+  // TASK-3889: the choice this viewer last acted on; a newer one is followed below.
   const [followedModel, setFollowedModel] = useState(savedModel);
   const modelToFollow = initialModelPath ? null : avatarToFollow(savedModel, followedModel, availableModels, modelsLoaded);
   // Don't start a big download for an avatar the saved choice may replace, even
@@ -293,8 +285,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // so the control panel can inset itself and not collide with it (TASK-426).
   const composerBarRef = useRef<HTMLDivElement>(null);
   const [composerBarHeight, setComposerBarHeight] = useState(0);
-  // How much of the canvas the toolbar and the message box cover, for Full (TASK-4194),
-  // and whether a phone held upright shows its keyboard, for Upper (TASK-4606).
+  // How much of the canvas the bars and the message box cover, for Full (TASK-4194). `hint`
+  // is set while Upper keeps clear of them too: a phone held upright shows its keyboard
+  // (TASK-4606), or the clip bar stays on screen over the model (TASK-4212).
   const toolbarRef = useRef<HTMLDivElement>(null);
   const messageBoxRef = useRef<HTMLDivElement>(null);
   const [covered, setCovered] = useState(UNCOVERED);
@@ -523,10 +516,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       // A bar that stops short of the model leaves her where she is.
       const under = row && row.left <= middle && row.right >= middle ? row.bottom - area.top : 0;
       const next = {
-        top: Math.max(toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, under) / h,
-        bottom: box.offsetHeight / h,
+        ...coveredShare({
+          height: h, toolbar: toolbar?.offsetHeight ?? DESKTOP_BAR_HEIGHT, clipBar: under, box: box.offsetHeight,
+          typing: "softKeyboard" in page.dataset && !("typingShort" in page.dataset),
+        }),
         boxPx: box.offsetHeight,
-        typingHint: "softKeyboard" in page.dataset && !("typingShort" in page.dataset) ? HINT_PX / h : null,
       };
       setCovered((was) => (Object.entries(next).every(([k, v]) => was[k as keyof typeof next] === v) ? was : next));
     };
@@ -603,7 +597,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     () => (pose.framing ? { ...activePreset, id: "pose-mode", ...pose.framing } : null),
     [activePreset, pose.framing],
   );
-  const clearView = useMemo(() => clearOfBars(activePreset, covered, covered.typingHint), [activePreset, covered]);
+  const clearView = useMemo(() => clearOfBars(activePreset, covered, covered.hint), [activePreset, covered]);
   const cameraPreset = posedView ?? clearView;
 
   // ─── Settings persistence ─────────────────────────────────────────────────
@@ -657,17 +651,15 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [modelPath, activeModelPresetId]);
 
   // Scene settings
-  const [sceneSettings, setSceneSettings] = useState<SceneSettings>(DEFAULT_SCENE_SETTINGS);
+  const [sceneSettings, setSceneSettings] = useState<SceneSettings>(() => defaultSceneSettings(modelPath));
   const handleSceneSettingsChange = useCallback((patch: Partial<SceneSettings>) => {
     userEditedRef.current = true;
     setSceneSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
   // Model switching — reset all state when model changes
-  // `picked` is false when following a choice already saved elsewhere.
-  const handleModelSwitch = useCallback((newPath: string, picked = true) => {
+  const handleModelSwitch = useCallback((newPath: string) => {
     setFollowedModel(newPath);
-    if (picked) setHeldModel(null);
     if (newPath === modelPath) return;
     userEditedRef.current = false;
     setModelLoaded(false);
@@ -682,7 +674,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setModelPresets([]);
     setActiveModelPresetId(null);
     setArmSpaceOffset(0);
-    setSceneSettings(DEFAULT_SCENE_SETTINGS);
+    setSceneSettings(defaultSceneSettings(newPath));
     setPresets(FALLBACK_PRESETS);
     setActivePreset(FALLBACK_PRESETS[0]);
     camVecRef.current = null;
@@ -696,32 +688,27 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       releaseGl();
       setCanvasKey(k => k + 1);
     }
-    if (!picked) return;
-    setSelectedAvatarModel(newPath);
-    prefs.set(AVATAR_MODEL_PREF_KEY, newPath);
-  }, [modelPath, storeAnimationClips, setSelectedAvatarModel, prefs, releaseGl]);
+  }, [modelPath, storeAnimationClips, releaseGl]);
+  /** Someone picked an avatar in this view. */
+  const { choose: chooseAvatar, forget: forgetAvatar } = botAvatar;
+  const handleModelPick = useCallback((newPath: string) => {
+    setHeldModel(null);
+    chooseAvatar(newPath);
+    handleModelSwitch(newPath);
+  }, [chooseAvatar, handleModelSwitch]);
 
-  // An open page takes on an avatar picked on another device or tab.
+  // Another bot's avatar, or one picked on another device or tab.
   useEffect(() => {
-    if (modelToFollow) queueMicrotask(() => handleModelSwitch(modelToFollow, false));
+    if (modelToFollow) queueMicrotask(() => handleModelSwitch(modelToFollow));
   }, [modelToFollow, handleModelSwitch]);
-  // One added since this page listed them: look once more.
-  const relistedFor = useRef("");
-  useEffect(() => {
-    if (initialModelPath || !modelsLoaded || !savedModel || savedModel === followedModel || modelToFollow || relistedFor.current === savedModel) return;
-    relistedFor.current = savedModel;
-    void fetchModels(true);
-  }, [initialModelPath, modelsLoaded, savedModel, followedModel, modelToFollow, fetchModels]);
 
   const handleModelDeleted = useCallback((deletedPath: string) => {
     if (deletedPath !== modelPath) return;
     // Don't resurrect settings for the model that was just deleted.
     settingsSaver.drop();
-    const nextModel = availableModels.find((model) => model.path !== deletedPath);
-    if (nextModel) {
-      handleModelSwitch(nextModel.path);
-    }
-  }, [availableModels, handleModelSwitch, modelPath, settingsSaver]);
+    const next = forgetAvatar(deletedPath);
+    if (next) handleModelSwitch(next);
+  }, [forgetAvatar, handleModelSwitch, modelPath, settingsSaver]);
 
   const toggleStudio = useCallback(() => setPanelOpen((open) => !open), []);
   // A conversation Studio covers isn't on screen, so its button shows it.
@@ -831,8 +818,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     emoteSpeakingRef.current = voiceSpeaking || emoteSpokeRef.current;
   });
   const emoteElRef = useRef<HTMLDivElement>(null);
-  const haloLightRef = useRef<THREE.DirectionalLight>(null);
-  const halo = useHaloTurn(activeBotRecord?.slug ?? null, modelLoaded);
+  const switchLightRef = useRef<HTMLDivElement>(null);
+  const switchNameRef = useRef<HTMLDivElement>(null);
+  const idleHintRef = useRef<HTMLParagraphElement>(null);
+  const switched = useSwitchTurn(activeBotRecord?.slug ?? null, modelLoaded);
   const [emoteKind, setEmoteKind] = useState<EmoteKind | null>(null);
   const creatureConversation = useMemo<CreatureConversation>(() => {
     if (callReplyText) {
@@ -865,7 +854,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     queueMicrotask(() => {
       setSettingsLoaded(false);
       setBoneMappingOverride(null);
-      setSceneSettings(DEFAULT_SCENE_SETTINGS);
+      setSceneSettings(defaultSceneSettings(modelPath));
     });
     queueMicrotask(() => setMorphTargetOverride(null));
     (async () => {
@@ -1189,6 +1178,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     }));
   }, []);
 
+  // Out of the way of Settings, the chat sheet and pose mode's bar.
+  const pinNotice = activeBot && !panelOpen && !sheetOpen && !pose.posing ? (
+    <AvatarPinNotice listOpen={avatarListOpen} avatar={botAvatar}botSlug={activeBot} botName={activeBotRecord?.name ?? activeBot} bots={voiceBots}
+      nameOf={(path) => availableModels.find((m) => m.path === path)?.name ?? path.split("/").pop() ?? path} />
+  ) : null;
+
   return (
     // TASK-3650: overflow-clip so the closed Studio sheet (translated below
     // the page, invisible) doesn't stretch the page's scroll area and show a
@@ -1206,7 +1201,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           ? `The page closed last time while ${modelDisplayName} was loading. This device may not have enough free memory for it.`
           : loadError}
         otherModels={availableModels.filter((m) => m.path !== modelPath)}
-        onPickModel={handleModelSwitch}
+        onPickModel={handleModelPick}
         onRetry={() => {
           setHeldModel(null);
           setLoadError(null);
@@ -1222,6 +1217,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         }}
       />
 
+      {/* Before the canvas, so the avatar is in front of the light. */}
+      {switched.turn > 0 && <SwitchLight bot={activeBotRecord} elRef={switchLightRef} shift={modelShift} />}
       {drawing && (
         <Canvas
           key={canvasKey}
@@ -1279,6 +1276,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         >
           {isAutomatedBrowser() ? <AutomationFrameTicker /> : !avatarHidden && frameRate !== "full" && <FrameRateTicker fps={Number(frameRate)} />}
           <RendererCleanup />
+          <DrawTimer />
           <SceneLighting settings={sceneSettings} />
 
           <group ref={modelGroupRef} visible={false}>
@@ -1334,21 +1332,16 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
           <BoneTestEffect boneTestRef={boneTestRef} />
           {modelLoaded && <EmoteAnchor bot={activeBot} busyRef={emoteBusyRef} speakingRef={emoteSpeakingRef} streamRef={emoteStreamRef} elRef={emoteElRef} onKind={setEmoteKind} />}
-          {/* Always there, unlit: adding a light later rebuilds every material. */}
-          <directionalLight ref={haloLightRef} intensity={0} />
-          {/* The desktop window keeps it ready. A browser page, short of memory
-              on phones, loads it for a switch and lets it go afterwards. */}
-          {(DESKTOP_AVATAR || halo.turn > 0) && modelLoaded && (
-            <Suspense fallback={null}>
-              <LazyAvatarHalo
-                bot={activeBotRecord}
-                turn={halo.turn}
-                onDone={halo.done}
-                coveredTop={DESKTOP_AVATAR ? 0 : covered.top}
-                lightRef={haloLightRef}
-                emoteRef={emoteElRef}
-              />
-            </Suspense>
+          {switched.turn > 0 && modelLoaded && (
+            <SwitchArcsAnchor
+              turn={switched.turn}
+              onDone={switched.done}
+              coveredTop={DESKTOP_AVATAR ? 0 : covered.top}
+              coveredBottom={DESKTOP_AVATAR ? 0 : covered.bottom}
+              lightRef={switchLightRef}
+              nameRef={switchNameRef}
+              hintRef={idleHintRef}
+            />
           )}
           {experimentalEnabled && modelLoaded && (
             <Suspense fallback={null}>
@@ -1364,6 +1357,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           )}
         </Canvas>
       )}
+      {switched.turn > 0 && <SwitchName bot={activeBotRecord} turn={switched.turn} elRef={switchNameRef} shift={modelShift} />}
       {settingsLoaded && <AvatarEmoteMark elRef={emoteElRef} kind={emoteKind} />}
 
       {/* TASK-3300: the desktop window is just the model; the chat's voice
@@ -1378,7 +1372,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           onPreset={handleLoadPreset}
           models={availableModels}
           modelPath={modelPath}
-          onModel={handleModelSwitch}
+          onModel={handleModelPick}
+          avatar={botAvatar}
           settingsOpen={panelOpen}
           onToggleSettings={toggleStudio}
           chatOpen={chatOpen && !sheetCovered}
@@ -1416,6 +1411,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         )}
         <div style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50, pointerEvents: "none" }}>
           <DesktopSwitchNotice bots={voiceBots} />
+          {pinNotice}
           {desktopUpdate.status && desktopUpdate.notice ? (
             <DesktopUpdateNotice
               notice={desktopUpdate.notice}
@@ -1466,7 +1462,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         botLabel={activeBotRecord?.name ?? activeBot ?? "Avatar"}
         models={availableModels}
         currentModelPath={modelPath}
-        onModelSwitch={handleModelSwitch}
+        onModelSwitch={handleModelPick}
+        avatar={botAvatar}
+        bots={voiceBots}
         presets={effectivePresets}
         activePreset={activePreset}
         onPresetSelect={pickCamera}
@@ -1479,6 +1477,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onTogglePose={modelType === "vrm" && modelLoaded ? togglePose : undefined}
         clipBarOn={clipBarOn}
         onToggleClipBar={toggleClipBar}
+        onModelPickerOpen={setAvatarListOpen}
       />
 
 
@@ -1513,8 +1512,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               onStopVoice={stopAvatarAudio}
               getSpokenText={getSpokenText}
               conversationVisible={paneOwnsVoice}
+              hintRef={idleHintRef}
             />
           </div>
+        )}
+        {pinNotice && (
+          <div className={`px-3.5 ${paneOwnsVoice ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-2"}`}
+            style={{ paddingRight: "calc(0.875rem + var(--app-bot-rail-width, 0px))" }}>{pinNotice}</div>
         )}
         {/* The bot bar stops above this, as it does above chat's box. The
             subtitles stay outside it, so speech never resizes the bar. */}

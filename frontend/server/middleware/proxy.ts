@@ -153,6 +153,14 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
     }
   }
 
+  // What a caller without the app's event stream (bh chat) wants on its reply stream.
+  if (method === "POST" && targetPath === "/v1/chat/completions") {
+    for (const name of ["x-llm-bawt-extension-events", "x-llm-bawt-admission-events", "x-llm-bawt-turn-events"]) {
+      const value = c.req.header(name);
+      if (value) headers[name] = value;
+    }
+  }
+
   // Build fetch options
   const options: RequestInit = { method, headers };
   if (isTurnResponse) options.cache = "no-store";

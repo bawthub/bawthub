@@ -31,4 +31,3 @@ jobs:
       name: whisper-stt
       context: .
       dockerfile: Dockerfile.whisper-stt
-      cache_scope: whisper-stt-amd64

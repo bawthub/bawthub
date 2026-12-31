@@ -251,6 +251,22 @@ test("disconnecting a key a bot still uses says which bot", async (t) => {
   assert.match(host.querySelector('[role="alert"]')!.textContent!, /still used by Ada/);
 });
 
+test("Claude subscriptions stay together, with adding another right under them", async (t) => {
+  const claude = (id: string, label: string): ProviderDescriptor => ({ ...descriptor(1, label), id, label, auth_methods: ["cli_oauth"], key: undefined });
+  const accounts = [claude("claude", "Claude"), descriptor(1, "Account 1"), claude("claude-2", "Claude account 2")];
+  let changes = 0;
+  const { host, writes } = await mount(t, <ProviderAccountList accounts={accounts} onChanged={() => { changes++; }} />, [report(1, "Account 1", null)]);
+  assert.match(host.textContent!, /Claude.*Claude account 2.*\+ Add Claude subscription.*Sample API.*\+ Add key/s);
+  await press("+ Add Claude subscription");
+  assert.equal(JSON.stringify(writes), JSON.stringify([["POST", "/providers/claude/accounts", null]]));
+  assert.equal(changes, 1);
+
+  const { host: fixing } = await mount(t, <ProviderAccountList accounts={accounts} addsClaude={false} onChanged={() => {}} />);
+  assert.doesNotMatch(fixing.textContent!, /Add Claude subscription/);
+  const { host: keysOnly } = await mount(t, <ProviderAccountList accounts={[descriptor(1, "Account 1")]} onChanged={() => {}} />);
+  assert.doesNotMatch(keysOnly.textContent!, /Add Claude subscription/);
+});
+
 test("a provider with no key connected keeps its connect card", async (t) => {
   const { host } = await mount(t, <ProviderAccountList accounts={[descriptor(1, "Account 1", false)]} onChanged={() => {}} />);
   assert.doesNotMatch(host.textContent!, /Add key/);

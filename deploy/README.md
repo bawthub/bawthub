@@ -182,6 +182,17 @@ this and whether there is room for the database copies). A lock left by an updat
 taken over by the next one.
 `IMAGE_SOURCE=local` tenants repin with `build-local.sh` instead.
 
+### Nightly backup
+
+`bh backup` ([how to use it](../docs/INSTALL.md#back-up-and-restore)) runs
+`deploy/backup.sh` on the host. `on` writes `.backup/config` beside the
+manifest and a per-user launchd agent or systemd timer; `up` renews that
+schedule, and uninstall removes it but never the backups. The result of the
+last run is in `.backup/` and, for the app, in the update runner's
+`public/backup.json`. With `UPDATE_RUNNER=0` the app can't see it, so use
+`bh backup status`. The file copies run in the database's own image, so a
+backup downloads nothing.
+
 ### Updating from Settings (the update runner)
 
 `up` (prod mode) also installs a small host update runner so the owner can
@@ -247,7 +258,8 @@ and images are unchanged and unsigned.
 - **Release folder.** A public repository publishes each release as GitHub
   release assets from the export workflow's `publish` job (manual dispatch on
   main for the tag's tenant-pin commit; `publish: none` is a dry run that keeps
-  the signed folder as a run artifact). It runs on GitHub-hosted runners and
+  the signed folder as a run artifact, and `avatar_run` names that run so the
+  release reuses its signed desktop avatar). It runs on GitHub-hosted runners and
   carries no images (`make-release-bundle.sh --no-images`): download all six
   files into one folder and run `bash install.sh`. The installer accepts a
   folder without `registry/` only when it is signed, refuses any image pin in
@@ -352,7 +364,9 @@ Uninstall unloads the agent; a full wipe also removes its cached model files.
 
 GPU Moshi remains the voice backend's default outside this CPU overlay.
 `VOICE=external` retains the operator's existing voice API, and `VOICE=off`
-omits voice; neither starts a CPU STT worker. No bot TTS choice is rewritten.
+omits voice; neither starts a CPU STT worker. `VOICE=live` keeps only the voice
+backend (about 200 MB), so bots with a live speech model can be called on a small
+host; replies are not read aloud and dictation is off. No bot TTS choice is rewritten.
 Do not call Pocket faster than Moshi: benchmarked meaningful-speech onset was
 slower. Voice IDs backed by approved recordings remain optional in a separate
 cloning-mode worker and must not be silently substituted for the published preset.
@@ -514,9 +528,12 @@ loopback binding does not affect them; `verify` probes the app on localhost.
 ### Built-in HTTPS
 
 Passkeys and browser microphone access need a trusted HTTPS name away from
-`localhost`. A first install on Linux or macOS gets a free name from the
-BawtHub name service (`https://names.bawthub.net`) by default; a terminal
-install asks first, and `install.sh install --no-managed-https` skips it. If
+`localhost`. A first install on Linux or macOS in a terminal offers a free name
+from the BawtHub name service (`https://names.bawthub.net`), after saying what
+that service sees. An install that can't ask takes no name unless
+`--managed-https` or `--name` is given, and `install.sh install
+--no-managed-https` skips the question. What it sees, keeps and publishes is in
+[INSTALL.md](../docs/INSTALL.md#the-free-https-address). If
 the service is full or unreachable, the HTTPS port is taken, or the
 certificate does not arrive, the install still finishes over plain HTTP and
 says how to try again: `install.sh configure --managed-https`. Under WSL the
@@ -526,14 +543,17 @@ or `install.sh` was run directly in WSL without `BAWTHUB_LAN_ADDRESS` set to
 that address, the install skips the free name; turn on mirrored networking and
 run `install.sh configure --managed-https`, or use your own domain below.
 `BAWTHUB_LAN_NAME_API` points the installer at
-another name service (empty turns the default off). The installer prints the
+another name service (empty turns the offer off). The installer prints the
 link, including port 8443 by default. The name stays the same as the host's private
 Wi-Fi address changes. The host's user service refreshes DNS every five minutes
 while logged in; Linux hosts that run unattended after reboot need a persistent
 user manager. Your certificate key and all BawtHub traffic stay at your install.
 Do not delete the owner-only `.lan-name` identity if you want to keep that name
-and its passkeys. Some routers block public names pointing at private addresses;
-check the router's DNS settings. A `.local` link is not a trusted substitute.
+and its passkeys. Turning the address off, switching to your own domain, or
+uninstalling with data kept takes the name and the address out of public DNS;
+turning it on again publishes the same name. Some routers block public names
+pointing at private addresses; check the router's DNS settings. A `.local` link
+is not a trusted substitute.
 Managed names require an available enrollment service; use your own domain otherwise.
 
 A tenant with a domain whose DNS host has an API can serve itself over HTTPS
@@ -699,8 +719,10 @@ digest-pinned upstream images (`tenant.env.example` carries tested pins).
   at startup into two volumes (one for Crawl4AI, one read-only for the agent
   bridge and houses), so nobody sets it and it survives a repave. It never
   appears in the manifest or `config` output.
-- **Network:** neither service publishes a port; agents reach them by service
-  name on the tenant network.
+- **Network:** neither service publishes a port. They have their own network,
+  `tools`, with only the app, the frontend, the agent bridge and houses on it,
+  so a page that breaks out of the browser can't reach Redis (which carries bot
+  commands and has no password) or Postgres.
 - **Checking this install's UI:** with sign-in on, bots get a one-hour,
   non-admin session from `browser_check_session`; nothing to set up. On an
   install opened at `http://localhost:<port>`, the browser container forwards

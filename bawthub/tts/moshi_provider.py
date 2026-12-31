@@ -24,6 +24,7 @@ from bawthub.constants import (
     SAMPLE_RATE,
     TEXT_TO_SPEECH_PATH,
 )
+from bawthub.engine_watch import TTS_STUCK, tts_watch
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceUnavailable
 from bawthub.timer import Stopwatch
 from bawthub.tts.base_provider import (
@@ -42,7 +43,7 @@ from bawthub.tts.moshi_server import (
     current_moshi_server,
 )
 from bawthub.tts.realtime_queue import DEFAULT_LEAD_S, RealtimeQueue
-from bawthub.tts.voice_speed import SpeedStretcher, saved_speed
+from bawthub.tts.voice_speed import SpeedStretcher, default_speed, saved_speed
 
 logger = getLogger(__name__)
 
@@ -211,8 +212,10 @@ class MoshiTTSProvider(BaseTTSProvider):
         # unsaved mix preview); saved mixes resolve theirs in start_up.
         self._voice_embedding = voice_embedding
         # TASK-3838: playback speed. None takes the voice's saved one in
-        # start_up; an unsaved mix has none, so it plays at normal speed.
-        self._speed = 1.0 if speed is None and voice_embedding is not None else speed
+        # start_up; an unsaved mix has none, so it plays at the site's.
+        self._speed = (
+            default_speed() if speed is None and voice_embedding is not None else speed
+        )
         self._stretcher: SpeedStretcher | None = None
         # None follows the configured server (TASK-3023: local or remote).
         self._tts_instance = tts_instance
@@ -557,6 +560,8 @@ class MoshiTTSProvider(BaseTTSProvider):
             detail = f"the saved Moshi server can't be read ({self._last_server.error})"
         elif self.is_available:
             detail = None
+        elif tts_watch.stuck:
+            detail = TTS_STUCK
         else:
             detail = "moshi-server websocket not reachable (run `make up` or check the tts pod)"
         return ProviderStatus(
@@ -589,6 +594,10 @@ class MoshiTTSProvider(BaseTTSProvider):
             return True
         server = await self._server()
         if server.error:
+            return False
+        # TASK-4894: a lost graphics card leaves the socket answering ("no free
+        # channels" below reads as busy) while nothing is ever spoken.
+        if tts_watch.stuck:
             return False
         url = server.url + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
         try:

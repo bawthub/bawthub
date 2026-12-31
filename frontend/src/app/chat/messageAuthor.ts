@@ -70,6 +70,16 @@ export function canonicalMessageAuthor(
   };
 }
 
+/** Lines the app itself wrote in a reply's place (TASK-4791), for rows made
+ *  here. The server's own envelope replaces it once the row is saved. */
+export const BAWTHUB_AUTHOR: MessageAuthor = {
+  ...canonicalMessageAuthor("system", "bawthub"), displayName: "BawtHub",
+};
+
+export function isBawthubLine(author: MessageAuthor | null | undefined): boolean {
+  return author?.entityType === "system" && author.entityId === BAWTHUB_AUTHOR.entityId;
+}
+
 interface BotAuthorPresentation {
   slug?: string | null;
   name?: string | null;
@@ -218,7 +228,9 @@ export function mergeMessageAuthor(
  * server envelope, such as turn_start. Without this the bubble stayed
  * "Unknown participant" until a reload, since nothing refetches history.
  * Display-time fallbacks still go through mergeMessageAuthor, so a selected
- * bot can never repaint an unknown row. */
+ * bot can never repaint an unknown row.
+ * TASK-4791: a running reply is shown as the bot's until the server says the
+ * app wrote it, or the other way round for a failure note made here. */
 export function mergeStoredMessageAuthor(
   current: MessageAuthor | null | undefined,
   incoming: MessageAuthor | null | undefined,
@@ -228,6 +240,10 @@ export function mergeStoredMessageAuthor(
     incoming?.presentationResolved && incoming.status !== "unknown" &&
     incoming.entityType && incoming.entityId
   ) return incoming;
+  if (incoming?.presentationResolved && (
+    (current?.entityType === "bot" && incoming.entityType === "system") ||
+    (current?.entityType === "system" && !current.presentationResolved && incoming.entityType === "bot")
+  )) return incoming;
   return mergeMessageAuthor(current, incoming);
 }
 

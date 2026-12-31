@@ -6,6 +6,7 @@
 // (TaskFocusQuick) at the end. A click opens the task; the row still drags
 // (BoardDraggable) into the focus order.
 
+import { TaskLabels } from "@/app/tasks/TaskLabels";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { BACKLOG_SORTS, type BacklogSort } from "./backlogSort";
 import TaskFocusQuick from "../_components/TaskFocusQuick";
@@ -49,6 +50,7 @@ export function BacklogRow({ task, now, onOpen }: { task: AllTasksRow; now: numb
             </span>
           )}
         </div>
+        <TaskLabels labels={task.labels} max={3} className="mt-1" />
       </div>
       <TaskFocusQuick task={task} className="mt-0.5" />
     </div>

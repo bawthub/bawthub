@@ -169,3 +169,52 @@ test("without the marker (Min) a read thought still leaves nothing to see", asyn
   assert.equal(ui.host.textContent, "");
   await ui.close();
 });
+
+const min = { ...auto, marker: false, minimized: true, index: 0, reasoning: same } as const;
+
+for (const during of ["its reading time", "being written"] as const) {
+  test(`on Min a thought opened during ${during} folds back when closed, and reopens`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1_000_000 });
+    const pane = { ...min, turnKey: `min ${during}` };
+    let ui = await mount();
+    await ui.render({ ...pane, runStreaming: true });
+    if (during === "its reading time") await ui.render(pane);
+    assert.deepEqual(ui.states(), [false]);
+    await click(ui.rows()[0]);
+    assert.deepEqual(ui.states(), [true]);
+    await click(ui.rows()[0]);
+    assert.deepEqual(ui.states(), [false]);
+
+    await ui.render(pane);
+    await act(async () => t.mock.timers.tick(60_000));
+    assert.deepEqual(ui.states(), [false], "still there once its reading time is over");
+    assert.ok(ui.host.querySelector("[data-thought-preview]"), "the same folded card");
+    await click(ui.rows()[0]);
+    assert.deepEqual(ui.states(), [true]);
+
+    // The saved reply mounts a new pane for the same thought.
+    for (const open of [true, false]) {
+      await ui.close();
+      ui = await mount();
+      await ui.render(pane);
+      assert.deepEqual(ui.states(), [open]);
+      if (open) await click(ui.rows()[0]);
+    }
+    await ui.close();
+  });
+}
+
+test("on Min a click opens a thought the pointer has held past its reading time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1_000_000 });
+  const pane = { ...min, turnKey: "min held" };
+  const ui = await mount();
+  await ui.render({ ...pane, runStreaming: true });
+  await ui.render(pane);
+  const over = new win.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" });
+  await act(async () => { ui.rows()[0].dispatchEvent(over as unknown as Event); });
+  await act(async () => t.mock.timers.tick(60_000));
+  assert.deepEqual(ui.states(), [false], "held by the pointer");
+  await click(ui.rows()[0]);
+  assert.deepEqual(ui.states(), [true]);
+  await ui.close();
+});

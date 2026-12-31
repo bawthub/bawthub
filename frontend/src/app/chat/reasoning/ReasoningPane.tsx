@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { ChevronRight, Lightbulb, Maximize2, X } from "lucide-react";
 import { ReasoningBody } from "./ReasoningBody";
 import { REASONING_BODY_BASE_CLASS } from "./reasoningBodyStyle";
-import { useNow } from "../agentDock/FloatingAgentPill";
+import { useNow } from "@/lib/useNow";
 import { useTouchDevice } from "../viewport/useTouchDevice";
 import { LATE_FOLD_POLICY } from "../viewport/contentFloor";
 import { transcriptOf, whenAboveView } from "../viewport/whenAboveView";
@@ -33,7 +33,7 @@ type RunState = {
   lingerUntil?: number;
   /** Seen being written, so its time is known. */
   timed?: boolean;
-  /** TASK-3962: the reader opened or closed this thought's marker. */
+  /** The reader's own open or close, on Auto (TASK-3962) and Min (TASK-4956). */
   picked?: boolean;
 };
 const HEAD_LENGTH = 40;
@@ -128,10 +128,11 @@ export function ReasoningPane({
   foldAtEnd?: boolean;
 }) {
   const [run] = React.useState(() => runFor(`${botId ?? ""}:${turnKey ?? ""}`, index, reasoning));
-  const [manualPick, setManualOpen] = React.useState<boolean | null>(() => (marker ? run.picked ?? null : null));
+  const remembers = marker || minimized;
+  const [manualPick, setManualOpen] = React.useState<boolean | null>(() => (remembers ? run.picked ?? null : null));
   const pick = (next: boolean) => {
     setManualOpen(next);
-    if (marker) rememberPick(run, next);
+    if (remembers) rememberPick(run, next);
   };
   const manualOpen = manualPick ?? keepOpen;
   const [sheet, setSheet] = React.useState(false);
@@ -173,8 +174,9 @@ export function ReasoningPane({
   const lingering = !runStreaming && lingerUntil > 0 && !(foldAtEnd && !turnStreaming);
   const open = minimized ? manualOpen : runStreaming || manualOpen || lingering;
   const toggle = () => {
-    if (runStreaming && !minimized) { return; }
-    if (runStreaming) { pick(!manualOpen); return; }
+    // On Min the card is folded even while it lingers, so a tap is a plain toggle.
+    if (minimized) { setLingerUntil(0); pick(!manualOpen); return; }
+    if (runStreaming) { return; }
     // Tapping a thought that is still lingering keeps it open. Past its reading
     // time it is only waiting to leave the view, so a tap closes it.
     if (lingering && !manualOpen) { setLingerUntil(0); pick(Date.now() < lingerUntil); return; }
@@ -202,13 +204,14 @@ export function ReasoningPane({
   // TASK-3166: the pane is a "tool:" scroll anchor so the follow pin holds an
   // automatic fold's room like a collapsing tool card. A tucked thought keeps
   // a zero-height anchor: a vanished anchor would not count as a collapse.
+  // TASK-4956: one the reader has opened or closed stays, folded or open.
   const scrollAnchor = {
     "data-scroll-anchor": run.anchor,
     "data-tool-layout-policy": LATE_FOLD_POLICY,
     "data-tool-status": runStreaming ? "running" : "done",
   };
   const asMarker = marker && tuckAway && !runStreaming && !lingering;
-  if (tuckAway && !asMarker && !runStreaming && !lingering && !manualOpen) {
+  if (tuckAway && !asMarker && !runStreaming && !lingering && manualPick === null) {
     return <div {...scrollAnchor} data-thought-tucked data-tool-expanded="false" aria-hidden="true" />;
   }
 

@@ -199,6 +199,9 @@ export const integrationsApi = {
   verifyWorkspace: (id: string) => request(`/${encodeURIComponent(id)}/workspace/verify`, "POST"),
   configureCredentials: (id: string, values: Record<string, string>): Promise<IntegrationDescriptor> =>
     request(`/${encodeURIComponent(id)}/credentials`, "PUT", { values }),
+  /** Signs in to the mailbox first; a refusal saves nothing, so a working one stays connected. */
+  connectEmail: (values: Record<string, string>): Promise<IntegrationDescriptor> =>
+    request("/email/credentials?check=true", "PUT", { values }),
   speakers: (): Promise<SpeakerList> => request("/home-assistant/speakers"),
   saveSpeakers: (targets: string[], home: string): Promise<SpeakerList> => request("/home-assistant/speakers", "PUT", { targets, home }),
   disconnect: (id: string) => request(`/${encodeURIComponent(id)}`, "DELETE"),

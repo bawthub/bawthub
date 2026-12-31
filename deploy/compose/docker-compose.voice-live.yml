@@ -1,0 +1,15 @@
+# VOICE=live: calls answered by a live speech model (live_voice_model on the
+# bot) and no speech models on this host. Layered over docker-compose.voice.yml,
+# it keeps only the voice backend, which relays the call; replies outside a
+# call are not read aloud and dictation is off. !reset and !override need
+# Docker Compose 2.24.4 or newer.
+services:
+  pocket-tts: !reset null
+
+  voice-backend:
+    environment:
+      - BAWTHUB_STT_URL=
+      - OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL:-}
+    depends_on: !override
+      app:
+        condition: service_started

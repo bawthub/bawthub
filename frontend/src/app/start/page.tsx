@@ -100,7 +100,7 @@ function BotStart({ bot, user }: { bot: BotRecord; user: string }) {
     return failed ? (
       <Shell heading={{ title: "Your install", subtitle: "Your report couldn’t be loaded just now." }}>
         <Notice tone="error" title="Your report couldn’t be loaded." action={<RetryButton onRetry={() => void loadReport(bot.slug)} />}>Nothing was lost.</Notice>
-        <InstallCard use={use} />
+        <InstallCard use={use} bot={bot.slug} />
       </Shell>
     ) : <div className="min-h-[60vh]" aria-busy="true" />;
   }
@@ -111,9 +111,9 @@ function BotStart({ bot, user }: { bot: BotRecord; user: string }) {
     : { title: "Your install is ready", subtitle: `${today}. Here’s what BawtHub found.` };
   return (
     <Shell heading={heading} bar={<HelloBar bot={bot} hello={helloLine(watch, bot.name)} />}>
-      {reporting ? <ReportCard watch={watch} bot={bot.name} model={use?.name ?? "The model"} /> : <ReportPicker bot={bot.slug} />}
+      {reporting ? <ReportCard watch={watch} bot={bot.name} /> : <ReportPicker bot={bot.slug} />}
       {offerPhone && watch && <PhoneOffer bot={bot} declined={watch.phone_declined} />}
-      <InstallCard use={use} />
+      <InstallCard use={use} bot={bot.slug} />
     </Shell>
   );
 }

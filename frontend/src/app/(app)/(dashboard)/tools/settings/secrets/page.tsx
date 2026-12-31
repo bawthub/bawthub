@@ -1,21 +1,31 @@
 "use client";
 
-import { confirmAction } from "@/lib/ui/confirmAction";
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, LockKeyhole, Pencil, Trash2 } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Loader2, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react";
+import Link from "@/lib/AppLink";
+import { getPalette } from "@/lib/botColorUtils";
+import { BOT_SECRETS_QUERY_KEY, deleteBotSecret, describeExpiry, listBotSecrets, type BotSecret } from "@/lib/botSecrets";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
+import { Button } from "@/lib/ui/Button";
+import { confirmAction } from "@/lib/ui/confirmAction";
 import { Notice } from "@/lib/ui/Notice";
-import { useSaveSection } from "@/lib/ui/SaveBar";
+import { useAppStore } from "@/lib/useAppStore";
+import { useBotBySlug } from "@/lib/useBots";
+import { useIsAdmin } from "@/lib/useIsAdmin";
+import { useSecretReveal, type SecretIssue } from "@/lib/useSecretReveal";
 import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
-import { useIsAdmin } from "@/lib/useIsAdmin";
-import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
-import { BOT_SECRETS_QUERY_KEY, EXPIRY_CHOICES, describeExpiry, deleteBotSecret, listBotSecrets, saveBotSecret, type BotSecret, type ExpiryChoice } from "@/lib/botSecrets";
+import { SecretDialog } from "./SecretDialog";
+
+const LINK = "text-cyan-200 underline underline-offset-4";
 
 /**
- * Settings > Bot secrets (TASK-2942): the passwords and keys you gave bots
- * through the in-chat secret form. Names and dates only; a value can be
- * replaced or deleted here but is never shown.
+ * Settings > Bot secrets (TASK-2942, TASK-4735): the passwords and keys bots
+ * can use. Lists names, purposes and dates. A value is fetched only when an
+ * admin taps Show or Copy on its row.
  */
 export default function SecretsSettingsPage() {
   const queryClient = useQueryClient();
@@ -24,125 +34,152 @@ export default function SecretsSettingsPage() {
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: BOT_SECRETS_QUERY_KEY }); }, {
     windowEvents: ["bot-secrets:changed"],
   });
-  const [editing, setEditing] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<{ secret: BotSecret | null } | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   return (
     <div className="flex flex-col gap-3">
       <SectionHeader
         title="Bot secrets"
-        description={`Passwords, API keys and tokens ${isAdmin ? "you gave" : "given to"} bots. Bots read a secret by name with bawt-secret; the value never enters chat.`}
+        description={<>
+          Passwords and keys your bots can use. Bots read one by its name, and the value never enters chat. Sign-in and AI provider keys aren’t kept here
+          {isAdmin ? <>: <Link href="/settings/models" className={LINK}>manage provider keys in Models</Link></> : null}.
+        </>}
+        rightSlot={isAdmin ? (
+          <Button variant="primary" size="lg" className="min-h-[44px]" onClick={() => setDialog({ secret: null })}>
+            <Plus className="h-4 w-4" aria-hidden /> Add a secret
+          </Button>
+        ) : null}
       />
       {!isAdmin ? (
         <Notice tone="info">Only an admin can see or change these.</Notice>
       ) : <LoadError what="Bot secrets" load={secrets} />}
       {!isAdmin ? null : secrets.isLoading ? (
-        <p className="text-caption text-white/50">Loading…</p>
+        <p className="text-caption text-white/65">Loading…</p>
       ) : secrets.data && secrets.data.length > 0 ? (
-        <ul className="flex flex-col gap-2">
+        <ul className="@container flex flex-col gap-2">
           {secrets.data.map((secret) => (
-            <SecretRow
-              key={secret.name}
-              secret={secret}
-              editing={editing === secret.name}
-              onEdit={(on) => setEditing(on ? secret.name : null)}
-            />
+            <SecretRow key={secret.name} secret={secret} covered={!!dialog || confirming} onConfirming={setConfirming}
+              onEdit={() => setDialog({ secret })} />
           ))}
         </ul>
       ) : !secrets.isError ? (
-        <p className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-caption text-white/55">
-          No bot secrets yet. When a bot needs a password or key, it asks for it with a form in chat.
+        <p className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-caption text-white/65">
+          No bot secrets yet. Add one here, or a bot will ask for it with a form in chat when it needs one.
         </p>
       ) : null}
+      {isAdmin && dialog && <SecretDialog secret={dialog.secret} onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
-function SecretRow({ secret, editing, onEdit }: { secret: BotSecret; editing: boolean; onEdit: (on: boolean) => void }) {
-  const [value, setValue] = useState("");
-  const [expiry, setExpiry] = useState<ExpiryChoice>("never");
-  const [busy, setBusy] = useState<"save" | "delete" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const close = () => { setValue(""); setError(null); onEdit(false); };
-  useSaveSection({ dirty: editing && !!value, discard: close });
+function shortDate(iso: string): string {
+  const date = new Date(iso);
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }) });
+}
 
-  const run = async (kind: "save" | "delete", action: () => Promise<unknown>) => {
-    setBusy(kind);
-    setError(null);
-    try {
-      await action();
-      setValue("");
-      onEdit(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That didn't work. Try again.");
-    } finally {
-      setBusy(null);
-    }
-  };
+const REFUSALS: Record<SecretIssue, ReactNode> = {
+  expired: "It expired or was deleted, so there’s nothing to show.",
+  missing: "It was deleted, so there’s nothing to show.",
+  signedOut: "Sign in to view or copy this.",
+  signInOff: <>Turn on sign-in to view or copy values here. <Link href="/settings/users" className={LINK}>Open Settings</Link></>,
+  notAdmin: "Only an admin can view or copy this.",
+};
+
+function SecretRow({ secret, covered, onConfirming, onEdit }: {
+  secret: BotSecret; covered: boolean; onConfirming: (open: boolean) => void; onEdit: () => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { value, seconds, busy, copied, note, refused, hide, toggle, copy } = useSecretReveal(secret.name, secret.expires_at, "value");
+  // No value stays up behind a dialog, or once a new one is saved.
+  useEffect(hide, [secret.updated_at, covered, hide]);
 
   const remove = async () => {
-    if (await confirmAction({
+    onConfirming(true);
+    const confirmed = await confirmAction({
       title: `Delete the secret “${secret.name}”?`,
       description: "Bot scripts that read it will stop working.",
       confirmLabel: "Delete secret",
-    })) {
-      void run("delete", () => deleteBotSecret(secret.name));
+    }).finally(() => onConfirming(false));
+    if (!confirmed) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await deleteBotSecret(secret.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t delete it. Try again.");
+    } finally {
+      setDeleting(false);
     }
   };
 
+  const problem = refused ? REFUSALS[refused] : error ?? (note && !copied ? note : null);
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3" data-testid="bot-secret-row">
-      <div className="flex items-start gap-2.5">
-        <LockKeyhole className="mt-1 h-4 w-4 shrink-0 text-emerald-300" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <div className="break-all font-mono text-body text-white/90">{secret.name}</div>
-          <div className="text-caption text-white/50">
-            Updated {new Date(secret.updated_at).toLocaleString()} · {describeExpiry(secret.expires_at)}
+      <div className="flex flex-col gap-3 @[40rem]:flex-row @[40rem]:items-start @[40rem]:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <LockKeyhole className="mt-1 h-4 w-4 shrink-0 text-emerald-300" aria-hidden />
+          <div className="min-w-0 flex-1">
+            {secret.purpose ? (
+              <div className="text-body font-medium text-white/90 [overflow-wrap:anywhere]">{secret.purpose}</div>
+            ) : (
+              <button type="button" onClick={onEdit} className={`touch-hit relative text-left text-body ${LINK}`}>Say what this is for</button>
+            )}
+            <div className="break-all font-mono text-caption text-white/65">{secret.name}</div>
+            <div className="mt-1 text-caption text-white/65" title={new Date(secret.updated_at).toLocaleString()}>
+              Updated {shortDate(secret.updated_at)} · {describeExpiry(secret.expires_at)}
+            </div>
+            <Origin secret={secret} />
           </div>
         </div>
-        {!editing && (
-          <div className="flex shrink-0 gap-1">
-            <button type="button" aria-label={`Update ${secret.name}`} onClick={() => onEdit(true)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white/70">
-              <Pencil className="h-4 w-4" />
-            </button>
-            <button type="button" aria-label={`Delete ${secret.name}`} disabled={busy !== null} onClick={remove} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-red-300 disabled:opacity-50">
-              {busy === "delete" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-            </button>
-          </div>
-        )}
+        <div className="grid shrink-0 grid-cols-4 gap-1">
+          <RowButton label={value === null ? "Show" : "Hide"} name={secret.name} icon={value === null ? Eye : EyeOff} disabled={busy} onClick={() => void toggle()} />
+          <RowButton label={copied ? "Copied" : "Copy"} name={secret.name} icon={copied ? Check : Copy} disabled={busy} onClick={() => void copy()} />
+          <RowButton label="Edit" name={secret.name} icon={Pencil} onClick={onEdit} />
+          <RowButton label="Delete" name={secret.name} icon={deleting ? Loader2 : Trash2} spin={deleting} danger disabled={deleting} onClick={() => void remove()} />
+        </div>
       </div>
-      {editing && (
-        <form
-          className="flex flex-col gap-2"
-          autoComplete="off"
-          onSubmit={(e) => { e.preventDefault(); if (value) void run("save", () => saveBotSecret(secret.name, value, expiry)); }}
-        >
-          <input
-            type="password"
-            autoComplete="new-password"
-            spellCheck={false}
-            aria-label={`New value for ${secret.name}`}
-            placeholder="New value"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            className="min-h-[44px] w-full rounded-lg border border-white/10 bg-black/30 px-3 text-body text-white placeholder:text-white/35 focus:border-emerald-300/50 focus:outline-none"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex min-h-[44px] items-center gap-2 text-caption text-white/60">
-              Expires
-              <select value={expiry} onChange={(e) => setExpiry(e.target.value as ExpiryChoice)} className="min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-2 text-body text-white">
-                {EXPIRY_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-              </select>
-            </label>
-            <button type="submit" disabled={!value || busy !== null} className="ml-auto inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body font-medium text-white disabled:opacity-50">
-              {busy === "save" && <Loader2 className="h-4 w-4 animate-spin" />} Save
-            </button>
-            <button type="button" disabled={busy !== null} onClick={close} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80 disabled:opacity-50">
-              Cancel
-            </button>
-          </div>
-        </form>
+      {value !== null && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3 py-2">
+          <span className="min-w-0 flex-1 select-text whitespace-pre-wrap break-all font-mono text-body text-white">{value}</span>
+          {/* Outside any live region, or it is read out every second. */}
+          <span aria-hidden className="text-caption tabular-nums text-white/65">Hides in {seconds}s</span>
+        </div>
       )}
-      {error && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">{error}</p>}
+      {problem && <p role="alert" className="rounded-lg bg-red-500/10 px-3 py-2 text-caption text-red-300">{problem}</p>}
+      <span role="status" className="sr-only">{copied ? note : ""}</span>
     </li>
+  );
+}
+
+/** The bot that asked for it, or the person who added it; nothing on one saved before that was kept. */
+function Origin({ secret }: { secret: BotSecret }) {
+  const user = useAppStore((state) => state.selectedUser);
+  const { bot } = useBotBySlug(secret.asked_by);
+  const colors = useBotColors();
+  if (secret.asked_by) {
+    return (
+      <div className="mt-1 flex items-center gap-1.5 text-caption text-white/65">
+        <span className="shrink-0">Asked for by</span>
+        <BotChip name={bot?.name ?? secret.asked_by} palette={getPalette(colors, bot?.color ?? null)} avatar={bot?.avatar}
+          avatarRender={bot?.avatar_render} size="xs" truncateName />
+      </div>
+    );
+  }
+  if (!secret.added_by) return null;
+  return <div className="mt-1 text-caption text-white/65">Added by {secret.added_by === user ? "you" : secret.added_by}</div>;
+}
+
+function RowButton({ label, name, icon: Icon, spin, danger, disabled, onClick }: {
+  label: string; name: string; icon: typeof Eye; spin?: boolean; danger?: boolean; disabled?: boolean; onClick: () => void;
+}) {
+  return (
+    <button type="button" aria-label={`${label} ${name}`} disabled={disabled} onClick={onClick}
+      className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-caption transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 ${danger ? "text-red-300" : label === "Hide" ? "text-white" : "text-white/70"}`}>
+      <Icon className={`h-3.5 w-3.5 shrink-0 ${spin ? "animate-spin" : ""}`} aria-hidden />
+      <span>{label}</span>
+    </button>
   );
 }

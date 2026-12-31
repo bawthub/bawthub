@@ -27,6 +27,7 @@
 
 import { ListTodo } from "lucide-react";
 import { agentsApi, type AgentTask } from "@/app/tasks/api";
+import { parseLabelQuery } from "@/lib/taskLabels";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import type {
   SearchOptions,
@@ -56,7 +57,7 @@ export function toTaskSearchResult(t: AgentTask): SearchResult {
     id: t.id,
     title: t.title,
     // id and focusRank drive the row's one-click Focus (TASK-1401).
-    task: { shortId: t.shortId, status: t.status, id: t.id, focusRank: t.focusRank ?? null },
+    task: { shortId: t.shortId, status: t.status, id: t.id, focusRank: t.focusRank ?? null, ...(t.labels?.length ? { labels: t.labels } : {}) },
     ...(detail ? { subtitle: detail } : {}),
     // Color-coded project group; status already has its own badge.
     ...(t.project?.name ? { badge: t.project.name, badgeColor: t.project.color } : {}),
@@ -88,7 +89,9 @@ export const TasksProvider: SearchProvider = {
 
   async search(query: string, opts: SearchOptions): Promise<SearchProviderResult> {
     const trimmed = query.trim();
-    if (!trimmed) return { results: [], totalCount: 0 };
+    // A bare `label:` is still being typed; it matches nothing yet.
+    const { labels, text } = parseLabelQuery(trimmed);
+    if (!labels.length && !text) return { results: [], totalCount: 0 };
 
     // Forward the active time window. `opts.since` is absolute Unix seconds
     // (or undefined for "All time"); the route lower-bounds `updatedAt` by it.

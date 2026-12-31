@@ -3,7 +3,9 @@
 import asyncio
 import logging
 import os
+import re
 import subprocess
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -27,6 +29,7 @@ from whisper_stt_service.runtime import (
 logger = logging.getLogger(__name__)
 
 GPU_RETRY_SEC = 30.0
+GPU_LOST_CHECK_SEC = 30.0
 
 
 async def run_blocking[T](function: Callable[..., T], *args: Any) -> T:
@@ -51,6 +54,24 @@ def gpu_free_mib() -> int | None:
         return int(out.split()[0])
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None
+
+
+# What nvidia-smi says once a card has dropped off the bus (TASK-4894). Only
+# these words count: a missing nvidia-smi or a driver mismatch is not a lost card.
+GPU_LOST = re.compile(
+    r"unable to determine the device handle|gpu is lost|no devices (were )?found",
+    re.IGNORECASE,
+)
+
+
+def gpu_lost() -> bool:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "-L"], capture_output=True, text=True, timeout=2
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(GPU_LOST.search(out.stdout + out.stderr))
 
 
 async def wait_for_gpu_memory(
@@ -81,7 +102,9 @@ async def wait_for_gpu_memory(
 
 
 def create_app(
-    runtime: WhisperRuntime | None = None, max_sessions: int | None = None
+    runtime: WhisperRuntime | None = None,
+    max_sessions: int | None = None,
+    card_lost: Callable[[], bool] = gpu_lost,
 ) -> FastAPI:
     fetch = runtime is None
     runtime = runtime or WhisperRuntime(
@@ -91,6 +114,7 @@ def create_app(
     limit = max_sessions or int(os.environ.get("WHISPER_MAX_SESSIONS", "4"))
     active = 0
     transcribing = False
+    lost, lost_read_at = False, float("-inf")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -113,7 +137,16 @@ def create_app(
     @app.get("/health")
     @app.get("/api/build_info")
     async def health():
-        ready = runtime.model is not None and runtime.error is None
+        nonlocal lost, lost_read_at
+        # A loaded model outlives its card, so ask the driver now and then.
+        if (
+            runtime.device == "cuda"
+            and time.monotonic() - lost_read_at > GPU_LOST_CHECK_SEC
+        ):
+            lost_read_at = time.monotonic()
+            lost = await asyncio.to_thread(card_lost)
+        error = runtime.error or ("The graphics card is gone" if lost else None)
+        ready = runtime.model is not None and error is None
         return JSONResponse(
             {
                 "model_ready": ready,
@@ -124,7 +157,7 @@ def create_app(
                 "model_revision": MODEL_REVISION,
                 "sessions": active,
                 "max_sessions": limit,
-                "error": runtime.error,
+                "error": error,
             },
             status_code=200 if ready else 503,
         )

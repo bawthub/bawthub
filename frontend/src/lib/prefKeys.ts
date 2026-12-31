@@ -25,10 +25,15 @@ export const ACCOUNT_PREF_KEYS = {
   homePinnedBots: "bawthub-home-pinned-bots",
   // App
   homeWidgets: "home.widgets",
+  homeLayout: "home.layout",
+  homeTileSize: "home.tile-size",
+  homeLookAtRows: "home.look-at-rows",
   comingUpExamplesHidden: "home.coming-up-examples-hidden",
   minimumTextSize: "minimum-text-size",
   notificationPlacement: "notifications.placement",
   showOpsStrip: "show-ops-strip",
+  /** TASK-4785: the computer access question came up by itself once, and was closed. */
+  computerAccessAsked: "computer-access-asked",
   // Chat
   chatBubbleSize: "chat-bubble-size-offset",
   chatShowModel: "chat-show-author-model",
@@ -57,11 +62,14 @@ export const ACCOUNT_PREF_KEYS = {
   streamingVoice: "chat-streaming-voice-by-bot",
   outputVolume: "chat-output-volume",
   callWorkingTone: "call-working-tone",
+  dictationAutoSend: "dictation-auto-send",
   // Avatar
   avatarModel: "avatar-model-path",
   avatarClipBar: "avatar-clip-bar",
   avatarClipBarPos: "avatar-clip-bar-pos",
   avatarClipBarPosDesktop: "avatar-clip-bar-pos-desktop",
+  /** TASK-4741: bot ID → the avatar pinned to it (lib/avatarPins.ts). */
+  avatarPins: "avatar-bot-pins",
   // Search
   spotlightDefaultsVersion: "spotlight-defaults-version",
   spotlightProviders: "spotlight-providers",

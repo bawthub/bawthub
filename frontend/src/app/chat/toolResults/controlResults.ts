@@ -149,29 +149,50 @@ export function wakeupAudience(call: Call): { forUser: boolean; bot?: string; in
   return { forUser: row?.forUser ?? request.for_user === true, bot: row?.bot ?? str(request.target_bot_id), inBody: !!row };
 }
 
-/** "10am · Tomorrow", "9am · Every Monday", "7:17am" today: the clock first, where only a few letters fit. */
-const clockFirst = (when: string) => {
+export interface WakeupClock { full: string; compact: string }
+
+/** "7:17pm", or "19:17" where that doesn't fit; the day apart, and none for today. */
+const splitClock = (when: string): { clock?: WakeupClock; day?: string } => {
   const [, day, hour, minute, half] = /^(.+) at (\d+):(\d\d)\s(AM|PM)$/.exec(when) ?? [];
-  if (!day) return when;
-  const clock = `${hour}${minute === "00" ? "" : `:${minute}`}${half.toLowerCase()}`;
-  return day === "Today" ? clock : `${clock} · ${day}`;
+  if (!day) return { day: when };
+  const hour24 = (Number(hour) % 12) + (half === "PM" ? 12 : 0);
+  return {
+    clock: { full: `${hour}${minute === "00" ? "" : `:${minute}`}${half.toLowerCase()}`, compact: `${String(hour24).padStart(2, "0")}:${minute}` },
+    day: day === "Today" ? undefined : day,
+  };
 };
 
 /** That it's over, or when it fires; then what it's about. Who it's for is marked before this, where it
- * can't be cut off. `narrow` is a phone card's wording. */
-export function wakeupSummary(call: Call, narrow = false): string | null {
+ * can't be cut off. */
+export function wakeupSummary(call: Call): string | null {
+  const summary = wakeupParts(call);
+  return summary && joined(summary.when, summary.about);
+}
+
+/** A phone card's wording: the clock, or that it's over, first and apart, so only what follows it is cut short. */
+export function wakeupNarrowSummary(call: Call): { clock?: WakeupClock; ended?: string; rest: string } | null {
+  const summary = wakeupParts(call);
+  if (!summary) return null;
+  if (summary.ended) return { ended: summary.ended, rest: summary.about };
+  const { clock, day } = summary.when ? splitClock(summary.when) : {};
+  return { clock, rest: joined(day, summary.about) };
+}
+
+const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+
+function wakeupParts(call: Call): { when?: string | null; ended?: string | null; about: string } | null {
   const view = finishedResult(call, (raw) => parseWakeup(raw, call.arguments));
   if (!view) return null;
   if (view.action === "list") {
     const mine = view.rows.filter((row) => row.forUser).length;
-    if (view.rows.length === 0) return "No wake-ups";
-    return [plural(view.rows.length, "wake-up"), mine ? `${mine} for you` : null].filter(Boolean).join(" · ");
+    if (view.rows.length === 0) return { about: "No wake-ups" };
+    return { about: joined(plural(view.rows.length, "wake-up"), mine ? `${mine} for you` : null) };
   }
   const row = view.rows[0];
   if (!row) return null;
   const ended = view.action === "cancel" ? "Cancelled" : /^active$/i.test(row.lifecycle ?? "") ? null : humanize(row.lifecycle ?? view.action);
   const when = ended ?? row.repeat ?? (row.at && dayAndTimeHere(row.at));
-  return [when && narrow ? clockFirst(when) : when, row.ring ? "Phone call" : null, clip(row.label, 50), row.taskId].filter(Boolean).join(" · ");
+  return { when, ended, about: joined(row.ring ? "Phone call" : null, clip(row.label, 50), row.taskId) };
 }
 
 /* ─── Ops catalog ────────────────────────────────────── */

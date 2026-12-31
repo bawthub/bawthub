@@ -3,7 +3,8 @@ import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { QUEUE_REFRESH } from "./queueRefresh";
-import { useNow, fmtElapsed } from "@/app/chat/agentDock/FloatingAgentPill";
+import { fmtElapsed } from "@/app/chat/agentDock/FloatingAgentPill";
+import { useNow } from "@/lib/useNow";
 import { type BotQueue, type BotIssues, type Head, isActive, senderLabel, summarizeIssues, headline } from "./queueView";
 
 /* TASK-1308 C0b: read-only per-bot delivery queue. Refreshes from delivery and

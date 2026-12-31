@@ -7,10 +7,16 @@ import { BrowserRouter } from "react-router-dom";
 import { NavigationGuards } from "@/lib/navigationGuard";
 
 mock.module("./feedback/FeedbackList", { defaultExport: () => null });
-mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => null } });
+mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => ({ bot: undefined }), useBots: () => ({ bots: [], isLoading: false }) } });
+mock.module("@/lib/bots/useBotColors", { namedExports: { useBotColors: () => ({}) } });
 mock.module("./chat/useChatVoiceControls", { namedExports: { useChatVoiceControls: () => ({ effectiveVoiceId: null }) } });
 mock.module("./chat/voice/useSpeakToggle", { namedExports: { useSpeakToggle: () => ({}) } });
 mock.module("./avatar/useMotionRecorder", { namedExports: { saveMotionRecordingFromUi: () => {}, SAVE_MOTION_HOTKEY: "" } });
+
+const worn = (over: object = {}) => ({
+  path: "/one.vrm", pins: {}, pin: null, defaultPath: "/one.vrm", trying: null, settled: false, undoTo: null, justPinned: false, noteClosed: false, closeNote() {},
+  choose() {}, settle() {}, back() {}, undo() {}, pinTo() {}, unpin() {}, forget: () => null, ...over,
+});
 
 test("the avatar name opens the list and closes it again; a press elsewhere closes it too", async () => {
   Object.assign(globalThis, { ResizeObserver: win.ResizeObserver, getComputedStyle: win.getComputedStyle.bind(win) });
@@ -20,7 +26,7 @@ test("the avatar name opens the list and closes it again; a press elsewhere clos
   window.history.pushState({ idx: 1, key: "two", usr: null }, "", "/avatar");
   const { host } = await mountTest(
     <BrowserRouter><NavigationGuards><AvatarToolbar botLabel="Sample" models={[{ name: "One", path: "/one.vrm", hasPhoto: false }]} currentModelPath="/one.vrm"
-      onModelSwitch={() => {}} presets={[preset]} activePreset={preset} onPresetSelect={() => {}}
+      onModelSwitch={() => {}} avatar={worn()} bots={[]} presets={[preset]} activePreset={preset} onPresetSelect={() => {}}
       conversationOpen={false} studioOpen={false} onToggleStudio={() => {}} speakBot="" /></NavigationGuards></BrowserRouter>,
   );
   const trigger = host.querySelector<HTMLElement>('[title="Change avatar model"]')!;
@@ -49,4 +55,44 @@ test("the avatar name opens the list and closes it again; a press elsewhere clos
   await act(async () => { window.history.back(); await new Promise((r) => setTimeout(r, 120)); });
   assert.equal(open(), false);
   assert.equal(window.location.pathname, "/avatar", "the browser's Back closes the list and stays");
+});
+
+test("the list says who wears what, and pins or unpins this bot's avatar (TASK-4741)", async () => {
+  Object.assign(globalThis, { ResizeObserver: win.ResizeObserver, getComputedStyle: win.getComputedStyle.bind(win) });
+  const { default: AvatarToolbar } = await import("./AvatarToolbar");
+  const preset = { id: "p", name: "Portrait", pos: [0, 0, 0] as [number, number, number], tgt: [0, 0, 0] as [number, number, number] };
+  const did: unknown[] = [];
+  const bots = ["ada", "bob", "cyd"].map((slug) => ({ slug, name: slug.toUpperCase() })) as never;
+  const models = [{ name: "One", path: "/one.vrm", hasPhoto: false }, { name: "Two", path: "/two.vrm", hasPhoto: false }];
+  const open = async (over: object, shown: string) => {
+    const { host } = await mountTest(
+      <BrowserRouter><NavigationGuards><AvatarToolbar botLabel="ADA" models={models} currentModelPath={shown}
+        avatar={worn({ pinTo: (path: string) => did.push(path), unpin: () => did.push(null), ...over })} bots={bots}
+        onModelSwitch={() => {}} presets={[preset]} activePreset={preset} onPresetSelect={() => {}}
+        conversationOpen={false} studioOpen={false} onToggleStudio={() => {}} speakBot="ada" /></NavigationGuards></BrowserRouter>,
+    );
+    await act(async () => { host.querySelector<HTMLElement>('[title="Change avatar model"]')!.click(); });
+    const button = (label: RegExp) => [...host.querySelectorAll("button")].find((b) => label.test(b.textContent ?? ""));
+    const card = (name: string) => [...host.querySelectorAll("button[aria-pressed]")].find((b) => b.querySelector(`p[title="${name}"]`))!.textContent!;
+    return { host, button, card };
+  };
+
+  let at = await open({}, "/one.vrm");
+  assert.match(at.host.textContent!, /Choosing here changes the default for every unpinned bot/);
+  assert.match(at.card("One"), /Default.*ADA.*BOB\+1 more/);
+  assert.match(at.card("Two"), /Not assigned/);
+  assert.ok(!at.host.querySelector('[aria-label="Pinned"]'));
+  await act(async () => { at.button(/Pin One to ADA/)!.click(); });
+
+  at = await open({ pin: "/two.vrm", pins: { ada: "/two.vrm" } }, "/two.vrm");
+  assert.ok(at.host.querySelector('[aria-label="Pinned"]'));
+  assert.match(at.host.textContent!, /Pinned: Two\./);
+  assert.match(at.card("Two"), /ADA/);
+  assert.ok(!at.button(/Keep for ADA/), "it's already pinned");
+  await act(async () => { at.button(/Unpin · Use One/)!.click(); });
+
+  at = await open({ pin: "/two.vrm", pins: { ada: "/two.vrm" }, trying: "/one.vrm" }, "/one.vrm");
+  assert.ok(!at.host.querySelector('[aria-label="Pinned"]'), "the one shown isn't the pinned one");
+  await act(async () => { at.button(/Keep for ADA/)!.click(); });
+  assert.deepEqual(did, ["/one.vrm", null, "/one.vrm"]);
 });

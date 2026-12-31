@@ -107,6 +107,7 @@ export function handleTurnStart(event: TurnStartEvent): void {
     ...(attachments?.length ? { attachments } : {}),
     // Left out when absent, so a synthesized start can't clear a known origin.
     ...(scheduler ? { scheduler } : {}),
+    ...(event.sent_at ? { sentAt: event.sent_at } : {}),
     ...(existing?.unsent ? { unsent: false } : {}),
   });
   // Server-owned approval/dispatch turns have no browser HTTP stream. Seed the

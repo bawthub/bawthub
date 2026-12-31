@@ -1,4 +1,6 @@
 import { isShortcutTypingTarget } from "@/lib/navigation/shortcuts";
+import { preferredInput } from "../appActions/chatPanes";
+import { useSplitView } from "./useSplitView";
 
 // An explicitly marked scroll region can be tabbable without owning Enter.
 // The exemption only affects tabindex; nested controls and other owners still win.
@@ -24,16 +26,18 @@ function decide(event: KeyboardEvent): string {
   if ([...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(visible)) return "dialogOpen";
   const candidates = [...document.querySelectorAll<HTMLTextAreaElement>("textarea[data-chat-composer]")]
     .filter(element => !element.disabled && !element.readOnly && !element.closest("[inert]") && visible(element));
-  if (candidates.length !== 1) return `composerCandidates:${candidates.length}`;
-  candidates[0].focus({ preventScroll: true });
-  if (document.activeElement !== candidates[0]) return "focusRefused";
+  const composer = candidates.length > 1 ? preferredInput(candidates, useSplitView.getState().pinnedBot) : candidates[0];
+  if (!composer) return `composerCandidates:${candidates.length}`;
+  composer.focus({ preventScroll: true });
+  if (document.activeElement !== composer) return "focusRefused";
   event.preventDefault();
   return "focused";
 }
 
 /** Bubble-phase fallback: configured navigation and local key owners go first.
- * Never inserts a newline, moves the caret, submits, or guesses which split pane owns
- * the input. An ambiguous multi-composer surface deliberately keeps the key.
+ * Never inserts a newline, moves the caret or submits. With several chats on
+ * screen it goes to the pinned bot's composer, else the one used last; when
+ * neither is known the key is left alone.
  */
 export function focusComposerShortcut(event: KeyboardEvent): boolean {
   const reason = decide(event);

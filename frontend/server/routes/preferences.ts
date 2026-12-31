@@ -7,9 +7,10 @@ import { guardedUser } from "../lib/identity/requestUser";
 import { publishAvatarModelChanged } from "../lib/taskWrites/publish";
 import { patchPreferenceEntry, PREFERENCE_ENTRY_PRUNERS } from "../lib/preferenceEntry";
 import { writeInOrder } from "../lib/preferenceOrder";
-import { PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
+import { ACCOUNT_PREF_KEYS, PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
 import { isAutomationSession } from "../lib/automationSession";
 import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
+import { avatarPins, pinnedAvatar } from "@/lib/avatarPins";
 
 export const preferenceRoutes = new Hono<AppEnv>();
 
@@ -115,6 +116,9 @@ preferenceRoutes.patch("/api/preferences/entry", async (c) => {
     if (isAutomationSession(c)) return c.json({ ok: true, stored: false });
     const saved = await patchPreferenceEntry(entityId, key, entry, body.value);
     const value = PREFERENCE_ENTRY_PRUNERS[key] ? await PREFERENCE_ENTRY_PRUNERS[key](entityId, key, entry, saved) : saved;
+    if (key === ACCOUNT_PREF_KEYS.avatarPins) {
+      void publishAvatarModelChanged(entityId, pinnedAvatar(avatarPins(value), entry), { scope: "pin", bot: entry });
+    }
     return c.json({ value });
   } catch (err) {
     console.error("PATCH /api/preferences/entry error:", err);

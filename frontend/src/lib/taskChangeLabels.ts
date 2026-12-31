@@ -39,6 +39,11 @@ function changeLine(change: Record<string, unknown>): string | null {
     return [added.length ? `depends on ${added.join(", ")}` : "", removed.length ? `no longer on ${removed.join(", ")}` : ""]
       .filter(Boolean).join("; ");
   }
+  if (field === "labels") {
+    const names = (value: unknown) => (Array.isArray(value) ? value : []);
+    const line = (list: unknown[], verb: string) => (list.length ? `label${list.length === 1 ? "" : "s"} ${verb}: ${list.join(", ")}` : "");
+    return [line(names(change.added), "added"), line(names(change.removed), "removed")].filter(Boolean).join("; ");
+  }
   if (field === "imageUrls") {
     const parts = [];
     if (Number(change.added)) parts.push(`${change.added} image${change.added === 1 ? "" : "s"} added`);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ComponentProps } from "react";
 import type { BotPresetRow } from "./api";
@@ -9,16 +10,22 @@ import { FinishStep } from "./FinishStep";
 type Props = ComponentProps<typeof FinishStep>;
 const noop = () => {};
 
-function render(rows: BotPresetRow[]) {
+function render(rows: BotPresetRow[], { jobs = null as string | null, teamModels = [] as unknown[], smallJobs = false } = {}) {
+  const client = new QueryClient();
+  client.setQueryData(["runtime-settings", "global"], { settings: jobs ? [{ key: "maintenance_model", value: jobs }] : [] });
+  client.setQueryData(["model-catalog", "endpoints", "scope", "jobs"], [{ id: 9, model_key: "small", access_path_key: "openrouter", display_name: "Small Model" }]);
   const lineup = { lineupPending: false, presets: null, presetEndpoints: {}, presetError: null, presetResults: null,
     plannedRows: rows, presetName: (row: BotPresetRow) => row.name } as unknown as Props["lineup"];
-  const connections = { eligibleEndpoints: [], teamModels: [], modelIssue: null } as unknown as Props["connections"];
+  const connections = { eligibleEndpoints: [], teamModels, modelIssue: null, connection: { billing: "claude-plan", small_jobs: smallJobs } } as unknown as Props["connections"];
   const install = { posture: undefined, voice: { mode: "pocket", degraded: false },
     runtime: { ready: true, backend: "claude-code", instance: null, detail: null }, runtimeReady: true } as unknown as Props["install"];
-  return renderToStaticMarkup(<FinishStep botMode="presets" contactName="Rook" newInstall={false} adminReady
+  const html = renderToStaticMarkup(<QueryClientProvider client={client}><FinishStep botMode="presets" contactName="Rook" newInstall={false} adminReady
     connections={connections} lineup={lineup} install={install} draft={EMPTY_DRAFT}
-    firstJob={{} as Props["firstJob"]} onFirstJob={noop} topicCheck={{ says: "", warns: false, refused: null }} finalizing={false} finalizeError={null} agentCreated={false}
-    onEditBots={noop} onRecheck={noop} onOpenBot={noop} />);
+    firstJob={{} as Props["firstJob"]} onFirstJob={noop} topicCheck={{ says: "", warns: false, refused: null }} finalizing={false} finalizeError={null} agentCreated={false} awayNext={false} onAwayNext={noop}
+    onEditBots={noop} onRecheck={noop} onOpenBot={noop} /></QueryClientProvider>);
+  // Its cache timers would keep the test process open for minutes.
+  client.clear();
+  return html;
 }
 
 const row = (name: string, rest: Partial<BotPresetRow>): BotPresetRow =>
@@ -40,4 +47,21 @@ test("a bot that already exists is a plain line, not a warning", () => {
   const html = render([row("Rook", {}), row("Ed", { action: "skip", reason: "Already in your bots." })]);
   assert.match(html, /<li>Ed: Already in your bots\.<\/li>/);
   assert.doesNotMatch(html, /data-notice|Change bots/);
+});
+
+test("setup's last step offers the away from home card, unticked", () => {
+  const html = render([row("Rook", {})]);
+  assert.match(html, /We recommend a home VPN\. After setup, check the one you have or ask Rook to help you set up Tailscale\./);
+  assert.match(html, /type="checkbox"(?![^>]*checked)[^>]*\/>Open Settings › Phone app when I finish/);
+});
+
+test("the last step names the bots' model and the background jobs one", () => {
+  const teamModels = [{ id: 1, label: "Big Model", vendor: "sample" }, { id: 2, label: "Other Model", vendor: "sample" }];
+  const same = render([row("Rook", { endpoint_id: 1 }), row("Ed", { endpoint_id: 1 })], { jobs: "small@openrouter", teamModels });
+  assert.match(same, /Model:<\/dt> <dd[^>]*>Big Model</);
+  assert.match(same, /Background jobs:<\/dt> <dd[^>]*>Small Model</);
+  const mixed = render([row("Rook", { endpoint_id: 1 }), row("Ed", { endpoint_id: 2 })], { teamModels });
+  assert.doesNotMatch(mixed, /Model:<\/dt>/, "bots on different models have no one model to name");
+  assert.match(mixed, /Background jobs:<\/dt> <dd[^>]*>Off</);
+  assert.doesNotMatch(render([row("Rook", {})], { smallJobs: true }), /Background jobs:/, "the server has a model, so it isn't Off");
 });

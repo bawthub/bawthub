@@ -1,23 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { releaseStreamingHeight } from "../StreamingHeightLock";
 import { DEFAULT_TOOL_COLLAPSE_MOTION, useSyncToolCollapseMotion } from "../toolCollapseMotion";
 import { useNativeScrollIntent } from "./useNativeScrollIntent";
 import { isBrowserJumpUp, isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
-import { followedEndDistance, isAtFollowedEnd, isAtQueueFoot, isRestingAtFollowedEnd, openedMessageInView, readScrollGeometry } from "./followedEnd";
+import { followedEndDistance, followScrollTop, isAtFollowedEnd, openedMessageInView, PAST_END_PX, queuedRowInView, queueWentAround, readScrollGeometry, readsQueue } from "./followedEnd";
+import { CHAT_SCROLL_BOTTOM_THRESHOLD, getChatScrollBottomDistance, resolveChatScrollSnapshot, type ChatScrollGeometry, type ChatScrollSnapshot } from "./scrollSnapshot";
 import { setLockedReader } from "./lockedReaders";
 import { landingScrollTop } from "./backgroundJobsPane";
 import { shareGestureEnd } from "./whenAboveView";
 import { FollowRoomSettlement } from "./followRoomSettlement";
+import { GestureEnd } from "./gestureEnd";
 import { useOlderRowsHold } from "./olderRowsHold";
 import { pageScrollTarget } from "./pageNavigation";
 import { useBackgroundScrollKeys } from "./useBackgroundScrollKeys";
-import { useDisclosureTaps, type Refolded } from "./useDisclosureTaps";
-import { discreteScrollDirection, isKeyboardScrollKey, isEditableElement } from "./scrollInput";
+import { settleRefold, useDisclosureTaps, type Refolded } from "./useDisclosureTaps";
+import { useOpenedToolCard } from "./openedToolCard";
+import { discreteScrollDirection, isKeyboardScrollKey, isEditableElement, touchScrollDirection, type ScrollInput } from "./scrollInput";
 import {
-  awaitsRowMeasure,
-  hasContentFloor,
   contentViewportHeight,
+  heldAtContentEnd,
   naturalContentBottom,
   recordFollowRoomHold,
   hasFollowRoom,
@@ -27,10 +30,12 @@ import {
   type FollowRoomHold,
 } from "./contentFloor";
 import {
+  anchorAfterQueueChange,
   captureScrollAnchor,
   measureAnchorDelta,
   refreshRowFallback,
   anchorRowPresent,
+  queuedRowsAfter,
   type ScrollAnchor,
 } from "./scrollAnchor";
 
@@ -45,38 +50,6 @@ import {
  * TanStack size compensation is disabled on its instance in MessageList.
  * Explicit navigation suspends this controller (including queued follows).
  */
-
-export type ChatScrollMode = "following" | "locked";
-
-export interface ChatScrollGeometry {
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-  /** Queued messages below the followed end (followedEnd.ts). */
-  queueBelow?: number;
-}
-
-export interface ChatScrollSnapshot {
-  mode: ChatScrollMode;
-  isAtBottom: boolean;
-  bottomDistance: number;
-}
-
-export interface ChatScrollTransitionInput {
-  geometry: ChatScrollGeometry;
-  previousSnapshot: ChatScrollSnapshot;
-  threshold?: number;
-  /** Verified reader movement associated with a gesture or returning to the bottom. */
-  userIntent?: boolean;
-  /** This scroll event was caused by our own programmatic scroll (followBottom
-   *  writing scrollTop). Geometry updates, mode does not. */
-  programmatic?: boolean;
-  /** A verified user move up off the true bottom (isUserLeavingBottom). Locks
-   *  following even inside `threshold`, which only governs re-following. */
-  userLeftBottom?: boolean;
-}
-
-export const CHAT_SCROLL_BOTTOM_THRESHOLD = 100;
 
 /** How long a wheel / scroll-key / touchmove gesture counts as live user
  *  intent.  Scroll events within this window may lock the transcript even
@@ -101,58 +74,14 @@ const ANCHOR_RESTORE_EPSILON_PX = 0.5;
  *  handoff remeasures. Afterwards existing room only drains. */
 const FOLLOW_ROOM_GRACE_MS = 2000;
 
+/** Opening the rest of the queue shows this much of it, and keeps the reply above. */
+const OPENED_QUEUE_FRACTION = 0.44;
+
 const INITIAL_SNAPSHOT: ChatScrollSnapshot = {
   mode: "following",
   isAtBottom: true,
   bottomDistance: 0,
 };
-
-/** Where a following pane rests: the true bottom, or above a tall queue's
- *  overflow. TASK-3775: that includes the dock's clearance, so the dock never
- *  covers the last footer. */
-export function followScrollTop(el: HTMLElement): number {
-  return followedEndDistance({ ...readScrollGeometry(el), scrollTop: 0 });
-}
-
-/** Distance from the followed end, on either side of it. */
-export function getChatScrollBottomDistance(geometry: ChatScrollGeometry): number {
-  const distance = followedEndDistance(geometry);
-  return geometry.queueBelow ? Math.abs(distance) : Math.max(0, distance);
-}
-
-export function resolveChatScrollSnapshot({
-  geometry,
-  previousSnapshot,
-  threshold = CHAT_SCROLL_BOTTOM_THRESHOLD,
-  userIntent = false,
-  programmatic = false,
-  userLeftBottom = false,
-}: ChatScrollTransitionInput): ChatScrollSnapshot {
-  const bottomDistance = getChatScrollBottomDistance(geometry);
-  const isAtBottom = isAtFollowedEnd(geometry, threshold);
-  // Our own scroll write: update geometry, never change mode.
-  if (programmatic) {
-    return { mode: previousSnapshot.mode, isAtBottom, bottomDistance };
-  }
-  // A held lock only releases when the USER returns to the bottom. Content can
-  // shrink during the live → committed handoff (the in-flight row disappears,
-  // terminal-only chrome mounts, and the virtualizer remeasures). The browser
-  // may clamp scrollTop and emit a scroll event before our ResizeObserver has a
-  // chance to restore the locked height floor. Treating that layout-induced
-  // at-bottom geometry as an unlock drops the floor and lets the turn-complete
-  // follow pin win — exactly the completion-only scroll-lock failure. Explicit
-  // follow actions bypass this reducer through followBottom({ force: true }).
-  if (isAtBottom) {
-    const held = previousSnapshot.mode === "locked" ? !userIntent : userLeftBottom;
-    return { mode: held ? "locked" : "following", isAtBottom, bottomDistance };
-  }
-  // Off the bottom: native scrollbar motion can be verified without an input
-  // event, so honor userLeftBottom here as well as inside the threshold.
-  if (previousSnapshot.mode === "locked" || userIntent || userLeftBottom) {
-    return { mode: "locked", isAtBottom, bottomDistance };
-  }
-  return { mode: previousSnapshot.mode, isAtBottom, bottomDistance };
-}
 
 interface FollowOptions {
   force?: boolean;
@@ -188,6 +117,7 @@ export function useChatScrollLock({
   /** Signed scroll direction from the actual wheel/key/finger motion. Retained
    *  through touch momentum so growth mid-gesture cannot freeze the anchor. */
   const gestureDirectionRef = useRef(0);
+  const [gestureEnd] = useState(() => new GestureEnd());
   const lastTouchYRef = useRef<number | null>(null);
   /** Finger currently down on the scroll container. */
   const touchActiveRef = useRef(false);
@@ -199,6 +129,8 @@ export function useChatScrollLock({
   const rafIdsRef = useRef<number[]>([]);
   /** The pixel we hold in locked mode (see scrollAnchor.ts). */
   const anchorRef = useRef<ScrollAnchor | null>(null);
+  /** Held by a queued message: the ones below it, should it leave the queue. */
+  const queuedAfterRef = useRef<ScrollAnchor[]>([]);
   const lastGeometryRef = useRef<ChatScrollGeometry | null>(null);
   /** applyScrollCorrection, for handleScroll (declared before it). */
   const correctionRef = useRef<() => void>(() => {});
@@ -208,8 +140,13 @@ export function useChatScrollLock({
   /** When true, an external owner (deep-link landing) drives scroll; the
    *  controller's ResizeObserver stands down entirely. */
   const suspendedRef = useRef(false);
-  /** The locked reader is at the very bottom, below a tall queue (followedEnd.ts). */
-  const atQueueFootRef = useRef(false);
+  /** TASK-4824: the locked reader is in the queue below the reply, not in history:
+   *  nothing moves under them, and no history bar shows. */
+  const readingQueueRef = useRef(false);
+  /** The queue went and left the reader at the end: follow once their gesture is over. */
+  const queueWentRef = useRef(false);
+  /** "Show N more" was tapped: go to the messages once they are on the page. */
+  const expandingRef = useRef(false);
   /** What the reader just folded or toggled: follow again if that is at the end. */
   const refoldedRef = useRef<Refolded>(null);
   /** Following-mode promise (TASK-1101); null whenever locked/suspended. */
@@ -235,14 +172,16 @@ export function useChatScrollLock({
 
   const setSnapshot = useCallback((next: ChatScrollSnapshot) => {
     setLockedReader(botId, snapshotRef, next.mode === "locked");
+    if (next.mode === "following") readingQueueRef.current = expandingRef.current = queueWentRef.current = false;
     const prev = snapshotRef.current;
-    snapshotRef.current = next;
+    snapshotRef.current = { ...next, readingQueue: readingQueueRef.current };
     if (
       prev.mode !== next.mode ||
+      prev.readingQueue !== snapshotRef.current.readingQueue ||
       prev.isAtBottom !== next.isAtBottom ||
       Math.round(prev.bottomDistance) !== Math.round(next.bottomDistance)
     ) {
-      setSnapshotState(next);
+      setSnapshotState(snapshotRef.current);
     }
   }, [botId]);
 
@@ -257,12 +196,16 @@ export function useChatScrollLock({
     setSnapshot({ mode, isAtBottom: isAtFollowedEnd(geometry, threshold), bottomDistance: getChatScrollBottomDistance(geometry) });
   }, [readGeometry, setSnapshot, threshold]);
 
-  /** Capture the locked-mode hold target: the row at the top of the viewport,
-   *  or the waiting message the reader opened. */
+  /** Capture the locked-mode hold target: the row at the top of the viewport, the
+   *  waiting message the reader opened, or in the queue its first one in view. */
   const captureAnchor = useCallback((preferred?: HTMLElement) => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    anchorRef.current = captureScrollAnchor(el, preferred ?? openedMessageInView(el));
+    const opened = preferred ?? openedMessageInView(el);
+    const queued = opened ? undefined : queuedRowInView(el);
+    anchorRef.current = queued ? { msgId: queued.dataset.msgId!, offset: queued.getBoundingClientRect().top - el.getBoundingClientRect().top }
+      : captureScrollAnchor(el, opened);
+    queuedAfterRef.current = queuedRowsAfter(el, anchorRef.current);
     heldScrollTopRef.current = el.scrollTop;
     followHoldRef.current = null; // locked owns the floor now
     followSettlement.cancel();
@@ -298,21 +241,20 @@ export function useChatScrollLock({
 
   const lock = useCallback((preferred?: HTMLElement) => {
     clearScheduledFollow();
+    if (expandingRef.current || preferred?.closest("[data-held-sends]")) readingQueueRef.current = true;
     updateFromGeometry("locked");
     captureAnchor(preferred);
   }, [clearScheduledFollow, updateFromGeometry, captureAnchor]);
 
-  const noteUserScrollIntent = useCallback((event?: { type?: string; deltaY?: number; key?: string; shiftKey?: boolean; touches?: ArrayLike<{ clientY: number }> }) => {
+  const { openedRef, heldByOpened } = useOpenedToolCard(lock);
+
+  const flickingDown = useCallback(() => Date.now() <= gestureUntilRef.current && gestureDirectionRef.current > 0, []);
+
+  const noteUserScrollIntent = useCallback((event?: ScrollInput) => {
     gestureUntilRef.current = Math.max(gestureUntilRef.current, Date.now() + USER_GESTURE_WINDOW_MS);
     const direction = discreteScrollDirection(event);
     if (touchActiveRef.current) touchMovedRef.current = true;
-    if (event?.type === "touchmove") {
-      const y = event.touches?.[0]?.clientY;
-      if (y !== undefined && lastTouchYRef.current !== null && Math.abs(y - lastTouchYRef.current) > 0.5) {
-        gestureDirectionRef.current = Math.sign(lastTouchYRef.current - y);
-      }
-      if (y !== undefined) lastTouchYRef.current = y;
-    } else if (direction) gestureDirectionRef.current = direction;
+    gestureDirectionRef.current = (event?.type === "touchmove" ? touchScrollDirection(event, lastTouchYRef) : direction) || gestureDirectionRef.current;
     clearScheduledFollow();
     // Latch the lock immediately when the gesture happens while the bottom is
     // already off screen (e.g. dragging further up through history). When the
@@ -321,6 +263,7 @@ export function useChatScrollLock({
     // moment later runs handleScroll with the gesture window open and locks
     // there. Either way, no follow can slip in between.
     const geometry = readGeometry();
+    gestureEnd.note(geometry, gestureDirectionRef.current, snapshotRef.current.mode === "following", event?.timeStamp);
     const towardBottom = direction > 0;
     // After shrink the browser can already be at its maximum: a deliberate
     // downward gesture then produces NO scroll event. It still releases lock.
@@ -328,17 +271,25 @@ export function useChatScrollLock({
       && isAtFollowedEnd(geometry, threshold)) {
       return resumeFollowing();
     }
-    if (geometry && !isAtFollowedEnd(geometry, threshold)) {
+    if (geometry && !isAtFollowedEnd(geometry, threshold)
+      && !(snapshotRef.current.mode === "following" && gestureEnd.reached(geometry, threshold))) {
+      if (snapshotRef.current.mode !== "locked") readingQueueRef.current = readsQueue(scrollContainerRef.current!);
       updateFromGeometry("locked");
       captureAnchor();
     }
-  }, [clearScheduledFollow, readGeometry, threshold, updateFromGeometry, captureAnchor, resumeFollowing]);
+  }, [clearScheduledFollow, readGeometry, gestureEnd, threshold, updateFromGeometry, captureAnchor, resumeFollowing, scrollContainerRef]);
+
+  /** Call before lastGeometryRef moves on: it still has the queue. */
+  const noteQueueGone = useCallback((el: HTMLElement) => {
+    if (snapshotRef.current.mode === "locked" && queueWentAround(el, lastGeometryRef.current, anchorRef.current, flickingDown(), threshold)) queueWentRef.current = true;
+  }, [flickingDown, threshold]);
 
   // `afterLayout`: found while correcting for changed content, where swapped
   // rows can clamp the view far up and grow back to the same height.
   const readScroll = useCallback((afterLayout: boolean) => {
+    const el = scrollContainerRef.current;
     const geometry = readGeometry();
-    if (!geometry) return;
+    if (!el || !geometry) return;
     if (suspendedRef.current) { lastGeometryRef.current = geometry; return; }
     const previousSnapshot = snapshotRef.current;
     // User intent is window-based, not consumed per event: a recent gesture
@@ -360,19 +311,26 @@ export function useChatScrollLock({
     const userLeftBottom = previousSnapshot.mode === "following" && (isUserLeavingBottom(
       lastGeometryRef.current, geometry, hadUserIntent, wasProgrammatic, gestureDirectionRef.current,
     ) || (!afterLayout && isBrowserJumpUp(lastGeometryRef.current, geometry, wasProgrammatic)));
+    // Back up out of the queue, exactly to where a follower rests.
+    const backAtEnd = readingQueueRef.current && !movedTowardBottom && Math.abs(followedEndDistance(geometry)) <= PAST_END_PX
+      && !openedMessageInView(el);
+    // Up again, or a new queue to read: they are not waiting at the end.
+    if ((userPositionChanged && !movedTowardBottom) || geometry.queueBelow) queueWentRef.current = false;
+    noteQueueGone(el);
+    if (scrollbarDragRef.current) gestureEnd.forget();
     lastGeometryRef.current = geometry;
-    // A queue that goes clamps the view. That is not the reader leaving its foot,
-    // and the next correction still has to know they were there.
-    if (geometry.queueBelow || userPositionChanged) atQueueFootRef.current = isAtQueueFoot(geometry, threshold);
     const next = resolveChatScrollSnapshot({
       geometry,
       previousSnapshot,
       threshold,
       // A clamp during momentum is not the user returning to the bottom.
-      userIntent: previousSnapshot.mode === "locked" ? userPositionChanged && movedTowardBottom : hadUserIntent,
+      userIntent: previousSnapshot.mode === "locked" ? userPositionChanged && (movedTowardBottom || backAtEnd) : hadUserIntent,
       programmatic: wasProgrammatic,
       userLeftBottom,
+      reachedGestureEnd: flickingDown() && gestureEnd.reached(geometry, threshold),
     });
+    const reanchor = next.mode === "locked" && (userPositionChanged || previousSnapshot.mode !== "locked");
+    if (reanchor) readingQueueRef.current = readsQueue(el);
     setSnapshot(next);
     // TASK-576: the reader released the lock by scrolling to the bottom.
     // Drop the height floor immediately — if they're inside its phantom
@@ -393,11 +351,11 @@ export function useChatScrollLock({
     // the next content resize re-pins where they are NOW, not where they were
     // when the lock first latched. Only re-anchor on real user-driven scrolls
     // (a programmatic restore writing scrollTop must not move the target).
-    if (next.mode === "locked" && (userPositionChanged || previousSnapshot.mode !== "locked")) {
+    if (reanchor) {
       captureAnchor();
-      resizeLockedFloor(scrollContainerRef.current!, geometry.scrollTop);
+      resizeLockedFloor(el, geometry.scrollTop);
     }
-  }, [readGeometry, setSnapshot, threshold, captureAnchor, releaseFloor, resizeLockedFloor, scrollContainerRef]);
+  }, [readGeometry, setSnapshot, threshold, captureAnchor, releaseFloor, resizeLockedFloor, noteQueueGone, flickingDown, gestureEnd, scrollContainerRef]);
   const handleScroll = useCallback(() => readScroll(false), [readScroll]);
 
   const writeScrollTop = useCallback((el: HTMLElement, top: number) => {
@@ -433,10 +391,10 @@ export function useChatScrollLock({
     const el = scrollContainerRef.current;
     if (!el || snapshotRef.current.mode !== "following") return;
     noticePendingScroll(el);
-    if (snapshotRef.current.mode !== "following" || Date.now() <= gestureUntilRef.current) return;
+    if (snapshotRef.current.mode !== "following" || Date.now() <= gestureUntilRef.current || heldByOpened(el)) return;
     const target = followScrollTop(el);
     if (Math.abs(el.scrollTop - target) > ANCHOR_RESTORE_EPSILON_PX) writeScrollTop(el, target);
-  }, [scrollContainerRef, noticePendingScroll, writeScrollTop]);
+  }, [scrollContainerRef, noticePendingScroll, writeScrollTop, heldByOpened]);
 
   // The synchronous core of position-holding, mode-aware. Factored out of the
   // ResizeObserver so it can ALSO be driven from a useLayoutEffect after the
@@ -452,11 +410,15 @@ export function useChatScrollLock({
     const container = scrollContainerRef.current;
     if (!container) return;
     noticePendingScroll(container, true);
+    noteQueueGone(container); // held room can keep the view, and its scroll event, still
+    if (anchorRef.current && queuedAfterRef.current.length) {
+      anchorRef.current = anchorAfterQueueChange(container, anchorRef.current, queuedAfterRef.current);
+    }
     const gestureActive = Date.now() <= gestureUntilRef.current;
-    // A reader parked at the foot of the queue is at the bottom again once the
-    // queue has started or gone, so new content follows as it does for anyone there.
-    if (atQueueFootRef.current && snapshotRef.current.mode === "locked" && !gestureActive
-      && !readScrollGeometry(container).queueBelow) resumeFollowing();
+    // The queue they were reading has started or gone, and they are at the end of
+    // what is left: new content follows, as it does for anyone there.
+    if ((readingQueueRef.current || queueWentRef.current) && !gestureActive && !readScrollGeometry(container).queueBelow && !openedMessageInView(container, 1)
+      && (queueWentRef.current || heldAtContentEnd(container, anchorRef.current, threshold))) resumeFollowing();
     const mode = snapshotRef.current.mode;
     if (gestureActive) {
       followSettlement.cancel();
@@ -475,6 +437,7 @@ export function useChatScrollLock({
       // A live gesture may be a flick upward to lock; don't fight it by
       // slamming back to the bottom. handleScroll will latch the lock.
       if (gestureActive) return;
+      if (heldByOpened(container)) return void (snapshotRef.current.mode === "locked" && correctScroll());
       // Every settlement frame re-enters this owner's mode/gesture guards.
       releaseHeightAbove(container, followHoldRef.current);
       const room = settleFollowRoom(container, followHoldRef.current, Date.now() <= followRoomUntilRef.current,
@@ -486,6 +449,9 @@ export function useChatScrollLock({
       return;
     }
 
+    // A fold is no parse flicker: a running reply's height guard gives it all back
+    // now, or the end below is judged 200px short (TASK-4483).
+    if (refoldedRef.current) releaseStreamingHeight(refoldedRef.current.element);
     const anchor = anchorRef.current;
     const hasAnchor = anchor && anchorRowPresent(container, anchor);
     const delta = hasAnchor ? measureAnchorDelta(container, anchor) : 0;
@@ -505,21 +471,28 @@ export function useChatScrollLock({
       writeScrollTop(container, target);
     }
     refreshRowFallback(container, anchor);
+    queuedAfterRef.current = queuedRowsAfter(container, anchor);
     heldScrollTopRef.current = container.scrollTop;
     const geometry = readScrollGeometry(container);
     // The next scroll is judged against the page as it is now. Content that grew
     // without moving the view (an opened card) left the old height here, and a
     // late jump to the new bottom was undone as a browser clamp (TASK-4483).
     lastGeometryRef.current = geometry;
-    atQueueFootRef.current = isAtQueueFoot(geometry, threshold);
-    // The end isn't known until the folded row is measured; that correction asks.
-    if (refoldedRef.current && awaitsRowMeasure(refoldedRef.current.element)) return;
-    // Room held under a closed tool card keeps its header where it was clicked;
-    // following would drop it, and the page with it (TASK-4483).
-    if (refoldedRef.current && isRestingAtFollowedEnd(container)
-      && !(refoldedRef.current.kind === "tool" && hasContentFloor(container))) resumeFollowing();
+    if (expandingRef.current && container.querySelector("[data-queue-extra]")) {
+      expandingRef.current = false;
+      const end = container.scrollTop + followedEndDistance(geometry);
+      writeScrollTop(container, Math.max(container.scrollTop, end + Math.min(geometry.queueBelow ?? 0, geometry.clientHeight * OPENED_QUEUE_FRACTION)));
+      captureAnchor();
+      updateFromGeometry();
+    } else if (readingQueueRef.current && !expandingRef.current && !openedMessageInView(container, 1) && !readsQueue(container)) {
+      readingQueueRef.current = false;
+      updateFromGeometry();
+    }
+    const refold = settleRefold(refoldedRef.current, container);
+    if (refold === "wait") return;
+    if (refold === "follow") resumeFollowing();
     refoldedRef.current = null;
-  }, [scrollContainerRef, noticePendingScroll, writeScrollTop, captureAnchor, resizeLockedFloor, followSettlement, resumeFollowing, threshold]);
+  }, [scrollContainerRef, noticePendingScroll, writeScrollTop, captureAnchor, resizeLockedFloor, followSettlement, resumeFollowing, updateFromGeometry, noteQueueGone, threshold, heldByOpened]);
 
   correctionRef.current = applyScrollCorrection;
 
@@ -545,7 +518,7 @@ export function useChatScrollLock({
       const el = scrollContainerRef.current;
       if (!el) return;
       if (!force) noticePendingScroll(el);
-      if (snapshotRef.current.mode !== "following") return;
+      if (snapshotRef.current.mode !== "following" || heldByOpened(el)) return;
       writeScrollTop(el, followScrollTop(el));
       updateFromGeometry("following");
     };
@@ -563,7 +536,7 @@ export function useChatScrollLock({
       }
     };
     rafIdsRef.current.push(window.requestAnimationFrame(settle));
-  }, [clearScheduledFollow, scrollContainerRef, updateFromGeometry, releaseFloor, noticePendingScroll, writeScrollTop]);
+  }, [clearScheduledFollow, scrollContainerRef, updateFromGeometry, releaseFloor, noticePendingScroll, writeScrollTop, heldByOpened]);
 
   // ChatUI reuses this controller between bots. Navigation starts at the real
   // tail, never at the departing bot's watermark/reader anchor (TASK-1112).
@@ -577,20 +550,21 @@ export function useChatScrollLock({
     deferredCorrectionRef.current = null;
     gestureUntilRef.current = 0;
     gestureDirectionRef.current = 0;
+    gestureEnd.forget();
     lastTouchYRef.current = null;
     touchActiveRef.current = false;
     touchMovedRef.current = false;
     writtenTopRef.current = null;
     anchorRef.current = null;
     lastGeometryRef.current = null;
-    atQueueFootRef.current = false;
+    readingQueueRef.current = expandingRef.current = false;
     heldScrollTopRef.current = 0;
     followRoomUntilRef.current = liveTurn ? Infinity : 0;
     releaseFloor();
     updateFromGeometry("following");
     // Do not steal scroll from an explicit deep-link landing while suspended.
     followBottom({ force: true, settle: true });
-  }, [botId, liveTurn, clearScheduledFollow, releaseFloor, updateFromGeometry, followBottom]);
+  }, [botId, scrollContainerRef, liveTurn, clearScheduledFollow, releaseFloor, updateFromGeometry, followBottom, gestureEnd]);
 
   const unlockAndFollow = useCallback((options: Omit<FollowOptions, "force"> = {}) => {
     // Explicit "take me to the bottom" — drop any residual gesture/momentum
@@ -612,9 +586,16 @@ export function useChatScrollLock({
     // Instant movement avoids smooth-scroll/anchor-correction contention and
     // respects reduced motion without a second animation owner.
     writeScrollTop(el, targetTop(el));
+    readingQueueRef.current = readsQueue(el);
     updateFromGeometry("locked");
     captureAnchor(holds);
   }, [scrollContainerRef, clearScheduledFollow, updateFromGeometry, captureAnchor, writeScrollTop]);
+  /** All the way down by key: the true bottom, below any queue. */
+  const scrollToEnd = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !readScrollGeometry(el).queueBelow) return unlockAndFollow();
+    scrollUserTo((node) => node.scrollHeight - node.clientHeight);
+  }, [scrollContainerRef, unlockAndFollow, scrollUserTo]);
   /** Put a tool card at the top of the view, clear of the bars over it, and hold it there. */
   const landOnCard = useCallback((card: HTMLElement) => scrollUserTo((el) => landingScrollTop(card, el), card), [scrollUserTo]);
   const scrollPage = useCallback((direction: "previous" | "next") => scrollUserTo((el) => pageScrollTarget(el.scrollTop, el.scrollHeight, el.clientHeight, direction)), [scrollUserTo]);
@@ -684,7 +665,7 @@ export function useChatScrollLock({
   }, [scrollContainerRef, applyScrollCorrection]);
 
   const isLocked = useCallback(() => snapshotRef.current.mode === "locked", []);
-  useDisclosureTaps(scrollContainerRef, { followHoldRef, gestureUntilRef, suspendedRef, refoldedRef, isLocked, lock, captureAnchor });
+  useDisclosureTaps(scrollContainerRef, { followHoldRef, gestureUntilRef, suspendedRef, refoldedRef, openedRef, expandingRef, isLocked, lock, captureAnchor, unlockAndFollow });
 
   useEffect(() => {
     updateFromGeometry();
@@ -716,7 +697,7 @@ export function useChatScrollLock({
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [noteUserScrollIntent, scrollContainerRef]);
 
-  useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scrollUserTo, unlockAndFollow, threshold });
+  useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scrollUserTo, scrollToEnd, unlockAndFollow, threshold });
 
   return {
     snapshot,
@@ -724,7 +705,7 @@ export function useChatScrollLock({
     isLocked: snapshot.mode === "locked",
     isFollowing: snapshot.mode === "following",
     isAtBottom: snapshot.isAtBottom,
-    showScrollButton: snapshot.mode === "locked" || !snapshot.isAtBottom,
+    showScrollButton: !snapshot.readingQueue && (snapshot.mode === "locked" || !snapshot.isAtBottom),
     snapshotRef,
     handleScroll,
     noteUserScrollIntent,

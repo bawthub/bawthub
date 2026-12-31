@@ -28,7 +28,7 @@ import {
 } from "@/lib/navigation/shortcuts";
 import type { ShortcutPlatform } from "@/lib/navigation/shortcuts";
 import type { NavigationPayload, NavigationShortcut, ShortcutTarget } from "@/lib/navigation/types";
-import { APP_ACTIONS } from "@/lib/appActions";
+import { APP_ACTIONS, actionIconRef } from "@/lib/appActions";
 import { navigationTargetIdentities } from "@/lib/navigation/targets";
 import { LibraryPanel } from "./editorKit";
 import { useBots, type BotRecord } from "@/lib/useBots";
@@ -249,7 +249,7 @@ function ShortcutForm({ existing, payload, bots, shortcuts, onClose, onSave }: {
                 return (
                   <button key={action.id} type="button" aria-pressed={selected} onClick={() => { setTarget({ kind: "ACTION", actionId: action.id }); setError(null); }}
                     className={`flex min-h-11 items-center gap-3 rounded-xl border px-3 py-2 text-left transition focus-visible:outline-2 focus-visible:outline-cyan-300 ${selected ? "border-cyan-300/45 bg-cyan-300/10" : "border-white/10 hover:bg-white/[0.05]"}`}>
-                    {createElement(navigationIconFor(action.icon), { className: "h-4 w-4 shrink-0 text-cyan-200" })}
+                    {createElement(navigationIconFor(actionIconRef(action)), { className: "h-4 w-4 shrink-0 text-cyan-200" })}
                     <span className="min-w-0">
                       <span className="block text-body font-semibold text-white/85">{action.label}</span>
                       <span className="block text-caption text-white/55">{action.description}</span>

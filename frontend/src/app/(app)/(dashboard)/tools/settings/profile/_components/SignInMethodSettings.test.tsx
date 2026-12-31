@@ -143,7 +143,7 @@ test("a provider is added with its redirect URI and removed only after confirmin
   await type('[role="dialog"] input[type="url"]', "https://kc.example.com/.well-known/openid-configuration");
   await type('[role="dialog"] input[maxlength="256"]', "hub");
   assert.equal(button("Save provider").disabled, true, "a new provider needs its secret");
-  await type('[role="dialog"] input[type="password"]', "typed-secret");
+  await type('[role="dialog"] input[data-secret-field]', "typed-secret");
   assert.match(text(), /https:\/\/hub\.example\.com\/api\/auth\/callback\/key-cloak/);
   await click(button("Save provider"));
   assert.deepEqual(bodies[0], {

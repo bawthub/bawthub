@@ -43,7 +43,7 @@ function controls(over: Partial<VoiceCallControls> = {}): VoiceCallControls {
     cancelPending: () => { calls.push("cancel"); setPhase("listening", { pendingSubmit: null }); return true; },
     startOver: () => { calls.push("startOver"); setPhase("listening", { liveUserText: "" }); return true; },
     stopTalking: () => { calls.push("stop"); return true; },
-    micLevel: () => 0.5, voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {}, switchBot() {}, async setNarrator() {},
+    micLevel: () => 0.5, voices: [], voiceId: null, setVoice() {}, speed: null, setSpeed() {}, switchBot() {}, async setSpeaker() { return true; },
     ...over,
   };
 }

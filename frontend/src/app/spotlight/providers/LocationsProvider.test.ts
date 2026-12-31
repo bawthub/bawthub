@@ -40,8 +40,8 @@ test("Limits opens its popup from Search, ahead of the page with the same name",
   const [popup, page] = await find("limits");
   assert.equal(page?.href, "/ops/limits");
   popup!.onSelect!();
-  assert.equal(useAppActionStore.getState().limitsOpen, true);
-  useAppActionStore.getState().closeLimits();
+  assert.ok(useAppActionStore.getState().surfaces.limits);
+  useAppActionStore.getState().close("limits");
   assert.ok((await find("credit")).some((item) => item.id === "action:limits"));
   assert.ok(!(await find("next active")).some((item) => item.onSelect), "an action for one page isn't offered everywhere");
   assert.ok((await find("")).every((item) => !item.onSelect), "suggestions are pages");

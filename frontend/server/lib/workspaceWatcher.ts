@@ -272,13 +272,13 @@ const isGitMetadata = (dir: string) => dir.split(path.sep).includes(".git");
 const isCheckoutRegistry = (dir: string) => dir.endsWith(path.join(".git", "worktrees"));
 
 /** Non-recursive inotify watch; null when the directory cannot be watched. */
-export function watchDirectory(dir: string, onChange: (name: string | null) => void, onLost: () => void): Closer | null {
+export function watchDirectory(dir: string, onChange: (name: string | null, event: string) => void, onLost: () => void): Closer | null {
   try {
     const watcher = fs.watch(dir, { persistent: false }, (event, name) => {
       // inotify names the directory itself when it is deleted or moved. An entry
       // with its directory's own name looks the same; arming again is harmless.
       if (event === "rename" && name === path.basename(dir)) onLost();
-      else onChange(name ? String(name) : null);
+      else onChange(name ? String(name) : null, event);
     });
     watcher.on("error", onLost);
     return watcher;

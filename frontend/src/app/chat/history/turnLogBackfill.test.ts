@@ -168,6 +168,25 @@ test("reload keeps in-progress file snapshots out of final assistant cards", asy
   }
 });
 
+test("TASK-4833: a running turn never takes Narrator's line as its reply", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    turns: [{ id: "running", trigger_message_id: "user-1", status: "streaming", ended_at: null }],
+  }), { status: 200 });
+  try {
+    const line = { id: "lv-own-1", role: "assistant" as const, content: "One sec.", timestamp: 101, tellsMessageId: "user-1" };
+    const result = await backfillFromTurnLogs({
+      selectedBot: "sample", selectedUser: "operator", usedUserFilter: true,
+      mappedMessages: [{ id: "user-1", role: "user", content: "hi", timestamp: 100 }, line],
+      nextHasMore: false, nextOldestTimestamp: null,
+      synthesizeMissingMessages: false,
+    });
+    assert.deepEqual(result.mappedMessages[1], line);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("mixed epoch-second and ISO timestamps keep enriched recent rows in the tail", async () => {
   const originalFetch = globalThis.fetch;
   const baseSeconds = Date.parse("2026-08-01T13:00:00Z") / 1000;

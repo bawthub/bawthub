@@ -29,6 +29,11 @@ export function stateWord(check: HealthCheckResult): { text: string; className: 
   return { text: STATUS_LABEL[check.status], className: STATUS_TEXT[check.status] };
 }
 
+/** Beside a check's state while it's muted or in maintenance hours: it still runs, but raises no alert. */
+export function MutedMark({ check, className }: { check: HealthCheckResult; className?: string }) {
+  return check.muted ? <span className={clsx("text-caption text-white/55", className)}>Muted</span> : null;
+}
+
 /**
  * When a check started failing, if saying so helps. A lower-bound start, or a
  * heartbeat's "no ping for 45 hours", would only repeat or contradict the reason:
@@ -139,6 +144,7 @@ export function ItemRow({ item, extra }: { item: SystemItem; extra?: ReactNode }
         <span className="min-w-0 flex-1 break-words text-body text-[var(--text-primary)] [overflow-wrap:anywhere]">
           {check.name}
           {word.text !== "OK" ? <span className={clsx("ml-2 text-caption", word.className)}>{word.text}</span> : null}
+          <MutedMark check={check} className="ml-2" />
         </span>
         {facts.length ? <span className="flex shrink-0 flex-wrap justify-end gap-x-2 text-caption tabular-nums text-white/50">{facts}</span> : null}
       </div>
@@ -165,7 +171,7 @@ function PartsList({ item }: { item: SystemItem }) {
       <div className="space-y-2 pb-1">
         {sources.map((source) => (
           <div key={source.slug}>
-            {source !== item.check ? <p className="mb-1 text-caption text-white/60">{source.name}{checkDescription(source) ? ` · ${checkDescription(source)}` : ""}</p> : null}
+            {source !== item.check ? <p className="mb-1 text-caption text-white/60">{source.name}{checkDescription(source) ? ` · ${checkDescription(source)}` : ""}<MutedMark check={source} className="ml-2" /></p> : null}
             {source.children?.length ? <ChildChecks checks={source.children} /> : <ChildChecks checks={[{ name: source.name, status: source.status, reason: source.reason }]} />}
           </div>
         ))}
@@ -220,6 +226,7 @@ export function WatchedRow({ item }: { item: SystemItem }) {
         <span className="min-w-0 flex-1 break-words text-body text-[var(--text-primary)] [overflow-wrap:anywhere]">
           {check.name}
           {check.status !== "ok" ? <span className={clsx("ml-2 text-caption", STATUS_TEXT[check.status])}>{STATUS_LABEL[check.status]}</span> : null}
+          <MutedMark check={check} className="ml-2" />
         </span>
         {activity ? <span className="shrink-0 text-caption tabular-nums text-white/50" title={check.lastActivityAt ?? undefined}>{activity}</span> : null}
       </div>

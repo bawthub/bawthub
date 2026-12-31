@@ -99,7 +99,7 @@ test("deleting a cloned voice says its recording goes too; built-in voices don't
 test("a speed save that fails after its panel closed still says so on its row", async () => {
   const { default: VoiceRow, useVoicePanels } = await import("./VoiceRow");
   const { createRoot } = await import("react-dom/client");
-  const saves: { id: string; speed: number; ok: () => void; fail: (err: Error) => void }[] = [];
+  const saves: { id: string; speed: number | null; ok: () => void; fail: (err: Error) => void }[] = [];
   function List() {
     const panels = useVoicePanels();
     return (

@@ -19,7 +19,7 @@
  *    overridden voice (`useChatVoiceControls.effectiveVoiceId`), the server
  *    makeup gain (`chat_output_gain`, in the `ready` frame), and the user volume
  *    preference (`chat-output-volume`). Final gain = serverGain × volume,
- *    applied via the shared `setOutputGain` (clamped [0.5, 4]).
+ *    applied via the shared `setOutputGain` (capped at 4).
  *  - It claims the singleton speaker lock (TASK-527) for this pane's bot so a
  *    live turn on another pane stands down and audio can't double-play.
  *
@@ -283,7 +283,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           }
         })
         .catch(() => {
-          // Surface an init failure (e.g. HTTP host: AudioWorklet needs HTTPS).
+          // Surface an init failure.
           if (currentIdRef.current === messageId) {
             endBubbleSpeech(messageId);
             setErrorId(messageId);
@@ -352,7 +352,9 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           case "done": {
             // Synthesis finished; keep the icon lit until the worklet drains.
             doneRef.current = true;
-            speech.done = true;
+            // Only this keeps the clip for the next press; after an error or a
+            // lost connection the message is read again from its start.
+            speech.done = speech.whole = true;
             break;
           }
           case "error": {

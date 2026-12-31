@@ -83,7 +83,7 @@ test("the clip kept in this tab: a whole reply starts at the answer, a read of t
   assert.equal(replyAudio("m1")!.position, 3);
 
   resetResponseAudioForTests();
-  startBubbleSpeech("m1", { bubble: 2, word: 0 });
+  Object.assign(startBubbleSpeech("m1", { bubble: 2, word: 0 }), { done: true, whole: true });
   say();
   endBubbleSpeech("m1");
   await playResponseAudio("m1", "nova", () => 3);
@@ -91,7 +91,7 @@ test("the clip kept in this tab: a whole reply starts at the answer, a read of t
   assert.deepEqual(replyAudio("m1")!.from, { bubble: 2, word: 0 });
 
   resetResponseAudioForTests();
-  startBubbleSpeech("m1", { bubble: 1, word: 0, picked: true });
+  Object.assign(startBubbleSpeech("m1", { bubble: 1, word: 0, picked: true }), { done: true, whole: true });
   say();
   endBubbleSpeech("m1");
   assert.equal(useResponseAudio.getState().keptId, null, "a read picked in the text isn't the speaker's");

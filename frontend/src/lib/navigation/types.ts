@@ -110,7 +110,6 @@ export interface HomeRowConfig {
   id: string;
   label: string;
   columns: 1 | 2 | 3 | 4;
-  tileSize: "standard" | "compact";
   items: HomeTileConfig[];
 }
 

@@ -5,6 +5,7 @@
  */
 import { useContext, useEffect } from "react";
 import { Loader2, Pause, Play, Volume2 } from "lucide-react";
+import { isBawthubLine } from "../messageAuthor";
 import type { Message } from "../messageTypes";
 import { useManualSpeakContext } from "../useManualSpeak";
 import { hasSavedAudio, liveReplyKey, replyPhase } from "./responseAudioInfo";
@@ -46,6 +47,17 @@ export function ReadAloudButton({ message, bot }: { message: Message; bot: strin
   if (!id || !speakKey) return null;
   const reading = phase !== "idle";
   if (!reading && !recorded && !(manualSpeak.available && message.content)) return null;
+  if (isBawthubLine(message.author)) {
+    // The bot's voice never reads what BawtHub wrote (TASK-4791). The slot stays,
+    // so Fold and Delete sit where they do on every other reply.
+    const unavailable = "Read aloud unavailable for BawtHub notices";
+    return (
+      <button type="button" disabled title={unavailable} aria-label={unavailable}
+        className="p-0.5 rounded text-white/25 cursor-not-allowed">
+        <Volume2 className="h-4 w-4" />
+      </button>
+    );
+  }
   const loading = !reading && (loadingId === speakKey || speakingId === speakKey);
   const failed = !reading && errorId === speakKey;
   const label = phase === "playing" ? "Pause" : phase === "paused" ? "Continue" : loading ? "Loading voice…" : "Read aloud";

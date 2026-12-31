@@ -96,23 +96,26 @@ export function fillAppStyles(html: string, styles: string): string {
   return html.split(APP_STYLES_MARK).join(escaped);
 }
 
-/** What a frame shows for one state: everything in the page, minus the other states. */
-function frameDocument(page: Element, state: string, render: RenderTag, phone: boolean): string {
+/**
+ * What a frame shows for one state: everything in the page, minus the other states.
+ * `styles`: the `<style>` blocks written outside the page, which a frame can't see by itself.
+ */
+function frameDocument(page: Element, state: string, render: RenderTag, phone: boolean, styles: string): string {
   const content = page.cloneNode(true) as Element;
   for (const el of Array.from(content.querySelectorAll("bh-state"))) {
     if (el.getAttribute("name") === state) el.replaceWith(...Array.from(el.childNodes));
     else el.remove();
   }
   expandTags(content, render, phone);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${APP_STYLES_MARK}${FRAME_HEAD_END}</head><body class="app-page-background">${content.innerHTML}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${APP_STYLES_MARK}${styles}${FRAME_HEAD_END}</head><body class="app-page-background">${content.innerHTML}</body></html>`;
 }
 
-function pageStates(page: Element, render: RenderTag): PageState[] {
+function pageStates(page: Element, render: RenderTag, styles: string): PageState[] {
   const names = new Set(Array.from(page.querySelectorAll("bh-state"), (el) => el.getAttribute("name") ?? ""));
   return Array.from(names.size ? names : [""], (name) => ({
     name,
-    phone: frameDocument(page, name, render, true),
-    desktop: frameDocument(page, name, render, false),
+    phone: frameDocument(page, name, render, true, styles),
+    desktop: frameDocument(page, name, render, false, styles),
   }));
 }
 
@@ -122,6 +125,8 @@ export function expandTags(root: Document | Element, render: RenderTag, phone = 
   const tags = Array.from(root.querySelectorAll("*")).filter((el) => el.localName.startsWith("bh-")).reverse()
     // A page draws its own content, once per frame, so it goes before that content.
     .sort((a, b) => Number(b.localName === "bh-page") - Number(a.localName === "bh-page"));
+  // Read before any tag is drawn, so a drawn component's own styles aren't among them.
+  const styles = Array.from(root.querySelectorAll("style")).filter((el) => !el.closest("bh-page")).map((el) => el.outerHTML).join("");
   tags.forEach((el, index) => {
     // Already drawn inside its page's frames.
     if (!root.contains(el)) return;
@@ -135,7 +140,7 @@ export function expandTags(root: Document | Element, render: RenderTag, phone = 
         text: dedent(el.textContent ?? ""),
         slot: inner.trim() ? token : "",
         phone,
-        states: el.localName === "bh-page" ? pageStates(el, render) : undefined,
+        states: el.localName === "bh-page" ? pageStates(el, render, styles) : undefined,
       });
       html = html === null
         ? tagNote(`Unknown tag <${el.localName}>`) + inner

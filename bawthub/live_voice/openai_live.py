@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -37,7 +38,6 @@ from bawthub.live_voice.provider import (
 
 logger = logging.getLogger(__name__)
 
-URL = "wss://api.openai.com/v1/live/sessions"
 CONNECTION: ConnectionKey = "provider/openai-api"
 NOT_CONNECTED = "OpenAI isn't connected, so OpenAI Narrator can't start."
 KEY_REFUSED = "OpenAI refused the saved API key, so OpenAI Narrator can't start."
@@ -51,6 +51,12 @@ PIECE_BYTES = 1400
 REPLY = "<reply>\n{}\n</reply>"
 PROGRESS = "<progress>{}</progress>"
 _TAG = re.compile(r"<\s*/?\s*(?:reply|progress)\s*>", re.IGNORECASE)
+
+
+def url() -> str:
+    """Where calls go: OPENAI_API_BASE_URL, as for the agents' requests, or OpenAI."""
+    base = os.environ.get("OPENAI_API_BASE_URL") or "https://api.openai.com/v1"
+    return re.sub("^http", "ws", base.rstrip("/")) + "/live/sessions"
 
 
 async def api_key() -> str:
@@ -128,7 +134,7 @@ class OpenAILive:
         async with asyncio.timeout(OPEN_TIMEOUT_SEC):
             try:
                 self._ws = await websockets.connect(
-                    URL,
+                    url(),
                     additional_headers={"Authorization": f"Bearer {key}"},
                     max_size=None,
                 )

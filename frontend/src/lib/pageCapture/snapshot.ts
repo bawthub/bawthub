@@ -406,9 +406,10 @@ export async function capturePage(args: CaptureArgs): Promise<PageSnapshot | nul
             if (value !== null) copy.setAttribute(name, value);
           }
           if (el instanceof HTMLInputElement) {
-            if (el.type === "password") copy.setAttribute("value", "•".repeat(el.value.length));
+            const hidden = el.type === "password" || el.hasAttribute("data-secret-field");
+            if (hidden) copy.setAttribute("value", "•".repeat(el.value.length));
             else if (el.type !== "file") copy.setAttribute("value", el.value);
-            if (el.type === "password") copy.setAttribute("type", "text");
+            if (hidden) copy.setAttribute("type", "text");
             if (el.checked) copy.setAttribute("checked", "");
           } else if (el instanceof HTMLOptionElement && el.selected) copy.setAttribute("selected", "");
           else if (el instanceof HTMLTextAreaElement) {

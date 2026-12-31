@@ -11,15 +11,16 @@ import { clearsFocus, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError } from "@/lib/taskArchive";
 import { applyImageUrlsEdit, type ImageUrlsEdit } from "../taskImageEdits";
 import { applyImageLabelsEdit, readImageLabels, type ImageLabelsEdit } from "@/lib/taskImageLabels";
+import { applyLabelEdit } from "@/lib/taskLabels";
 import { applySpecArtifactsEdit, readSpecArtifacts, type SpecArtifact, type SpecArtifactsEdit } from "@/lib/taskSpecArtifacts";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
 import { resolveStatusEntry } from "../taskStatusValidation";
-import { resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
+import { rankCoordinators, resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
 import { archiveMeta, archivesOnClose, writeArchivedAt, type ArchiveChange } from "./archive";
 import { applyFocusOp, FocusConflictError, lockFocus, lockedFocusOrder } from "./focus";
 import { assertBugLock, TaskWriteConflictError } from "./records";
 import type { ExpectedTask, TaskFields } from "../taskFields";
-import { updateTaskRow, writePositions } from "./rows";
+import { updateTaskRow, writeCoordinator, writePositions } from "./rows";
 import type { ScopedActivity, WriteScope } from "./scope";
 import { statusExitAudits } from "./status";
 import { taskFieldChanges, TEXT_FIELDS, VALUE_FIELDS, type ChangeSnapshot } from "./changes";
@@ -88,6 +89,7 @@ interface LockedTask {
   specArtifacts: unknown;
   imageUrls: string[];
   imageLabels: unknown;
+  labels: string[];
   title: string;
   description: string | null;
   outcome: string | null;
@@ -108,8 +110,10 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   const { tx } = s;
   // TASK-1380: the focus lock comes before any row lock (focus.ts).
   if (focus) await lockFocus(tx);
+  // TASK-4811: so does the coordinator pick lock.
+  const ranked = input.coordinator && await rankCoordinators(tx, input.coordinator, taskId);
   const [locked] = await tx.$queryRaw<LockedTask[]>`
-    SELECT "status"::text AS "status", "agentBotId", "coordinatorBotId", "projectId", "position", "focusRank", "archivedAt", "checkLinks", "specArtifacts", "imageUrls", "imageLabels",
+    SELECT "status"::text AS "status", "agentBotId", "coordinatorBotId", "projectId", "position", "focusRank", "archivedAt", "checkLinks", "specArtifacts", "imageUrls", "imageLabels", "labels",
       "title", "description", "outcome", "response", "priority"::text AS "priority", "modelId", "planned",
       "blockedReason", "waitingOn"::text AS "waitingOn", "waitingReason"
     FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
@@ -130,7 +134,9 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   if ((status === "REVIEW" || status === "NEEDS_USER") && status !== locked.status && !resultingOwner) {
     throw new TaskWriteConflictError(`Cannot move task to ${status} without an assigned bot.`);
   }
-  const coordinator = resolveCoordinator(locked.coordinatorBotId, { agentBotId: resultingOwner, status: resultingStatus }, input.coordinator ?? {});
+  const coordinator = resolveCoordinator(
+    locked.coordinatorBotId, { agentBotId: resultingOwner, status: resultingStatus }, input.coordinator?.named, ranked,
+  );
   if (!coordinator.ok) throw new TaskWriteConflictError(coordinator.error);
   const entry = resolveStatusEntry(locked.status, status, {
     blockedReason: fields.blockedReason, waitingOn: fields.waitingOn, waitingReason: fields.waitingReason,
@@ -169,6 +175,8 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   if (labelResult.missing.length > 0) {
     throw new TaskWriteConflictError(`Not an image on this task: ${labelResult.missing.join(", ")}`);
   }
+  const labels = (fields.labelsAdd || fields.labelsRemove)
+    && applyLabelEdit(locked.labels, { add: fields.labelsAdd ?? [], remove: fields.labelsRemove ?? [] });
   // TASK-3558: adds/removes apply to the locked list, so concurrent edits all land.
   let specArtifacts = input.specArtifacts;
   if (specArtifactsEdit) {
@@ -186,6 +194,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     ...(fields.imageUrls !== undefined && { imageUrls: fields.imageUrls }),
     ...(editedImageUrls && { imageUrls: editedImageUrls }),
     ...(labelResult.labels && { imageLabels: labelResult.labels as unknown as Prisma.InputJsonValue }),
+    ...(labels && { labels }),
     ...(status !== undefined && { status: status as Prisma.AgentTaskUncheckedUpdateInput["status"] }),
     ...(fields.priority !== undefined && { priority: fields.priority }),
     ...(fields.response !== undefined && { response: fields.response }),
@@ -194,13 +203,14 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     ...(fields.modelId === undefined && fallback && { modelId: fallback.modelId }),
     ...(fields.projectId !== undefined && { projectId: fields.projectId }),
     ...(agentBotId !== undefined && { agentBotId }),
-    ...(coordinator.coordinatorBotId !== undefined && { coordinatorBotId: coordinator.coordinatorBotId }),
     ...(fields.planned !== undefined && { planned: fields.planned }),
     ...(dependsOnIds !== undefined && { dependsOn: { set: dependsOnIds.map((id) => ({ id })) } }),
   };
   // A focus-only PATCH leaves data empty; Prisma then writes nothing, so
   // updatedAt stays put (taskFocus.pg.test.ts holds that).
   await updateTaskRow(s, taskId, data);
+  const coordinatorBotId = coordinator.coordinatorBotId;
+  if (coordinatorBotId !== undefined) await writeCoordinator(s, taskId, coordinatorBotId);
   // Edges changed on both ends: the dependencies dropped and the ones added.
   s.touch(...oldDeps, ...(dependsOnIds ?? []));
 
@@ -223,7 +233,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
     audits.push({ type: "task.assigned", taskId, projectId: task.projectId, meta: { botId: agentBotId, from: locked.agentBotId } });
   }
   // TASK-1534: every other field that actually changed, compactly, on one event.
-  const changes = await fieldChanges(tx, locked, task, data, {
+  const changes = await fieldChanges(tx, locked, task, coordinatorBotId === undefined ? data : { ...data, coordinatorBotId }, {
     statusChanged: status !== undefined && status !== locked.status,
     position, oldDeps, dependsOnIds,
   });
@@ -271,6 +281,7 @@ async function fieldChanges(
   }
   if ("imageUrls" in data) after.imageUrls = task.imageUrls;
   if ("imageLabels" in data) after.imageLabels = task.imageLabels;
+  if ("labels" in data) after.labels = task.labels;
   const projectMoved = "projectId" in data && data.projectId !== locked.projectId;
   if (opts.position !== undefined && !projectMoved) after.position = task.position;
 

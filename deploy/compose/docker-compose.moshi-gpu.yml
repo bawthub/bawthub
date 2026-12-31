@@ -41,6 +41,14 @@ x-logging: &logging
   driver: json-file
   options: {max-size: "10m", max-file: "3"}
 
+# Answering isn't working (TASK-4894): the web server outlives a graphics card
+# that dropped off the bus, so the check asks the driver too. Only the words a
+# lost card gives count; no nvidia-smi or a driver mismatch stays healthy.
+x-moshi-health: &moshi-health >-
+  curl --fail --silent --output /dev/null http://localhost:8080/api/build_info &&
+  ! timeout 4 nvidia-smi -L 2>&1 | grep -qiE
+  "unable to determine the device handle|gpu is lost|no devices (were )?found"
+
 services:
   tts:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
@@ -63,9 +71,9 @@ services:
         # tts.toml; the worker's prepare step waits up to 5 min for the file.
         condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/build_info"]
+      test: ["CMD-SHELL", *moshi-health]
       interval: 15s
-      timeout: 5s
+      timeout: 8s
       start_period: 1800s
       retries: 3
     restart: unless-stopped
@@ -86,9 +94,9 @@ services:
       - moshi-models:/models
       - moshi-toolchain:/app/.toolchain
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/build_info"]
+      test: ["CMD-SHELL", *moshi-health]
       interval: 15s
-      timeout: 5s
+      timeout: 8s
       start_period: 1800s
       retries: 3
     restart: unless-stopped

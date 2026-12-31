@@ -1,6 +1,6 @@
 // TASK-4556: who paid for a period's work, as one flat list. API charges and subscription estimates
 // are different kinds of number and are never added together; null is an unknown price, never $0.
-import type { RetroTurn } from "./taskRetro";
+import { turnParts, type RetroPart, type RetroTurn } from "./taskRetro";
 
 /** `api` was charged; `subscription` is what the same work would have cost at API prices. */
 export type PricedKind = "api" | "subscription";
@@ -49,12 +49,16 @@ const amount = (raw: number | string | null) => {
 };
 export const addAmounts = (a: number | null, b: number | null) => a === null ? b : b === null ? a : a + b;
 
+function billedPart<T extends RetroPart>(part: T, paths: UsageCharges["paths"]): T {
+  if (billedKind(part.billing_mode)) return part;
+  const facts = paths[pathOf(part.model) ?? ""];
+  if (facts?.kind !== "api" && facts?.kind !== "subscription") return part;
+  return { ...part, billing_mode: facts.kind === "api" ? "metered" : "subscription", vendor: part.vendor ?? facts.vendor };
+}
 /** A turn that kept no billing facts gets them from the access path that served it. */
 export function withBilling(turn: RetroTurn, paths: UsageCharges["paths"]): RetroTurn {
-  if (billedKind(turn.billing_mode)) return turn;
-  const facts = paths[pathOf(turn.model) ?? ""];
-  if (facts?.kind !== "api" && facts?.kind !== "subscription") return turn;
-  return { ...turn, billing_mode: facts.kind === "api" ? "metered" : "subscription", vendor: turn.vendor ?? facts.vendor };
+  const billed = billedPart(turn, paths);
+  return billed.earlier ? { ...billed, earlier: billedPart(billed.earlier, paths) } : billed;
 }
 
 /** `everyone` is false under a bot or role filter: work that names no bot can't match one. */
@@ -74,14 +78,15 @@ export function spendRows(
     const facts = path === null ? undefined : charges.paths[path];
     return { path, kind: facts?.kind ?? "unknown", vendor: facts?.vendor ?? null, keyName: facts?.key_name ?? null };
   };
-  for (const turn of turns) {
-    const path = pathOf(turn.model);
+  // A turn that changed accounts is a turn on each of them.
+  for (const turn of turns) for (const part of turnParts(turn)) {
+    const path = pathOf(part.model);
     const paid = account(path);
     const since = path === null ? null : charges.paths[path]?.connected_at;
-    const cost = amount(turn.cost_usd);
-    add({ ...paid, kind: billedKind(turn.billing_mode) ?? paid.kind, vendor: paid.vendor ?? turn.vendor,
+    const cost = amount(part.cost_usd);
+    add({ ...paid, kind: billedKind(part.billing_mode) ?? paid.kind, vendor: paid.vendor ?? part.vendor,
       earlierKey: !!since && Date.parse(turn.created_at) < Date.parse(since),
-      model: modelName(turn.model), bot: turn.bot_id, source: "chat", job: null, turns: 1, unpriced: cost === null ? 1 : 0, cost });
+      model: modelName(part.model), bot: turn.bot_id, source: "chat", job: null, turns: 1, unpriced: cost === null ? 1 : 0, cost });
   }
   const charge = (row: Charge, source: "background" | "deleted") => add({
     ...account(row.path), earlierKey: row.earlier_key, model: modelName(row.model), bot: row.bot_id ?? null,

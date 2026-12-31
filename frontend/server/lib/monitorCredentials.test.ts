@@ -118,9 +118,10 @@ test("probe: an undici-package Response (TASK-2429 dispatcher) yields a real ver
     assert.ok(probe.ok && probe.response instanceof UndiciResponse && !(probe.response instanceof Response));
     globalThis.fetch = undiciFetch as unknown as typeof fetch;
     const check = { id: "c1", slug: "sample.http", name: "Sample", group: "sample", kind: "http" as const, config: {}, enabled: true, critical: false, position: 0 };
-    const ok = await runOne({ ...check, target: `${base}/ok` }, {} as never, async () => new Map());
+    const noProviders = async () => ({ providers: new Map(), complete: false });
+    const ok = await runOne({ ...check, target: `${base}/ok` }, {} as never, noProviders);
     assert.deepEqual({ ...ok }, { status: "ok", reason: null, lastActivityAt: null });
-    const bad = await runOne({ ...check, target: `${base}/bad` }, {} as never, async () => new Map());
+    const bad = await runOne({ ...check, target: `${base}/bad` }, {} as never, noProviders);
     assert.equal(bad.status, "down");
     assert.equal(typeof bad.status, "string");
     assert.ok(!(bad instanceof UndiciResponse));

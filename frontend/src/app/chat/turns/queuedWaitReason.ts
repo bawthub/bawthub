@@ -2,18 +2,19 @@
  *
  * llm-bawt puts `wait_reason: {kind, gate}` on the queued receipt, the hydrate
  * rows and each QUEUED lifecycle event, and republishes the lifecycle when a
- * system gate opens, releases or lapses. A system hold is not the bot's turn,
- * so the label must not blame the bot for it. */
+ * system gate opens, releases or lapses, or the user's live call starts or stops
+ * holding the bot's queue (TASK-4824). Neither hold is the bot's turn, so the
+ * label must not blame the bot for it. */
 
 export type WaitReason =
-  | { kind: "turn_running"; gate: null }
+  | { kind: "turn_running" | "live_call"; gate: null }
   | { kind: "system_hold"; gate: "quiesce" | "freeze" | "user_stop" | null };
 
 /** Read the wire reason; anything malformed reads as unknown (null). */
 export function parseWaitReason(raw: unknown): WaitReason | null {
   if (!raw || typeof raw !== "object") return null;
   const { kind, gate } = raw as Record<string, unknown>;
-  if (kind === "turn_running") return { kind, gate: null };
+  if (kind === "turn_running" || kind === "live_call") return { kind, gate: null };
   if (kind === "system_hold") {
     return { kind, gate: gate === "quiesce" || gate === "freeze" || gate === "user_stop" ? gate : null };
   }
@@ -43,6 +44,7 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
     if (reason.gate === "user_stop") return "Held after Stop · sends when you resume";
     return "Held by the system · sends when it's released";
   }
+  if (reason?.kind === "live_call") return "Queued · sends when your call goes quiet";
   // TASK-3406: say why it couldn't go into the running turn.
   const why = steerRefusal ? STEER_REFUSAL_WHY[steerRefusal] : undefined;
   if (why) return `Queued · ${why} · sends when ${botName}'s turn ends`;
@@ -54,21 +56,14 @@ export function queuedRunLabel(label: string, count: number): string {
   return count > 1 ? label.replace(/^(Queued|Held)/, (state) => `${count} ${state.toLowerCase()}`) : label;
 }
 
-/** TASK-1749: Send now forces the user's message past a system hold.
- * TASK-3718: behind the bot's own running turn it joins that turn instead, so
- * a queued message is never left with only Cancel. Only for the user's
- * own chat rows: a message from a bot or the system shows its label alone. */
-export function canSendNow(reason: WaitReason | null, state: "queued" | "cancelling" | "cancelled" | "failed"): boolean {
-  return state === "queued" && (reason?.kind === "system_hold" || reason?.kind === "turn_running");
-}
-
-/** The Send now control states what it costs. */
-export function sendNowCopy(reason: WaitReason | null): { label: string; cost: string } {
-  if (reason?.kind === "turn_running") {
-    return { label: "Send now", cost: "Send now: add this to the running turn" };
-  }
-  const quiesce = reason?.kind === "system_hold" && reason.gate === "quiesce";
-  return quiesce
+/** What Send now says and costs. Without a system hold it joins the bot's running
+ * turn (TASK-3718) or starts one, so it promises neither. Past a hold it goes
+ * anyway (TASK-1749), which only the user's own message may: any other isn't
+ * offered it (null, TASK-4824). */
+export function sendNowCopy(reason: WaitReason | null, fromOther = false): { label: string; cost?: string } | null {
+  if (reason?.kind !== "system_hold") return { label: "Send now" };
+  if (fromOther) return null;
+  return reason.gate === "quiesce"
     ? { label: "Send now · restart waits", cost: "Send now: the restart waits for this turn" }
     : { label: "Send now · runs during hold", cost: "Send now: this turn runs while the system is held" };
 }

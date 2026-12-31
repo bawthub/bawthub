@@ -55,6 +55,7 @@ export default function SetupPage() {
   const [finalizing, setFinalizing] = useState(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
   const [agentCreated, setAgentCreated] = useState(false);
+  const [awayNext, setAwayNext] = useState(false);
 
   const admin = useFirstAdmin();
   const { adminReady, installChecked, knownUserCount, knownBotCount } = admin;
@@ -71,7 +72,7 @@ export default function SetupPage() {
   const { voice, runtime, runtimeReady } = install;
   // Speech was installed: the bot Setup opens speaks its replies (TASK-3012).
   const speak = voice !== null && voice.mode !== "off";
-  const openBot = (slug: string, start: boolean) => openSetupChat(slug, { speak, start });
+  const openBot = (slug: string, start: boolean) => openSetupChat(slug, { speak, start, away: awayNext });
   const connections = useSetupConnections({ adminReady, mainStep, draft, setDraft });
   const { seeded, seedError, connection, answer, testing, deciding, modelIssue } = connections;
   const lineup = useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels: connections.teamModels, openBot });
@@ -271,6 +272,7 @@ export default function SetupPage() {
                     connections={connections} lineup={lineup} install={install} draft={draft}
                     firstJob={firstJob} onFirstJob={setFirstJob} topicCheck={topicCheck}
                     finalizing={finalizing} finalizeError={finalizeError} agentCreated={agentCreated}
+                    awayNext={awayNext} onAwayNext={setAwayNext}
                     onEditBots={() => goToStep("bots")} onRecheck={() => void recheckModel()}
                     onOpenBot={(slug) => void openBot(slug, newInstall)} />
                 )}

@@ -50,6 +50,8 @@ export type HistoryPayloadRecord = {
   quota_snapshot?: unknown;
   /** Epoch seconds the turn finished. */
   completed_at?: unknown;
+  /** Epoch seconds the user sent it, for a row a delivery carried. */
+  sent_at?: unknown;
   /** Persisted mid-turn interrupt anchor for user rows. */
   interrupt_source_message_id?: unknown;
   tells_message_id?: unknown;
@@ -215,6 +217,7 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
             ? { sessionId: record.session_id }
             : {}),
           ...(record.lane === "side" ? { lane: "side" as const } : {}),
+          ...(typeof record.sent_at === "number" ? { sentAt: record.sent_at } : {}),
           ...normalizeHistoryTurnStats(record),
           ...(record.role === "assistant" && record.response_audio
             ? { responseAudio: parseResponseAudio(record.response_audio) }

@@ -57,6 +57,26 @@ for (const timeline of [false, true]) {
     const estimated = render({ ...usage, cost_source: "catalog_pricing" }, timeline);
     assert.match(estimated, /Estimated (cost|from model pricing)/);
   });
+  test(`${timeline ? "timeline" : "chat"} shows what a turn was charged on both accounts, and only charges`, () => {
+    const from = (mode: TurnAccessPath["billing_mode"]) => ({ at_ms: 1, to: {},
+      from: { access_path: access(mode), total_cost_usd: 0.5, cost_kind: mode === "metered" ? "billed" : "notional" } as const });
+    assert.match(render({ ...usage, route_switch: from("metered") }, timeline), /\$0\.75/);
+    assert.match(render({ ...usage, route_switch: from("subscription") }, timeline), /\$0\.25/);
+    const free = { ...usage, access_path: access("subscription"), cost_kind: "notional" } as const;
+    assert.match(render({ ...free, route_switch: from("metered") }, timeline), /\$0\.50/);
+    // The rest was charged at an unknown price, so there is no total.
+    assert.doesNotMatch(render({ ...usage, total_cost_usd: null, route_switch: from("metered") }, timeline), /\$0\.50/);
+  });
+  test(`${timeline ? "timeline" : "chat"} shows no total when the first account's charge is unknown`, () => {
+    const paid = { access_path: access("metered") };
+    const unpriced = { ...paid, total_cost_usd: null, cost_kind: "unknown", turn_request_totals: { requests: 2 } } as const;
+    const show = (from: typeof unpriced | typeof paid & Record<string, unknown>) =>
+      render({ ...usage, route_switch: { at_ms: 1, from, to: {} } }, timeline);
+    assert.doesNotMatch(show(unpriced), /\$0\.25/);
+    // Refused before any request, or answered in a new turn: nothing is missing from this one.
+    assert.match(show({ ...unpriced, turn_request_totals: { requests: 0 } }), /\$0\.25/);
+    assert.match(show({ ...paid, turn_id: "refused" }), /\$0\.25/);
+  });
 }
 
 test("chat shows historical cache hits without claiming a reuse window", () => {
@@ -68,8 +88,9 @@ test("chat shows historical cache hits without claiming a reuse window", () => {
 
 test("live parser keeps frozen billing and cost provenance", () => {
   const parsed = parseTurnUsageEvent({ turn_id: "turn", bot_id: "fixture", token_usage: {
-    ...usage, cost_source: "catalog_pricing",
+    ...usage, cost_source: "catalog_pricing", route_switch: { at_ms: 1, from: { total_cost_usd: 0.5 }, to: {} },
   } });
+  assert.equal(parsed?.usage.route_switch?.from.total_cost_usd, 0.5);
   assert.equal(parsed?.usage.cost_kind, "billed");
   assert.equal(parsed?.usage.cost_source, "catalog_pricing");
   assert.deepEqual(parsed?.usage.access_path, access("metered"));

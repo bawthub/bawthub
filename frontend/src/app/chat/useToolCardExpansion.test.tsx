@@ -154,7 +154,7 @@ test("Min: reader interaction during the hold keeps the preview open", async t =
     await act(async () => t.mock.timers.tick(DELAY));
     await ui.render({ call: { ...call, status: "completed" } });
     await act(async () => t.mock.timers.tick(HOLD / 2));
-    await act(async () => ui.value().pinPreview());
+    await act(async () => ui.value().pinPreview?.());
     await act(async () => t.mock.timers.tick(HOLD * 2));
     assert.equal(ui.value().hideBody, false);
     await act(async () => ui.value().setExpanded(true));
@@ -219,13 +219,29 @@ for (const touch of ["pinPreview", "setExpanded"] as const) {
     const ui = await mount({ call: writing });
     try {
       await act(async () => t.mock.timers.tick(DELAY));
-      await act(async () => touch === "pinPreview" ? ui.value().pinPreview() : ui.value().setExpanded(true));
+      await act(async () => touch === "pinPreview" ? ui.value().pinPreview?.() : ui.value().setExpanded(true));
       await ui.render({ call: running });
       await ui.render({ call: finished });
       assert.equal(ui.value().hideBody, false);
     } finally { await ui.cleanup(); }
   });
 }
+
+test("Min: a draft that folded unseen stays folded when touched, so the click opens all of it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount({ call: writing });
+  try {
+    await act(async () => t.mock.timers.tick(DELAY));
+    await ui.render({ call: running });
+    await ui.render({ call: finished });
+    assert.equal(ui.value().hideBody, true);
+    // The press comes first: showing the preview then would slide the header out from under the click.
+    await act(async () => ui.value().pinPreview?.());
+    assert.equal(ui.value().hideBody, true);
+    await act(async () => ui.value().toggle());
+    assert.equal(ui.value().fullView, true);
+  } finally { await ui.cleanup(); }
+});
 
 test("Min: a draft stopped midway folds, and opensWhileWriting=false never opens", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

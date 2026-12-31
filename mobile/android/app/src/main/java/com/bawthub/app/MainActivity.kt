@@ -1,15 +1,11 @@
 package com.bawthub.app
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -87,6 +83,10 @@ class MainActivity : BridgeActivity() {
     lateinit var signIn: SignIn
         private set
 
+    /** Asked by the first call or dictation; registered in onCreate too. */
+    lateinit var micPermission: MicPermission
+        private set
+
     fun serverUri(): Uri = Uri.parse(bridge.serverUrl ?: bridge.appUrl)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,8 +103,9 @@ class MainActivity : BridgeActivity() {
         // After super: Capacitor's bridge sets its own (config) debugging flag there.
         DeepLink.applyDebugging(this)
         signIn = SignIn(this, ::serverUri, ::openSignedIn) { bridge.webView.loadUrl(bridge.errorUrl) }
+        micPermission = MicPermission(this)
         // Mic for calls on RECORD_AUDIO alone (no MODIFY_AUDIO_SETTINGS: Telecom routes).
-        bridge.webView.webChromeClient = MicChromeClient(bridge)
+        bridge.webView.webChromeClient = MicChromeClient(bridge, micPermission)
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
         // Long-press an image: copy, save or share it (WebView has no menu of its own).
@@ -121,7 +122,6 @@ class MainActivity : BridgeActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()
         })
-        requestCallPermissions()
         if (handleUpdate(intent)) setIntent(Intent(this, MainActivity::class.java))
         else if (!openLink(intent)) handleAction(intent)
     }
@@ -308,15 +308,5 @@ class MainActivity : BridgeActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && barsHidden) applyBarsHidden()
-    }
-
-    /** Bluetooth (call routing to cars and headsets) and notifications (the ongoing-call notice). */
-    private fun requestCallPermissions() {
-        val wanted = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (wanted.isNotEmpty()) ActivityCompat.requestPermissions(this, wanted.toTypedArray(), 2951)
     }
 }

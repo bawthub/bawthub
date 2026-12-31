@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { ModelEndpoint } from "@/lib/api-types";
-import { jobModelEndpoint, jobsLeftBehindNote } from "./jobModel";
+import { jobModelEndpoint, jobModelReach, jobsLeftBehindNote } from "./jobModel";
 import { endpointRef } from "./routing/api";
 
 const endpoint = (id: number, model_key: string, access_path_key: string, access_vendor = access_path_key) =>
@@ -52,4 +52,15 @@ test("an out-of-date job model is never stated as fact", () => {
   assert.match(note(big, 1, big, 3, "stale") ?? "", /^Couldn't check/, "last known: another model");
   assert.equal(note(small, 1, big, 1, "stale"), undefined, "b is still on it");
   assert.equal(note(small, 1, smallOtherPath, 3, "stale"), undefined, "only the connection changed");
+});
+
+test("the job model says who picked it and whose chats it gets", () => {
+  const rows = (chosen?: boolean) => ({
+    settings: [{ key: "maintenance_model", value: "small@hosted" },
+      ...(chosen === undefined ? [] : [{ key: "maintenance_model.chosen", value: chosen }])],
+  });
+  assert.match(jobModelReach(rows(true)) ?? "", /^You chose this default\. It can receive chats from every bot/);
+  assert.match(jobModelReach(rows()) ?? "", /^Automatic choice\. Local bots/);
+  assert.match(jobModelReach(rows(false)) ?? "", /^Automatic choice\. Local bots/);
+  assert.equal(jobModelReach({ settings: [] }), undefined);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { RequestError } from "@/lib/requestError";
-import { approvalOf, approveArtifact, keyOf, setComment, useApprovals } from "./approveArtifact";
+import { approvalOf, approveArtifact, approverName, keyOf, setComment, useApprovals } from "./approveArtifact";
 
 const art = { id: "pg_01EXAMPLE", title: "Menu mockup", revision: 3, task_id: "TASK-3614" };
 const step = (artifact: Parameters<typeof approvalOf>[0] = art) => approvalOf(artifact, useApprovals.getState().steps);
@@ -117,4 +117,17 @@ test("the server's record shows after a reload, and a new revision can be approv
   const d = deps();
   await run(d, next);
   assert.deepEqual(d.recorded, [["pg_01EXAMPLE", 4]]);
+});
+
+test("an approval says whose it was, and an older one without a name says nothing", () => {
+  const nameOf = (slug: string) => slug.toUpperCase();
+  const at = "2026-12-30T21:34:00Z";
+  const item = { ...art, revision: 3, approved_revisions: [1, 2, 3], approvals: [{ revision: 2, by: "user", at }, { revision: 3, by: "scout", at }] };
+  assert.equal(approverName(item, nameOf), "SCOUT");
+  assert.equal(approverName({ ...item, revision: 2 }, nameOf), "you");
+  assert.equal(approverName({ ...item, revision: 1 }, nameOf), null);
+  const pressed = { ...art, id: "pg_01PRESSED", revision: 1 };
+  assert.equal(approverName(pressed, nameOf), null);
+  useApprovals.setState({ steps: { [keyOf(pressed)]: "approved" } });
+  assert.equal(approverName(pressed, nameOf), "you", "just approved here, not saved in the list yet");
 });

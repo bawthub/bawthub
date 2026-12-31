@@ -14,6 +14,7 @@ import { highlightRange } from "./messageQuery";
 import { EXPANDED_TEXT_CLASS, isClamped, isSnippetTruncated } from "./messageExpansion";
 import type { RowExpansion } from "./useRowExpansion";
 import ResultTime from "./ResultTime";
+import { TaskLabels } from "@/app/tasks/TaskLabels";
 import { TaskStatusBadge, TaskTag } from "@/app/tasks/TaskTag";
 import { messageAuthorLabel } from "./messageAuthor";
 import TaskFocusQuick from "@/app/(app)/(dashboard)/tasks/_components/TaskFocusQuick";
@@ -81,9 +82,11 @@ interface RowProps {
   colors: BotColorMap;
   onSelect: (result: SearchResult) => void;
   onToggle: (key: string) => void;
+  /** After a label was clicked and its tasks are opening. */
+  onLabel?: () => void;
 }
 
-export function ResultRow({ result, rowKey, providerId, icon: Icon, query, selected, expanded, bot, colors, onSelect, onToggle }: RowProps) {
+export function ResultRow({ result, rowKey, providerId, icon: Icon, query, selected, expanded, bot, colors, onSelect, onToggle, onLabel }: RowProps) {
   const local = providerId === "locations";
   const path = result.location ? result.href : undefined;
   const snippetRef = useRef<HTMLSpanElement>(null);
@@ -114,6 +117,7 @@ export function ResultRow({ result, rowKey, providerId, icon: Icon, query, selec
       {result.task?.id && <TaskFocusQuick task={{ ...result.task, id: result.task.id }} className="mt-2" />}
       {result.copyRef && <CopyReference result={result} />}
     </div>
+    <TaskLabels labels={result.task?.labels} onNavigate={onLabel} className="pb-2 pl-8 pr-2" />
     {expandable && <button type="button" data-expand-toggle aria-expanded={open} onClick={() => onToggle(rowKey)} title={open ? "Collapse (←)" : "Expand (→)"}
       className="-mt-2 ml-8 flex min-h-7 items-center gap-1 rounded-md px-2 text-caption font-medium text-sky-200 hover:bg-white/[0.06] hover:text-sky-100 focus-visible:outline-2 focus-visible:outline-sky-300 pointer-coarse:min-h-11">
       {open ? <><ChevronUp className="h-3.5 w-3.5" aria-hidden />Show less</> : <><ChevronDown className="h-3.5 w-3.5" aria-hidden />Show full message</>}
@@ -129,9 +133,10 @@ interface Props {
   expansion: RowExpansion;
   onSelect: (result: SearchResult) => void;
   onDetails: (result: SearchResult) => void;
+  onLabel: () => void;
 }
 
-export default function SearchResults({ sections, query, selectedKey, expansion, onSelect, onDetails }: Props) {
+export default function SearchResults({ sections, query, selectedKey, expansion, onSelect, onDetails, onLabel }: Props) {
   const { bots } = useBots();
   const colors = useBotColors();
   return <div>{sections.filter((section) => section.loading || section.error || section.results.length).map((section) => {
@@ -158,7 +163,7 @@ export default function SearchResults({ sections, query, selectedKey, expansion,
           bot={bots.find((item) => item.slug === result.session?.botId)} colors={colors} onSelect={onSelect} onDetails={onDetails} />;
         const bot = provider.id === "messages" ? bots.find((item) => item.slug === result.badge) : undefined;
         return <ResultRow key={key} result={result} rowKey={key} providerId={provider.id} icon={result.location ? navigationIconFor(result.location.icon) : provider.icon} query={query} selected={selected}
-          expanded={expansion.expandedKeys.includes(key)} bot={bot} colors={colors} onSelect={onSelect} onToggle={expansion.toggle} />;
+          expanded={expansion.expandedKeys.includes(key)} bot={bot} colors={colors} onSelect={onSelect} onToggle={expansion.toggle} onLabel={onLabel} />;
       })}
       {results.length < totalCount && <button type="button" disabled={loading} onClick={section.more} className={`${CONTROL} mt-1 w-full text-center disabled:opacity-50`}>Show more {provider.label.toLowerCase()} <span className="text-white/55">· {(totalCount - results.length).toLocaleString()} remaining</span></button>}
     </section>;

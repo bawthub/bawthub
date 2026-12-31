@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayBounds, shiftDay, loadDayPlan, loadRecentRuns, loadScheduleIndex, loadScheduleViewIndex, mapLimited, runTurnUrl, visibleSchedules } from "./operations";
+import { byNextRun, dayBounds, shiftDay, loadDayPlan, loadRecentRuns, loadScheduleIndex, loadScheduleViewIndex, mapLimited, runTurnUrl, visibleSchedules } from "./operations";
 import type { PromptSchedule, ScheduleRun } from "./api";
 const signal = new AbortController().signal;
 const schedule = (id: string, extra: Partial<PromptSchedule> = {}) => ({ id, name: id, lifecycle: "active", timing: { kind: "interval", interval_seconds: 3600, timezone: "UTC" }, ...extra }) as PromptSchedule;
@@ -14,6 +14,10 @@ test("calendar navigation preserves local midnight across DST", () => {
     assert.equal(+spring.end - +spring.start, 23 * 3600000);
     assert.equal(+fall.end - +fall.start, 25 * 3600000);
   } finally { if (old === undefined) delete process.env.TZ; else process.env.TZ = old; }
+});
+test("schedules sort soonest first, then by name, with no next run last", () => {
+  const rows = [schedule("none", { next_run_at: null }), schedule("late", { next_run_at: "2027-01-02T00:00:00Z" }), schedule("b", { next_run_at: "2027-01-01T00:00:00Z" }), schedule("a", { next_run_at: "2027-01-01T00:00:00Z" })];
+  assert.deepEqual(rows.sort(byNextRun).map((row) => row.id), ["a", "b", "late", "none"]);
 });
 test("bounded reads preserve order and never exceed four concurrent requests", async () => {
   let active = 0, peak = 0;

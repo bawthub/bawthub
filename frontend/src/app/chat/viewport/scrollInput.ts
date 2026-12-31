@@ -8,6 +8,18 @@ export function discreteScrollDirection(event?: { deltaY?: number; key?: string;
   }
 }
 
+/** A wheel, key or touch event, native or React's. */
+export type ScrollInput = { type?: string; timeStamp?: number; deltaY?: number; key?: string; shiftKey?: boolean; touches?: ArrayLike<{ clientY: number }> };
+
+/** Which way a finger's move scrolls the page, 0 for none. Remembers where it is now. */
+export function touchScrollDirection(event: ScrollInput, lastY: { current: number | null }): number {
+  const y = event.touches?.[0]?.clientY;
+  if (y === undefined) return 0;
+  const from = lastY.current;
+  lastY.current = y;
+  return from !== null && Math.abs(y - from) > 0.5 ? Math.sign(from - y) : 0;
+}
+
 /** Scroll keys belong to the transcript only when no editor owns the input. */
 export function isKeyboardScrollKey(event: Pick<KeyboardEvent, "key">): boolean {
   return discreteScrollDirection(event) !== 0;

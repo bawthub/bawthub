@@ -230,6 +230,8 @@ export interface HealthCheckResult {
   /** TASK-2679: not ok, but only an advance warning (e.g. a credential that
    *  still works and expires soon). Visible as degraded; outage alarms skip it. */
   advisory?: boolean;
+  /** Muted or in its weekly maintenance hours now: shown on the System page, never as an alert. */
+  muted?: boolean;
   /** TASK-1712: the open monitor episode (only while some server records monitor state). */
   episode?: string;
   /** TASK-3921: with `episode`, when this server first saw the current unbroken

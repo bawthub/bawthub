@@ -15,6 +15,7 @@ from bawthub import handler as handler_mod
 from bawthub import main_websocket as ws
 from bawthub import openai_realtime_api_events as ora
 from bawthub.exceptions import MissingServiceUnavailable
+from bawthub.live_voice.front import LiveFront
 from bawthub.llm.chatbot import Chatbot
 from bawthub.tts.base_provider import TTSProviderError
 from tests.call_reply import start_reply
@@ -131,6 +132,11 @@ async def test_a_voice_that_cannot_speak_is_named_once(
     assert await handler.start_up_tts(start_reply(handler)) is None
     assert handler.output_queue.empty()
     assert all(call.args == ("pocket:missing",) for call in select.await_args_list)
+
+    # A live voice answers with its own, so this one isn't missed.
+    handler.front = cast(LiveFront, object())
+    await handler.prepare_voice()
+    assert handler.output_queue.empty()
 
 
 @pytest.mark.asyncio

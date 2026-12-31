@@ -10,7 +10,7 @@ import { busyClick } from "@/lib/pressFeedback";
 import { useSchedule, useScheduleEvents } from "./useSchedules";
 import { exactTime, relativeTime, timingSummary } from "./timing";
 import { schedulesKey, type PromptSchedule } from "./api";
-import { loadScheduleViewIndex, localDay, visibleSchedules } from "./operations";
+import { byNextRun, loadScheduleViewIndex, localDay, visibleSchedules } from "./operations";
 import ScheduleEditor, { type ScheduleSeed } from "./ScheduleEditor";
 import ScheduleActions, { type ScheduleNotice } from "./ScheduleActions";
 import ScheduleTargetLabel from "./ScheduleTargetLabel";
@@ -79,7 +79,7 @@ function UserSchedules({ user }: { user: string }) {
     const next = new URLSearchParams(params); next.delete("mode"); next.set("id", schedule.id);
     navigate({ pathname: "/ops/schedules", search: next.toString() }, { replace: true, state: null, preventScrollReset: true });
   };
-  const rows = visibleSchedules(query.data?.schedules ?? [], lifecycle, includeFinished).sort((a, b) => (a.next_run_at ? Date.parse(a.next_run_at) : Infinity) - (b.next_run_at ? Date.parse(b.next_run_at) : Infinity) || a.name.localeCompare(b.name));
+  const rows = visibleSchedules(query.data?.schedules ?? [], lifecycle, includeFinished).sort(byNextRun);
   const selected = detail.data ?? rows.find((s) => s.id === id);
   const filtered = !!(botFilter || lifecycle || search);
   const countLabel = `${query.data ? (query.data.truncated ? `${rows.length} of ${query.data.total_count}` : rows.length) : "…"}${view === "runs" ? " schedules searched" : view === "day" ? " schedules" : filtered ? " matching" : " shown"}`;

@@ -159,3 +159,12 @@ test("llm-bawt down: provider rows don't each become an outage", async (t) => {
   assert.equal(row.status, "ok");
   assert.match(row.reason!, /Provider health unavailable/);
 });
+
+test("a check is marked muted only while its mute or maintenance hours last", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("ECONNREFUSED"); });
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const row = (name: string, config: HealthCheckDefinition["config"]) => ({ ...definition(name, "http"), target: "https://example.com", config });
+  definitions = [row("muted", { mutedUntil: at(3_600_000) }), row("ended", { mutedUntil: at(-1000) }), row("plain", {})];
+  const checks = (await runSystemHealth()).checks;
+  assert.deepEqual(definitions.map((d) => checks.find((c) => c.slug === d.slug)?.muted), [true, undefined, undefined]);
+});

@@ -212,7 +212,7 @@ export default function MessageBotsDialog({ initialMessage = "", onClose }: { in
 
           <fieldset className="space-y-2" disabled={sending}>
             <legend className="mb-2 text-caption font-medium text-white/70">Deliver</legend>
-            <div role="radiogroup" aria-label="Delivery mode" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div role="radiogroup" aria-label="Delivery mode" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {FANOUT_MODES.map((option) => {
                 const on = mode === option.value;
                 return (

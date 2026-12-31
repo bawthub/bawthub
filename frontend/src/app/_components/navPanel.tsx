@@ -46,15 +46,28 @@ export function navPanelSize(floor: number, fixed?: number): CSSProperties {
 
 export type NavPanelTab = { left: number; top: number; width: number; height: number };
 
+/** Room a panel keeps from the screen's edges. */
+export const VIEWPORT_GUTTER = 8;
+
+/** A panel's left edge: its tab's, moved in to fit the screen but never past either side of the tab. */
+export function navPanelLeft(tab: NavPanelTab, width: number) {
+  return Math.max(0, Math.min(tab.left, Math.max(window.innerWidth - VIEWPORT_GUTTER, tab.left + tab.width) - width));
+}
+
+/** The top bar, or the second bar: its tabs' own row when the page's controls sit in a row below them. */
+const BAR_SELECTOR = '.app-top-nav-capsule-glass, .app-top-nav-capsule-glass-dense, [data-nav-rows="two"] > [data-section-bar]';
+
 /**
  * Where a panel opened from `trigger` hangs: flush with the bottom edge of the
  * bar that contains it, plus the tab strip from the trigger down to that edge.
+ * A trigger scrolled partly out of the bar gets a tab as wide as what shows.
  */
 export function flushAnchor(trigger: Element) {
   const pill = trigger.getBoundingClientRect();
-  const barBottom = trigger.closest(".app-top-nav-capsule-glass")?.getBoundingClientRect().bottom ?? pill.bottom;
-  const top = Math.max(barBottom, pill.bottom);
-  return { top, tab: { left: pill.left, top: pill.top, width: pill.width, height: top - pill.top } };
+  const bar = trigger.closest(BAR_SELECTOR)?.getBoundingClientRect() ?? pill;
+  const top = Math.max(bar.bottom, pill.bottom);
+  const left = Math.max(bar.left, pill.left);
+  return { top, tab: { left, top: pill.top, width: Math.max(0, Math.min(bar.right, pill.right) - left), height: top - pill.top } };
 }
 
 /** Group heading in a muted version of the section accent. */
@@ -87,11 +100,14 @@ export function NavPanelLink({
   active,
   sectionTone,
   onClick,
+  inColumns = false,
 }: {
   page: ResolvedMainMenuItem;
   active: boolean;
   sectionTone: string | undefined;
   onClick: () => void;
+  /** In a grouped list's columns: taller rows, and less side padding on the narrowest phones. */
+  inColumns?: boolean;
 }) {
   const tone = toneOf(page.tone, (sectionTone as SecondaryNavTone) ?? "cyan");
   return (
@@ -102,7 +118,11 @@ export function NavPanelLink({
       title={page.description || undefined}
       onClick={onClick}
       style={{ "--tone-tint": tint(tone.hover, 0.14), "--tone-ring": tint(tone.active, 0.6), ...(active ? { color: tone.active, background: tint(tone.hover, 0.18) } : {}) } as CSSProperties}
-      className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] sm:min-h-8 ${
+      className={`flex items-center rounded-lg text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] ${
+        inColumns
+          ? "min-h-11 gap-[9px] px-[9px] @max-[340px]:gap-1.5 @max-[340px]:px-[5px] pointer-fine:min-h-9"
+          : "min-h-10 gap-2.5 px-2.5 sm:min-h-8"
+      } ${
         active ? "" : "text-white/85 hover:bg-[var(--tone-tint)] hover:text-white focus-visible:bg-[var(--tone-tint)]"
       }`}
     >

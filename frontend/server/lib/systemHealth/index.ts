@@ -14,7 +14,7 @@ export { DEFAULT_HEALTH_CHECKS, tenantDefaultHealthChecks, defaultHealthChecks, 
 export { LEGACY_DOCKER_DEFAULT_HEALTH_CHECKS, RETIRED_DEFAULT_HEALTH_CHECKS, adoptTenantDefaultHealthChecks, pruneRetiredDefaultHealthChecks, upgradeLegacyDockerHealthChecks } from "./conversions";
 export { ensureHealthChecksSeeded, addIntroducedDefaults, restoreDefaultHealthChecks, toDefinition, listHealthChecks, syncProviderChecks } from "./checks";
 export { evaluateContainer, jsonPathValue, evaluateBodyRules, evaluateHttp, aggregateStatus, evaluateService, RESTART_NOTE_WINDOW_MS, PROVIDER_CHECK_SLUG_PREFIX, evaluateProvider, freshnessTimestamp, partOfService, evaluateHaHistory, sleepReporter, applySleepReports } from "./evaluate";
-export { observeService, observeContainer, fetchProviderHealth, runOne, type ProbeResult, fetchProbe, fetchFailure, pingDatabase } from "./probe";
+export { observeService, observeContainer, fetchProviderHealth, type ProviderReport, providerReport, runOne, type ProbeResult, fetchProbe, fetchFailure, pingDatabase } from "./probe";
 export { healthForNonAdmin } from "./nonAdmin";
 export { trackSince, dropUndeployed, definitionSignature, resetIntervalResults, runSystemHealth } from "./run";
 export { SYSTEM_HEALTH_INTERVAL_MS, SYSTEM_HEALTH_CACHE_MS, invalidateSystemHealthCache, verdictSignature, setVerdictPublisher, getSystemHealth, refreshOnOpsChange, inventorySignature, nextProviderSyncDelayMs, llmHealthChanges, nextOpsWatchBackoffMs, watchOpsHealthChanges, startSystemHealthTimer } from "./watch";

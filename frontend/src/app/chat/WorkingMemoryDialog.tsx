@@ -3,23 +3,7 @@
 import { PopupShell } from "@/lib/ui";
 import { ListChecks, X } from "lucide-react";
 import { shouldCloseOnEscape } from "./escapeToClose";
-import { useConfigSchema } from "@/app/tools/runtimeSettings";
-import { settingAppliesTo } from "@/app/tools/configSchema";
 import { WorkingMemorySection } from "@/app/(app)/(dashboard)/tools/bots/_components/WorkingMemorySection";
-import { WORKING_MEMORY_SETTING } from "@/app/(app)/(dashboard)/tools/bots/_lib/workingMemoryApi";
-
-/**
- * Whether the chat menu offers Working memory for this bot: the same registry
- * applies_to gate the bot editor uses. Hidden while the schema loads so the
- * grid doesn't flash a tile it then drops; shown if the schema can't load
- * (the editor's fallback too).
- */
-export function useWorkingMemoryApplies(isAgentBot: boolean): boolean {
-  const schema = useConfigSchema();
-  if (schema.isError) return true;
-  if (!schema.data) return false;
-  return settingAppliesTo(schema.data.settings, WORKING_MEMORY_SETTING, isAgentBot ? "agent" : "chat");
-}
 
 interface WorkingMemoryDialogProps {
   selectedBot: string;
@@ -32,7 +16,7 @@ interface WorkingMemoryDialogProps {
  *  dialogs; the section itself is shared, not copied. The overlay has no
  *  backdrop blur: chat-settings-popover carries its own, and backdrop filters
  *  must not nest. */
-export function WorkingMemoryDialog({ selectedBot, selectedUser, onClose }: WorkingMemoryDialogProps) {
+export default function WorkingMemoryDialog({ selectedBot, selectedUser, onClose }: WorkingMemoryDialogProps) {
   return (
     <PopupShell onClose={onClose} label="Working memory"
       overlayClassName="bg-black/55"

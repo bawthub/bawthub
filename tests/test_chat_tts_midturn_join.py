@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from bawthub.tts import chat_tts_driver as driver
 from bawthub.tts import chat_turn, speaker_choice
 from tests.test_chat_tts_recovery import (
     Session,
@@ -59,7 +60,16 @@ async def close(ctx: Any, remove: Any) -> None:
 
 
 @pytest.mark.asyncio
-async def test_voice_switch_mid_reply_continues_in_new_voice() -> None:
+async def test_voice_switch_mid_reply_continues_in_new_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved: list[bool] = []
+    monkeypatch.setattr(driver.ResponseRecorder, "begin", lambda _self: None)
+    monkeypatch.setattr(
+        driver.ResponseRecorder,
+        "finish",
+        lambda _self, complete: saved.append(complete),
+    )
     old_s, new_s = Session(), Session()
     old, remove_old = page(old_s, "old-voice")
     await handle_event({"_type": "turn_start", "turn_id": "t"}, old, **IDS)
@@ -78,6 +88,8 @@ async def test_voice_switch_mid_reply_continues_in_new_voice() -> None:
     assert "".join(new_s.sent) == " Rest of it."
     assert spoke(new)
     assert any(m["type"] == "turn_start" for m in messages(new))
+    # TASK-4961: neither half is saved as the whole reply.
+    assert saved == [False, False]
 
 
 @pytest.mark.asyncio

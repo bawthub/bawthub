@@ -50,7 +50,7 @@ function SlashCommandEditor({
     if (kind === "prompt") { setActionId(null); return; }
     const first = APP_ACTIONS[0];
     setActionId(first.id);
-    if (!initial) { setIcon(first.slashIcon); if (!title.trim()) setTitle(first.label); }
+    if (!initial) { setIcon(first.icon); if (!title.trim()) setTitle(first.label); }
   };
 
   const submit = () => {

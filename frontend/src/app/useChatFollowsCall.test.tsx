@@ -31,7 +31,7 @@ test("the chat, avatar and pin on screen move from the call's old bot to its new
     await act(async () => showCallMoved("bob", from));
     return [router.state.location.pathname, useSplitView.getState().pinnedBot];
   };
-  const pages = ["/", "/tasks", "/bots/playground", "/chat/history", "/settings"];
+  const pages = ["/", "/tasks", "/media/playground", "/chat/history", "/settings"];
   try {
     assert.deepEqual(await after("/chat/ada"), ["/chat/bob", null]);
     assert.deepEqual(await after("/chat/cam/thread-1"), ["/chat/bob", null]);

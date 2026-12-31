@@ -31,6 +31,7 @@ function FakeChat({ botId }: { botId?: string }) {
 }
 const bots = ["pinned", "scout", "nova", "extra"].map((slug) => ({ slug, name: slug }));
 mock.module("./ChatUI", { defaultExport: FakeChat });
+mock.module("./voice/ChatVoiceEngine", { defaultExport: ({ selectedBot }: { selectedBot: string }) => <i data-voice={selectedBot} /> });
 mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots }) } });
 mock.module("@/app/useLastBot", { namedExports: { useLastBot: () => "scout" } });
 
@@ -166,6 +167,31 @@ test("the start page has its coordinator's chat beside it, unless a bot is pinne
     await act(async () => splitView.setState({ pinnedBot: null }));
     await show("/tasks");
     assert.deepEqual(chats(), [], "only the start page brings its own chat");
+  } finally {
+    await act(async () => root.unmount());
+    useStartPane.setState({ bot: null });
+  }
+});
+
+test("TASK-4909: the start page's bot is heard where its chat has no pane", async () => {
+  const { useStartPane } = await import("../start/startPane");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const voices = () => [...host.querySelectorAll("[data-voice]")].map((el) => el.getAttribute("data-voice"));
+  const show = async (path: string, width: number) => {
+    win.happyDOM.setViewport({ width, height: 900 });
+    await act(async () => root.render(<MemoryRouter key={width}><Workspace pathname={path}><p>page</p></Workspace></MemoryRouter>));
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+  };
+  splitView.setState({ pinnedBot: null, extraPanes: [], orientation: "columns" });
+  useStartPane.setState({ bot: "nova" });
+  try {
+    await show("/start", 390);
+    assert.deepEqual(voices(), ["nova"]);
+    await show("/tasks", 390);
+    assert.deepEqual(voices(), [], "only on the start page");
+    await show("/start", 1440);
+    assert.deepEqual(voices(), [], "the chat beside it speaks for itself");
   } finally {
     await act(async () => root.unmount());
     useStartPane.setState({ bot: null });

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>About BawtHub Avatar</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101430; }
+  body { box-sizing: border-box; padding: 20px; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #dfe3ff; user-select: none; overflow-y: auto; display: flex; flex-direction: column; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 12px; color: #fff; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0 0 10px; }
+  dt { opacity: .75; }
+  dd { margin: 0; color: #fff; overflow-wrap: anywhere; user-select: text; }
+  button { font: inherit; border: 0; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #b3aaff; outline-offset: 2px; }
+  #notes { align-self: flex-start; padding: 0; background: none; color: #b3aaff; text-decoration: underline; border-radius: 4px; }
+  #status { margin: auto 0 10px; padding-top: 12px; min-height: 42px; display: flex; align-items: flex-end; }
+  #go { flex-shrink: 0; width: 100%; height: 40px; border-radius: 8px; font-weight: 600; color: #fff; background: #6d5cff; }
+  #go:disabled { opacity: .6; cursor: default; }
+</style>
+</head>
+<body>
+<h1>BawtHub Avatar</h1>
+<dl>
+  <dt>App version</dt><dd id="version"></dd>
+  <dt>BawtHub server</dt><dd id="server"></dd>
+  <dt>Server version</dt><dd id="server-version"></dd>
+</dl>
+<button id="notes" type="button">What's new in this version</button>
+<p id="status" role="status"></p>
+<button id="go" type="button">Check for updates</button>
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const $ = (id) => document.getElementById(id);
+  const installed = window.__version; // from the start: an offer can come first
+  let offered = null;
+  let busy = false;
+
+  const say = (text, button) => {
+    $("status").textContent = text;
+    $("go").textContent = button;
+    $("go").disabled = busy;
+    $("notes").textContent = offered ? `What's new in ${offered}` : "What's new in this version";
+  };
+
+  const offer = (version) => {
+    offered = version;
+    say(`Version ${version} is out. You have ${installed}.`, "Update");
+  };
+  // Either window can check. This one always names what Update would install.
+  const follow = (version) => {
+    if (busy || version === offered) return;
+    if (version) return offer(version);
+    offered = null;
+    say("", "Check for updates");
+  };
+
+  $("version").textContent = installed;
+  let asked = 0;
+  const facts = async () => {
+    const mine = ++asked;
+    const { server, offer } = await invoke("about_shown");
+    follow(offer);
+    $("server").textContent = server ? server.replace(/^https:\/\//, "") : "Not set up yet";
+    if (!server) return void ($("server-version").textContent = "–");
+    if (!$("server-version").textContent) $("server-version").textContent = "Checking…";
+    const text = await invoke("about_server_version", { server }).then((v) => v ?? "Not available", () => "Couldn't reach the server");
+    if (mine === asked) $("server-version").textContent = text;
+  };
+
+  // The words match the avatar window's own notice (desktopUpdate.ts).
+  const check = async () => {
+    if (busy) return;
+    busy = true;
+    offered = null;
+    say("Checking for updates…", "Check for updates");
+    const found = await invoke("check_update", { manual: true }).then((v) => ({ v }), () => null);
+    busy = false;
+    if (found?.v) offer(found.v);
+    else say(found ? `You have the newest version (${installed}).` : "Couldn't check for updates. Try again when you're online.", "Check for updates");
+  };
+
+  // Comes back only when it didn't install: an installed update closes the app.
+  // With a version, that one has taken the place of the one agreed to.
+  const install = async () => {
+    busy = true;
+    say(`Downloading ${offered}. The avatar closes and reopens by itself.`, "Update");
+    const instead = await invoke("install_update", { version: offered }).catch(() => null);
+    busy = false;
+    if (instead) offer(instead);
+    else say(`Version ${offered} didn't install. ${installed} still works.`, "Try again");
+  };
+
+  $("go").addEventListener("click", () => (offered ? install() : check()));
+  $("notes").addEventListener("click", () => invoke("about_notes", { version: offered ?? installed }));
+  addEventListener("keydown", (e) => { if (e.key === "Escape") window.__TAURI__.window.getCurrentWindow().close(); });
+  // The avatar may have moved to another server since.
+  addEventListener("focus", facts);
+  window.__TAURI__.event.listen("check", check);
+  window.__TAURI__.event.listen("offer", (e) => follow(e.payload));
+  facts().then(() => {}, () => {});
+  if (window.__check) check();
+</script>
+</body>
+</html>

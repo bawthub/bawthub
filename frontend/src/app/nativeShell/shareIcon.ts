@@ -1,5 +1,6 @@
 import { botAvatarColorAlpha, isEmoji } from "@/lib/bots/BotAvatar";
 import type { BotColorPalette } from "@/lib/botColorUtils";
+import { EMOJI_FONT, emojiForm, pageFontFamily } from "@/lib/ui/emojiFont";
 
 /** Sharp at the 40 to 44 pt a phone draws it, on a 3x screen. */
 const SIZE = 120;
@@ -73,10 +74,13 @@ export async function drawShareIcon(
       ctx.drawImage(picture, (SIZE - edge) / 2, (SIZE - edge) / 2, edge, edge);
     } else {
       ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-      ctx.font = `bold ${SIZE * (isEmoji(avatar) ? 0.7 : 0.45)}px system-ui`;
+      // 0.6: the emoji font draws 1.172em wide, so this is the picture's 0.7.
+      const text = isEmoji(avatar) ? emojiForm(avatar) : avatar;
+      ctx.font = isEmoji(avatar) ? `${SIZE * 0.6}px ${EMOJI_FONT}` : `bold ${SIZE * 0.45}px ${pageFontFamily()}`;
+      await document.fonts.load(ctx.font, text);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(avatar, SIZE / 2, SIZE / 2);
+      ctx.fillText(text, SIZE / 2, SIZE / 2);
     }
     return done();
   } catch {

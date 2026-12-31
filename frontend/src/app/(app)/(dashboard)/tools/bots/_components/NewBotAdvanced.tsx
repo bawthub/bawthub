@@ -78,8 +78,8 @@ export function NewBotAdvanced({ open, onToggle, ids, draft, setDraft, slug, slu
                 {pick("Runs as", runtime.runtime, runtime.runtimeOptions, (value) => void runtime.changeRuntime(value))}
               </div>
             </FormRow>
-            {fallback.capable && (
-              <FormRow label="Fallback model" note="Takes over when the main model hits its limit.">
+            {fallback.shown && (
+              <FormRow label="Fallback model" note={fallback.problem ?? "Takes over when the main model hits its limit."} warn={!!fallback.problem}>
                 <ModelSelect mode="endpoint" value={draft.secondary_endpoint_id} endpoints={fallback.endpoints}
                   loading={fallback.loading} error={fallback.error} subtitle={backendLabel("claude-code")}
                   onChange={(endpoint) => set({ secondary_endpoint_id: endpoint?.id ?? null })}

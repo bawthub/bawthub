@@ -25,15 +25,15 @@ export function showsCoordinator({ status, coordinatorBotId }: { status: TaskSta
   return status === "REVIEW" || (Boolean(coordinatorBotId) && (status === "NEEDS_USER" || status === "IN_PROGRESS"));
 }
 
-/** What happens next, in a sentence; `name` is the coordinator's, null when none is set. */
-export function coordinatorStatus(status: TaskStatus, name: string | null): string {
+/** What happens next, in a sentence; `name` is the coordinator's, null when none is set; `assigned` = a bot has the card. */
+export function coordinatorStatus(status: TaskStatus, name: string | null, assigned: boolean): string {
   if (status === "REVIEW") {
     return name
       ? `${name} has the review. Choosing another coordinator sends it to them instead.`
       : "Finding a coordinator to check this.";
   }
   if (status === "NEEDS_USER") return "This decision needs you. Changing the coordinator won’t move it out of Look at.";
-  return name
-    ? `${name} will be notified when the work is ready.`
-    : "An available coordinator will check the work when it’s ready.";
+  if (name) return `${name} will be notified when the work is ready.`;
+  // Assigned and still none: its worker is the only bot that can coordinate, or the pick is on its way.
+  return assigned ? "No coordinator assigned yet." : "When a bot gets this card, BawtHub looks for a coordinator.";
 }

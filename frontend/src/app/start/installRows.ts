@@ -2,9 +2,10 @@
 import type { ModelEndpoint } from "@/lib/api-types";
 import type { SignInPosture, VoiceStatus } from "@/app/setup/api";
 import { endpointVendor, isLocalAccess, isOllamaAccess, LLAMA_SERVER_ACCESS, OLLAMA_CLOUD, providerDisplayName } from "@/app/models/modelProviders";
+import type { JobModel } from "@/app/tools/jobModel";
 import type { InstallFacts } from "@/lib/firstRun";
 
-export interface InstallRow { name: string; value: string; detail?: string }
+export interface InstallRow { name: string; value: string; detail?: string; link?: { label: string; href: string } }
 
 type Route = Pick<ModelEndpoint, "display_name" | "access_path_key" | "access_vendor" | "auth_mechanism" | "engine_kind" | "upstream_model_id" | "model_key">;
 
@@ -24,6 +25,20 @@ const PLANS: Record<string, string> = { anthropic: "Claude", openai: "ChatGPT", 
 /** Monthly plans reached with a key instead of a sign-in. */
 const PLANS_BY_KEY = new Set(["kimi"]);
 
+/** Where a model on the user's own hardware runs; null for an online one. */
+function ownHardware(route: Route): string | null {
+  if (endpointVendor(route) === OLLAMA_CLOUD || !isLocalAccess({ key: route.access_path_key, engine_kind: route.engine_kind })) return null;
+  // A llama.cpp server is connected by address, so it may be another computer.
+  return route.access_path_key === LLAMA_SERVER_ACCESS ? "on your own hardware" : "on this computer";
+}
+
+/** How background jobs reach their model: "through your OpenRouter key". */
+export function jobsThrough(route: Route): string {
+  const vendor = endpointVendor(route);
+  if (vendor === OLLAMA_CLOUD) return "through your Ollama account";
+  return ownHardware(route) ?? `through your ${providerDisplayName(vendor)} ${route.auth_mechanism === "api-key" ? "key" : "account"}`;
+}
+
 /** How the bot's model is reached and what using it costs. */
 export function modelUse(route: Route): ModelUse {
   const name = route.display_name;
@@ -32,11 +47,10 @@ export function modelUse(route: Route): ModelUse {
     return { name, local: false, paid, report: `Each report is one short request on ${paid}.`,
       row: { name: "Model", value: `${name}, on ${paid}`, detail: `Runs on ${providerDisplayName(OLLAMA_CLOUD)}` } };
   }
-  if (isLocalAccess({ key: route.access_path_key, engine_kind: route.engine_kind })) {
+  const where = ownHardware(route);
+  if (where) {
     const through = isOllamaAccess({ key: route.access_path_key, engine_kind: route.engine_kind }) ? ", through Ollama"
       : route.access_path_key === LLAMA_SERVER_ACCESS ? ", through llama.cpp" : "";
-    // A llama.cpp server is connected by address, so it may be another computer.
-    const where = route.access_path_key === LLAMA_SERVER_ACCESS ? "on your own hardware" : "on this computer";
     return { name, local: true, paid: null, report: `Reports run ${where}, so they cost nothing.`, row: { name: "Model", value: `${name}, ${where}`, detail: `Free to use${through}` } };
   }
   const vendor = providerDisplayName(route.access_vendor);
@@ -75,6 +89,21 @@ export function voiceRow(voice: VoiceStatus | undefined): InstallRow | null {
     case "off": return { name: "Voice", value: "Off" };
     default: return null;
   }
+}
+
+const JOBS = "Background jobs";
+
+/** What does chat titles, summaries and memory search. Null while unknown. */
+export function jobsRow(jobs: Pick<JobModel, "state" | "stale" | "ref" | "endpoint">, canAdd: boolean): InstallRow | null {
+  if (jobs.state !== "ready") return null;
+  if (jobs.endpoint) {
+    return { name: JOBS, value: `On, using ${jobs.endpoint.display_name} ${jobsThrough(jobs.endpoint)}`, detail: "Chat titles, summaries and memory search" };
+  }
+  // A failed refresh can't show that no model is there.
+  if (jobs.stale) return null;
+  return { name: JOBS, value: "Off",
+    detail: jobs.ref ? "The model they used isn’t available any more" : "Chat titles, summaries and memory search need a model",
+    ...(canAdd ? { link: { label: "Add one", href: "/settings/models" } } : {}) };
 }
 
 const SEARCH_NAMES: Record<string, string> = { tavily: "Tavily", brave: "Brave", reddit: "Reddit" };

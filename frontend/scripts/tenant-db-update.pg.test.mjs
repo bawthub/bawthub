@@ -76,7 +76,13 @@ async function olderRelease(label, migrations) {
     return introspectSchema(client);
   });
   writeFileSync(join(dir, "prisma/tenant-expected-catalog.json"), catalogJson({ migrations, ...catalog }));
+  // One pair per release that added a table: kept to the end, they fill the test cluster's 1 GB.
+  await drop(Object.values(db));
   return dir;
+}
+
+async function drop(names) {
+  for (const name of names) await admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)}`);
 }
 
 async function install() {
@@ -129,7 +135,7 @@ before(async () => {
 
 after(async () => {
   if (root) rmSync(root, { recursive: true });
-  for (const name of created) await admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)}`);
+  await drop(created);
   await admin?.end();
 });
 

@@ -570,7 +570,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
             here for the scroll-glue effects and click-outside listener. */}
         <Composer
           selectedBot={selectedBot}
-          selectedUser={selectedUser} sessionId={selectedThread}
+          selectedUser={selectedUser} sessionId={selectedThread} isPrivate={privateThread}
           navigation={<>
           {/* TASK-3775: one bar, one place: changed files at the latest message, history controls away from it. */}
           <ChangedFilesDock botId={selectedBot} userId={selectedUser} sessionId={selectedThread} messages={messages} onCommit={commitPreview.requestCommit} replying={turnActive} away={showScrollButton} />

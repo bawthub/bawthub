@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { BotPreset, BotPresetRow, BotPresetsState } from "./api";
 import { EmojiPickerPopup } from "@/app/botForm/EmojiPickerPopup";
 import { presetModelLabel, type PresetIdentity, type TeamModelOption } from "./presetLineup";
-import { LOCKED_COORDINATOR_NOTE, lockedCoordinator } from "./teamPlan";
+import { LOCKED_COORDINATOR_NOTE, NEW_BOT_ABILITIES, lockedCoordinator } from "./teamPlan";
 import { Notice } from "@/lib/ui/Notice";
 
 interface BotPresetsPanelProps {
@@ -60,7 +60,7 @@ export function BotPresetsPanel({ state, selection, models = [], onToggle, ident
       <div className="space-y-2">
         <h3 id="setup-presets-heading" className="text-title font-semibold text-white/85">Choose your bots</h3>
         <p className="max-w-2xl text-reading leading-7 text-white/60">
-          Pick any mix. Each preset needs a compatible connected model. Existing bots are left unchanged. The stock lineup does not grant special permissions.
+          Pick any mix. Every new bot can {NEW_BOT_ABILITIES} Each preset needs a compatible connected model. Existing bots are left unchanged. The stock lineup does not grant special permissions.
         </p>
       </div>
       {retired.length > 0 && (

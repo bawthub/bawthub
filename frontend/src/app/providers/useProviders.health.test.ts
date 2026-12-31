@@ -10,10 +10,11 @@ const entry = (over: Partial<ProviderHealthEntry>): ProviderHealthEntry => ({
   id: "x", label: "X", state: "ok", detail: null, expires_at: null, last_refresh_at: null, fix: null, ...over,
 });
 
-test("offline and non-critical providers never raise an alert", () => {
+test("offline, non-critical and muted providers never raise an alert", () => {
   const problems = alertingProblems([
     entry({ id: "ollama", state: "offline", endpoint: true }),
-    entry({ id: "muted", state: "broken", critical: false }),
+    entry({ id: "not-critical", state: "broken", critical: false }),
+    entry({ id: "muted", state: "broken", critical: true, muted: true }),
     entry({ id: "github", state: "broken", critical: true }),
     entry({ id: "claude", state: "warning" }),
     entry({ id: "fine", state: "ok" }),

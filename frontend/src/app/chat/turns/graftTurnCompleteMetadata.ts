@@ -8,6 +8,7 @@
  * without the SSE plumbing. Pure store mutation — no React, no DOM.
  */
 import { normalizeHistoryAttachment, normalizePersistedUsage } from "../history/normalize";
+import { normalizeMessageAuthor, type MessageAuthor } from "../messageAuthor";
 import { useChatStore, type Message, type MessageAttachment } from "../useChatStore";
 import type { TurnCompleteEvent } from "../unifiedEventTypes";
 import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
@@ -18,6 +19,7 @@ interface TurnMetadata {
   tokenUsage: TurnCompleteEvent["token_usage"];
   attachments: MessageAttachment[];
   stopped: boolean;
+  author?: MessageAuthor;
 }
 
 function replyTo(event: TurnCompleteEvent): Message | undefined {
@@ -37,6 +39,7 @@ function graft(event: TurnCompleteEvent, reply: Message, meta: TurnMetadata): vo
     ...(meta.changedFiles?.files.length ? { changedFiles: meta.changedFiles } : {}),
     ...(meta.attachments.length > 0 ? { attachments: meta.attachments } : {}),
     ...(meta.stopped ? { stopped: true } : {}),
+    ...(meta.author ? { author: meta.author } : {}),
   });
 }
 
@@ -93,6 +96,8 @@ export function applyTurnCompleteMetadata(event: TurnCompleteEvent): boolean {
   const tokenUsage = normalizePersistedUsage(event.token_usage);
   // TASK-1267: the Stopped marker is turn metadata, grafted like usage.
   const stopped = isStoppedTurn(event);
+  // TASK-4791: the reply is the app's own line, whichever path commits it.
+  const author = event.assistant_author ? normalizeMessageAuthor(event.assistant_author) : undefined;
   store.recordTurnCompletion({
     turnId: event.turn_id,
     botId: event.bot_id,
@@ -112,10 +117,10 @@ export function applyTurnCompleteMetadata(event: TurnCompleteEvent): boolean {
   if (!eventTargetsDisplayedThread(event.bot_id, event.session_id)) return false;
   const hasChangedFiles = !!changedFiles?.files.length;
   const mappedUserMessageId = store.getBotState(event.bot_id).turnToMessageId[event.turn_id];
-  if (!mappedUserMessageId && !tokenUsage && !hasChangedFiles && attachments.length === 0 && !stopped) {
+  if (!mappedUserMessageId && !tokenUsage && !hasChangedFiles && attachments.length === 0 && !stopped && !author) {
     return false;
   }
-  const meta: TurnMetadata = { changedFiles, tokenUsage, attachments, stopped };
+  const meta: TurnMetadata = { changedFiles, tokenUsage, attachments, stopped, author };
   const reply = replyTo(event);
   if (reply) {
     graft(event, reply, meta);
@@ -123,7 +128,7 @@ export function applyTurnCompleteMetadata(event: TurnCompleteEvent): boolean {
   }
   // turn_complete can beat the commit of its reply. Wait for that row; never
   // decorate the previous turn's.
-  if (mappedUserMessageId && (tokenUsage || hasChangedFiles || attachments.length > 0 || stopped)) {
+  if (mappedUserMessageId && (tokenUsage || hasChangedFiles || attachments.length > 0 || stopped || author)) {
     watchForAssistantCommit(event, meta);
   }
   return false;

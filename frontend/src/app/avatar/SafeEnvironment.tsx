@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, useDeferredValue } from "react";
 import { Environment } from "@react-three/drei";
 import { environmentFile } from "./environments";
 
@@ -14,12 +14,21 @@ class EnvironmentBoundary extends React.Component<{ children: React.ReactNode },
   render() { return this.state.failed ? null : this.props.children; }
 }
 
+/**
+ * Only this waits for the image (TASK-4979). Waiting any higher hides the whole
+ * canvas, and the avatar's group, whose `visible` prop is false, then never
+ * shows again. The deferred preset keeps the old lighting until the new is in.
+ */
 export default function SafeEnvironment({ preset }: { preset: string }) {
-  const file = environmentFile(preset);
-  if (!file) return null;
+  const shown = useDeferredValue(preset);
+  const file = environmentFile(shown);
   return (
-    <EnvironmentBoundary key={preset}>
-      <Environment files={file} />
-    </EnvironmentBoundary>
+    <Suspense fallback={null}>
+      {file && (
+        <EnvironmentBoundary key={shown}>
+          <Environment files={file} />
+        </EnvironmentBoundary>
+      )}
+    </Suspense>
   );
 }

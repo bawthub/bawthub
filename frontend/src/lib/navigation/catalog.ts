@@ -50,7 +50,7 @@ export const RENAMED_DESTINATION_KEYS: Readonly<Record<string, string>> = {
   "tools.profile": "users",
   "bots.profiles": "users",
   "tools.campus": "bots.campus",
-  // TASK-2190: the Playground is a place bots visit, so it lives under Bots.
+  // Playground's key keeps the name from when it lived under Bots; the page is in Media.
   "chat.playground": "bots.playground",
   "tools.chat": "chat.history",
   "tools.tts": "voice.voices",
@@ -67,7 +67,7 @@ export function currentDestinationKey(key: string): string {
 /** Navigation admin tabs and their discoverable deep links share this metadata. */
 export const NAVIGATION_SETTINGS_SECTIONS = [
   { id: "home", label: "Home", description: "Launcher tiles", search: "", keywords: ["launcher", "tiles", "home layout"], icon: "lucide:LayoutGrid" },
-  { id: "favorites", label: "Favorites", description: "Home & top bar pins", search: "?view=favorites", keywords: ["bookmarks", "pins"], icon: "lucide:Star" },
+  { id: "favorites", label: "Favorites", description: "Top bar pins", search: "?view=favorites", keywords: ["bookmarks", "pins"], icon: "lucide:Star" },
   { id: "menu", label: "Menu", description: "Top bar & sections", search: "?view=menu", keywords: ["top menu", "submenus", "navigation bar"], icon: "lucide:PanelsTopLeft" },
   { id: "shortcuts", label: "Shortcuts", description: "Quick navigation", search: "?view=shortcuts", keywords: ["keyboard", "hotkeys", "keybindings", "key bindings"], icon: "lucide:Keyboard" },
 ] as const satisfies readonly NavigationSectionDefinition[];
@@ -96,17 +96,18 @@ export const NAVIGATION_CATALOG = [
   destination("repos", "/repos", "Repos", "Git diffs & files", "FolderGit2", "📂", "teal", "repos", ["git", "changes"]),
   // TASK-2168: Files is its own Repos page (was /repos?mode=files).
   destination("repos.files", "/repos/files", "Files", "Read-only mounted files", "FileText", "📄", "teal", "repos", ["files", "browse"]),
-  destination("studio", "/studio", "Studio", "Image & video generation", "Clapperboard", "🎬", "pink", "studio", ["generate", "media"]),
-  destination("studio.image", "/studio/image", "Image", "Generate and edit images", "ImageIcon", "🖼️", "pink", "studio", ["generate", "image"]),
-  destination("studio.video", "/studio/video", "Video", "Generate video", "Film", "🎞️", "violet", "studio", ["generate", "video"]),
-  destination("studio.media", "/studio/media", "Media", "Media library and jobs", "Images", "🖼️", "emerald", "studio", ["images", "video", "library"], undefined, [alias("/tools/media")]),
+  // Media was called Studio; its keys keep that name so saved menus, favorites and shortcuts still match.
+  destination("studio", "/media", "Media", "Make pictures and video, and find what you saved", "Clapperboard", "🎬", "pink", "studio", ["generate", "studio"], undefined, [alias("/studio")]),
+  destination("studio.image", "/media/image", "Image", "Generate and edit images", "ImageIcon", "🖼️", "pink", "studio", ["generate", "image", "studio"], undefined, [alias("/studio/image")]),
+  destination("studio.video", "/media/video", "Video", "Generate video", "Film", "🎞️", "violet", "studio", ["generate", "video", "studio"], undefined, [alias("/studio/video")]),
+  destination("studio.media", "/media/saved", "Saved media", "Every saved picture, video and file", "Images", "🖼️", "emerald", "studio", ["images", "video", "library", "studio"], undefined, [alias("/studio/media"), alias("/tools/media")]),
   // Bots
   destination("bots.tags", "/bots/tags", "Tags", "Behaviour and custom tags", "Tags", "🏷️", "orange", "tools", ["roles", "private", "inactive", "bot tags"], undefined, [alias("/tools/bot-tags")]),
   destination("bots.skills", "/bots/skills", "Skills", "Skills and which bots get them", "BookOpen", "📚", "emerald", "tools", ["instructions", "inject", "playbooks"], undefined, [alias("/tools/skills")]),
   destination("bots.prompts", "/bots/prompts", "Prompts", "Prompt configuration", "FileText", "📝", "amber", "tools", ["system prompt"], undefined, [alias("/tools/prompts")]),
   destination("bots.memory", "/bots/memory", "Memory", "Conversation summaries and companion memories", "Brain", "🧠", "violet", "tools", ["recall", "summaries"], undefined, [alias("/tools/memory")]),
   destination("bots.campus", "/bots/campus", "Campus", "Where every bot is right now", "House", "🏡", "teal", "tools", ["houses", "mansion", "map", "location"], undefined, [alias("/tools/campus")]),
-  destination("bots.playground", "/bots/playground", "Playground", "Artifacts bots sent you, viewable once", "Gift", "🎁", "pink", "tools", ["artifacts", "one-time", "media", "sent"], undefined, [alias("/chat/playground")]),
+  destination("bots.playground", "/media/playground", "Playground", "Artifacts bots sent you, viewable once", "Gift", "🎁", "pink", "tools", ["artifacts", "one-time", "media", "sent"], undefined, [alias("/bots/playground"), alias("/chat/playground")]),
   // TASK-2168: Tuning is per-bot, so it lives under Bots; old Settings links redirect.
   destination("bots.tuning", "/bots/tuning", "Tuning", "Global and per-bot runtime settings", "SlidersHorizontal", "🎚️", "amber", "tools", ["defaults", "runtime"], undefined, [alias("/settings/tuning"), alias("/tools/settings/tuning")]),
   // Ops
@@ -132,6 +133,7 @@ export const NAVIGATION_CATALOG = [
   destination("settings.integrations", "/settings/integrations", "Integrations", "Connected services", "Plug", "🔌", "orange", "docker", ["connections"], undefined, [alias("/tools/settings/integrations")]),
   destination("settings.search", "/settings/search", "Search", "How bots search the web", "Search", "🔎", "cyan", "docker", ["web search", "brave", "duckduckgo", "tavily", "reddit", "news"]),
   destination("settings.mcp-servers", "/settings/mcp-servers", "MCP servers", "Give bots tools from any MCP server", "Server", "🧩", "teal", "docker", ["mcp", "tools", "oauth", "connectors"]),
+  destination("settings.computer-access", "/settings/computer-access", "Computer access", "Let bots use the computer BawtHub runs on", "Laptop", "💻", "emerald", "docker", ["shell", "commands", "docker", "permission", "authorize"]),
   destination("settings.host-access", "/settings/host-access", "Host access", "Hosts the bots may SSH into", "KeyRound", "🔑", "emerald", "docker", ["ssh", "keys", "hosts", "authorized_keys"]),
   destination("settings.secrets", "/settings/secrets", "Bot secrets", "Passwords and keys you gave bots", "LockKeyhole", "🔒", "emerald", "docker", ["secrets", "passwords", "api keys", "tokens", "vault"]),
   destination("settings.phone-app", "/settings/phone-app", "Phone app", "Android app and assistant button", "Smartphone", "📱", "violet", "chat", ["android", "apk", "mobile", "assistant", "download"]),

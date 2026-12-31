@@ -43,7 +43,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "pushSeen" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring" | "updateApp";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "dictateAutoSend" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "pushSeen" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring" | "updateApp" | "callHandover";
 
 export interface ShellInfo {
   shellApi: number;

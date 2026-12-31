@@ -59,6 +59,19 @@ export interface LlmServiceOptions {
   handledStatuses?: ReadonlySet<number>;
 }
 
+/** The bearer to send. Throws `fail` when there is none, or it can't be used. */
+export function serviceBearer(deps: LlmServiceDeps, fail: (code: ServiceTokenFailure, message?: string) => Error): string {
+  let value: string | null;
+  try {
+    value = deps.token();
+  } catch (err) {
+    if (err instanceof ServiceTokenError) throw fail("service_token_invalid", err.message);
+    throw err;
+  }
+  if (!value) throw fail("service_token_unconfigured");
+  return value;
+}
+
 /**
  * A `call(method, path, body?)` against `<llm-bawt>/v1<prefix><path>`. A thrown
  * failure is `fail(code, message)`; any other answer comes back for the route
@@ -71,20 +84,8 @@ export function createLlmServiceCall<Code extends string>(
   fail: (code: Code | ServiceTokenFailure, message?: string) => Error,
   options: LlmServiceOptions = {},
 ) {
-  function token(): string {
-    let value: string | null;
-    try {
-      value = deps.token();
-    } catch (err) {
-      if (err instanceof ServiceTokenError) throw fail("service_token_invalid", err.message);
-      throw err;
-    }
-    if (!value) throw fail("service_token_unconfigured");
-    return value;
-  }
-
   return async function call(method: LlmServiceMethod, path: string, body?: unknown): Promise<LlmServiceReply> {
-    const bearer = token();
+    const bearer = serviceBearer(deps, fail);
     let res: Response;
     try {
       res = await llmFetch(null, `${await deps.baseUrl()}/v1${prefix}${path}`, {

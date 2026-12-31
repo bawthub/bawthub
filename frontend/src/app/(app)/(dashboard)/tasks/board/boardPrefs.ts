@@ -22,10 +22,11 @@ export const BOARD_PARAM_DEFAULTS: Record<BoardParamKey, string> = {
   bot: "all",
   priority: "all",
   waiting: "all",
+  label: "",
   lane: "",
 };
 
-/** The params that are saved: everything but the search. */
+/** The params that are saved: not the search, and not the waiting and label filters, which are a passing look. */
 export const SAVED_BOARD_PARAMS = ["view", "updated", "project", "bot", "priority"] as const satisfies readonly BoardParamKey[];
 type SavedKey = (typeof SAVED_BOARD_PARAMS)[number];
 

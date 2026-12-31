@@ -17,7 +17,7 @@
 // from page scrolling unless a surface with its own scroller (the board)
 // claims it.
 
-/** The chrome only scrolls away below the task-cards breakpoint (globals.css). */
+/** The chrome only scrolls away in a phone-width window, never beside a chat on a wide one. */
 export const MOBILE_CHROME_QUERY = "(max-width: 767px)";
 export const MOBILE_CHROME_ATTR = "data-mobile-chrome";
 export type MobileChromePart = "slide" | "pin" | "sticky";

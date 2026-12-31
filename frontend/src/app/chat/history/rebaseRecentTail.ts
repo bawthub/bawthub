@@ -17,13 +17,16 @@ function continues(existing: Message[], tail: Message[]): boolean {
  * until they navigate rather than deleting the text under their scroll lock. */
 export function resolveRecentHistory({
   existing: loaded, tail, authoritativeTail, showLoading, scopeMatches,
-  hasMore, oldest, previousHasMore, previousOldest, isPendingLocal,
+  hasMore, oldest, previousHasMore, previousOldest, isPendingLocal, arrived,
 }: {
   existing: Message[];
   tail: Message[];
   /** TASK-1822: a local row the server can't have yet (a queued send whose
    * delivery hasn't dispatched) survives any replacement of the tail. */
   isPendingLocal?: (message: Message) => boolean;
+  /** TASK-4870: a row that came after this read was asked for, so its absence
+   * says nothing. Kept whatever the scope was: a read ends with its scope. */
+  arrived?: (message: Message) => boolean;
   authoritativeTail: boolean;
   showLoading: boolean;
   scopeMatches: boolean;
@@ -38,9 +41,9 @@ export function resolveRecentHistory({
   const replaced = loaded.some((message) => message.unsent && saved.has(message.id));
   const existing = replaced ? loaded.filter((message) => !message.unsent || !saved.has(message.id)) : loaded;
   const keepPending = (messages: Message[]): Message[] => {
-    if (!isPendingLocal || !scopeMatches) return messages;
     const ids = new Set(messages.map((message) => message.id));
-    const pending = existing.filter((message) => !ids.has(message.id) && isPendingLocal(message));
+    const pending = existing.filter((message) => !ids.has(message.id)
+      && (arrived?.(message) || (scopeMatches && isPendingLocal?.(message))));
     return pending.length ? deduplicateMessages([...messages, ...pending]) : messages;
   };
   if (authoritativeTail) {

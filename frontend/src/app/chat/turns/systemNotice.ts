@@ -41,6 +41,12 @@ const monitor = (what: string) => ({ rest }: Notice) => {
   return name && `${what}: ${name}, ${when}`;
 };
 
+/** `<topic>, Tuesday, December 29`: the topic last, since it can be long and have commas of its own. */
+const reportRequest = (cadence: string) => ({ rest }: Notice) => {
+  const [, topic, month, day] = /^(.+), \w+, (\w{3})\w* (\d+)$/.exec(rest.split("\n")[0]) ?? [];
+  return topic && `${cadence} report request · ${month} ${day} · ${topic}`;
+};
+
 const PAGE_ENDED: Record<string, string> = {
   cleared: "the check is gone", done: "finished", cancelled: "cancelled", expired: "nobody got to it in time", lost: "the browser stopped",
 };
@@ -50,6 +56,9 @@ const PAGE_ENDED: Record<string, string> = {
 const LINES: Record<string, (notice: Notice) => string | undefined> = {
   "Finished work": (n) => said(n.facts.done_by) && join(`${n.nameOf(said(n.facts.done_by))} finished`, card(n)),
   "Card to check": (n) => card(n) && join("Card to check", card(n)),
+  "Daily report": reportRequest("Daily"),
+  "Weekly report": reportRequest("Weekly"),
+  "First hello": () => "Asked to say hello",
   "Ops job receipt": ({ facts }) => {
     const state = said(facts.state);
     return said(facts.operation) && join(state === "succeeded" && !said(facts.error_text) ? "Job finished"

@@ -5,8 +5,10 @@ import {
   CHAT_VOICE_CONNECT_TIMEOUT_MS,
   openChatVoiceSocket,
   noteSentMessage,
+  noteSentHere,
   noteUserInput,
   resetSpeakerClaimsForTests,
+  wasSentHere,
 } from "./speakerClaims";
 
 type Frame = Record<string, unknown>;
@@ -31,6 +33,13 @@ describe("speaker claims (TASK-3276)", () => {
     noteSentMessage("dash", "m1");
     noteSentMessage("other", "m2");
     assert.deepEqual(sentIds(sock.frames), ["m1"]);
+  });
+
+  it("TASK-4930: leaves stopping older speech to the server, as a send can still be refused", () => {
+    const sock = recorder();
+    attachSpeakerClaims("dash", sock.send);
+    noteSentMessage("dash", "m1");
+    assert.deepEqual([...new Set(sock.frames.map((f) => f.type))].sort(), ["active", "sent"]);
   });
 
   it("replays recent claims and input when the socket reconnects", () => {
@@ -76,6 +85,29 @@ describe("speaker claims (TASK-3276)", () => {
     noteSentMessage("dash", "m3");
     assert.deepEqual(sentIds(second.frames), ["m3"]);
     assert.deepEqual(sentIds(first.frames), []);
+  });
+});
+
+describe("the window a message was sent from (TASK-4913)", () => {
+  it("knows its own messages over a reload, and claims no voice for one added to a running turn", () => {
+    const kept = new Map<string, string>();
+    const real = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => { kept.set(key, value); },
+    } });
+    try {
+      noteSentMessage("ada", "m1");
+      noteSentHere("m2");
+      const sock = recorder();
+      attachSpeakerClaims("ada", sock.send);
+      assert.deepEqual(sentIds(sock.frames), ["m1"]);
+      resetSpeakerClaimsForTests();
+      assert.deepEqual(["m1", "m2", "m3"].map(wasSentHere), [true, true, false]);
+    } finally {
+      if (real) Object.defineProperty(globalThis, "sessionStorage", real);
+      else Reflect.deleteProperty(globalThis, "sessionStorage");
+    }
   });
 });
 

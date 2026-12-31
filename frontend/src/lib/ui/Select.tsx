@@ -25,6 +25,9 @@ export interface SelectOption<T extends string = string> {
    *  identities a truncated label can't tell apart. Not shown in the trigger. */
   description?: string;
   icon?: ReactNode;
+  /** Show the whole label in the open menu, on more lines if it needs them:
+   *  touch has no hover to read a cut one. */
+  wrap?: boolean;
   disabled?: boolean;
   /** The heading this option sits under in the open menu. List a group's
    *  options together; options without one get no heading. */
@@ -515,7 +518,7 @@ export function Select<T extends string = string>({
                 <span className="text-white/50 [overflow-wrap:anywhere]">{opt.description}</span>
               </span>
             ) : (
-              <span className={clsx("min-w-0 flex-1 truncate", dim)} title={opt.label}>{opt.label}</span>
+              <span className={clsx("min-w-0 flex-1", opt.wrap ? "[overflow-wrap:anywhere]" : "truncate", dim)} title={opt.label}>{opt.label}</span>
             )}
             {isSelected && (
               <Check className={clsx("shrink-0 text-cyan-300", s.check)} />

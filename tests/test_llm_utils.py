@@ -728,16 +728,68 @@ async def test_voice_shows_an_honest_status_for_a_stream_error(
     async def notice(text: str) -> None:
         notices.append(text)
 
-    wire = (
-        "data: "
-        + json.dumps({"error": {"message": "x", "type": "server_error", "code": code}})
-        + "\n\n"
-    )
+    # Its turn had begun, so the message is in.
+    wire = _chunk("") + _error(code)
     llm = _stream_llm(monkeypatch, wire, [], on_notice=notice)
     result = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
     assert result == [] and notices == [shown]
+
+
+def _error(code: int) -> str:
+    error = {"message": "x", "type": "server_error", "code": code}
+    return "data: " + json.dumps({"error": error}) + "\n\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [409, 429, 502, 503])
+async def test_a_refusal_after_the_headers_is_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, code: int
+):
+    """TASK-4930: a slow admission sends its 200 before it turns the message down."""
+    told: list[str] = []
+    wire = ": connected\n\n: keepalive\n\n" + _error(code)
+    llm = _stream_llm(monkeypatch, wire, [])
+    llm.on_sent = lambda: told.append("sent")
+    llm.on_accepted = lambda: told.append("accepted")
+    with pytest.raises(httpx.HTTPStatusError) as refused:
+        async for _ in llm.chat_completion([{"role": "user", "content": "Hi"}]):
+            pass
+    assert told == ["sent"]
+    assert llm_utils.http_status(refused.value) == code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "receipt",
+        _chunk("Hello"),
+        _error(504),
+        ": llm-bawt-event " + json.dumps({"object": "service.step", "doing": "x"}),
+        "data: [DONE]\n\n",
+    ],
+)
+async def test_a_message_is_accepted_once_when_the_stream_shows_it(
+    monkeypatch: pytest.MonkeyPatch, evidence: str
+):
+    told: list[str] = []
+    if evidence == "receipt":
+        # The bot and user are left out, as in an older receipt.
+        monkeypatch.setattr(llm_utils.uuid, "uuid4", lambda: "m1")
+        receipt = {
+            "object": "chat.completion.queued",
+            "delivery_id": "d1",
+            "user_message_id": "m1",
+        }
+        evidence = ": llm-bawt-admission " + json.dumps(receipt) + "\n\n"
+        evidence += _chunk("Hello")
+    llm = _stream_llm(monkeypatch, ": connected\n\n" + evidence, [])
+    llm.on_accepted = lambda: told.append("accepted")
+    async for _ in llm.chat_completion([{"role": "user", "content": "Hi"}]):
+        pass
+    assert told == ["accepted"]
 
 
 @pytest.mark.asyncio
@@ -1122,7 +1174,8 @@ async def test_a_narrated_reply_names_the_bots_steps_and_never_speaks_them(
 ):
     """TASK-4696"""
     seen: list = []
-    step = {"object": "service.step", "doing": "Bash: Run the tests"}
+    so_far = ["- failed: read; path=a", "- running: Bash; description=Run the tests"]
+    step = {"object": "service.step", "doing": "Bash: Run the tests", "steps": so_far}
     wire = (
         _chunk("Hello")
         + f": llm-bawt-event {json.dumps(step)}\n\n"
@@ -1130,12 +1183,111 @@ async def test_a_narrated_reply_names_the_bots_steps_and_never_speaks_them(
         + "data: [DONE]\n\n"
     )
     llm = _stream_llm(monkeypatch, wire, seen, narrated=True)
-    steps: list[str] = []
-    llm.on_step = steps.append
+    steps: list[tuple] = []
+    llm.on_step = lambda *step: steps.append(step)
     result = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
     assert "".join(result) == "Hello there."
-    assert steps == ["Bash: Run the tests"]
+    assert steps == [("Bash: Run the tests", so_far)]
     body = json.loads(seen[0].content)
     assert body["narrated"] is True and "tts_mode" not in body
+
+
+def _narration(**frame: object) -> str:
+    frame = {"object": "service.narration", **frame}
+    return f": llm-bawt-event {json.dumps(frame)}\n\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "wire,given,told",
+    [
+        # Only the short lines are spoken, not the reply they are about.
+        (
+            [
+                {"on": True},
+                "Nine tests ran. ",
+                {"say": "All nine pass.", "told": 16},
+                "None fail.",
+                {"told": 26},
+            ],
+            "All nine pass. ",
+            [True],
+        ),
+        # They stop: the reply is, from its start.
+        (
+            [
+                {"on": True},
+                {"say": "Looking.", "told": 0},
+                "Two ",
+                {"on": False},
+                "fail.",
+            ],
+            "Looking. Two fail.",
+            [True, False],
+        ),
+        # The same, once a part of it was told: only the rest.
+        (
+            [
+                {"on": True},
+                "Two fail. ",
+                {"say": "Two fail.", "told": 10},
+                "One ",
+                {"on": False},
+                "is new.",
+            ],
+            "Two fail. One is new.",
+            [True, False],
+        ),
+        # A line can come ahead of the words it tells.
+        (
+            [
+                {"on": True},
+                {"say": "Two fail.", "told": 10},
+                {"on": False},
+                "Two ",
+                "fail. One is new.",
+            ],
+            "Two fail. One is new.",
+            [True, False],
+        ),
+        # A line that only fills the wait doesn't stand in for the reply.
+        (
+            [{"on": True}, {"say": "One sec.", "told": 0}, "Two ", "fail."],
+            "One sec. Two fail.",
+            [True, False],
+        ),
+        # There were none, though they were promised.
+        ([{"on": True}, "Two ", "fail."], "Two fail.", [True, False]),
+        # This llm-bawt can't.
+        (["Two ", "fail."], "Two fail.", [False]),
+    ],
+)
+async def test_a_short_version_is_spoken_instead_of_the_reply(
+    monkeypatch: pytest.MonkeyPatch,
+    wire: list[dict | str],
+    given: str,
+    told: list[bool],
+):
+    """TASK-4751"""
+    seen: list = []
+    parts = [_chunk(p) if isinstance(p, str) else _narration(**p) for p in wire]
+    llm = _stream_llm(
+        monkeypatch,
+        "".join(parts) + "data: [DONE]\n\n",
+        seen,
+        own_narrator=True,
+        narrator_pronoun="she",
+    )
+    heard: list[bool] = []
+
+    async def on_narration(on: bool) -> None:
+        heard.append(on)
+
+    llm.on_narration = on_narration
+    messages = [{"role": "user", "content": "Hi"}]
+    assert "".join([t async for t in llm.chat_completion(messages)]) == given
+    assert heard == told
+    sent = json.loads(seen[0].content)
+    assert sent["own_narrator"] is True and sent["narrator_pronoun"] == "she"

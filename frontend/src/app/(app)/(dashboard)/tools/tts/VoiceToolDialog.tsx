@@ -3,14 +3,17 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { EditorDialog, type EditorDialogSize, SaveBarScope, useUnsavedChanges } from "@/lib/ui";
+import { useSaveSection } from "@/lib/ui/SaveBar";
 import { SectionCardOpen } from "./SectionCard";
+import { requestedTool, type VoiceTool } from "./voiceTools";
 
 /**
  * TASK-3711: the Voices page keeps every engine setting, studio and playback
  * control, each behind a header or provider button that opens it here. The
- * dialog has its own save bar, and closing with unsaved edits asks first.
+ * dialog has its own save bar, and closing with unsaved edits asks first, as
+ * does a link that would open another tool in its place.
  */
-export default function VoiceToolDialog({ title, onClose, size = "form", children }: { title: string; onClose: () => void; size?: EditorDialogSize; children: ReactNode }) {
+export default function VoiceToolDialog({ tool, title, onClose, size = "form", children }: { tool: VoiceTool; title: string; onClose: () => void; size?: EditorDialogSize; children: ReactNode }) {
   const guardRef = useRef<() => Promise<boolean>>(async () => true);
   const close = async () => { if (await guardRef.current()) onClose(); };
   return (
@@ -22,7 +25,7 @@ export default function VoiceToolDialog({ title, onClose, size = "form", childre
         </button>
       </>}>
       <SaveBarScope own>
-        <LeaveGuard guardRef={guardRef} />
+        <LeaveGuard tool={tool} guardRef={guardRef} />
         <SectionCardOpen.Provider value>
           <div className="space-y-4">{children}</div>
         </SectionCardOpen.Provider>
@@ -31,8 +34,12 @@ export default function VoiceToolDialog({ title, onClose, size = "form", childre
   );
 }
 
-function LeaveGuard({ guardRef }: { guardRef: { current: () => Promise<boolean> } }) {
+function LeaveGuard({ tool, guardRef }: { tool: VoiceTool; guardRef: { current: () => Promise<boolean> } }) {
   const { confirmLeave } = useUnsavedChanges();
+  useSaveSection({
+    dirty: false, discard: () => {},
+    leavesOn: (params, hash) => { const next = requestedTool(params, hash); return !!next && next !== tool; },
+  });
   useEffect(() => { guardRef.current = confirmLeave; }, [guardRef, confirmLeave]);
   return null;
 }

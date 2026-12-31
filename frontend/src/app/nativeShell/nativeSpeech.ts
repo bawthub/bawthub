@@ -1,6 +1,8 @@
 import { shellCall, shellHas } from "@/lib/nativeShell";
 import { base64EncodeOpus } from "../audioUtil";
 import { addAudioWorklet } from "../audioWorklet";
+import { drawFacts, mouthLag } from "../avatar/mouthLag";
+import { useCallRoute } from "./callRoute";
 
 /**
  * TASK-4248: spoken replies played by the iPhone app instead of the web view.
@@ -33,6 +35,8 @@ export const newSpeechContext = () => new AudioContext({ sampleRate: 48_000 });
 export interface NativeSpeech {
   /** Connect what should be heard here. */
   input: AudioNode;
+  /** What a mouth follows: `source`, as late as the app is heard. */
+  mouth: (source: AudioNode) => AnalyserNode;
   /** Seconds of sound sent but not heard yet. */
   tail: () => number;
   /** Drop what hasn't been heard; the music comes back. */
@@ -93,9 +97,47 @@ export class SentSpeech {
   clear(): void { this.queued = this.sounding = 0; this.held = false; }
 }
 
+/** The app gathers this many frames before a reply starts, and says too much is left meanwhile. */
+const GATHERING_FRAMES = 5;
+const LEAD_FRAMES = 12;
+
+/** How long after leaving the page's graph the sound is heard, from the app's answers.
+ * The way there and back only adds to a measurement, so the smallest recent one is right. */
+export class HeardAfter {
+  private recent: number[] = [];
+  private frames = 0;
+  /** The app had nothing left: it gathers again. */
+  restart(): void { this.frames = 0; this.recent = []; }
+  /** The lead in seconds, or null while it isn't known yet. */
+  measured(seconds: number): number | null {
+    if (++this.frames <= GATHERING_FRAMES) return null;
+    this.recent.push(seconds);
+    if (this.recent.length > LEAD_FRAMES) this.recent.shift();
+    return Math.min(...this.recent);
+  }
+}
+
+/** The avatar shows a sound a little after it passes, so it gets it that much sooner. */
+const mouthDelay = (lead: number) => Math.max(0, lead - mouthLag());
+/** Every move of the delay skips or repeats that much sound for the mouth. */
+const MOVED_SECONDS = 0.015;
+const PHONE_LATENCY_SECONDS = 0.02;
+const NOTED_CHANGE_SECONDS = 0.02;
+
+/** From the app playing a sound to it being heard. Apps from before TASK-4808 don't
+ * say; the phone's own speakers are quick, and a headset's delay isn't known. */
+function outputLatency(told: number | undefined): number | null {
+  if (told !== undefined) return told;
+  const route = useCallRoute.getState().current?.type;
+  return route === "speaker" || route === "earpiece" ? PHONE_LATENCY_SECONDS : null;
+}
+
 /** `over`: the page has nothing more to play for now. Without it, silence is taken
- * for a pause inside the reply, and the caller clears at the end. */
-export async function connectNativeSpeech(context: AudioContext, stream: SpeechStream, over = () => false): Promise<NativeSpeech> {
+ * for a pause inside the reply, and the caller clears at the end.
+ * `onLead`: told when the mouth's delay changes noticeably, for the call's log. */
+export async function connectNativeSpeech(
+  context: AudioContext, stream: SpeechStream, over = () => false, onLead?: (fields: Record<string, unknown>) => void,
+): Promise<NativeSpeech> {
   await addAudioWorklet(context, "speech-tap-processor");
   const tap = new AudioWorkletNode(context, "speech-tap-processor", { outputChannelCount: [1] });
   // Nothing plays this stream; it only keeps the graph running.
@@ -105,6 +147,24 @@ export async function connectNativeSpeech(context: AudioContext, stream: SpeechS
   let epoch = 0;
   let held = false;
   let unanswered = 0;
+  const heardAfter = new HeardAfter();
+  const mouths: DelayNode[] = [];
+  let lead = NATIVE_LEAD_SECONDS;
+  let noted = mouthDelay(lead);
+  const answered = (at: number, left: number, told: number | undefined) => {
+    const latency = outputLatency(told);
+    if (latency === null) {
+      heardAfter.restart();
+      lead = NATIVE_LEAD_SECONDS;
+    } else {
+      lead = heardAfter.measured(context.currentTime - at + left + latency) ?? lead;
+    }
+    const wait = mouthDelay(lead);
+    for (const delay of mouths) if (Math.abs(delay.delayTime.value - wait) > MOVED_SECONDS) delay.delayTime.value = wait;
+    if (Math.abs(wait - noted) < NOTED_CHANGE_SECONDS) return;
+    noted = wait;
+    onLead?.({ heardAfterMs: Math.round(lead * 1000), mouthAfterMs: Math.round(wait * 1000), ...drawFacts(), outputLatencyMs: latency === null ? null : Math.round(latency * 1000), route: useCallRoute.getState().current?.type ?? null });
+  };
   const call = (method: "speechHold" | "speechClear", options: Record<string, unknown> = {}) => {
     void shellCall(method, { ...options, stream }).catch(() => {});
   };
@@ -114,21 +174,33 @@ export async function connectNativeSpeech(context: AudioContext, stream: SpeechS
     held = false;
     sent.clear();
   };
-  tap.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; sound: boolean; epoch: number }>) => {
-    const { pcm, sound, epoch: from } = event.data;
+  tap.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; sound: boolean; epoch: number; at: number }>) => {
+    const { pcm, sound, epoch: from, at } = event.data;
     if (from !== epoch) return; // sent before a clear
     // The reply was heard to its end: silence would only keep the music down.
     if (!sound && over() && !sent.tail()) return clear();
+    if (!sent.any()) heardAfter.restart();
     sent.sent(sound);
     unanswered++;
-    void shellCall<{ left?: number }>("speechFrame", { pcm: base64EncodeOpus(new Uint8Array(pcm.buffer)), stream })
+    void shellCall<{ left?: number; latency?: number }>("speechFrame", { pcm: base64EncodeOpus(new Uint8Array(pcm.buffer)), stream })
       .then((answer) => {
         unanswered--;
-        if (from === epoch) sent.reported(answer?.left ?? 0, unanswered);
+        if (from !== epoch) return;
+        sent.reported(answer?.left ?? 0, unanswered);
+        if (answer?.left && !held) answered(at, answer.left, answer.latency);
       }, () => { unanswered--; });
   };
   return {
     input: tap,
+    mouth: (source) => {
+      const delay = context.createDelay(2);
+      delay.delayTime.value = mouthDelay(lead);
+      mouths.push(delay);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(delay).connect(analyser);
+      return analyser;
+    },
     tail: () => sent.tail(),
     clear,
     hold: (on) => {

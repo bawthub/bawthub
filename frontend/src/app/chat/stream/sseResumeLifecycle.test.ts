@@ -202,6 +202,65 @@ test("first connect asks for a replay from page load and resyncs only if the rep
   }
 });
 
+// TASK-4883: Home sorts its bots again on a return, so each return is announced
+// once, and only when the window is current: at once on a live socket, after the
+// replay's verdict on a dead one.
+test("a return from hidden is announced once the stream has caught up", () => {
+  const originals = { window: globalThis.window, document: globalThis.document, EventSource: globalThis.EventSource };
+  const set = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, value });
+  const bus = new EventTarget();
+  const seen: unknown[] = [];
+  bus.addEventListener("app:resync", () => seen.push("resync"));
+  bus.addEventListener("app:returned", (event) => seen.push((event as CustomEvent).detail));
+  let visibilityState = "visible";
+  try {
+    set("window", bus);
+    set("document", { get visibilityState() { return visibilityState; } });
+    set("EventSource", { OPEN: 1 });
+    const socket = () => ({ readyState: 1, close: () => {} }) as unknown as EventSource;
+    const state: Parameters<typeof createSseResumeLifecycle>[0] = {
+      es: socket(), reconnectTimer: null, attempt: 0, wasHidden: false,
+      hiddenAt: null, disconnectedAt: null, pendingGapMs: 0, lastActivityAt: Date.now(),
+    };
+    const lifecycle = createSseResumeLifecycle(state, () => false, () => {});
+    const leaveAndReturn = (frozen: boolean) => {
+      visibilityState = "hidden";
+      lifecycle.onVisibilityChange();
+      state.lastActivityAt = Date.now() - (frozen ? 60_000 : 0);
+      visibilityState = "visible";
+      lifecycle.onVisibilityChange();
+    };
+    const take = () => seen.splice(0);
+
+    leaveAndReturn(false);
+    assert.deepEqual(take(), [{ rereading: false }]);
+
+    leaveAndReturn(true);
+    state.es = socket();
+    lifecycle.resyncAfterHello(60_000, true);
+    assert.deepEqual(take(), [], "the replay may still bring turns this window missed");
+    lifecycle.onSinceReplay('{"covered":true}');
+    assert.deepEqual(take(), [{ rereading: false }]);
+
+    leaveAndReturn(true);
+    state.es = socket();
+    lifecycle.resyncAfterHello(60_000, true);
+    lifecycle.onSinceReplay('{"covered":false}');
+    assert.deepEqual(take(), ["resync", { rereading: true }]);
+
+    leaveAndReturn(true);
+    lifecycle.noteDropped();
+    state.es = socket();
+    lifecycle.resyncAfterHello(60_000);
+    assert.deepEqual(take(), ["resync", { rereading: true }]);
+
+    lifecycle.resyncAfterHello(1_000); // a drop while the page is in view is no return
+    assert.deepEqual(take(), ["resync"]);
+  } finally {
+    for (const [name, value] of Object.entries(originals)) set(name, value);
+  }
+});
+
 test("a page retries every few seconds for the first minute of an outage, then backs off", () => {
   const delays = Array.from({ length: 17 }, (_, attempt) => reconnectDelayMs(attempt));
   assert.deepEqual(delays.slice(0, 4), [1000, 2000, 4000, 4000]);

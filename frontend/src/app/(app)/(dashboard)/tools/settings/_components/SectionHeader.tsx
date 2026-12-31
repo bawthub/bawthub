@@ -17,7 +17,7 @@ export default function SectionHeader({
   className,
 }: {
   title: string;
-  description?: string;
+  description?: ReactNode;
   rightSlot?: ReactNode;
   className?: string;
 }) {

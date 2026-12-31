@@ -1,0 +1,37 @@
+name = "bawthub-push-relay"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+
+# BLOCKED, APPLE_KEY_ID and APPLE_TEAM_ID are set on the deployed Worker, and a
+# deploy leaves them alone. APPLE_KEY is a secret.
+keep_vars = true
+
+# The app promises that nothing is logged. Cloudflare turns logs on for a new
+# Worker unless this says no.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "APPLE_TOKEN"
+class_name = "AppleToken"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AppleToken"]
+
+[[ratelimits]]
+name = "SENDER_LIMIT"
+namespace_id = "476601"
+simple = { limit = 300, period = 60 }
+
+[[ratelimits]]
+name = "PHONE_LIMIT"
+namespace_id = "476602"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "RING_LIMIT"
+namespace_id = "476603"
+simple = { limit = 3, period = 60 }

@@ -100,24 +100,27 @@ export function EndpointPickerList({
         return (
           <section key={section.key} className="mb-1.5">
             <div className="sticky top-0 z-[1] rounded-lg bg-slate-900 px-2 py-1.5">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-start gap-1.5">
                 <ProviderIcon provider={section.provider} size={15} />
-                {section.account ? (
-                  <span className="truncate text-label font-medium text-white/90">{section.account}</span>
-                ) : null}
-                <span
-                  className={section.account
-                    ? "truncate text-caption text-white/45"
-                    : "truncate text-caption font-medium uppercase tracking-wide"}
-                  style={section.account ? undefined : { color: `color-mix(in srgb, ${meta.accent} 80%, white)` }}
-                >
-                  {section.label}
-                </span>
-                <EligibilityDot eligibility={section.eligibility} />
-                {value !== null && section.endpoints.some((endpoint) => endpoint.id === value) ? (
-                  <span className="shrink-0 rounded-full bg-emerald-400/15 px-1.5 text-caption text-emerald-200">current</span>
-                ) : null}
-                <span className="ml-auto text-caption tabular-nums text-white/25">{section.endpoints.length}</span>
+                {/* Wraps: the end of a long account name can be all that tells two apart. */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
+                  {section.account ? (
+                    <span className="min-w-0 text-label font-medium text-white/90 [overflow-wrap:anywhere]">{section.account}</span>
+                  ) : null}
+                  <span
+                    className={section.account
+                      ? "truncate text-caption text-white/65"
+                      : "truncate text-caption font-medium uppercase tracking-wide"}
+                    style={section.account ? undefined : { color: `color-mix(in srgb, ${meta.accent} 80%, white)` }}
+                  >
+                    {section.label}
+                  </span>
+                  <EligibilityDot eligibility={section.eligibility} />
+                  {value !== null && section.endpoints.some((endpoint) => endpoint.id === value) ? (
+                    <span className="shrink-0 rounded-full bg-emerald-400/15 px-1.5 text-caption text-emerald-200">current</span>
+                  ) : null}
+                </div>
+                <span className="shrink-0 text-caption tabular-nums text-white/25">{section.endpoints.length}</span>
               </div>
               {account?.key ? <KeyCredit account={account} /> : null}
               {reason ? (

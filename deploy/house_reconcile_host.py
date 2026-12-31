@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import re
+import socket
 import subprocess
 import tempfile
 import time
@@ -16,11 +18,58 @@ import uuid
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener
+from urllib.request import (
+    HTTPHandler,
+    HTTPSHandler,
+    ProxyHandler,
+    Request,
+    build_opener,
+)
 
 from house_reconcile import House, NoRedirect, apply, desired_ids, plan
 
 SERVICE = re.compile(r"house-(h[1-9][0-9]*)\Z")
+
+
+class Loopback(HTTPHandler, HTTPSHandler):
+    """Connects to this host. The Host header and the certificate check keep
+    the address's own name."""
+
+    @staticmethod
+    def pinned(connection):
+        def make(host, **kwargs):
+            made = connection(host, **kwargs)
+            made._create_connection = lambda address, *rest: socket.create_connection(
+                ("127.0.0.1", address[1]), *rest
+            )
+            return made
+
+        return make
+
+    def http_open(self, req):
+        return self.do_open(self.pinned(http.client.HTTPConnection), req)
+
+    def https_open(self, req):
+        return self.do_open(self.pinned(http.client.HTTPSConnection), req)
+
+
+def preview_status(origin):
+    """The preview's HTTP status, or 0 when nothing answers.
+
+    A name published moments ago can still be cached as missing by the resolver
+    here (TASK-4900), and some routers hide names with private addresses. The
+    preview is served on this host, so then ask it directly.
+    """
+    for handlers in ((), (ProxyHandler({}), Loopback())):
+        try:
+            opener = build_opener(NoRedirect(), *handlers)
+            with opener.open(Request(origin, method="GET"), timeout=10) as response:
+                return response.status
+        except HTTPError as exc:
+            return exc.code
+        except OSError:
+            continue
+    return 0
 
 
 def run(command, payload=None, env=None):
@@ -607,16 +656,7 @@ class Host:
                     # preview port, so health and lease are the whole check.
                     if not self.settings.get("preview_probe", True):
                         return
-                    try:
-                        opener = build_opener(NoRedirect())
-                        with opener.open(
-                            Request(self.origins[house], method="GET"), timeout=10
-                        ) as response:
-                            code = response.status
-                    except HTTPError as exc:
-                        code = exc.code
-                    except OSError:
-                        code = 0
+                    code = preview_status(self.origins[house])
                     if code in {200, 301, 302, 303, 307, 308, 401}:
                         return
             if time.monotonic() >= deadline:

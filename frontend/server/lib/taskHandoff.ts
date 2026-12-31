@@ -20,6 +20,11 @@
  * The delivery's receipt is the one every dispatch keeps (taskDispatchDelivery.ts):
  * refused or never started, the card goes back to QUEUED with the reason. A
  * send that provably never arrived is pending again and goes out once more.
+ *
+ * TASK-4789: a bot already on the card gets no notice. Its running turn is on
+ * it: nothing is sent. Its turn links to it while a notice waits (say, one the
+ * assigner's own message started): the notice is withdrawn. A message still on
+ * its way settles nothing, since it may be cancelled or never start work.
  */
 
 import { randomUUID } from "node:crypto";
@@ -30,8 +35,9 @@ import { prisma } from "./prisma";
 import { llmFetch } from "./llmFetch";
 import { resolveLlmUrl } from "./llmUrl";
 import { publicErrorText } from "./publicError";
-import { recordQueuedTaskDispatch, recordRefusedDispatch, submitTaskDispatchDelivery, SYSTEM_AUTHOR } from "./taskDispatchDelivery";
+import { recordQueuedTaskDispatch, recordRefusedDispatch, reconcileTaskDispatchDelivery, submitTaskDispatchDelivery, SYSTEM_AUTHOR } from "./taskDispatchDelivery";
 import { onTaskMoved, TaskUpdateHandler, type TaskStanding, type TaskWriteContext } from "./taskWrites/handler";
+import { runningTurnCard, type LlmTarget } from "./turnTasks";
 import { OWNER_ROW } from "./auth/bootstrap";
 import { userDirectory, UserDirectoryUnavailable, type UserDirectory } from "./identity/userDirectory";
 
@@ -77,6 +83,8 @@ export type HandoffResult =
   | { state: "delivered"; botId: string; deliveryId: string }
   | { state: "queued_behind"; botId: string; behind: string }
   | { state: "held"; botId: string }
+  /** No notice needed: the bot's running turn is on the card. */
+  | { state: "already_on_it"; botId: string }
   | { state: "failed"; botId: string; reason: string };
 
 export interface AssignmentChange {
@@ -164,7 +172,8 @@ interface Chosen {
   assigner: Actor | null; userId: string | null;
 }
 
-type Decision = { kind: "deliver"; task: Chosen } | { kind: "busy"; behind: string } | { kind: "none" };
+type Waiting = { id: string; shortId: string };
+type Decision = { kind: "deliver"; task: Chosen } | { kind: "busy"; behind: string; focus: Waiting } | { kind: "none" };
 
 /** Pick and claim this bot's next handoff under the bot's advisory lock. */
 async function claimNext(botId: string, ownerId: string | null, focusTaskId?: string): Promise<Decision> {
@@ -189,8 +198,10 @@ async function claimNext(botId: string, ownerId: string | null, focusTaskId?: st
     let next = pending.find((c) => c.status === "IN_PROGRESS");
     if (!next) {
       if (busy.length > 0) {
-        const focus = pending.some((c) => c.id === focusTaskId);
-        return focus ? { kind: "busy", behind: busy[0].shortId } as const : { kind: "none" } as const;
+        const focus = pending.find((c) => c.id === focusTaskId);
+        return focus
+          ? { kind: "busy", behind: busy[0].shortId, focus } as const
+          : { kind: "none" } as const;
       }
       next = [...pending].sort(byHandoffOrder)[0];
     }
@@ -221,6 +232,20 @@ export function handoffMessage(task: { shortId: string; title: string }, assigne
   ].join(" ");
 }
 
+/** TASK-4789: whether the bot's running turn is on this card. False when llm-bawt can't be read: an extra notice beats a card nobody told the bot about. */
+async function turnIsOn(botId: string, card: Waiting, target: LlmTarget): Promise<boolean> {
+  const { ref } = await runningTurnCard(botId, target);
+  return ref === card.shortId || ref === card.id;
+}
+
+/** Drop the claim a handoff took, if the card still holds it: the bot has the card, so no dead delivery may requeue it. */
+async function releaseHandoffClaim(ctx: TaskWriteContext, taskId: string, botId: string, claimId: string): Promise<void> {
+  await ctx.writeStatus({
+    taskId, data: { status: "IN_PROGRESS", dispatchClaimId: null },
+    guard: { status: "IN_PROGRESS", agentBotId: botId, dispatchClaimId: claimId },
+  });
+}
+
 export interface PumpOptions {
   /** The card this write assigned, so its result is reported even while it waits. */
   focusTaskId?: string;
@@ -238,8 +263,25 @@ export interface PumpOptions {
 export async function pumpHandoffs(botId: string, options: PumpOptions = {}): Promise<HandoffResult | null> {
   const decision = await claimNext(botId, options.ownerId ?? await handoffAuthor(), options.focusTaskId);
   if (decision.kind === "none") return null;
-  if (decision.kind === "busy") return { state: "queued_behind", botId, behind: decision.behind };
+  const target = { llmUrl: options.llmUrl, fetchImpl: options.fetchImpl };
+  if (decision.kind === "busy") {
+    if (!await turnIsOn(botId, decision.focus, target)) return { state: "queued_behind", botId, behind: decision.behind };
+    await TaskUpdateHandler.run({ actorType: "bot", actorId: botId }, async (ctx) => {
+      await settlePendingHandoff(ctx, decision.focus.id, botId);
+      await ctx.startWork(decision.focus.id);
+    });
+    return { state: "already_on_it", botId };
+  }
   const { task } = decision;
+  if (await turnIsOn(botId, task, target)) {
+    await TaskUpdateHandler.run(HANDOFF_ACTOR, async (ctx) => {
+      await releaseHandoffClaim(ctx, task.id, botId, task.triggerMessageId);
+      await ctx.record({ type: "task.handoff_claimed", taskId: task.id, projectId: task.projectId, meta: { botId } });
+    });
+    return options.focusTaskId && options.focusTaskId !== task.id
+      ? { state: "queued_behind", botId, behind: task.shortId }
+      : { state: "already_on_it", botId };
+  }
   const { userId, triggerMessageId } = task;
   // TASK-3136: authored by whoever assigned this card (recorded on its marker),
   // not by the write that happened to free the bot.
@@ -342,21 +384,54 @@ export function staleHandoffBot(
  */
 export async function withdrawStaleDelivery(
   taskId: string, botId: string,
-  options: { llmUrl?: string; fetchImpl?: typeof fetch; db?: Db } = {},
+  options: LlmTarget & { db?: Db } = {},
 ): Promise<string | null> {
-  const row = await (options.db ?? prisma).agentActivity.findFirst({
+  const receipt = await latestDispatchReceipt(options.db ?? prisma, taskId, botId);
+  return receipt ? cancelDelivery(receipt.deliveryId, options) : null;
+}
+
+/** The last delivery this card sent the bot, while its receipt says it is still waiting. */
+async function latestDispatchReceipt(db: Db, taskId: string, botId: string): Promise<(Record<string, unknown> & { deliveryId: string }) | null> {
+  const row = await db.agentActivity.findFirst({
     where: { taskId, type: "task.dispatch_delivery", meta: { path: ["botId"], equals: botId } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { meta: true },
   });
-  const { deliveryId, status } = (row?.meta ?? {}) as { deliveryId?: unknown; status?: unknown };
-  if (typeof deliveryId !== "string" || !deliveryId || status !== "queued") return null;
+  const meta = (row?.meta ?? {}) as Record<string, unknown>;
+  const { deliveryId, status } = meta;
+  return typeof deliveryId === "string" && deliveryId && status === "queued" ? { ...meta, deliveryId } : null;
+}
+
+/** Its id once cancelled; null when it already started (409) or is gone (404). `quiet` sends its sender no notice. */
+async function cancelDelivery(deliveryId: string, options: LlmTarget & { quiet?: boolean }): Promise<string | null> {
   const base = (options.llmUrl ?? await resolveLlmUrl()).replace(/\/+$/, "");
   const res = await llmFetch(null,
-    `${base}/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/cancel`,
+    `${base}/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/cancel${options.quiet ? "?notify=false" : ""}`,
     { method: "POST", timeoutMs: 10_000, fetchImpl: options.fetchImpl },
   );
   return res.ok ? deliveryId : null;
+}
+
+/**
+ * TASK-4789: the assignee linked its running turn to the card, so a notice of
+ * it still waiting would only start an empty turn. Withdraw the notice and
+ * keep the card with the bot. The turn the notice itself started (known by its
+ * trigger message: a delivery's turn links without a turn id), and any
+ * dispatch a person asked for, are left alone.
+ */
+export async function withdrawOvertakenHandoff(
+  taskId: string, botId: string, turnTriggerMessageId: string, options: LlmTarget = {},
+): Promise<string | null> {
+  const receipt = await latestDispatchReceipt(prisma, taskId, botId);
+  if (!receipt || receipt.origin !== "handoff" || receipt.triggerMessageId === turnTriggerMessageId.toLowerCase()) return null;
+  const { claimId, deliveryId } = receipt;
+  // First the claim, then the delivery: a cancelled delivery with its claim requeues the card.
+  if (typeof claimId === "string") {
+    await TaskUpdateHandler.run(HANDOFF_ACTOR, (ctx) => releaseHandoffClaim(ctx, taskId, botId, claimId));
+  }
+  const withdrawn = await cancelDelivery(deliveryId, { ...options, quiet: true });
+  if (withdrawn) await reconcileTaskDispatchDelivery(taskId);
+  return withdrawn;
 }
 
 /**

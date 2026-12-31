@@ -1,4 +1,5 @@
 // The call engine, mounted on a fake socket: starting a call, hanging up, and losing the connection.
+import type { Speaker } from "@/lib/wire/voice";
 import { FakeSocket } from "./fakeSocketRig";
 import { win } from "@/lib/testing/dom";
 import assert from "node:assert/strict";
@@ -9,6 +10,8 @@ import { createRoot, type Root } from "react-dom/client";
 /** What the browser would have been asked to do, in order. */
 let log: string[] = [];
 let microphone = true;
+/** Errors the next attempts to open the call's audio end with. */
+let stoppedAudio: Error[] = [];
 
 const outputAnalyserRef = { current: null as unknown };
 const callContext = {
@@ -19,7 +22,7 @@ const callContext = {
 };
 const processor = { current: null as unknown };
 const audio = {
-  setupAudio: async () => { log.push("audio ready"); processor.current = { outputAnalyser: {}, micAnalyser: null }; },
+  setupAudio: async () => { if (stoppedAudio.length) throw stoppedAudio.shift(); log.push("audio ready"); processor.current = { outputAnalyser: {}, micAnalyser: null }; },
   startInput: () => { log.push("mic sending"); },
   shutdownAudio: () => { if (processor.current) log.push("mic closed"); processor.current = null; },
   audioProcessor: processor,
@@ -35,6 +38,8 @@ let recorded: (page: Uint8Array) => void = () => {};
 mock.module("./useAudioProcessor", { namedExports: { useAudioProcessor: (onRecorded: typeof recorded) => { recorded = onRecorded; return audio; } } });
 mock.module("./useMicrophoneAccess", { namedExports: { useMicrophoneAccess: () => microphoneAccess } });
 mock.module("./chat/voice/stopPlaybackForCall", { namedExports: { stopPlaybackForCall: () => { log.push("playback stopped"); } } });
+let handover: unknown = null;
+mock.module("./nativeShell/callHandover", { namedExports: { handsOverCalls: () => handover !== null, takeCallHandover: async () => { log.push("handover"); return handover; } } });
 mock.module("./avatar/useAnimationCatalog", { namedExports: { useAvatarAnimations: () => noAnimations } });
 
 let useVoiceCallEngine: typeof import("./useVoiceCallEngine").useVoiceCallEngine;
@@ -77,6 +82,7 @@ function Engine() {
 beforeEach(async () => {
   log = [];
   microphone = true;
+  stoppedAudio = [];
   historyReads = [];
   FakeSocket.all = [];
   useNotificationStore.getState().clear();
@@ -125,6 +131,20 @@ test("a refused microphone starts no call and says why", async () => {
   assert.match(notices().join(), /Microphone access failed/);
 });
 
+test("page audio the phone keeps stopped is built once more; a second failure says what to do (TASK-4862)", async () => {
+  const { PageAudioStopped } = await import("./nativeShell/handsFree");
+  const stopped = () => new PageAudioStopped({ state: "suspended", frames: 30, resume: "no answer" });
+  stoppedAudio = [stopped(), stopped(), new Error("never reached")];
+  await act(async () => { assert.equal(await engine.startCall(), false); });
+  assert.equal(stoppedAudio.length, 1, "two attempts");
+  assert.equal(FakeSocket.all.length, 0);
+  assert.match(notices().join(), /Close BawtHub from the app switcher/);
+  useNotificationStore.getState().clear();
+  stoppedAudio = [stopped()];
+  await startCall();
+  assert.deepEqual(notices(), []);
+});
+
 test("hanging up closes the socket and the mic, reloads the chat, and reports no failure", async () => {
   const socket = await startCall();
   log = [];
@@ -162,6 +182,13 @@ async function liveCall(t: TestContext): Promise<FakeSocket> {
   await act(async () => socket.receive({ type: "session.updated" }));
   log = [];
   return socket;
+}
+async function liveCallFrom(t: TestContext) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
+  const socket = await startCall();
+  const during = log;
+  await act(async () => socket.receive({ type: "session.updated" }));
+  return { socket, log: during };
 }
 const later = (t: TestContext, ms: number) => act(async () => { t.mock.timers.tick(ms); });
 /** Answer the newest dial, up to the server's setup. */
@@ -261,6 +288,19 @@ test("words in review when the call drops go back once; words waiting for an upl
   await act(async () => third.drop(1006));
   await later(t, 0);
   assert.equal(sessionOf(await answer()).resumed?.unsent_text, "");
+});
+
+test("TASK-4805: a call taken over from the phone's call screen goes on with its words, once", async (t) => {
+  handover = { from_page: "phone", unsent_text: "remind me to", last_response: "seen", heard_words: 3 };
+  t.after(() => { handover = null; });
+  const first = await liveCallFrom(t);
+  assert.deepEqual(first.log, ["playback stopped", "mic asked", "audio ready", "handover", "in call", "mic sending"], "asked once the mic is open, before anything is sent");
+  assert.deepEqual(sessionOf(first.socket).resumed, handover);
+  assert.equal(useVoiceCallControls.getState().liveUserText, "remind me to");
+  await act(async () => first.socket.receive({ type: "bawthub.call_resumed", last_response: "seen", words_sent: false }));
+  await act(async () => first.socket.drop(1012));
+  await later(t, 0);
+  assert.deepEqual(sessionOf(await answer()).resumed, { unsent_text: "remind me to", last_response: "seen", heard_words: null }, "a later drop is this page's own");
 });
 
 test("a second drop asks only about replies after the ones the first resume accounted for", async (t) => {
@@ -435,6 +475,9 @@ test("TASK-4692: each line of Narrator's collects its words under its saved id",
   await act(async () => socket.receive({ type: "response.created", event_id: "3" }));
   await says("Bye.", "lv-2");
   assert.deepEqual([line()!.id, line()!.text], ["lv-2", "Bye."]);
+  // TASK-4751: words with no line of their own are the reply's, not more of the line before.
+  await says("Everything in full.", "");
+  assert.deepEqual([line()!.text, line()!.over], ["Bye.", true]);
 });
 
 test("TASK-4330: a failed turn stays marked until its failure is told or it is the caller's turn", async (t) => {
@@ -571,27 +614,27 @@ test("the call speaks at its bot's own speed, and blank is the voice's again", a
 });
 
 test("who speaks is this call's own: asked for, sent again on a reconnect, gone with the bot", async (t) => {
-  const sentNarrator = (s: FakeSocket) => s.sent.filter((m) => m.type === "session.update" && "narrator" in (m.session as object)).map((m) => (m.session as Record<string, unknown>).narrator);
+  const sentSpeaker = (s: FakeSocket) => s.sent.filter((m) => m.type === "session.update" && "speaker" in (m.session as object)).map((m) => (m.session as Record<string, unknown>).speaker);
   const socket = await liveCall(t);
-  assert.deepEqual(sentNarrator(socket), [null], "the bot's own setting");
-  const { setNarrator } = engine;
-  const told = (on: boolean, error = "") => act(async () => socket.receive({ type: "bawthub.narrator", on, error }));
-  const refused = assert.rejects(setNarrator(true), /can't start/);
-  await told(false, "OpenAI Narrator can't start right now.");
+  assert.deepEqual(sentSpeaker(socket), [null], "the bot's own setting");
+  const { setSpeaker } = engine;
+  const told = (speaker: Speaker, error = "") => act(async () => socket.receive({ type: "bawthub.speaker", speaker, error }));
+  const refused = assert.rejects(setSpeaker("openai"), /can't start/);
+  await told("bot", "OpenAI Narrator can't start right now.");
   await refused;
-  const done = setNarrator(true);
-  await told(true);
+  const done = setSpeaker("openai");
+  await told("openai");
   await done;
-  assert.equal(useVoiceCallControls.getState().narrator, true);
-  assert.deepEqual(sentNarrator(socket), [null, true, true]);
+  assert.equal(useVoiceCallControls.getState().speaker, "openai");
+  assert.deepEqual(sentSpeaker(socket), [null, "openai", "openai"]);
 
   await act(async () => socket.drop(1006));
   await later(t, 0);
   const again = await answer();
-  assert.deepEqual(sentNarrator(again), [true]);
-  await act(async () => again.receive({ type: "bawthub.narrator", on: true, error: "" }));
-  assert.equal(useVoiceCallControls.getState().narrator, true);
-  const waiting = assert.rejects(setNarrator(false), /another bot/);
+  assert.deepEqual(sentSpeaker(again), ["openai"]);
+  await act(async () => again.receive({ type: "bawthub.speaker", speaker: "openai", error: "" }));
+  assert.equal(useVoiceCallControls.getState().speaker, "openai");
+  const waiting = assert.rejects(setSpeaker("bot"), /another bot/);
   await moveCall(again, "s1", "second");
   await waiting;
 });

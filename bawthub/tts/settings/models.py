@@ -342,11 +342,17 @@ class PocketSettings(_Settings):
         return self
 
 
+MIN_SPEED = 0.8
+MAX_SPEED = 1.5
+
+
 class PlaybackSettings(_Settings):
-    """Browser-side playback (WebAudio GainNode) — never touches the engine."""
+    """How every engine's speech is played; never needs an engine restart."""
 
     # Makeup gain for chat voice output; Moshi PCM peaks well below full-scale.
     chat_output_gain: float = Field(default=2.6, ge=0.5, le=4.0)
+    # TASK-4962: the speech speed of every bot and voice with none of its own.
+    speech_speed: float = Field(default=1.0, ge=MIN_SPEED, le=MAX_SPEED)
 
 
 # ---------------------------------------------------------------------------
@@ -356,10 +362,6 @@ class PlaybackSettings(_Settings):
 
 class _VoiceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-MIN_SPEED = 0.8
-MAX_SPEED = 1.5
 
 
 class MoshiMixSource(BaseModel):
@@ -377,7 +379,8 @@ class MoshiVoiceConfig(_VoiceConfig):
     # TASK-3472: a mixed voice. Its embedding is blended from these source
     # voices on each request (moshi_mix), so path_on_server is only an id.
     mix: list[MoshiMixSource] | None = None
-    # TASK-3838: playback speed at the same pitch; None is normal speed.
+    # TASK-3838: playback speed at the same pitch; None follows
+    # PlaybackSettings.speech_speed, so 1.0 is a choice of its own.
     speed: float | None = Field(default=None, ge=MIN_SPEED, le=MAX_SPEED)
     # TASK-4742: said by whoever saved the voice; wins over the scan's label.
     gender: Literal["female", "male"] | None = None

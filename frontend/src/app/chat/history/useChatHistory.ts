@@ -20,6 +20,7 @@ import { useRestartHistoryRecovery } from "./useRestartHistoryRecovery";
 import { useLongGapHistoryRebase } from "./useLongGapHistoryRebase";
 import { useAnchorCurtainLifecycle } from "./useAnchorCurtainLifecycle";
 import { oldestForPage, resolveRecentHistory } from "./rebaseRecentTail";
+import { rowsNotInRead } from "./rowsNotInRead";
 import { useChatStore, type Message } from "../useChatStore";
 import { normalizeHistoryPayload, parseHistoryScope } from "./normalize";
 import { refreshHistoryAuthorPresentations } from "./refreshAuthorPresentations";
@@ -27,11 +28,10 @@ import { runResumeScan } from "./resumeScan";
 import { backfillFromTurnLogs } from "./turnLogBackfill";
 import { HISTORY_PAGE_SIZE, HISTORY_INITIAL_MAX_MESSAGES } from "./constants";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
-import type { ChatScrollMode } from "../viewport/useChatScrollLock";
+import type { ChatScrollMode } from "../viewport/scrollSnapshot";
 import type { HistoryPageOutcome } from "../viewport/promptSeek";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { hydrateOrdinaryQueuedDeliveries } from "../turns/hydrateOrdinaryQueuedDeliveries";
-import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import { repaintHeldSends } from "../stream/appDownHold";
 import { toEpochSeconds } from "@/lib/dates";
 import { notify } from "@/lib/notifications/notify";
@@ -169,6 +169,8 @@ export function useChatHistory({
       setPendingActivityByMessageId({});
       setIsLoadingHistory(true);
     }
+    const notInRead = rowsNotInRead(selectedBot,
+      () => chatStreamRef.current.getStreamsForBot(selectedBot).map((stream) => stream.userMessageId));
 
     try {
       const requestedLimit = HISTORY_PAGE_SIZE;
@@ -244,8 +246,7 @@ export function useChatHistory({
         scopeMatches: lastLoadedScopeKeyRef.current === `${selectedBot}::${selectedUser || "*"}::${sessionId ?? "-"}`,
         hasMore: nextHasMore, oldest: nextOldestTimestamp,
         previousHasMore: previous.hasMore, previousOldest: previous.oldestTimestamp,
-        isPendingLocal: (message) => message.role === "user" && !!message.id
-          && useOrdinaryQueuedDeliveries.getState().messages[message.id]?.botId === selectedBot,
+        ...notInRead,
       });
       nextHasMore = resolvedHasMore;
       nextOldestTimestamp = resolvedOldest;
@@ -330,7 +331,7 @@ export function useChatHistory({
         setHistoryPrimed(true);
       });
     }
-  }, [owner, selectedBot, selectedUser, sessionId, conversationScope, fetchToolActivity, unlockAndFollow, followBottom, suppressResumeRef, isAgentBotRef, lastBackgroundSyncRef, setPendingActivityByMessageId]);
+  }, [owner, selectedBot, selectedUser, sessionId, conversationScope, fetchToolActivity, unlockAndFollow, followBottom, suppressResumeRef, isAgentBotRef, chatStreamRef, lastBackgroundSyncRef, setPendingActivityByMessageId]);
 
   const takeDeferredGapRebase = useLongGapHistoryRebase({
     selectedBot, selectedUser, anchorMessageId, chatStreamRef, loadRecentHistory,

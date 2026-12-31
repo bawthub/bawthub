@@ -35,13 +35,24 @@ test("does not loop when the canonical origin is itself loopback", () => {
   assert.equal(canonicalRedirectTarget(page, "https://localhost:8443"), null);
 });
 
-test("middleware redirects a localhost page and serves the edge-forwarded one", async () => {
+test("middleware moves a localhost page only if the HTTPS address answers its browser", async () => {
   const app = new Hono();
   app.use("*", canonicalOriginRedirect(CANON));
   app.get("*", (c) => c.text("page"));
   const r = await app.request("http://localhost:3000/settings?x=1", { headers: { host: "localhost:3000", "sec-fetch-mode": "navigate" } });
-  assert.equal(r.status, 302);
-  assert.equal(r.headers.get("location"), `${CANON}/settings?x=1`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  const body = await r.text();
+  assert.ok(body.includes(`icon.src = "${CANON}/icon-192.png?check="`));
+  assert.ok(body.includes(`location.replace("${CANON}/settings?x=1" + location.hash)`));
+  // It didn't answer: the page is served here, and nothing sends it away again.
+  const stay = await app.request("http://localhost:3000/settings?x=1", {
+    headers: { host: "localhost:3000", "sec-fetch-mode": "navigate", cookie: "bawthub-stay-local=1" },
+  });
+  assert.equal(await stay.text(), "page");
+  // The address people type can't add script to the page.
+  const odd = await app.request("http://localhost:3000/a?x=</script><script>\"&", { headers: { host: "localhost:3000", "sec-fetch-mode": "navigate" } });
+  assert.equal((await odd.text()).split("<script>").length, 2);
   const edge = await app.request("http://bawthub.example.test:8443/settings", {
     headers: { host: "bawthub.example.test:8443", "x-forwarded-proto": "https" },
   });

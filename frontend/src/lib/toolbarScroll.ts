@@ -1,21 +1,22 @@
-// Drag a sideways-scrolling toolbar with the mouse (TASK-3777). Touch pans
-// natively; a mouse without a sideways wheel has only the thin scrollbar.
+// Drag a sideways-scrolling row (a toolbar, Home's bots) with the mouse
+// (TASK-3777). Touch pans natively; a mouse without a sideways wheel has only
+// the thin scrollbar.
 
 import { useRef, type DragEvent, type MouseEvent, type PointerEvent } from "react";
+import { MOUSE_DRAG_START_PX } from "./mouseDragStart";
 
-/** Movement before a press becomes a drag, so a click on a control stays a click. */
-const DRAG_START_PX = 6;
-
-/** React events also bubble here from popovers portaled out of the toolbar; those are not ours. */
+/** React events also bubble here from popovers portaled out of the row; those are not ours. */
 const inside = (event: { currentTarget: HTMLElement; target: EventTarget }) =>
   event.currentTarget.contains(event.target as Node);
 
+/** Spread on the scrolling element, which has `data-dragging` while it is dragged. */
 export function useMouseDragScroll() {
   const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null);
   const swallowClick = useRef(false);
-  const end = () => {
+  const end = (event: PointerEvent<HTMLElement>) => {
     swallowClick.current = Boolean(drag.current?.moved);
     drag.current = null;
+    delete event.currentTarget.dataset.dragging;
   };
   return {
     onPointerDown(event: PointerEvent<HTMLElement>) {
@@ -33,13 +34,15 @@ export function useMouseDragScroll() {
       if (!state) return;
       if (event.buttons === 0) {
         drag.current = null;
+        delete event.currentTarget.dataset.dragging;
         return;
       }
       const moved = event.clientX - state.x;
       if (!state.moved) {
-        if (Math.abs(moved) < DRAG_START_PX) return;
+        if (Math.abs(moved) < MOUSE_DRAG_START_PX) return;
         state.moved = true;
         event.currentTarget.setPointerCapture(event.pointerId);
+        event.currentTarget.dataset.dragging = "";
       }
       event.currentTarget.scrollLeft = state.start - moved;
     },

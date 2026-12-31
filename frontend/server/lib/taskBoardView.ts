@@ -33,6 +33,8 @@ export interface BoardSourceTask {
   focusedAt: Date | null;
   archivedAt: Date | null;
   updatedAt: Date;
+  /** Absent where the caller doesn't filter by it. */
+  labels?: string[];
   blockedReason: string | null;
   waitingOn: string | null;
   waitingReason: string | null;
@@ -57,6 +59,8 @@ export interface BoardTaskRow {
   focusRank: number | null;
   archivedAt: string | null;
   updatedAt: string;
+  /** Absent on a card without any. */
+  labels?: string[];
   blockedReason: string | null;
   /** Present only on REVIEW rows: when it entered REVIEW, which identifies that round. */
   statusSince?: string | null;
@@ -163,6 +167,7 @@ function sourceRow(t: BoardSourceTask): SourceRow {
     // TASK-2115: the "Waiting on" filter reads it.
     waitingOn: t.waitingOn,
     count: t.count,
+    labels: t.labels,
     source: t,
   };
 }
@@ -205,6 +210,7 @@ function laneView(
       archivedAt: iso(t.archivedAt),
       updatedAt: t.updatedAt.toISOString(),
       blockedReason: t.blockedReason,
+      ...(t.labels?.length && { labels: t.labels }),
       ...(t.coordinatorBotId && { coordinatorBotId: t.coordinatorBotId }),
       ...(t.status === "REVIEW" && { statusSince: iso(t.statusSince) }),
       ...(t.status === "WAITING" && {

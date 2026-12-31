@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { groupByGender, type VoiceGender } from "@/app/chat/voice/voiceTags";
 import { providersApi, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { requestJson } from "@/lib/apiClient";
@@ -17,13 +17,13 @@ export interface LiveVoiceOptions {
 /** The connection live calls use. A ChatGPT or Codex sign-in can't run them. */
 export const LIVE_VOICE_PROVIDER = "openai-api";
 
-export function useLiveVoiceOptions() {
-  return useQuery({
-    queryKey: ["live-voice-options"],
-    queryFn: () => requestJson<LiveVoiceOptions>("/api/chat/proxy/v1/live-voice/options"),
-    staleTime: Infinity,
-  });
-}
+export const liveVoiceOptions = queryOptions({
+  queryKey: ["live-voice-options"],
+  queryFn: () => requestJson<LiveVoiceOptions>("/api/chat/proxy/v1/live-voice/options"),
+  staleTime: Infinity,
+});
+
+export const useLiveVoiceOptions = () => useQuery(liveVoiceOptions);
 
 export function liveVoiceAccount(providers: readonly ProviderDescriptor[] | null): ProviderDescriptor | undefined {
   return providers?.find((provider) => provider.id === LIVE_VOICE_PROVIDER);

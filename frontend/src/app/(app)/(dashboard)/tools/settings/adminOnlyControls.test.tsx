@@ -16,6 +16,7 @@ Object.defineProperties(globalThis, {
   EventSource: { configurable: true, value: class { addEventListener() {} removeEventListener() {} close() {} } },
 });
 mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null }); // loads svg files
+mock.module("@/app/chat/stream/useStreamingBotIds", { namedExports: { useStreamingBotIds: () => new Set<string>() } });
 let createRoot: typeof import("react-dom/client").createRoot;
 let McpServersPage: typeof import("./mcp-servers/page").default;
 let HostAccessPage: typeof import("./host-access/page").default;
@@ -95,6 +96,8 @@ const ANSWERS: [string, unknown][] = [
     harness: "chat", endpoint_id: 1, requires_memory: true, tags: ["coder"], default_voice: "voice-1", agent_backend: null, agent_backend_config: null, uses_tools: true,
     toJSON() { return { ...this, ...profileNow, toJSON: undefined }; } }],
   ["harness=claude-code", { endpoints: [{ id: 9, model_key: "sample-backup", display_name: "Sample backup", access_path_key: "sample" }] }],
+  ["/v1/narrator-model", { model: "sample-fast@anthropic-api-2", source: "haiku", why_none: null }],
+  ["job=narrator", { endpoints: [{ id: 4, model_key: "sample-fast", display_name: "Sample fast", access_path_key: "anthropic-api-2", access_vendor: "anthropic" }] }],
   ["harness=background", { endpoints: [{ id: 3, model_key: "sample-model", display_name: "Sample model", access_path_key: "sample", access_vendor: "sample" }] }],
   ["/api/system/ops/services", { inventoryObservedAt: "2026-01-01T00:00:00Z", catalogFresh: true, services: [{ id: "sample.app", project: "sample", service: "app",
     instances: [{ instanceId: "0123456789abcdef", state: "running", health: null, startedAt: null, restartCount: 0 }],
@@ -129,13 +132,16 @@ const ANSWERS: [string, unknown][] = [
   ["/v1/prompts", { prompts: [samplePrompt], total_count: 1 }],
   ["/v1/config/schema", { groups: ["Sample"], settings: { sample_limit: { storage: "runtime_setting", applies_to: ["chat"], type: "int", default: 5, group: "Sample",
     help: "", label: "Sample limit" },
-    ...Object.fromEntries([["maintenance_model", "Default job model", "sample-model@sample"], ["summarization_model", "Summary model", null]].map(([key, label, value]) => [
+    ...Object.fromEntries([["maintenance_model", "Default job model", "sample-model@sample"], ["summarization_model", "Summary model", null], ["narrator_model", "Narrator model", null]].map(([key, label, value]) => [
       key, { storage: "runtime_setting", applies_to: ["chat"], type: "str", default: value, group: "Sample", help: "", label, ui_widget: "model" }])) } }],
   ["/v1/settings", { settings: [{ scope_type: "global", scope_id: "*", key: "sample_limit", value: 7 },
     { scope_type: "bot", scope_id: "helper", key: "sample_limit", value: 9 }] }],
   ["/v1/integrations", { integrations: [{ id: "email", label: "Email", description: "", auth_method: "credentials", configured: true, connection,
     fields: [{ name: "host", label: "Server", kind: "text", required: true, value: "mail.example.com" }] }] }],
-  ["/v1/providers", { providers: [{ id: "sample", label: "Sample search", auth_methods: ["api_key"], category: "search", connection },
+  ["/v1/providers", { providers: [
+    ...["Home", "Work"].map((name, i) => { const id = i ? "anthropic-api-2" : "anthropic-api";
+      return { id, label: name, auth_methods: ["api_key"], category: "llm", connection, key: { id, provider: "anthropic-api", number: i + 1, name, last4: "0000" } }; }),
+    { id: "sample", label: "Sample search", auth_methods: ["api_key"], category: "search", connection },
     { id: "sample-plan", label: "Sample plan", auth_methods: ["device_oauth"], category: "llm", connection }] }],
 ];
 
@@ -202,9 +208,10 @@ test("Bot secrets and Voices: someone else is told why, not shown an error", asy
   assert.ok((await open(t, <SecretsPage />, true)).controls.includes("Delete sample-key"));
   for (const page of [<SecretsPage key="s" />, <VoicesPage key="v" />]) {
     const other = await open(t, page, false);
-    assert.deepEqual(other.controls, []);
+    // Dictation is each user's own choice, not an admin setting.
+    assert.deepEqual(other.controls, page.key === "s" ? [] : ["Send after I stop speaking"]);
     assert.match(other.text, NOTE);
-    assert.match(other.text, page.key === "s" ? /^Bot secrets.*given to bots/ : /^Voices/, "the page still says what it is");
+    assert.match(other.text, page.key === "s" ? /^Bot secrets.*your bots can use/ : /^Voices/, "the page still says what it is");
   }
 });
 
@@ -295,7 +302,7 @@ test("Bots: someone else reads a bot's profile, and is told what only an admin s
   const other = await open(t, <BotsPage />, false, "/bots?bot=helper");
   onlyFor(admin, other, ["Change avatar", "Upload", "+ Insert", "Talk like a companion", "Summary count", "Add tools", "Web search for Helper",
     "Edit the Coder tag", "Add skill", "sample-model", "Normal voice"]);
-  assert.match(other.text, /Normal voice.*Live callsThe normal voice/);
+  assert.match(other.text, /Normal voice.*Live callsOnly an admin can see this\./);
   assert.match(other.text, /Only an admin can see this bot's instructions\./);
   assert.match(other.text, /Summary countAdmin only/);
   assert.doesNotMatch(other.text, /You are Helper\./);
@@ -330,7 +337,7 @@ test("Bots: a voice picked in chat is the one named, until it is cleared", async
   for (const isAdmin of [true, false]) {
     const page = await open(t, <Prefs><BotsPage /></Prefs>, isAdmin, "/bots?bot=helper");
     assert.match(page.text, /You hear picked-voice, because you picked it for this bot in chat/);
-    assert.match(page.text, isAdmin ? /Calls and read-aloud both use picked-voice, your chat voice\./ : /Live callspicked-voice, your chat voice/);
+    assert.match(page.text, isAdmin ? /reads its whole reply aloud in the normal voice \(picked-voice, your chat voice\)\./ : /Live callsOnly an admin can see this\./);
     const after = await page.press("Clear my chat voice");
     assert.doesNotMatch(after.text, /picked-voice/);
     assert.match(after.text, /\{"second":"kept"\}/, "other bots keep theirs");
@@ -375,6 +382,9 @@ test("System jobs: someone else reads each job, its model and its routing", asyn
   assert.ok(other.controls.includes("View runs"));
   assert.match(other.text, /Default job modelSample model/);
   assert.match(other.text, /Summary modelinherits defaultSample model/);
+  // Unset, Narrator names the model it will use and whose key that is (TASK-4751).
+  assert.match(other.text, /Narrator modelDefault: Sample fast · Work/);
+  assert.ok(admin.controls.some((label) => label === "Default: Sample fast · Work"));
   assert.match(other.text, /Every 30 minutes/);
   assert.match(other.text, NOTE);
 });

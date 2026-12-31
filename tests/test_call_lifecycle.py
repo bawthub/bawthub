@@ -264,6 +264,7 @@ async def test_a_call_that_fails_its_opening_check_leaves_no_stt_open(
             send_text=AsyncMock(),
             close=AsyncMock(),
             query_params={},
+            headers={},
         )
         await asyncio.wait_for(ws.websocket_route(cast(WebSocket, socket)), 5)
         await asyncio.sleep(0.2)  # a redial would land after the route returned
@@ -310,6 +311,7 @@ async def test_a_caller_past_the_limit_is_told_at_once(
         send_text=AsyncMock(),
         close=AsyncMock(),
         query_params={"page": "new"},
+        headers={},
     )
     await asyncio.wait_for(ws.websocket_route(cast(WebSocket, socket)), 1)
     socket.accept.assert_awaited_once()
@@ -330,6 +332,7 @@ async def test_a_redial_takes_its_dropped_calls_place_on_a_full_server(
         send_text=AsyncMock(),
         close=AsyncMock(),
         query_params={"page": "page"},
+        headers={},
     )
     task = asyncio.current_task()
     assert task is not None

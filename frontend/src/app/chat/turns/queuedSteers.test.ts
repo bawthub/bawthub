@@ -171,7 +171,7 @@ test("a spoken message gets the typed row and controls from its queued event (TA
   const spoken = { ...event("queued"), turn_id: "turn-call", origin: "bot", user_authored: true, can_escalate: true, can_cancel: true };
   store.lifecycle(spoken);
   assert.deepEqual(useQueuedSteers.getState().messages[id], {
-    botId: "caid", userId: "operator", turnId: "turn-call", state: "queued", canEscalate: true, canCancel: true,
+    botId: "caid", userId: "operator", turnId: "turn-call", state: "queued", canEscalate: true, canCancel: true, spoken: true,
   });
   store.interrupting(id);
   store.lifecycle({ ...event("started"), origin: "bot" });

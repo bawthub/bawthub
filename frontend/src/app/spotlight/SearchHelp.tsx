@@ -67,9 +67,15 @@ export default function SearchHelp({ state, onState, onInsert, exampleBot, short
       <table className="mb-3 w-full text-label"><tbody>
         {row("Locations", "Page and menu names, descriptions and keywords")}
         {row("Sessions", "Your conversation titles, bot names, model/provider labels")}
-        {row("Tasks", <>Title, description or ID, e.g. {code("TASK-123")}</>)}
+        {row("Tasks", <>Title, description, label or ID, e.g. {code("TASK-123")}</>)}
         {row("Projects", "Project name and description")}
         {row("Messages", <>Phrases from searchable bots&apos; conversations (bots hidden from global search are left out). Filters → <b className="font-medium text-white/85">Exact</b> matches the literal text (IDs, paths); <b className="font-medium text-white/85">Words</b> matches related word forms.</>)}
+      </tbody></table>
+
+      <h2 className="mb-1 text-caption font-semibold uppercase tracking-wide text-white/60">Task labels</h2>
+      <table className="mb-3 w-full text-label"><tbody>
+        {row(code("label:<name>"), "Tasks with that label. Labels in use are offered as you type.")}
+        {row(code('label:"two words"'), "A label with a space. Add words to narrow further.")}
       </tbody></table>
 
       <h2 className="mb-1 text-caption font-semibold uppercase tracking-wide text-white/60">Message filters</h2>

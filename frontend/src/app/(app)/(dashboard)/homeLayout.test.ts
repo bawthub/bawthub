@@ -15,3 +15,10 @@ test("on a narrow screen Home is one column in a fixed order, whichever sections
     .sort((a, b) => Number(a[2]) - Number(b[2])).map((match) => match[1]);
   assert.deepEqual(order, ["agents", "needs", "comingup", "lookat", "tiles", "task-activity", "quotas"]);
 });
+
+test("the page and its styles go to two columns at the same width", () => {
+  const page = readFileSync(new URL("./HomeClient.tsx", import.meta.url), "utf8");
+  const wide = page.match(/const HOME_WIDE = (\d+);/)?.[1];
+  const columns = css.slice(0, css.indexOf(".home-content-grid__columns { display: flex;"));
+  assert.equal(columns.slice(columns.lastIndexOf("@container")).match(/min-width: (\d+)px/)?.[1], wide);
+});

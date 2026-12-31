@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Bots → Playground (TASK-2190; mailbox model TASK-2195): an inbox of the
+ * Media → Playground (TASK-2190; mailbox model TASK-2195): an inbox of the
  * artifacts bots send the user, like mail. Unread rows are bold; opening one
  * marks it read and keeps it. Archive hides a row from the Inbox, Delete
  * moves it to Trash (Undo toast), and Trash restores or deletes forever
@@ -107,7 +107,7 @@ export default function PlaygroundPage() {
   // Beside a pinned chat, an item covers this page and leaves the chat in view.
   const open = (item: PlaygroundArtifact) => openArtifactPopup(item.id, document.querySelector("[data-lead-pane]"));
 
-  // TASK-3034: /bots/playground?open=<id> (playground_send's receipt link)
+  // TASK-3034: /media/playground?open=<id> (playground_send's receipt link)
   // opens that artifact straight away; closing it leaves the plain page.
   const navigate = useNavigate();
   const linkedId = playgroundArtifactIdFrom(useSearchParams());
@@ -118,7 +118,7 @@ export default function PlaygroundPage() {
   }, [linkedId, navigate]);
 
   // The views sit in the page header row under the section bar (TASK-2168).
-  useToolsPageControls("/bots/playground", {
+  useToolsPageControls(PLAYGROUND_PATH, {
     choices: [{
       label: "Playground views", view: true, panelIdBase: "playground-view", value: view,
       options: (Object.keys(VIEW_LABEL) as PlaygroundView[]).map((key) => ({
@@ -200,6 +200,7 @@ export default function PlaygroundPage() {
                   view={view}
                   bot={byBot.get(item.sender_bot_id)}
                   name={nameOf(item.sender_bot_id)}
+                  botName={nameOf}
                   palette={getPalette(botColors, byBot.get(item.sender_bot_id)?.color)}
                   busy={saving}
                   selecting={selecting}

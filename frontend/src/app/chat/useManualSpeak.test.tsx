@@ -125,3 +125,29 @@ test("leaving the page, or losing the output, ends the read and gives the output
     assert.equal(ws.readyState, 3, how);
   }
 });
+
+test("a read is kept for the next press only when the server finished it", async () => {
+  const { captureLiveFrame, resetResponseAudioForTests, useResponseAudio } = await import("./responseAudio/responseAudioStore");
+  for (const how of ["done", "error", "closed"] as const) {
+    resetResponseAudioForTests();
+    let ctl!: ReturnType<typeof mod.useManualSpeakContext>;
+    function Probe() { ctl = mod.useManualSpeakContext(); return null; }
+    const root = createRoot(document.createElement("div") as unknown as Element);
+    await act(async () => { root.render(<mod.ManualSpeakProvider selectedBot="snark"><Probe /></mod.ManualSpeakProvider>); });
+    await act(async () => { ctl.speak("m5", "One. Two."); });
+    const ws = FakeWS.last!;
+    await act(async () => { ws.onmessage!({ data: JSON.stringify({ type: "audio", delta: btoa("x") }) }); });
+    captureLiveFrame(new Float32Array(1000).fill(0.5), 1000);
+    await act(async () => {
+      if (how === "closed") ws.onclose!();
+      else ws.onmessage!({ data: JSON.stringify({ type: how, seq: 1 }) });
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    assert.equal(ctl.speakingId, null, how);
+    assert.equal(useResponseAudio.getState().keptId, how === "done" ? "m5" : null, how);
+    await act(async () => { ctl.speak("m5", "One. Two."); });
+    assert.notEqual(FakeWS.last, ws, `${how}: another read asks the server again`);
+    act(() => root.unmount());
+  }
+  resetResponseAudioForTests();
+});

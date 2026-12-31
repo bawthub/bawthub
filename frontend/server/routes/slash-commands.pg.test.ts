@@ -56,3 +56,13 @@ test("racing partial PUTs never leave a command with both or neither binding", {
 test("a PUT for a missing command is a 404 inside the transaction", { skip }, async () => {
   assert.equal((await send("PUT", `${BASE}/missing`, { template: "x" })).status, 404);
 });
+
+test("changing a built-in to a taken name is refused and leaves the built-in", { skip }, async () => {
+  await send("POST", BASE, { trigger: "usage", template: "my usage" });
+  const change = () => send("PUT", `${BASE}/builtin:limits`, { trigger: "usage", template: "", actionId: "limits" });
+  assert.equal((await change()).status, 409);
+  assert.equal(await prisma.removedSlashCommand.count({ where: { actionId: "limits" } }), 0);
+  await prisma.slashCommand.deleteMany({ where: { trigger: "usage" } });
+  assert.equal((await change()).status, 200);
+  assert.equal(await prisma.removedSlashCommand.count({ where: { actionId: "limits" } }), 1);
+});

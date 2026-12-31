@@ -1,6 +1,6 @@
 /**
- * TASK-4660: what a bot can do in the app its live call runs in, when the caller
- * asks. Each entry does what the matching button does and says how it went; the
+ * TASK-4660: what a bot can do in the app when the user asks, in the window its
+ * live call runs in or the one they typed in (TASK-4913). Each entry does what the matching button does and says how it went; the
  * bot repeats that. The names are the `call_action` tool's (llm-bawt
  * `mcp_server/call_tools.py`): a new one goes in both. Sign-in, approvals,
  * credentials and anything that deletes data don't belong here.
@@ -10,17 +10,18 @@ import { DESKTOP_AVATAR } from "@/lib/desktopMode";
 import { closeTopOverlay } from "@/lib/ui/overlayStack";
 import { chatRouteBot } from "@/lib/botRoute";
 import type { BotRecord } from "@/lib/useBots";
+import { runAppAction } from "../appActions/appActionStore";
 import { cycleActiveBot } from "../appActions/botCycle";
 import { callComposerTakeBack } from "../callComposer";
 import { hangUpAfterGoodbye } from "../callHangUpAfterGoodbye";
-import { effectiveLayout } from "./splitPanes";
-import { openThreadSwitcher } from "./threadSwitcherEvents";
+import { effectiveLayout, resolvePanes } from "./splitPanes";
 import { chatAreaSize, SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import { stopAllPlayback } from "./voice/stopAllPlayback";
 
 export interface CallActionContext {
-  /** The bot on the call. */
+  /** The bot that was asked. */
   bot: string;
+  onCall: boolean;
   /** The words, or the name of the bot it is about. */
   text: string;
   bots: readonly Pick<BotRecord, "slug" | "name">[];
@@ -43,9 +44,9 @@ function named({ text, bots }: CallActionContext, act: (bot: string, name: strin
 
 const openChatFirst = "No chat is open there. Open one with ui_navigate first.";
 
-const step = (direction: 1 | -1) => () => {
+const step = (direction: 1 | -1) => ({ onCall }: CallActionContext) => {
   const bot = cycleActiveBot(direction);
-  return bot ? done(`${bot}'s chat is open. The call is still with you.`) : not("No other bot is working or has an unread reply.");
+  return bot ? done(`${bot}'s chat is open.${onCall ? " The call is still with you." : ""}`) : not("No other bot is working or has an unread reply.");
 };
 
 const ACTIONS: Readonly<Record<string, (ctx: CallActionContext) => CallActionAnswer>> = {
@@ -64,7 +65,7 @@ const ACTIONS: Readonly<Record<string, (ctx: CallActionContext) => CallActionAns
     return done("Went back.");
   },
   close_popup: () => (closeTopOverlay(window) ? done("Closed the topmost popup. One with unsaved edits asks first.") : not("Nothing is open over the page.")),
-  open_conversations: ({ bot }) => (openThreadSwitcher(chatRouteBot(window.location.pathname) ?? bot) ? done("The conversations list is open.") : not(openChatFirst)),
+  open_conversations: ({ bot }) => (runAppAction("conversations", { botId: chatRouteBot(window.location.pathname) ?? bot }) ? done("The conversations list is open.") : not(openChatFirst)),
   open_events: () => {
     emitAppEvent("app:open-event-log");
     return done("Events is open.");
@@ -81,9 +82,9 @@ const ACTIONS: Readonly<Record<string, (ctx: CallActionContext) => CallActionAns
   },
   next_bot: step(1),
   previous_bot: step(-1),
-  // "Pin this chat" names nobody: it means the one on the call.
+  // "Pin this chat" names nobody: it means the one asked.
   pin_chat: (ctx) => named({ ...ctx, text: ctx.text.trim() || ctx.bot }, (bot, name) => {
-    if (!window.matchMedia(SPLIT_WIDE_QUERY).matches) return not("This screen is too narrow to keep a chat beside the page.");
+    if (!window.matchMedia(SPLIT_WIDE_QUERY).matches) return not("This window is too narrow to pin a chat.");
     useSplitView.getState().setPinnedBot(bot);
     return done(`${name}'s chat is pinned.`);
   }),
@@ -96,10 +97,13 @@ const ACTIONS: Readonly<Record<string, (ctx: CallActionContext) => CallActionAns
     const { extraPanes, pinnedBot, orientation, toggleExtraPane } = useSplitView.getState();
     const open = chatRouteBot(window.location.pathname);
     if (!open) return not(openChatFirst);
-    const shown = new Set([open, ...extraPanes, ...(pinnedBot ? [pinnedBot] : [])]);
-    if (shown.has(bot)) return not(`${name} already has a pane.`);
     const { w, h } = chatAreaSize();
-    if (shown.size >= effectiveLayout(orientation, w, h).maxPanes) return not("There is no room for another pane on this screen.");
+    const { maxPanes } = effectiveLayout(orientation, w, h);
+    // What is on screen: a pin or pane kept from a wider window may not fit here.
+    const shown = resolvePanes({ urlBot: open, pinnedBot, extraPanes, isValid: (slug) => ctx.bots.some((b) => b.slug === slug), maxPanes });
+    if (shown.includes(bot)) return not(`${name} already has a pane.`);
+    if (maxPanes < 2) return not("There is no room for a second chat in this window.");
+    if (shown.length >= maxPanes) return not("There is no room for another pane on this screen.");
     toggleExtraPane(bot);
     return done(`${name}'s chat is open in another pane.`);
   }),
@@ -116,6 +120,6 @@ const IN_AVATAR_WINDOW = new Set(["hang_up", "stop_playback"]);
 export function runCallAction(action: string, ctx: CallActionContext, avatarWindow = DESKTOP_AVATAR): CallActionAnswer {
   const run = Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : undefined;
   if (!run) return not("This app doesn't know that action yet. It may need a reload.");
-  if (avatarWindow && !IN_AVATAR_WINDOW.has(action)) return not("The call runs in the avatar's own window, which has only the avatar. Nothing was done.");
+  if (avatarWindow && !IN_AVATAR_WINDOW.has(action)) return not("That is the avatar's own window, which has only the avatar. Nothing was done.");
   return run(ctx);
 }

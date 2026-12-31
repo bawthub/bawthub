@@ -33,7 +33,7 @@ def fill_blank_pins(text: str) -> str:
     return re.sub(r"^([A-Z_]+)_IMAGE_REF=$", fill, text, flags=re.M)
 
 
-@pytest.mark.parametrize("mode", ["pocket", "external", "off"])
+@pytest.mark.parametrize("mode", ["pocket", "live", "external", "off"])
 @pytest.mark.parametrize("subject_policy", [None, "anonymous"])
 @pytest.mark.parametrize("cpu_stt", [False, True])
 @pytest.mark.parametrize("houses", [0, 2])
@@ -100,7 +100,7 @@ def test_tenant_voice_compose_modes(
     config = json.loads(result.stdout)
     services = config["services"]
     assert ("pocket-tts" in services) is (mode == "pocket")
-    assert ("voice-backend" in services) is (mode == "pocket")
+    assert ("voice-backend" in services) is (mode in ("pocket", "live"))
     assert ("cpu-stt" in services) is (mode == "pocket" and cpu_stt)
     # TASK-4107: speech gets more CPU weight than everything else on the host.
     weighted = {name for name, service in services.items() if service.get("cpu_shares")}
@@ -225,7 +225,7 @@ def test_tenant_voice_compose_modes(
     # Only the bundled voice backend reads the token by group; house previews
     # no longer get it (TASK-4024).
     assert app_env.get("BAWTHUB_SERVICE_TOKEN_EXPORT_GID") == (
-        "1000" if mode == "pocket" else None
+        "1000" if mode in ("pocket", "live") else None
     )
     if mode == "pocket":
         assert services["pocket-tts"]["image"].endswith(DIGEST)
@@ -249,6 +249,11 @@ def test_tenant_voice_compose_modes(
             assert (
                 backend["environment"]["BAWTHUB_STT_URL"] == "ws://unavailable-stt:8080"
             )
+    if mode == "live":
+        # The call relay alone: nothing it needs may be a local speech model.
+        backend = services["voice-backend"]
+        assert set(backend["depends_on"]) == {"app"}
+        assert backend["environment"]["BAWTHUB_STT_URL"] == ""
     if mode != "off":
         assert services["frontend"]["environment"][
             "BAWTHUB_VOICE_BACKEND_URL"

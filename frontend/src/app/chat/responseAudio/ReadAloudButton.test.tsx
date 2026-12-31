@@ -57,3 +57,26 @@ test("the speaker is Pause and Continue while its reply is read, and gives way t
   resetResponseAudioForTests();
   act(() => root.unmount());
 });
+
+test("a line BawtHub wrote keeps the speaker's place but never plays in the bot's voice", async () => {
+  const { ManualSpeakContext } = await import("../useManualSpeak");
+  const { ReadAloudButton } = await import("./ReadAloudButton");
+  const { BAWTHUB_AUTHOR } = await import("../messageAuthor");
+  const spoken: string[] = [];
+  const speak = (available: boolean): ManualSpeak => ({ speak: (id) => { spoken.push(id); }, stop: () => {}, speakingId: null, loadingId: null, errorId: null, available });
+  const message = { id: "a2", role: "assistant" as const, content: "⚠️ **Turn failed**", author: BAWTHUB_AUTHOR };
+  const host = document.createElement("div");
+  const root = createRoot(host as unknown as Element);
+  const show = (available: boolean) => act(async () => root.render(
+    <ManualSpeakContext.Provider value={speak(available)}><ReadAloudButton message={message} bot="nova" /></ManualSpeakContext.Provider>));
+
+  await show(true);
+  const button = host.querySelector("button")!;
+  assert.equal(button.getAttribute("aria-label"), "Read aloud unavailable for BawtHub notices");
+  assert.equal(button.disabled, true);
+  await act(async () => button.click());
+  assert.deepEqual(spoken, []);
+  await show(false);
+  assert.ok(!host.querySelector("button"), "no place kept where a reply has no speaker");
+  act(() => root.unmount());
+});

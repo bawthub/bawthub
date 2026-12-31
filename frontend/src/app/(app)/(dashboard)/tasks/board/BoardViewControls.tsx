@@ -15,6 +15,7 @@ import { useSearchParams } from "react-router-dom";
 import { Check, Columns3, SquareKanban, Columns4, Info, RotateCcw, Search, X } from "lucide-react";
 import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { FilterCount } from "@/app/SecondaryNavRows";
+import { LabelFilterSelect } from "@/app/tasks/TaskLabels";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
 import { TASK_WAITING_ON, TASK_WAITING_ON_LABEL } from "@/lib/taskStatuses";
 
@@ -95,8 +96,11 @@ export function useBoardParams() {
   // Read the same way GET /api/tasks/board reads its query string (lib/taskBoard).
   const scope = boardScopeOf((key) => params.get(key));
   const { view, updated, query, lane } = scope;
-  const { project, bot, priority, waiting } = scope.filters;
-  const filters = useMemo<TaskRowFilters>(() => ({ project, bot, priority, ...(waiting && { waiting }) }), [project, bot, priority, waiting]);
+  const { project, bot, priority, waiting, label } = scope.filters;
+  const filters = useMemo<TaskRowFilters>(
+    () => ({ project, bot, priority, ...(waiting && { waiting }), ...(label && { label }) }),
+    [project, bot, priority, waiting, label],
+  );
 
   /**
    * Set URL params in one history replace, and save the board unless only the
@@ -131,7 +135,7 @@ export function useBoardParams() {
     setUpdated: useCallback((w: BoardUpdatedFilter) => update({ updated: w }), [update]),
     setQuery: useCallback((q: string) => update({ q }), [update]),
     setFilter: useCallback((key: FilterKey, value: string) => update({ [key]: value }), [update]),
-    clearFilters: useCallback(() => update({ project: "all", bot: "all", priority: "all", waiting: "all" }), [update]),
+    clearFilters: useCallback(() => update({ project: "all", bot: "all", priority: "all", waiting: "all", label: "" }), [update]),
   };
 }
 
@@ -223,11 +227,11 @@ interface FiltersProps {
   setUpdated: (w: BoardUpdatedFilter) => void;
 }
 
-/** Clears project, agent, priority and waiting (not the time window); shown while one is set. */
+/** Clears project, agent, priority, waiting and label (not the time window); shown while one is set. */
 function ResetFilters({ filters, clearFilters }: Pick<FiltersProps, "filters" | "clearFilters">) {
   if (activeTaskRowFilterCount(filters) === 0) return null;
   return (
-    <button type="button" onClick={clearFilters} className={toolButton(false)} title="Clear project, agent, priority and waiting filters">
+    <button type="button" onClick={clearFilters} className={toolButton(false)} title="Clear project, agent, priority, waiting and label filters">
       <RotateCcw className="h-3.5 w-3.5" aria-hidden />
       Reset
     </button>
@@ -273,6 +277,7 @@ function Filters({ filters, setFilter, clearFilters, updated, setUpdated }: Filt
           triggerClassName="h-8 px-2.5 text-caption"
         />
       </label>
+      <LabelFilterSelect rows={data?.tasks ?? []} />
       <label className="w-32 shrink-0">
         <span className="sr-only">Updated within</span>
         <Select

@@ -10,9 +10,10 @@ import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { profileEditorKey, readProfile, useSaveProfileFields, type ProfileTarget } from "@/app/tools/profileEditorApi";
 import { onAppEvent } from "@/lib/appEvents";
 import { idForName } from "@/lib/botSlug";
-import { useBots } from "@/lib/useBots";
+import { setBotPortrait, useBots } from "@/lib/useBots";
 import { botAliasTarget } from "@/app/(app)/(fullscreen)/_botShell/botRouteState";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
+import { BotPortrait } from "@/lib/bots/BotPortrait";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap } from "@/lib/useIdentityColors";
 import { useIsAdmin } from "@/lib/useIsAdmin";
@@ -48,6 +49,8 @@ export default function ProfileEditor({ target, aside }: { target: ProfileTarget
 function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; aside?: ReactNode }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const isAdmin = useIsAdmin();
+  const { bots } = useBots({ includeInactive: true });
+  const portrait = target.type === "bot" ? bots.find((bot) => bot.slug === target.id)?.portrait : null;
   const colors = useIdentityColorMap();
   // Only an admin changes a bot; the page around it says so.
   const readOnly = target.type === "bot" && !isAdmin;
@@ -119,12 +122,25 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
   const summaryError = save.variables?.summary !== undefined;
   // The editor is its own size container, so its desktop layout holds on
   // every page that embeds it (Bots, Users).
+  const picture = portrait ? (
+    <BotPortrait slug={target.id} version={portrait} className="h-[88px] w-[88px] @lg:h-[104px] @lg:w-[104px]"
+      fallback={<BotAvatar size="hero" avatar={saved.avatar} avatarRender={saved.avatar_render} palette={getPalette(colors, saved.color)} />} />
+  ) : null;
+  const iconEditor = (
+    <ProfileAvatarEditor
+      compact={!!portrait}
+      entityType={target.type} color={saved.color} avatar={value("avatar")}
+      avatarRender={value("avatar") === (saved.avatar ?? "") ? saved.avatar_render : undefined}
+      onChange={(next) => set("avatar", next)}
+    />
+  );
   const identity = (
       <section className={card} aria-label="Profile identity">
         <h2 className="text-reading font-semibold text-white">Profile identity</h2>
         {readOnly ? <>
           <div className="flex min-w-0 items-center gap-3">
-            <BotAvatar size="hero" entityType="bot" avatar={saved.avatar ?? ""} avatarRender={saved.avatar_render} palette={getPalette(colors, saved.color)} />
+            {picture}
+            <BotAvatar size={picture ? "inline" : "hero"} entityType="bot" avatar={saved.avatar ?? ""} avatarRender={saved.avatar_render} palette={getPalette(colors, saved.color)} />
             <div className="min-w-0">
               <p className="break-words text-reading text-white/90">{saved.display_name || target.id}</p>
               <p className="break-all font-mono text-caption text-white/65">{target.id}</p>
@@ -134,13 +150,14 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
         </> : <>
         <fieldset disabled={save.isPending} className="m-0 min-w-0 space-y-3 border-0 p-0">
           <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
-            <ProfileAvatarEditor
-              entityType={target.type} color={saved.color} avatar={value("avatar")}
-              avatarRender={value("avatar") === (saved.avatar ?? "") ? saved.avatar_render : undefined}
-              onChange={(next) => set("avatar", next)}
-            />
-            <div className="min-w-0 space-y-3">
-              <p className="break-all font-mono text-caption text-white/65">{target.id}</p>
+            {picture ?? iconEditor}
+            <div className={picture ? "min-w-0 space-y-1" : "min-w-0 space-y-3"}>
+              {picture ? (
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2.5">
+                  <p className="min-w-0 break-all font-mono text-caption text-white/65">{target.id}</p>
+                  {iconEditor}
+                </div>
+              ) : <p className="break-all font-mono text-caption text-white/65">{target.id}</p>}
               <label className="block text-body text-white/85">
                 Display name
                 <Input className="mt-1 min-h-11" value={value("display_name")} onChange={(event) => set("display_name", event.target.value)} />
@@ -162,7 +179,7 @@ function ProfileEditorForRecord({ target, aside }: { target: ProfileTarget; asid
           disabled={save.isPending} onChange={setColor}
         />
         </>}
-        {target.type === "bot" && <PortraitEditor key={target.id} slug={target.id} readOnly={readOnly} />}
+        {target.type === "bot" && !readOnly && <PortraitEditor key={target.id} slug={target.id} hasPortrait={!!portrait} onChanged={(version) => setBotPortrait(client, target.id, version)} />}
         {error && !summaryError && <p role="alert" className="text-body text-red-300">{error.message}</p>}
         {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={(event) => busyClick(event, () => profile.refetch())}>Retry</button></p>}
       </section>

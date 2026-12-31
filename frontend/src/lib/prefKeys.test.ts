@@ -29,6 +29,7 @@ const DIRECT_STORAGE: Record<string, string> = {
   // Copies of data the server owns
   [`${DASHBOARD}/tools/_components/quotaSnapshotCache.ts`]: "cache of provider usage",
   "src/lib/navigation/client.ts": "cache of the menu",
+  "src/lib/lastKnown.ts": "what a page showed last time, for a first paint",
   [`${DASHBOARD}/tasks/useTaskViewPrefs.ts`]: "per-user copy of an account setting, for a first paint",
   [`${DASHBOARD}/tasks/TasksViewContext.tsx`]: "finds the storage for old task view values",
   [`${DASHBOARD}/tasks/board/BoardViewControls.tsx`]: "per-user copy of an account setting, for a first paint",

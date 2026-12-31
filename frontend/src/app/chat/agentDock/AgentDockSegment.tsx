@@ -5,7 +5,8 @@ import { Zap, Loader2, Check, X, Minus, Clock } from "lucide-react";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import type { AgentDockEntry, AgentDockState, AgentWorker } from "./useAgentDock";
 import SubagentModal from "./SubagentModal";
-import { fmtElapsed, tokenText, useNow } from "./FloatingAgentPill";
+import { fmtElapsed, tokenText } from "./FloatingAgentPill";
+import { useNow } from "@/lib/useNow";
 import { formatDuration } from "../chatTimestamps";
 import { useFoldPanel } from "../useFoldPanel";
 

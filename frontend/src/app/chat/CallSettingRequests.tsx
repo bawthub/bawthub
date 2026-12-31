@@ -5,6 +5,8 @@
  * call. Only that window answers: it claims the request, applies it to the live
  * call and reports the value it reads back. The settings are in callSettingList.
  * TASK-4660: and its `call_action` tool, the same way; those are in callActionList.
+ * TASK-4913: asked for in a typed chat, an action runs in the window that sent
+ * the message instead, call or not. Mounted once, by AutopilotNavigator.
  */
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,6 +23,7 @@ import { runCallAction } from "./callActionList";
 import { answerCallSetting, type CallSettingContext, type EarlierValues } from "./callSettingList";
 import { readEffort } from "./ReasoningEffortControl";
 import { botVoice } from "./voice/botVoice";
+import { wasSentHere } from "./voice/speakerClaims";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { voiceOwnSpeed } from "./voice/useRenameVoice";
 import { useVoiceFavorites } from "./voice/voiceTags";
@@ -40,6 +43,8 @@ interface CallActionEvent extends CallRequest {
   text?: string | null;
   /** The bot's turn has a saved message of the user's own. */
   user_wrote: boolean;
+  /** Only the window that sent this message acts; none: the window on the call. */
+  message_id?: string | null;
 }
 
 const isCallRequest = (value: unknown): value is CallRequest => {
@@ -93,10 +98,11 @@ export default function CallSettingRequests() {
   const queue = useRef(Promise.resolve());
 
   const act = (event: CallActionEvent) => {
-    if (!callWith(event.bot_id)) return { error: "The call ended." };
+    const onCall = !!callWith(event.bot_id);
+    if (!event.message_id && !onCall) return { error: "The call ended." };
     // A private conversation's messages are never saved, and only the user writes in one.
-    if (!event.user_wrote && !useVoiceCallControls.getState().callThread) return { error: "The user did not ask for this in this turn, so nothing was done." };
-    return runCallAction(event.action, { bot: event.bot_id, text: event.text ?? "", bots: visibleBots(latest.current.bots), openSearch: (words) => (words ? openWith(words) : open()) });
+    if (!event.message_id && !event.user_wrote && !useVoiceCallControls.getState().callThread) return { error: "The user did not ask for this in this turn, so nothing was done." };
+    return runCallAction(event.action, { bot: event.bot_id, onCall, text: event.text ?? "", bots: visibleBots(latest.current.bots), openSearch: (words) => (words ? openWith(words) : open()) });
   };
 
   const set = async (event: CallSettingEvent) => {
@@ -119,8 +125,8 @@ export default function CallSettingRequests() {
     return answerCallSetting(event, ctx, earlier);
   };
 
-  const run = async <E extends CallRequest>(event: E, carryOut: (event: E) => unknown) => {
-    if (!callWith(event.bot_id) || !isFresh(event, Date.now()) || !(await report(event, { claimed: true }))) return;
+  const run = async <E extends CallRequest>(event: E, isHere: boolean, carryOut: (event: E) => unknown) => {
+    if (!isHere || !isFresh(event, Date.now()) || !(await report(event, { claimed: true }))) return;
     const answer = await Promise.resolve().then(() => carryOut(event))
       .catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
     await report(event, { answer });
@@ -129,7 +135,12 @@ export default function CallSettingRequests() {
   const receive = useEffectEvent((detail: unknown, kind: "action" | "setting") => {
     if (!isCallRequest(detail) || seen.current.includes(detail.request_id)) return;
     seen.current = [...seen.current.slice(1 - SEEN_LIMIT), detail.request_id];
-    queue.current = queue.current.then(() => (kind === "action" ? run(detail as CallActionEvent, act) : run(detail as CallSettingEvent, set)));
+    queue.current = queue.current.then(() => {
+      const onCall = !!callWith(detail.bot_id);
+      if (kind === "setting") return run(detail as CallSettingEvent, onCall, set);
+      const event = detail as CallActionEvent;
+      return run(event, event.message_id ? wasSentHere(event.message_id) : onCall, act);
+    });
   });
   useEffect(() => onAppEvent("app:call-setting", (detail) => receive(detail, "setting")), []);
   useEffect(() => onAppEvent("app:call-action", (detail) => receive(detail, "action")), []);

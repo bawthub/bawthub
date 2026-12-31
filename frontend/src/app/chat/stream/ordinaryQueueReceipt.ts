@@ -9,6 +9,10 @@ export interface OrdinaryQueueReceipt {
   status?: string;
   /** TASK-1676: why a QUEUED delivery waits (see `parseWaitReason`). */
   wait_reason?: unknown;
+  /** TASK-4901: the message sent, when it was added to the waiting one the ids
+   * above name, and that one's whole text. */
+  joined_message_id?: string;
+  joined_text?: string;
 }
 
 /** A queued ACK is not a completed HTTP reply or another executing turn. */

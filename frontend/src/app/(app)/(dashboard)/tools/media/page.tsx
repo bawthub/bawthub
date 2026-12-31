@@ -230,7 +230,7 @@ export default function MediaPage() {
       onClick={() => askDelete(asset)}><Trash2 size={14} /></button>
   </>;
 
-  useToolsPageControls("/studio/media", {
+  useToolsPageControls("/media/saved", {
     search: { label: "Search media", value: search, onChange: (value) => { setSearch(value); setFilters((f) => ({ ...f, offset: 0 })); } },
     choices: [
       { label: "Media view", value: view, segmented: true, onChange: (value) => setView(value as "grid" | "list"),
@@ -248,7 +248,7 @@ export default function MediaPage() {
 
   return <main ref={root} className="mx-auto w-full max-w-7xl space-y-2 px-2 pb-6 sm:px-4">
     <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <h1 className="text-title font-semibold text-white/90">Media</h1>
+      <h1 className="text-title font-semibold text-white/90">Saved media</h1>
       <p className="min-w-0 flex-1 text-caption text-white/55">{data ? `${data.total.toLocaleString()} assets · ${formatBytes(data.total_bytes)} originals` : "Garage media library"}</p>
       <input ref={picker} type="file" multiple accept={PICTURE_TYPES.join(",")} className="hidden" aria-label="Pictures to upload"
         onChange={(event) => { const files = [...(event.target.files ?? [])]; event.target.value = ""; void upload(files); }} />

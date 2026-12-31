@@ -110,8 +110,14 @@ const rule = {
       }
       return next.length ? [...new Set(next)].flatMap((value) => origins(value, seen)) : [node];
     }
+    // Each value is resolved once: `state = { ...state }` written n times has n! orders.
+    const kinds = new Map();
     function kind(node, seen = new Set()) {
-      if (!node || seen.has(node) || seen.size >= 64) return null;
+      if (!node || seen.has(node)) return null;
+      if (!kinds.has(node)) kinds.set(node, resolveKind(node, seen));
+      return kinds.get(node);
+    }
+    function resolveKind(node, seen) {
       const annotated = domType(node.typeAnnotation);
       if (annotated) return annotated;
       node = unwrap(node);

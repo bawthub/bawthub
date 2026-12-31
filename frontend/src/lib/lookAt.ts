@@ -1,6 +1,7 @@
 /**
  * TASK-3335: the homepage "Look at" list, shared by server and client.
  */
+import { artifactIdFromLink } from "./playgroundPath";
 
 /** The saved setting the list is kept in. */
 export const LOOK_AT_PREF_KEY = "home.lookAt";
@@ -93,7 +94,6 @@ export interface ReviewCardLinks {
 }
 
 const REVIEW_ID_PREFIX = "review:";
-const PLAYGROUND_ITEM = /^\/bots\/playground\/?\?(?:[^#]*&)?open=pg_[A-Za-z0-9]+/;
 
 export const isReviewItemId = (id: string) => id.startsWith(REVIEW_ID_PREFIX);
 
@@ -110,7 +110,7 @@ export function reviewLookAtItems(cards: ReviewCardLinks[]): LookAtItem[] {
   for (const card of cards) {
     const links = Array.isArray(card.checkLinks) ? card.checkLinks as { label?: unknown; path?: unknown; steps?: unknown }[] : [];
     for (const link of links) {
-      if (typeof link?.path !== "string" || !PLAYGROUND_ITEM.test(link.path) || !isLookAtLink(link.path)) continue;
+      if (typeof link?.path !== "string" || !isLookAtLink(link.path) || !artifactIdFromLink(link.path)) continue;
       items.push({
         id: `${REVIEW_ID_PREFIX}${card.shortId}:${linkHash(link.path)}`,
         text: (oneLine(link.label) || oneLine(card.title)).slice(0, LOOK_AT_TEXT_MAX),

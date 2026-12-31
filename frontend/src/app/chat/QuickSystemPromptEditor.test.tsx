@@ -128,6 +128,7 @@ test("chat editor keeps proposal Apply/Discard separate from persistence (fixtur
     assert.equal(init?.method, "POST");
     const payload = JSON.parse(String(init?.body));
     assert.equal(payload.prompt, 'Registered chat instruction\n"Original draft"');
+    assert.equal(payload.usage_bot_id, "fixture-only");
     completions.push(payload);
     return Response.json({ content: "Refined proposal" });
   };

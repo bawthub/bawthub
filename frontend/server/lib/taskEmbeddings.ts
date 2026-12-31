@@ -26,7 +26,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { embedTexts } from "./embeddings";
 import { onAfterTaskWrite, type TaskWriteEvent } from "./taskWrites/handler";
-import { taskTextSearchOr } from "./taskTextSearch";
+import { taskSearchWhere } from "./taskStore";
 
 // Field separator between description and response in the hash input. \x1f
 // (unit separator) is a valid text byte that won't appear in task prose — NOT
@@ -274,13 +274,10 @@ export async function searchTasksSemantic(
   };
 }
 
-/** Keyword fallback — shares the GET /tasks `q` field set via taskTextSearchOr. */
+/** Keyword fallback — the same search as GET /tasks `q`. */
 async function keywordSearch(query: string, limit: number): Promise<SemanticSearchRow[]> {
   const rows = await prisma.agentTask.findMany({
-    where: {
-      status: { not: "DELETED" },
-      OR: taskTextSearchOr(query),
-    },
+    where: { ...(await taskSearchWhere(query)).where, status: { not: "DELETED" } },
     orderBy: { updatedAt: "desc" },
     take: limit,
     select: {

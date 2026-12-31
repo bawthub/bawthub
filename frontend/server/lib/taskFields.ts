@@ -8,6 +8,7 @@
 import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority } from "@/lib/taskStatuses";
 import { stringList } from "./taskImageEdits";
 import { normalizeStatus } from "./statusValidation";
+import { MAX_LABEL_LENGTH, normalizeLabel, normalizeLabels } from "@/lib/taskLabels";
 
 type Mode = "create" | "edit";
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -26,6 +27,10 @@ export interface TaskFields {
   agentBotId?: string | null;
   coordinatorBotId?: string | null;
   planned?: boolean;
+  /** Create only: an edit names what to add and remove, so no one's labels are lost to a stale list. */
+  labels?: string[];
+  labelsAdd?: string[];
+  labelsRemove?: string[];
 }
 
 export interface ProjectFields {
@@ -104,6 +109,17 @@ class Reader {
     return list.value;
   }
 
+  /** Labels in their stored spelling. */
+  labels(name: string, mode: Mode): string[] | undefined {
+    if (this.mode !== mode && this.given(name) !== undefined) {
+      throw new FieldError(mode === "create" ? `${name} can't replace a card's labels; send labelsAdd and labelsRemove` : `${name} is for editing; send labels`);
+    }
+    const list = this.strings(name);
+    const long = list?.find((label) => normalizeLabel(label).length > MAX_LABEL_LENGTH);
+    if (long !== undefined) throw new FieldError(`${name}: a label is at most ${MAX_LABEL_LENGTH} characters`);
+    return list && normalizeLabels(list);
+  }
+
   oneOf<T extends string>(name: string, allowed: readonly T[]): T | undefined {
     const choice = normalizeStatus(this.given(name), allowed, name);
     if (!choice.ok) throw new FieldError(choice.error);
@@ -124,6 +140,9 @@ export function parseTaskFields(raw: unknown, mode: Mode): Parsed<TaskFields> {
     agentBotId: field.id("agentBotId"),
     coordinatorBotId: field.id("coordinatorBotId"),
     planned: field.flag("planned"),
+    labels: field.labels("labels", "create"),
+    labelsAdd: field.labels("labelsAdd", "edit"),
+    labelsRemove: field.labels("labelsRemove", "edit"),
   }));
 }
 

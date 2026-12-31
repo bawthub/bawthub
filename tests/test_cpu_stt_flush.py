@@ -114,8 +114,11 @@ async def test_flush_commits_tail_before_generation(
     stt = wire_stt(handler, provider)
     # Deliberately queue two seconds before reading. A stale current_time
     # must not permit generation before final words behind that backlog.
+    speech = np.ones(SAMPLES_PER_FRAME, dtype=np.float32)
     for _ in range(25):
-        await stt.send_audio(np.ones(SAMPLES_PER_FRAME, dtype=np.float32))
+        await stt.send_audio(speech)
+        # The mic heard it too: words with no sound are dropped (TASK-4832).
+        handler.speaker_gate.add_frame(stt.sent_samples / SAMPLE_RATE, speech)
     handler.n_samples_received = stt.sent_samples
     generated: list[str] = []
 

@@ -1,16 +1,18 @@
 // TASK-4483: one click on a tool card at Min or Med shows all of it in the chat;
-// the header stays where it was clicked, stays in reach while the card is on
-// screen, and closes the card from its last line without moving.
+// the header stays in reach while the card is on screen, and closes the card from
+// its last line without moving. In history it stays where it was clicked; at the
+// latest the chat keeps following, unless a finished card is too tall for that.
 // Isolated fixture: real cards and scroll lock; no bot turns or writes.
 // const m = await import('/src/app/chat/viewport/openWholeCard.browser.tsx')
 // await m.verifyOpenWholeCard(); await m.measureLongResult(5000); await m.showCards('minimal', 'Bash')
-import React, { useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import ClaudeToolCallCard from '../ClaudeToolCallCard';
+import { StreamingHeightLock } from '../StreamingHeightLock';
 import { ToolCardExpansionMemory } from '../ToolCardExpansionMemory';
 import { ChildToolCallsContext } from '../toolMeta';
 import type { ToolCardDensity } from '../toolCardDensity';
@@ -45,14 +47,17 @@ const KIDS = new Map([['Agent', Array.from({ length: 24 }, (_, i) => child(i))]]
 /** The bars over the top of the chat: a 30px menu, a 24px event row and an 8px strip. */
 const BARS = 62;
 
-function Fixture({ target, density, lock, dock, height }: { target: ToolActivityCall; density: ToolCardDensity; lock: boolean; dock: boolean; height: number }) {
+/** A turn still running: `below` is what it has added under the card. */
+interface Live { target?: ToolActivityCall; below: number }
+
+function Fixture({ target, density, lock, dock, height, live }: { target: ToolActivityCall; density: ToolCardDensity; lock: boolean; dock: boolean; height: number; live?: Live }) {
   const ref = useRef<HTMLDivElement>(null);
   const stack = useRef<HTMLDivElement>(null);
   useBottomStack(stack);
-  const controller = useChatScrollLock({ scrollContainerRef: ref, liveTurn: false });
+  const controller = useChatScrollLock({ scrollContainerRef: ref, liveTurn: !!live });
   const keys = lock ? ['before', 'open', 'after'] : ['before', 'open'];
   const resize = useSameFrameRowResize(false);
-  // eslint-disable-next-line react-hooks/incompatible-library -- the chat's own virtualizer, as in MessageList
+
   const rows = useVirtualizer({
     count: keys.length, measureElement: resize.measureElement, onChange: resize.onChange, getScrollElement: () => ref.current, getItemKey: (i) => keys[i],
     estimateSize: (i) => i === 1 ? 40 : 1200, overscan: 16, initialRect: { width: window.innerWidth, height },
@@ -60,6 +65,14 @@ function Fixture({ target, density, lock, dock, height }: { target: ToolActivity
   configureChatVirtualizer(rows);
   const total = rows.getTotalSize();
   useLayoutEffect(() => { controller.restoreLockedAnchor(); }, [controller, total]);
+  // ChatUI pins every frame of a running turn.
+  const { pinIfFollowing } = controller;
+  const running = !!live;
+  useEffect(() => {
+    if (!running) return;
+    let id = requestAnimationFrame(function pin() { pinIfFollowing(); id = requestAnimationFrame(pin); });
+    return () => cancelAnimationFrame(id);
+  }, [running, pinIfFollowing]);
   useLayoutEffect(() => {
     const el = ref.current!;
     el.scrollTop = el.scrollHeight;
@@ -79,7 +92,10 @@ function Fixture({ target, density, lock, dock, height }: { target: ToolActivity
         {rows.getVirtualItems().map((row) => <div key={row.key} data-index={row.index} data-virtual-size={row.size} ref={rows.measureElement}
           data-msg-id={String(row.key)} data-msg-key={String(row.key)} style={virtualRowStyle(row.start)}>
           {row.key === 'open' ? <div data-target style={{ padding: '0 12px' }}>
-            <ClaudeToolCallCard call={target} defaultExpanded={false} groupViewLevel={density} />
+            <StreamingHeightLock active={!!live}><div>
+              <ClaudeToolCallCard call={target} defaultExpanded={false} groupViewLevel={density} />
+              {live && <div style={{ height: live.below, overflow: 'hidden' }}>More of the reply</div>}
+            </div></StreamingHeightLock>
           </div> : filler(row.key === 'before' ? 0 : 20, 12)}
         </div>)}
       </div>
@@ -93,21 +109,22 @@ function Fixture({ target, density, lock, dock, height }: { target: ToolActivity
   </div>;
 }
 
-function mount(target: ToolActivityCall, density: ToolCardDensity, lock: boolean, dock = false, width = window.innerWidth) {
+function mount(target: ToolActivityCall, density: ToolCardDensity, lock: boolean, dock = false, width = window.innerWidth, live?: Live) {
   const host = document.createElement('div');
   host.dataset.openCardFixture = '';
   host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;z-index:2147483647;background:#0f172a;color:white;`;
   document.body.append(host);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   const root = createRoot(host);
-  flushSync(() => root.render(<MemoryRouter><QueryClientProvider client={client}><ToolCardExpansionMemory>
+  const render = (now?: Live) => flushSync(() => root.render(<MemoryRouter><QueryClientProvider client={client}><ToolCardExpansionMemory>
     <ChildToolCallsContext.Provider value={KIDS}>
-      <Fixture target={target} density={density} lock={lock} dock={dock} height={window.innerHeight} />
+      <Fixture target={now?.target ?? target} density={density} lock={lock} dock={dock} height={window.innerHeight} live={now} />
     </ChildToolCallsContext.Provider></ToolCardExpansionMemory></QueryClientProvider></MemoryRouter>));
+  render(live);
   const scroller = host.querySelector<HTMLElement>('[data-fixture-scroller]')!;
   const card = () => host.querySelector<HTMLElement>('[data-target] .tool-card')!;
   const head = () => card().querySelector<HTMLElement>(':scope > .tool-card-head')!;
-  return { host, scroller, card, head, unmount: () => { flushSync(() => root.unmount()); client.clear(); host.remove(); } };
+  return { host, scroller, card, head, update: render, unmount: () => { flushSync(() => root.unmount()); client.clear(); host.remove(); } };
 }
 
 /** Everything in the card that hides part of its own text. Nested cards keep their own density. */
@@ -166,10 +183,13 @@ async function scenario(name: string, density: ToolCardDensity, lock: boolean, d
     await frames(10);
     const before = ui.card().offsetHeight;
     // Opened and closed again without reading on: the end of the chat is followed as before.
-    await click(); await click();
+    const firstMoved = await click();
+    const firstHeld = firstMoved < 1 || ui.scroller.dataset.mode === 'following';
+    await click();
     const followsAgain = lock || ui.scroller.dataset.mode === 'following';
     const openMoved = await click();
     const open = ui.card().offsetHeight;
+    const followsOpen = !lock && ui.scroller.dataset.mode === 'following' && headTop() >= BARS;
     const hidden = clipped(ui.card());
     // Read to the last line, then close from there.
     ui.scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
@@ -181,25 +201,171 @@ async function scenario(name: string, density: ToolCardDensity, lock: boolean, d
     await frames();
     const tall = open > ui.scroller.clientHeight + 100;
     const stuck = headTop();
+    // The jobs row is drawn 2px short of its box, so the stuck header reaches up under it.
+    const reachesUp = getComputedStyle(ui.head()).boxShadow.includes('0px -2px');
     const keyboard = name === 'Bash' ? await underKeyboard() : [];
     const closeMoved = await click();
     const after = ui.card().offsetHeight;
     const checks = {
       opens: name === 'Short' || open > before + 40,
       nothingClipped: hidden.length === 0,
-      openHeld: openMoved < 1,
+      // At the latest a card that fits moves up to show whole.
+      openHeld: openMoved < 1 || followsOpen,
       headerInReach: !tall || Math.abs(stuck - BARS) <= 1,
-      headerFollowsBars: keyboard.every((state) => state.ok),
-      closeHeld: closeMoved < 1,
+      noGapAboveHeader: !tall || reachesUp,
+      headerFollowsBars:keyboard.every((state) => state.ok),
+      closeHeld: closeMoved < 1 || (followsOpen && ui.scroller.dataset.mode === 'following'),
       restored: after === before,
+      firstHeld,
       followsAgain,
     };
     return { name, density, lock, dock, ok: Object.values(checks).every(Boolean), checks, before, open, after, openMoved, closeMoved, stuck, keyboard, hidden };
   } finally { sampler.dispose(); ui.unmount(); }
 }
 
+/**
+ * A turn is running and the reader is at the latest. Opening its last card shows
+ * the card whole above the composer and the chat goes on following, with no
+ * history bar in any frame. Only a finished card too tall for the pane is held.
+ */
+async function atLatest(state: 'running' | 'running, tall' | 'finished' | 'finished, tall', density: ToolCardDensity) {
+  const tall = state.endsWith('tall'), running = state.startsWith('running'), held = tall && !running;
+  const command = `cat <<'EOF'\n${lines(tall ? 60 : 6, '')}\nEOF`;
+  const done = call('Bash', 'Bash', { command, description: 'Print the notes' }, lines(tall ? 60 : 6, ''));
+  const target: ToolActivityCall = running ? { ...done, status: 'pending', result: undefined } : done;
+  const ui = mount(target, density, false, false, undefined, { below: 0 });
+  const sampler = createLayoutFrameSampler();
+  const view = () => ui.scroller.getBoundingClientRect();
+  const headTop = () => ui.head().getBoundingClientRect().top - view().top;
+  const follows = () => ui.scroller.dataset.mode === 'following'
+    && Math.abs(ui.scroller.scrollHeight - ui.scroller.clientHeight - ui.scroller.scrollTop) <= 1;
+  /** Follows in every painted frame while `act` settles. */
+  const through = async (act: () => void) => {
+    let all = true;
+    act();
+    for (let i = 0; i < 30; i++) { await sampler.next(); all &&= follows(); }
+    return all;
+  };
+  try {
+    for (let i = 0; i < 10; i++) await sampler.next();
+    const start = follows(), closed = ui.card().offsetHeight, from = headTop();
+    const openFollows = await through(() => ui.head().click());
+    const box = ui.card().getBoundingClientRect();
+    const checks: Record<string, boolean> = { start, opens: ui.card().offsetHeight > closed + 40 };
+    if (held) {
+      checks.headerHeld = Math.abs(headTop() - from) <= 1;
+      checks.locked = ui.scroller.dataset.mode === 'locked';
+      // Closed without reading on, while the running reply still guards its height.
+      await through(() => ui.head().click());
+      checks.closeFollows = follows();
+    } else {
+      checks.openFollows = openFollows;
+      checks.lastLineShows = box.bottom <= view().bottom + 1;
+      checks.wholeCardShows = tall || box.top - view().top >= BARS;
+      // The turn goes on: the card finishes, then the reply runs on past it.
+      if (running) checks.finishFollows = await through(() => ui.update({ target: done, below: 0 }));
+      checks.replyFollows = await through(() => ui.update({ target: done, below: 300 }));
+      checks.longReplyFollows = await through(() => ui.update({ target: done, below: 3000 }));
+      checks.backFollows = await through(() => ui.update({ target: done, below: 0 }));
+      if (!tall) {
+        checks.closeFollows = await through(() => ui.head().click());
+      }
+    }
+    return { name: `at the latest: ${state}`, density, ok: Object.values(checks).every(Boolean), checks, from, top: headTop() };
+  } finally { sampler.dispose(); ui.unmount(); }
+}
+
+/**
+ * The header leaves room only for what lies over its own pane: nothing in a
+ * split's other panes or beside a page, and only the jobs row once the menu is
+ * folded. A corner button in its way moves its contents aside, not the header.
+ */
+async function overOtherPanes() {
+  const ui = mount(CARDS.Bash, 'minimal', true);
+  const sampler = createLayoutFrameSampler();
+  const frames = async (count = 8) => { for (let i = 0; i < count; i++) await sampler.next(); };
+  const html = document.documentElement;
+  const app = document.getElementById('root')!; // its own menus don't belong to this pane
+  const pane = ui.host.firstElementChild as HTMLElement;
+  const other = document.createElement('div');
+  other.dataset.chatPane = 'other';
+  const button = document.createElement('div');
+  button.dataset.paneCornerControl = '';
+  const headTop = () => ui.head().getBoundingClientRect().top - ui.scroller.getBoundingClientRect().top;
+  const reset = () => {
+    ui.host.className = '';
+    delete ui.host.dataset.splitOrientation;
+    delete pane.dataset.chatPane;
+    html.removeAttribute('data-primary-nav-hidden');
+    ui.scroller.style.removeProperty('--ops-strip-offset');
+    other.remove(); button.remove();
+  };
+  const split = (orientation: string, first: boolean) => {
+    ui.host.dataset.splitOrientation = orientation;
+    pane.dataset.chatPane = 'this';
+    if (first) pane.after(other); else pane.before(other);
+  };
+  /** A floating button near one end of the header. */
+  const corner = (side: 'left' | 'right', width: number) => {
+    button.style.cssText = `position:fixed;top:12px;height:44px;width:${width}px;z-index:2147483647;`
+      + (side === 'left' ? 'left:12px' : `left:${window.innerWidth - 12 - width}px`);
+    document.body.append(button);
+  };
+  const cases: [string, () => void, number][] = [
+    ['beside a page', () => { ui.host.className = 'workspace-chat-pane'; }, 0],
+    ['first column', () => split('columns', true), 0],
+    ['last column', () => split('columns', false), BARS],
+    ['top row', () => split('rows', true), BARS],
+    ['lower row', () => split('rows', false), 0],
+    ['menu folded, jobs row', () => { html.setAttribute('data-primary-nav-hidden', ''); ui.scroller.style.setProperty('--ops-strip-offset', '36px'); }, 60],
+    ['menu folded', () => { html.setAttribute('data-primary-nav-hidden', ''); }, 24],
+    ['button on the right', () => { split('columns', true); corner('right', 60); }, 0],
+    ['button on the left', () => { split('columns', true); corner('left', 40); }, 0],
+    ['wide control', () => { split('columns', true); corner('right', window.innerWidth * 0.6); }, 56],
+    ['as before', () => {}, BARS],
+  ];
+  const seen = [];
+  try {
+    app.style.display = 'none';
+    await frames();
+    ui.head().click();
+    await frames(20);
+    ui.scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+    ui.scroller.scrollTop += ui.card().getBoundingClientRect().bottom - ui.scroller.getBoundingClientRect().bottom;
+    await frames();
+    const bottom = ui.card().getBoundingClientRect().bottom, height = ui.head().offsetHeight;
+    for (const [state, set, want] of cases) {
+      set();
+      // The app announces a moved menu with the end of its slide.
+      const fold = document.createElement('i'); fold.dataset.typingFold = ''; document.body.append(fold);
+      fold.dispatchEvent(new Event('transitionend', { bubbles: true })); fold.remove();
+      await frames();
+      const top = headTop(), over = button.isConnected ? button.getBoundingClientRect() : null;
+      const covered = !over ? [] : [...ui.head().children].filter((el) => {
+        const box = el.getBoundingClientRect();
+        return box.width && Math.min(box.right, over.right) - Math.max(box.left, over.left) > 0.5
+          && Math.min(box.bottom, over.bottom) - Math.max(box.top, over.top) > 0.5;
+      }).map((el) => el.className);
+      const moved = ui.card().getBoundingClientRect().bottom - bottom;
+      await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(state.replace(/\W+/g, '-'));
+      seen.push({ state, top, want, covered, moved, ok: Math.abs(top - want) <= 1 && !covered.length && Math.abs(moved) < 1 && ui.head().offsetHeight === height });
+      reset();
+    }
+    // Off the top again, the header is as it was.
+    split('columns', true); corner('right', 60);
+    await frames();
+    ui.scroller.scrollTop += ui.card().getBoundingClientRect().top - ui.scroller.getBoundingClientRect().top - 200;
+    await frames();
+    seen.push({ state: 'not stuck', ok: Math.abs(headTop() - 200) <= 2 && !ui.head().style.paddingRight && !ui.head().hasAttribute('data-stuck') });
+    return { name: 'other panes', ok: seen.every((one) => one.ok), seen: seen.filter((one) => !one.ok) };
+  } finally { reset(); app.style.display = ''; sampler.dispose(); ui.unmount(); }
+}
+
 export async function verifyOpenWholeCard(names = Object.keys(CARDS)) {
-  const results: Awaited<ReturnType<typeof scenario>>[] = [];
+  const results: Awaited<ReturnType<typeof scenario | typeof overOtherPanes | typeof atLatest>>[] = [await overOtherPanes()];
+  for (const density of ['minimal', 'preview'] as const) {
+    for (const state of ['running', 'running, tall', 'finished', 'finished, tall'] as const) results.push(await atLatest(state, density));
+  }
   for (const density of ['minimal', 'preview'] as const) for (const [lock, dock] of [[false, false], [false, true], [true, false]]) {
     for (const name of names) results.push(await scenario(name, density, lock, dock));
   }

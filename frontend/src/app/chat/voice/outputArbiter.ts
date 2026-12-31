@@ -35,6 +35,7 @@
  * injected, so the ordering rules are unit tested without audio.
  */
 import type { PlaybackToken } from "../../nativeShell/playbackLock";
+import { EndedTurns } from "./endedTurns";
 import type {
   SkipReason, ArbiterDeps, ArbiterTurnView, ArbiterTurnDetail, ArbiterSkip, ManualGrant, ManualHold, ArbiterState, Turn,
 } from "./outputArbiterTypes";
@@ -47,7 +48,6 @@ export const ARRIVAL_GAP_MS = 20_000;
 export const GRANT_TIMEOUT_MS = 15_000;
 export const DRAIN_GRACE_MS = 8_000;
 const SKIP_HISTORY = 10;
-const ENDED_HISTORY = 200;
 export const NULL_TAG = "null";
 
 export class OutputArbiter {
@@ -55,8 +55,7 @@ export class OutputArbiter {
   /** Which bot each live socket listens for. */
   private bound = new Map<string, string>();
   private skipped: ArbiterSkip[] = [];
-  /** bot|turn of replies that played out or were stopped, newest last. */
-  private ended = new Set<string>();
+  private ended = new EndedTurns();
   private manual: ManualHold | null = null;
   /** TASK-3562: turns the server holds behind the one it is speaking, in order. */
   private pending: (ArbiterTurnView & { socketId: string; at: number })[] = [];
@@ -101,24 +100,17 @@ export class OutputArbiter {
     // plays again, even when its turn_start comes back on a redialed socket.
     const ahead = this.skipAhead.get(key);
     this.skipAhead.delete(key);
-    const reason = ahead ?? (this.ended.has(`${botId}|${turnId}`) ? "already_played" : this.admission(turn));
+    const reason = ahead ?? (this.ended.has(botId, turnId) ? "already_played" : this.admission(turn));
     if (reason) this.drop(turn, reason, true);
     this.pump();
   }
 
-  /** TASK-3562: the server holds [turnId] behind the reply it is speaking, or
-   * puts it back behind the user's own answer before it made a sound (TASK-4131). */
+  /** TASK-3562: the server holds [turnId] behind the reply it is speaking. */
   turnPending(socketId: string, botId: string, turnId: string): void {
     const bound = this.bound.get(socketId);
     if (bound !== undefined && bound !== botId) return;
     const key = `${socketId}|${turnId}`;
-    const started = this.find(key);
-    if (started?.phase === "dropped" || started?.pages.length || this.pending.some((p) => p.key === key)) return;
-    if (started) {
-      if (started.phase === "playing") this.deps.release(started.token);
-      started.phase = "dropped"; // a grant still on its way is given back
-      this.turns = this.turns.filter((t) => t !== started);
-    }
+    if (this.find(key) || this.pending.some((p) => p.key === key)) return;
     this.pending.push({ key, botId, turnId, socketId, at: this.deps.now() });
     this.pump();
   }
@@ -182,10 +174,27 @@ export class OutputArbiter {
     this.pump();
   }
 
+  /** TASK-4930: the user sent [socketId]'s bot a message, and the server stopped
+   * what came before it. A turn still at work starts again with what it writes
+   * next, also one the user had stopped. */
+  cut(socketId: string): void {
+    const botId = this.bound.get(socketId);
+    this.endTurns(socketId);
+    for (const key of [...this.skipAhead.keys()]) if (key.startsWith(`${socketId}|`)) this.skipAhead.delete(key);
+    if (botId) this.ended.forgetStopped(botId);
+    this.pump();
+  }
+
   /** A socket closed or its pane went away: its turns end. */
   socketGone(socketId: string): void {
     // Closed until it binds again ("" matches no bot).
     this.bound.set(socketId, "");
+    this.endTurns(socketId);
+    this.turns = this.turns.filter((t) => t.socketId !== socketId);
+    this.pump();
+  }
+
+  private endTurns(socketId: string): void {
     this.pending = this.pending.filter((p) => p.socketId !== socketId);
     const head = this.head();
     if (head?.socketId === socketId && head.phase === "playing") this.flush();
@@ -193,8 +202,6 @@ export class OutputArbiter {
       turn.complete = true;
       if (turn.phase !== "dropped") this.drop(turn, "cleared", false);
     }
-    this.turns = this.turns.filter((t) => t.socketId !== socketId);
-    this.pump();
   }
 
   /** Decoded PCM from a socket's decoder. */
@@ -537,7 +544,7 @@ export class OutputArbiter {
     if (wasHolding) this.deps.release(turn.token);
     turn.token = null;
     if (stopServer && !turn.complete) this.deps.sendStop(turn.socketId, turn.turnId);
-    if (reason === "skipped" || reason === "muted" || reason === "already_played")this.markEnded(turn);
+    if (reason === "skipped" || reason === "muted" || reason === "already_played") this.ended.mark(turn.botId, turn.turnId, reason === "already_played" ? "played" : "stopped");
     this.skipped = [{ key: turn.key, botId: turn.botId, turnId: turn.turnId, reason, at: this.deps.now() }, ...this.skipped].slice(0, SKIP_HISTORY);
     // Its pages still go through the decoder so the socket's stream stays whole.
     this.feed(turn);
@@ -580,7 +587,7 @@ export class OutputArbiter {
         // One that ended with nothing left to say had already said everything.
         if ((turn.phase === "parked" || turn.phase === "waiting") && turn.complete && !turn.bubbles.length) {
           turn.phase = "dropped";
-          this.markEnded(turn);
+          this.ended.mark(turn.botId, turn.turnId, "played");
         }
         if (turn.phase === "dropped") this.feed(turn);
       }
@@ -614,14 +621,7 @@ export class OutputArbiter {
     head.token = null;
     head.phase = "dropped";
     head.tag = null;
-    this.markEnded(head);
-  }
-
-  private markEnded(turn: Turn): void {
-    const id = `${turn.botId}|${turn.turnId}`;
-    this.ended.delete(id);
-    this.ended.add(id);
-    if (this.ended.size > ENDED_HISTORY) this.ended.delete(this.ended.values().next().value as string);
+    this.ended.mark(head.botId, head.turnId, "played");
   }
 
   private outputDone(): boolean {

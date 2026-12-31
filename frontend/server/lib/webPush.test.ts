@@ -27,6 +27,7 @@ function rig(statuses: Record<string, number | null>) {
     subject: () => "https://example.test",
     appleKey: async () => { throw new Error("must not load the Apple key"); },
     sendApple: async () => { throw new Error("no Apple device"); },
+    relayApple: async () => { throw new Error("no Apple device"); },
   };
   return { deps, sent, removed, marked };
 }

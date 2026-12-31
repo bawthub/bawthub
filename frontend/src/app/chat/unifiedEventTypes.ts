@@ -166,6 +166,8 @@ export interface InterBotDeliveryEvent {
   wait_reason?: unknown;
   /** TASK-4004: a waiting bot or system message's bubble (`parseHeldMessage`). */
   held_message?: unknown;
+  /** TASK-4901: QUEUED only. The user's messages that were added to this one, and its whole text and files. */
+  joined?: { message_ids: string[]; text: string; attachments?: unknown } | null;
   ts: number;
 }
 
@@ -207,6 +209,8 @@ export interface TurnStartEvent {
   attachments?: unknown[] | null;
   /** A scheduled run's origin, the same envelope as a history row's. */
   scheduler?: unknown;
+  /** When the user sent the message, if a delivery carried it. */
+  sent_at?: number | null;
   ts: number;
 }
 
@@ -233,6 +237,9 @@ export interface TurnCompleteEvent {
   turn_id: string;
   /** Canonical persisted assistant-row UUID for server-originated turns. */
   assistant_message_id?: string | null;
+  /** Who wrote the reply's text when it isn't the bot: the app's failure note or
+   *  receipt (TASK-4791). Missing means the bot. */
+  assistant_author?: unknown;
   bot_id: string;
   user_id: string;
   /** TASK-709: durable session UUID for this turn — matches the value carried

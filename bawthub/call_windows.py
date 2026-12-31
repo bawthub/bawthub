@@ -545,6 +545,13 @@ def _dict(msg: Frame, key: str) -> Frame:
 call_windows = CallWindows()
 
 
+# For a speaker box, whose microphone hears the user's other devices too
+# (TASK-4709). Admitted like the other internal voice routes (voice_sessions.py).
+@router.get("/v1/internal/voice/reading-aloud")
+async def get_reading_aloud(user_id: str) -> dict[str, bool]:
+    return {"reading": call_windows.speech.heard_by(user_id)}
+
+
 @router.websocket("/v1/calls/windows")
 async def call_windows_route(websocket: WebSocket) -> None:
     await websocket.accept()

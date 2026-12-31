@@ -1,5 +1,6 @@
 "use client";
 
+import { SecretField } from "@/lib/ui/SecretField";
 import { failureInWords } from "@/lib/requestError";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { confirmAction } from "@/lib/ui/confirmAction";
@@ -179,7 +180,7 @@ function AddServer({ onDone }: { onDone: () => void }) {
       </div>
       {form.auth_kind === "bearer" && (
         <label className="grid gap-1 text-caption text-white/60">Bearer token
-          <input required type="password" value={form.bearer_token} onChange={set("bearer_token")} autoComplete="off" className={INPUT} />
+          <SecretField required value={form.bearer_token} onChange={set("bearer_token")} className={INPUT} />
         </label>
       )}
       <p className="text-caption text-white/40">Bots see this server's tools as <span className="font-mono">{form.slug || "name"}__tool</span>. To change the URL, remove the server and add it again.</p>

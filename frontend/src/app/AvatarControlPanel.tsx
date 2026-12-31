@@ -39,7 +39,7 @@ import { BodySettings, ClothingSettings, MoreShapes } from "./avatar/StudioSetti
 import BonesTab from "./avatar/BonesTab";
 import AnimationTriggersAdmin from "./AnimationTriggersAdmin";
 import type { SceneSettings } from "./SceneLighting";
-import { DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
+import { defaultSceneSettings } from "./SceneLighting";
 import { ENVIRONMENT_PRESETS } from "./avatar/environments";
 import { FrameRateRow } from "./avatar/frameRate";
 import { Select } from "@/lib/ui";
@@ -134,10 +134,12 @@ function SliderRow({
 
 // ─── Scene settings tab ─────────────────────────────────────────────────────
 
-function SceneTab({
+export function SceneTab({
+  modelPath,
   settings,
   onChange,
 }: {
+  modelPath: string;
   settings: SceneSettings;
   onChange: (patch: Partial<SceneSettings>) => void;
 }) {
@@ -264,9 +266,9 @@ function SceneTab({
         </div>
       </div>
 
-      {/* Rim Light */}
+      {/* Back Light (saved as rimLight*) */}
       <div>
-        <p className="text-caption font-semibold text-white/50 mb-2">Rim Light</p>
+        <p className="text-caption font-semibold text-white/50 mb-2">Back Light</p>
         <div className="flex flex-col gap-1.5">
           <SliderRow label="Intensity" value={settings.rimLightIntensity} min={0} max={50} step={0.05} onChange={(v) => onChange({ rimLightIntensity: v })} />
           <div className="flex items-center gap-2">
@@ -283,7 +285,7 @@ function SceneTab({
 
       {/* Reset */}
       <button
-        onClick={() => onChange(DEFAULT_SCENE_SETTINGS)}
+        onClick={() => onChange(defaultSceneSettings(modelPath))}
         className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-caption text-cyan-400/60 hover:text-cyan-400 hover:bg-white/[0.04] border border-dashed border-white/10 hover:border-cyan-400/30 transition"
       >
         <RotateCcw className="h-3 w-3" /> Reset to Defaults
@@ -1167,7 +1169,7 @@ export default function AvatarControlPanel({
 
           {/* ── Scene tab ── */}
           {activeTab === "scene" && (
-            <SceneTab settings={sceneSettings} onChange={onSceneSettingsChange} />
+            <SceneTab modelPath={modelPath} settings={sceneSettings} onChange={onSceneSettingsChange} />
           )}
 
         </div>

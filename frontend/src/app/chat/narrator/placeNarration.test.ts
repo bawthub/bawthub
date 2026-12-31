@@ -9,8 +9,8 @@ const asks = (id: string, author = by("user", "casey")): Message => ({ id, role:
 const says = (id: string): Message => ({ id, role: "assistant", content: `${id}.` });
 const reply = (id: string, replyToMessageId?: string): Message => ({ id, role: "assistant", content: id, replyToMessageId });
 
-function placed(messages: Message[], { inFlight = [] as string[], live = null as Message | null } = {}) {
-  const { messages: rows, lines, hosts } = placeNarration(messages, { inFlight: new Set(inFlight), viewer: "casey", live });
+function placed(messages: Message[], { inFlight = [] as string[], live = null as Message | null, folded = [] as Message[] } = {}) {
+  const { messages: rows, lines, hosts } = placeNarration(messages, { loaded: [...messages, ...folded], inFlight: new Set(inFlight), viewer: "casey", live });
   return { rows: rows.map((m) => m.id), lines: Object.fromEntries([...lines].map(([id, all]) => [id, all.map((m) => m.id)])), hosts: Object.fromEntries(hosts) };
 }
 
@@ -49,17 +49,43 @@ test("a reply to a notice has its own bubble, and a late word about the earlier 
   assert.deepEqual(placed([asks("u1"), reply("r1", "u1"), says("lv-a"), notice], { live }).lines, { r1: ["lv-a"], n1: ["lv-b"] });
 });
 
+test("speaking mid-answer, once or twice, leaves one bubble under the reply both join", () => {
+  const tells = (id: string, tellsMessageId: string): Message => ({ ...says(id), tellsMessageId });
+  const joins = (id: string, interruptSourceMessageId: string): Message => ({ ...asks(id), interruptSourceMessageId });
+  const folded = [joins("mid-1", "u1"), joins("mid-2", "u1"), joins("mid-3", "mid-2")];
+  const chat = [asks("u1"), tells("lv-a", "u1"), tells("lv-b", "mid-1"), tells("lv-c", "mid-2")];
+  // While the answer is being written, with the line being said, and between turns.
+  const live = { ...tells("lv-d", "mid-3"), content: "" };
+  assert.deepEqual(placed(chat, { inFlight: ["u1"], live, folded }), {
+    rows: ["u1"], lines: { u1: ["lv-a", "lv-b", "lv-c", "lv-d"] }, hosts: { "lv-a": "u1", "lv-b": "u1", "lv-c": "u1", "lv-d": "u1" },
+  });
+  assert.deepEqual(placed(chat, { folded }).lines, { u1: ["lv-a", "lv-b", "lv-c"] });
+  // Once it is there, also after later messages and a reload.
+  assert.deepEqual(placed([...chat, reply("r1", "u1"), asks("u2"), reply("r2", "u2")], { folded }).lines, { r1: ["lv-a", "lv-b", "lv-c"] });
+  // One that Stop ran again as its own turn has its own reply.
+  assert.deepEqual(placed([asks("u1"), reply("r1", "u1"), joins("mid-1", "u1"), reply("r2", "mid-1"), tells("lv-b", "mid-1")]).lines, { r2: ["lv-b"] });
+});
+
 test("words about replies that aren't on the page don't share a row", () => {
   const tells = (id: string, tellsMessageId: string): Message => ({ ...says(id), tellsMessageId });
   assert.deepEqual(placed([tells("lv-a", "old-1"), tells("lv-b", "old-2"), tells("lv-c", "old-1")]).lines, { "lv-a": ["lv-a", "lv-c"], "lv-b": ["lv-b"] });
 });
 
-test("a page that starts after the prompt keeps the words under its reply", () => {
-  assert.deepEqual(placed([says("lv-a"), reply("r1", "older"), says("lv-b"), asks("u2"), says("lv-c"), reply("r2", "u2")]), {
+test("a page that starts after the prompt keeps the words that tell its reply under it", () => {
+  const tells: Message = { ...says("lv-a"), tellsMessageId: "older" };
+  assert.deepEqual(placed([tells, reply("r1", "older"), says("lv-b"), asks("u2"), says("lv-c"), reply("r2", "u2")]), {
     rows: ["r1", "u2", "r2"],
     lines: { r1: ["lv-a", "lv-b"], r2: ["lv-c"] },
     hosts: { "lv-a": "r1", "lv-b": "r1", "lv-c": "r2" },
   });
+});
+
+test("an answer to an aside stays out of the next reply's bubble when the page starts after the aside", () => {
+  const tells: Message = { ...says("lv-b"), tellsMessageId: "u1" };
+  const page = [says("lv-a"), reply("r1", "u1"), tells];
+  assert.deepEqual(placed(page), { rows: ["lv-a", "r1"], lines: { "lv-a": ["lv-a"], r1: ["lv-b"] }, hosts: { "lv-b": "r1" } });
+  // With the older messages loaded it sits under the aside.
+  assert.deepEqual(placed([asks("u1"), says("lv-0"), asks("lv-u"), ...page]).rows, ["u1", "lv-u", "lv-a", "r1"]);
 });
 
 test("words that go with no reply share one row where they were said", () => {
@@ -72,5 +98,5 @@ test("words that go with no reply share one row where they were said", () => {
 
 test("a chat without Narrator is left as it is", () => {
   const messages = [asks("u1"), reply("r1", "u1")];
-  assert.equal(placeNarration(messages, { inFlight: new Set(), viewer: "casey", live: null }).messages, messages);
+  assert.equal(placeNarration(messages, { loaded: messages, inFlight: new Set(), viewer: "casey", live: null }).messages, messages);
 });

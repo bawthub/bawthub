@@ -4,7 +4,7 @@ import type { SelectOption } from "@/lib/ui";
 import { agentBackendForRuntime, endpointScopeFor, isSelectable, runtimeForAgentBackend, runtimeLabel } from "@/app/models/endpointOptions";
 import { fetchModelEndpoints, useFallbackEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
 import type { ModelEndpoint, RuntimeChoice } from "@/lib/api-types";
-import { supportsQuotaFallback } from "./modelRule";
+import { fallbackRow } from "./modelRule";
 import { clearedForRuntime, modelFields, runtimeFields, runtimePick, soleModel, type RuntimeFields } from "./runtimeSwitch";
 import type { BotEditorForm } from "./types";
 import { useRuntimeKeys } from "./useRuntimeKeys";
@@ -43,11 +43,12 @@ export function useBotRuntime({ form, setForm, onVisibleEndpointsChange, saved =
   const refusal = selected && !isSelectable(selected) ? selected.eligibility?.reason ?? null : null;
 
   // TASK-2836: quota fallback runs on a Claude Code endpoint other than the primary.
-  const fallbackCapable = supportsQuotaFallback(form.harness);
-  const secondaryQuery = useFallbackEndpoints(fallbackCapable);
-  // As the save requires, only an eligible credential, or the one already picked.
+  const { shown: fallbackShown, problem: fallbackProblem } = fallbackRow(form);
+  const secondaryQuery = useFallbackEndpoints(fallbackShown);
+  // As the save requires, only an eligible credential, or the one already
+  // picked; that one alone when none can take over.
   const secondaryEndpoints = secondaryQuery.data?.filter(
-    (endpoint) => endpoint.id !== form.endpoint_id && (isSelectable(endpoint) || endpoint.id === form.secondary_endpoint_id),
+    (endpoint) => endpoint.id !== form.endpoint_id && ((!fallbackProblem && isSelectable(endpoint)) || endpoint.id === form.secondary_endpoint_id),
   );
 
   const selectedPath = selected?.access_path_key ?? null;
@@ -140,7 +141,7 @@ export function useBotRuntime({ form, setForm, onVisibleEndpointsChange, saved =
     endpointsLoading: endpointQuery.isLoading,
     endpointsError: endpointQuery.error?.message ?? null,
     fallback: {
-      capable: fallbackCapable, endpoints: secondaryEndpoints,
+      shown: fallbackShown, problem: fallbackProblem, endpoints: secondaryEndpoints,
       loading: secondaryQuery.isLoading, error: secondaryQuery.error?.message ?? null,
     },
   };

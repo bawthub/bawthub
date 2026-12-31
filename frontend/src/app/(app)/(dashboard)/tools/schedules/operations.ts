@@ -15,6 +15,12 @@ export function visibleSchedules(schedules: PromptSchedule[], lifecycle: string,
   return schedules.filter((schedule) => lifecycle ? schedule.lifecycle === lifecycle : showFinished || schedule.lifecycle === "active" || schedule.lifecycle === "paused");
 }
 
+/** Soonest next run first; ones with none (paused, finished) last. */
+export function byNextRun(a: PromptSchedule, b: PromptSchedule): number {
+  const at = ({ next_run_at }: PromptSchedule) => (next_run_at ? Date.parse(next_run_at) : Number.MAX_VALUE);
+  return at(a) - at(b) || a.name.localeCompare(b.name);
+}
+
 /** Bounded parallel reads; abort immediately when the owner or filters change. */
 export async function mapLimited<T, R>(items: T[], read: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length); let cursor = 0;

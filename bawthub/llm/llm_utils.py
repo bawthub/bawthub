@@ -202,9 +202,12 @@ async def stop_read(read: asyncio.Future[Any]) -> None:
 
 
 async def idle_marked(
-    iterator: AsyncIterator[str], idle_s: float | None
+    iterator: AsyncIterator[str], idle_s: float | None, *, again: bool = False
 ) -> AsyncIterator[str | None]:
-    """Yield the iterator's items, plus ``None`` once each time it stalls ``idle_s``."""
+    """Yield the iterator's items, plus ``None`` once each time it stalls ``idle_s``.
+
+    ``again``: once more after every further ``idle_s`` of the same stall.
+    """
     if not idle_s:
         async for item in iterator:
             yield item
@@ -218,6 +221,8 @@ async def idle_marked(
             done, _ = await asyncio.wait({pending}, timeout=idle_s)
             if not done:
                 yield None
+                if again:
+                    continue
                 await asyncio.wait({pending})
             try:
                 item = pending.result()
@@ -330,6 +335,8 @@ class StatelessLLMStream:
         user_id: str | None = None,
         tts_mode: bool = False,
         narrated: bool = False,
+        own_narrator: bool = False,
+        narrator_pronoun: str = "they",
         include_summaries: bool = True,
         animations: list[dict[str, Any]] | None = None,
         avatar_visible: bool = False,
@@ -343,9 +350,17 @@ class StatelessLLMStream:
         self.user_id = user_id
         self.tts_mode = tts_mode
         #: TASK-4696: Narrator tells the caller the reply, so the bot writes it in
-        #: full, and each tool step it starts is named to ``on_step``.
+        #: full. ``on_step`` gets what it does now ("" for nothing) and its steps so far.
         self.narrated = narrated
-        self.on_step: Callable[[str], None] | None = None
+        self.on_step: Callable[[str, list[str]], None] | None = None
+        #: TASK-4751: llm-bawt sends short lines to say in the bot's own voice beside
+        #: the full reply, and only those are given here. ``on_narration`` hears True
+        #: before the first of them, and False when the reply's own words come
+        #: instead: there are no lines, or they stopped.
+        self.own_narrator = own_narrator
+        self.narrator_pronoun = narrator_pronoun
+        self.narrating: bool | None = None  # None until that is known
+        self.on_narration: Callable[[bool], Awaitable[None]] | None = None
         self.include_summaries = include_summaries
         # TASK-214: animations come from bawthub Prisma (via the session), not
         # llm-bawt. Each request includes the catalog the model may pick from.
@@ -368,14 +383,17 @@ class StatelessLLMStream:
         #: TASK-3867: attachments this message carries.
         self.attachments: Taken | None = None
         #: TASK-4241: with the first message to a bot this call was moved to. It
-        #: says who passed the call on; a blank message becomes the bot's cue.
+        #: says who passed the call on.
         self.call_handover_ticket: str | None = None
+        #: TASK-4754: what the call itself said when that bot came on.
+        self.call_pickup_said: str | None = None
         #: Whether the whole request went out. Until then it can't be in chat,
         #: however the attempt ended (refused connect, timeout, cancellation).
         self.request_sent = False
         #: Called at that moment.
         self.on_sent: Callable[[], None] | None = None
-        #: Called once llm-bawt has accepted the message.
+        #: Called once llm-bawt has shown it accepted the message: a receipt or
+        #: part of a reply. A 200 alone can still be followed by a refusal.
         self.on_accepted: Callable[[], None] | None = None
         # A stream instance belongs to one voice turn. Make its canonical IDs
         # available before the HTTP request.
@@ -388,6 +406,11 @@ class StatelessLLMStream:
         self.failed = failed
         if self.on_notice:
             await self.on_notice(text)
+
+    async def _set_narrating(self, on: bool) -> None:
+        self.narrating = on
+        if self.on_narration:
+            await self.on_narration(on)
 
     @staticmethod
     async def _open_questions(
@@ -617,10 +640,15 @@ class StatelessLLMStream:
             body["session_id"] = self.session_id
         if self.call_handover_ticket is not None:
             body["call_handover_ticket"] = self.call_handover_ticket
+            if self.call_pickup_said:
+                body["call_pickup_said"] = self.call_pickup_said
         if self.tts_mode:
             body["tts_mode"] = True
         if self.narrated:
             body["narrated"] = True
+        if self.own_narrator:
+            body["own_narrator"] = True
+            body["narrator_pronoun"] = self.narrator_pronoun
         if self.answered_question_id:
             body["answered_question_id"] = self.answered_question_id
             if self.parent_turn_id:
@@ -652,6 +680,14 @@ class StatelessLLMStream:
         queued_user_id: str | None = None
         legacy_receipt = False
         spoken_questions: set[str] = set()
+        # The full reply so far, and how much of it was given or told in short. If the
+        # lines stop, or leave some of it out, it goes on from there.
+        written, covered = "", 0
+
+        def owed() -> str:
+            nonlocal covered
+            rest, covered = written[covered:], max(covered, len(written))
+            return rest
 
         def sent() -> None:
             if not self.request_sent:
@@ -659,14 +695,21 @@ class StatelessLLMStream:
                 if self.on_sent:
                     self.on_sent()
 
+        admitted = False
+
+        def accepted() -> None:
+            nonlocal admitted
+            if not admitted:
+                admitted = True
+                if self.on_accepted:
+                    self.on_accepted()
+
         async with client(120) as http:
             async with http.stream(
                 "POST", url, json=body, headers=headers, extensions=sent_trace(sent)
             ) as resp:
                 sent()
                 resp.raise_for_status()
-                if self.on_accepted:
-                    self.on_accepted()
                 async for line in self._watched_lines(resp, watch):
                     if line is None:
                         # TASK-3268: the queued agent turn opened a question
@@ -685,6 +728,7 @@ class StatelessLLMStream:
                         continue
                     data_str = line[6:]
                     if data_str == "[DONE]":
+                        accepted()  # a refused message never ends this way
                         break
                     try:
                         data = json.loads(data_str)
@@ -693,11 +737,22 @@ class StatelessLLMStream:
                     if not isinstance(data, dict):
                         continue
 
-                    # Terminal in-band failure of an admitted turn. A 504 means
-                    # the turn is still running, not that it failed.
+                    # Terminal in-band failure. A 504 means the turn is still
+                    # running, not that it failed.
                     error = data.get("error")
                     if isinstance(error, dict):
-                        if error.get("code") == 504:
+                        code = error.get("code")
+                        if not admitted and code != 504:
+                            # The refusal came after the headers had gone out.
+                            # It counts the same as one sent as the status.
+                            status = code if isinstance(code, int) else 502
+                            raise httpx.HTTPStatusError(
+                                f"Refused in the stream: {status}",
+                                request=resp.request,
+                                response=httpx.Response(status, request=resp.request),
+                            )
+                        accepted()
+                        if code == 504:
                             await self._tell(
                                 "Your request is still being processed. Its reply will appear in chat when ready."
                             )
@@ -707,9 +762,17 @@ class StatelessLLMStream:
                             )
                         return
 
+                    # A warning says nothing by itself, and a receipt is checked first.
+                    if data.get("object") not in (
+                        "service.warning",
+                        "chat.completion.queued",
+                    ):
+                        accepted()
+
                     if data.get("object") == "service.warning" and (
                         "voice_step_unavailable" in (data.get("warnings") or [])
                     ):
+                        accepted()
                         await self._tell(
                             "Your message was accepted, but I couldn't get a spoken reply at the next step. "
                             "Check chat for the response.",
@@ -721,12 +784,26 @@ class StatelessLLMStream:
                         "voice_step_steered" in (data.get("warnings") or [])
                     ):
                         # Cancelled, stopped or merged into a turn spoken elsewhere.
+                        accepted()
                         self.settled = True
                         return
 
                     if data.get("object") == "service.step":
                         if self.on_step and isinstance(data.get("doing"), str):
-                            self.on_step(data["doing"])
+                            self.on_step(data["doing"], data.get("steps") or [])
+                        continue
+
+                    if data.get("object") == "service.narration":
+                        if isinstance(told := data.get("told"), int):
+                            covered = max(covered, told)
+                        if isinstance(say := data.get("say"), str) and say:
+                            yield f"{say} "
+                        elif data.get("on") is True:
+                            await self._set_narrating(True)
+                        elif data.get("on") is False:
+                            await self._set_narrating(False)
+                            if rest := owed():
+                                yield rest
                         continue
 
                     # The app plays it from the turn's own end event.
@@ -752,6 +829,7 @@ class StatelessLLMStream:
                             raise ValueError(
                                 "Queued voice receipt changed the selected user"
                             )
+                        accepted()
                         wait_reason = data.get("wait_reason")
                         held = (
                             isinstance(wait_reason, dict)
@@ -796,7 +874,13 @@ class StatelessLLMStream:
                         self.settled = self.replaced = True
                     delta = choices[0].get("delta") or {}
                     content = delta.get("content")
-                    if content:
+                    if content and self.own_narrator and self.narrating is None:
+                        await self._set_narrating(False)
+                    if content and self.own_narrator:
+                        written += content
+                        if not self.narrating and (rest := owed()):
+                            yield rest
+                    elif content:
                         yield content
                     # TASK-3251: the one tool that is speech: a question form
                     # is read aloud so the caller can answer by voice.
@@ -819,6 +903,10 @@ class StatelessLLMStream:
                             # TASK-3268: so "it said the words" is checkable.
                             logger.debug("Call speaks question %s: %s", call_id, spoken)
                             yield f" {spoken} "
+
+            if self.narrating and any(map(str.isalnum, rest := owed())):
+                await self._set_narrating(False)
+                yield rest
 
             if queued_delivery_id and legacy_receipt:
                 # The HTTP stream is only an admission receipt, not an answer.

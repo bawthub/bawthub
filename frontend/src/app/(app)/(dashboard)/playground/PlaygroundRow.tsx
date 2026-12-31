@@ -14,7 +14,7 @@ import type { getPalette } from "@/lib/botColorUtils";
 import { timeAgo } from "@/lib/dates";
 import type { BotRecord } from "@/lib/useBots";
 import { kindLabel, modifiedAgo, revisionOf, type PlaygroundArtifact, type PlaygroundKind, type PlaygroundView } from "./api";
-import { approvalOf, useApprovals } from "./approveArtifact";
+import { approvalOf, approverName, useApprovals } from "./approveArtifact";
 import { RowActions, TrashActions } from "./RowActions";
 
 export type RowAction = "read" | "unread" | "archive" | "unarchive" | "trash" | "restore";
@@ -40,17 +40,21 @@ export function ListHeader() {
   );
 }
 
-function statusOf(item: PlaygroundArtifact, approved: boolean): { word: string; title: string; look: string; Icon: LucideIcon } | null {
-  if (approved) return { word: "Approved", title: "You approved this version", look: "text-emerald-300", Icon: Check };
+function statusOf(item: PlaygroundArtifact, approved: boolean, botName: (slug: string) => string): { word: string; by?: string; title: string; look: string; Icon: LucideIcon } | null {
+  if (approved) {
+    const by = approverName(item, botName);
+    return { word: "Approved", by: by ? `by ${by}` : undefined, title: by ? `Approved by ${by}` : "This version is approved", look: "text-emerald-300", Icon: Check };
+  }
   if (item.card_state === "needs_you") {
     const last = Math.max(0, ...(item.approved_revisions ?? []));
+    const by = last ? approverName({ ...item, revision: last }, botName) : null;
     return { word: "Needs you", look: "text-amber-300", Icon: Eye,
-      title: last ? `You approved v${last}; this is v${revisionOf(item)}` : `${item.task_id ?? "Its task"} is waiting for you to look at this` };
+      title: last ? `v${last} was approved${by ? ` by ${by}` : ""}; this is v${revisionOf(item)}` : `${item.task_id ?? "Its task"} is waiting for you to look at this` };
   }
   return item.card_state === "done" ? { word: "Done", title: `${item.task_id} is finished`, look: "text-white/60", Icon: CircleCheck } : null;
 }
 
-export function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpen, onAct, onAskDelete, onCancelDelete, onDelete, selecting, selected, onToggle }: {
+export function Row({ item, view, bot, name, botName, palette, busy, daysLeft, confirming, onOpen, onAct, onAskDelete, onCancelDelete, onDelete, selecting, selected, onToggle }: {
   selecting: boolean;
   selected: boolean;
   onToggle?: () => void;
@@ -58,6 +62,7 @@ export function Row({ item, view, bot, name, palette, busy, daysLeft, confirming
   view: PlaygroundView;
   bot: BotRecord | undefined;
   name: string;
+  botName: (slug: string) => string;
   palette: ReturnType<typeof getPalette>;
   busy: boolean;
   daysLeft: number | null;
@@ -71,7 +76,7 @@ export function Row({ item, view, bot, name, palette, busy, daysLeft, confirming
   const Icon = KIND_ICON[item.kind] ?? Paperclip;
   const unread = item.status === "unopened";
   const approved = useApprovals((s) => approvalOf(item, s.steps) === "approved");
-  const status = view === "trash" ? null : statusOf(item, approved);
+  const status = view === "trash" ? null : statusOf(item, approved, botName);
   // The question takes the place of what it would cover: maker and countdown, or the age where all columns show.
   const asking = view === "trash" && confirming && !selecting;
   return (
@@ -103,9 +108,10 @@ export function Row({ item, view, bot, name, palette, busy, daysLeft, confirming
         <span className={`min-w-0 ${asking ? "hidden @[1000px]:block" : ""}`}>
           <BotChip name={name} avatar={bot?.avatar} avatarRender={bot?.avatar_render} palette={palette} size="xs" variant="plain" truncateName title={name} />
         </span>
-        <span className={`${asking ? "hidden @[1000px]:flex" : "flex"} items-center gap-1 text-caption ${status?.look ?? "text-white/60"}`} title={status?.title} data-testid="playground-row-status">
+        <span className={`${asking ? "hidden @[1000px]:flex" : "flex"} min-w-0 items-center gap-1 text-caption ${status?.look ?? "text-white/60"}`} title={status?.title} data-testid="playground-row-status">
           {status && <status.Icon className="hidden h-3.5 w-3.5 shrink-0 @[620px]:block" aria-hidden />}
-          {status?.word ?? (daysLeft !== null ? `${daysLeft}d left` : null)}
+          {status?.by ? <span className="min-w-0 leading-tight"><span className="block">{status.word}</span><span className="block truncate">{status.by}</span></span>
+            : status?.word ?? (daysLeft !== null ? `${daysLeft}d left` : null)}
         </span>
       </span>
       <time className={`col-start-3 row-start-1 pl-1.5 pr-2 pt-1.5 text-right text-caption tabular-nums text-white/50 @[620px]:col-auto @[620px]:row-auto @[620px]:hidden @[1000px]:p-0 ${asking ? "" : "@[1000px]:block"}`}

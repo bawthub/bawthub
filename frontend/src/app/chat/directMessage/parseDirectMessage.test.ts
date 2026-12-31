@@ -7,12 +7,14 @@ import {
   allowsAll,
   filterRecipients,
   messageableRecipients,
-  parseDirectMessage,
+  parseDirectMessage as parse,
   pickerOptions,
   queryMatchesAll,
   resolveRecipient,
 } from "./parseDirectMessage";
-import { isReservedSlashTrigger } from "@/lib/reservedSlashTriggers";
+
+const NAMES = ["msg", "m"];
+const parseDirectMessage = (draft: string, bots: Parameters<typeof parse>[2], allowAll?: boolean) => parse(draft, NAMES, bots, allowAll);
 
 const BOTS = [
   { slug: "alpha", name: "Alpha" },
@@ -56,7 +58,7 @@ test("the body keeps later lines once addressed", () => {
 });
 
 test("an unknown recipient never addresses anything", () => {
-  assert.deepEqual(parseDirectMessage("/m nobody hi", BOTS), { kind: "picking", trigger: "m", query: "nobody" });
+  assert.deepEqual(parseDirectMessage("/m nobody hi", BOTS), { kind: "picking", trigger: "m", query: "nobody", rest: "hi" });
   // The pane's own bot is excluded by the caller, so it resolves as unknown.
   const others = BOTS.filter((b) => b.slug !== "alpha");
   assert.equal(parseDirectMessage("/m alpha hi", others).kind, "picking");
@@ -78,11 +80,6 @@ test("filtering ranks slug prefix, name prefix, then substrings", () => {
   assert.deepEqual(filterRecipients(bots, "al").map((b) => b.slug), ["alpha", "q", "xal", "zed"]);
   assert.deepEqual(filterRecipients(bots, "").map((b) => b.slug), ["zed", "xal", "q", "alpha"]);
   assert.deepEqual(filterRecipients(bots, "nope"), []);
-});
-
-test("msg and m are reserved for custom slash commands", () => {
-  for (const t of ["msg", "m", "/M", " MSG "]) assert.equal(isReservedSlashTrigger(t), true, t);
-  for (const t of ["mail", "msgs", "tail"]) assert.equal(isReservedSlashTrigger(t), false, t);
 });
 
 test("recipients exclude the pane's bot and protected bots", () => {
@@ -108,7 +105,7 @@ test("/msg all addresses every bot only when offered and no bot is named all", (
     kind: "addressed", trigger: "m", recipient: ALL_RECIPIENT, body: "hi",
   });
   // Not offered: stays a picker query, as before.
-  assert.deepEqual(parseDirectMessage("/msg all hi", BOTS), { kind: "picking", trigger: "msg", query: "all" });
+  assert.deepEqual(parseDirectMessage("/msg all hi", BOTS), { kind: "picking", trigger: "msg", query: "all", rest: "hi" });
   // A real bot named "all" keeps the token.
   const withAll = [...BOTS, { slug: "all", name: "Allie" }];
   assert.equal(allowsAll(withAll, 3), false);
@@ -150,7 +147,7 @@ test("a comma list addresses several bots, spaces around commas allowed", () => 
 test("an unfinished or unknown name in a list keeps picking, with the bots before it", () => {
   assert.deepEqual(parseDirectMessage("/msg alpha,", BOTS), { kind: "picking", trigger: "msg", query: "", chosen: ["alpha"] });
   assert.deepEqual(parseDirectMessage("/msg alpha, be", BOTS), { kind: "picking", trigger: "msg", query: "be", chosen: ["alpha"] });
-  assert.deepEqual(parseDirectMessage("/msg alpha,nobody hi", BOTS), { kind: "picking", trigger: "msg", query: "nobody", chosen: ["alpha"] });
+  assert.deepEqual(parseDirectMessage("/msg alpha,nobody hi", BOTS), { kind: "picking", trigger: "msg", query: "nobody", chosen: ["alpha"], rest: "hi" });
   assert.deepEqual(parseDirectMessage("/msg nobody,alpha hi", BOTS), { kind: "picking", trigger: "msg", query: "nobody" });
   // "all" is never a member of a list.
   assert.equal(parseDirectMessage("/msg alpha,all hi", BOTS, true).kind, "picking");
@@ -163,4 +160,22 @@ test("adding a bot rebuilds the list, open for more or ready for the message", (
   assert.deepEqual(parseDirectMessage(addRecipientDraft("msg", ["alpha"], "beta", false), BOTS), {
     kind: "addressed", trigger: "msg", recipient: "alpha", recipients: ["alpha", "beta"], body: "",
   });
+});
+
+test("a name a saved command has taken is no longer a direct message", () => {
+  assert.equal(parse("/m alpha hi", ["msg"], BOTS).kind, "none");
+  assert.equal(parse("/msg alpha hi", ["msg"], BOTS).kind, "addressed");
+});
+
+test("picking a bot above a message already written keeps the message", () => {
+  assert.deepEqual(parseDirectMessage("/msg \nhalf typed", BOTS), { kind: "picking", trigger: "msg", query: "", rest: "half typed" });
+  assert.deepEqual(parseDirectMessage("/msg alpha,\nhalf typed", BOTS), { kind: "picking", trigger: "msg", query: "", chosen: ["alpha"], rest: "half typed" });
+});
+
+test("a message /msg was typed over is never read for recipients", () => {
+  const over = (head: string) => parse(head + "Alpha is late", NAMES, BOTS, true, "Alpha is late");
+  assert.deepEqual(over("/msg "), { kind: "picking", trigger: "msg", query: "", rest: "Alpha is late" });
+  assert.deepEqual(over("/msg al "), { kind: "picking", trigger: "msg", query: "al", rest: "Alpha is late" });
+  assert.deepEqual(over("/msg beta, "), { kind: "picking", trigger: "msg", query: "", chosen: ["beta"], rest: "Alpha is late" });
+  assert.deepEqual(over("/msg beta "), { kind: "addressed", trigger: "msg", recipient: "beta", body: "Alpha is late" });
 });

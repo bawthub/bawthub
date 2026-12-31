@@ -10,6 +10,8 @@ import {
   type SummarizeRunResponse,
 } from "@/app/tools/api";
 import { useToolsContext } from "@/app/tools/useToolsContext";
+import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import BotRosterStrip from "@/app/_components/BotRosterStrip";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { isAgentBot, useBots } from "@/lib/useBots";
@@ -182,6 +184,7 @@ function ToolsMemoryPageInner() {
   const now = useMinuteNow();
   const list = useRef<MemoryListHandle>(null);
   const botIcon = useBotIcon();
+  const setSelectedBot = useSetSelectedBot();
   const [resultCards, setResultCards] = useState<ResultCard[]>([]);
   const [summarizeLoading, setSummarizeLoading] = useState(false);
   const [rebuildLoading, setRebuildLoading] = useState(false);
@@ -246,7 +249,10 @@ function ToolsMemoryPageInner() {
   // -------------------------------------------------------------------------
 
   return (
-    <ToolsPageShell mainClassName="@container" header={<MemoryHero bot={bot} slug={selectedBot} />}>
+    <ToolsPageShell mainClassName="@container" header={<>
+      <BotRosterStrip selected={selectedBot} onSelect={setSelectedBot} />
+      <MemoryHero bot={bot} slug={selectedBot} />
+    </>}>
       {/* A phone reads status, memories, summaries, tools; a wide page puts status and tools beside the lists. */}
       <div className="flex flex-col gap-3 @[56rem]:grid @[56rem]:grid-cols-[clamp(300px,24cqw,340px)_minmax(0,1fr)] @[56rem]:items-start">
         <div className="contents @[56rem]:flex @[56rem]:min-w-0 @[56rem]:flex-col @[56rem]:gap-3">

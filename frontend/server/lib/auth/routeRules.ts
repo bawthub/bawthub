@@ -206,6 +206,7 @@ export const HUB_RULES = new RuleTable()
     "GET /api/tasks/projects/:id/context",
     "GET /api/tasks/grid",
     "GET /api/tasks/grid/search",
+    "GET /api/tasks/labels",
     "GET /api/tasks/board",
     "GET /api/tasks/activity",
     "GET /api/tasks/agent-origin",
@@ -337,6 +338,8 @@ export const HUB_RULES = new RuleTable()
     "DELETE /api/feedback/:id",
     "POST /api/uploads")
 
+  .add(USER_OR_SERVICE, "GET /api/preferences/navigation/pages")
+
   // ── The person's own settings ──
   // Shared menus also need a NavigationAdmin row or an admin account (lib/navigation/store.ts).
   .add(USER,
@@ -396,7 +399,8 @@ export const HUB_RULES = new RuleTable()
     "GET /api/computer-access",
     "GET /api/admin-access",
     "GET /api/system/capabilities",
-    "GET /api/system/updates")
+    "GET /api/system/updates",
+    "GET /api/system/away")
   // Overriding someone else's freeze also needs an admin (routes/system-freeze.ts).
   .add(PROVEN_PERSON_OR_BOT,
     "POST /api/system/freeze",
@@ -404,11 +408,21 @@ export const HUB_RULES = new RuleTable()
   .add(PROVEN_ADMIN, "PUT /api/system/bot-grants/:tag/bots/:bot")
   // TASK-4073: bots ask for the computer in chat; only a person can allow it.
   .add(PROVEN_ADMIN, "PUT /api/computer-access")
-  .add(PERSON, "POST /api/computer-access/dismiss")
+  // TASK-4777: the link adds this computer to the network of whoever opens it.
+  .add(PROVEN_ADMIN, "GET /api/system/away/sign-in")
+  .add(PERSON,
+    "POST /api/computer-access/dismiss",
+    "POST /api/system/away/check",
+    // TASK-4620: only the person sees and answers a page their bot handed over; llm-bawt checks it is theirs.
+    "GET /api/page-handoffs/:id/live",
+    "POST /api/page-handoffs/:id/input",
+    "POST /api/page-handoffs/:id/end")
   .add(RENAME,
     "GET /api/system/address/name",
     "POST /api/system/address/rename")
   .add(ADMIN,
+    "PUT /api/system/away/setup",
+    "DELETE /api/system/away/setup",
     "POST /api/system/updates/check",
     "POST /api/system/updates/upgrade",
     "PUT /api/system/updates/channel",
@@ -693,6 +707,7 @@ export const LLM_RULES = new RuleTable()
     // Bot secrets only; the shared bawthub-auth secrets route stays server-only.
     "GET /v1/internal/bot-secrets",
     `PUT /v1/internal/bot-secrets/${BOT_SECRET}`,
+    `PATCH /v1/internal/bot-secrets/${BOT_SECRET}`,
     `DELETE /v1/internal/bot-secrets/${BOT_SECRET}`)
   // TASK-3871: a stored secret's value, for the person's own browser: an admin
   // whose identity was proven, never a picked user or a bot.

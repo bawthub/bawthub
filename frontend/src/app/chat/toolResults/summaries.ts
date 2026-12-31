@@ -30,7 +30,7 @@ import { taskReviewSummary } from "./taskReviewResults";
 import { projectSummary } from "./projectResults";
 import { BROWSER_TOOLS, browserSummary } from "./browserResults";
 import {
-  attachmentSummary, crawlSummary, generatedImageSummary, speechSummary, webSearchSummary,
+  attachmentPictures, attachmentSummary, crawlSummary, generatedImageSummary, speechSummary, webSearchSummary,
 } from "./webMediaResults";
 import {
   announcementSummary, mediaAddSummary, mediaHistorySummary, mediaLookupSummary, mediaPipelineSummary, mediaQueueSummary,
@@ -53,6 +53,9 @@ export interface ToolResultSummaryEntry {
   /** The body shows in full whether or not the card is open, so it never opens
    * for its draft or running preview. */
   bodyAlwaysShown?: boolean;
+  /** For a tool that returns pictures: whether this card holds nothing else, so
+   * it needs less room than a text card. */
+  pictures?(call: ToolActivityCall): boolean;
 }
 
 export const TOOL_RESULT_ENTRIES = [
@@ -80,7 +83,7 @@ export const TOOL_RESULT_ENTRIES = [
   // `search` and `web_fetch` are llm-bawt's own chat-harness tools (TASK-3714).
   { id: "web_search", matches: (name: string) => name === "search" || mcpTool("web_search", "x_search")(name) || normalizeToolName(name) === "WebSearch", summarize: webSearchSummary },
   { id: "crawl_page", matches: mcpTool("md", "crawl", "web_fetch"), summarize: crawlSummary },
-  { id: "attachment_get", matches: mcpTool("attachment_get"), summarize: attachmentSummary },
+  { id: "attachment_get", matches: mcpTool("attachment_get"), summarize: attachmentSummary, pictures: attachmentPictures },
   { id: "speech_generate", matches: mcpTool("speech_generate"), summarize: speechSummary },
   { id: "generate_image", matches: mcpTool("generate_image"), summarize: generatedImageSummary },
   { id: "media_lookup", matches: mcpTool("media_lookup"), summarize: mediaLookupSummary },
@@ -123,6 +126,17 @@ export type ToolResultRendererId = (typeof TOOL_RESULT_ENTRIES)[number]["id"];
 
 export function findToolResultEntry(name: string): (typeof TOOL_RESULT_ENTRIES)[number] | undefined {
   return TOOL_RESULT_ENTRIES.find((entry) => entry.matches(name));
+}
+
+/** Whether a tool's cards can be nothing but pictures. */
+export function returnsPictures(name: string): boolean {
+  const entry: ToolResultSummaryEntry | undefined = findToolResultEntry(name);
+  return !!entry?.pictures;
+}
+
+export function holdsOnlyPictures(call: ToolActivityCall): boolean {
+  const entry: ToolResultSummaryEntry | undefined = findToolResultEntry(call.name);
+  return entry?.pictures?.(call) ?? false;
 }
 
 /** Header line from the tool's result, or null when no renderer applies or

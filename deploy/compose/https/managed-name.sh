@@ -16,6 +16,8 @@ label="${4:-}"
 if [[ -n "$manifest" ]]; then
   # A job left behind by an interrupted configure/uninstall must not write DNS.
   [[ -f "$manifest" && -f "$identity" && ! -L "$identity" ]] || exit 0
+  # Turned off (the installer's hide_managed_name).
+  [[ ! -e "$identity.off" ]] || exit 0
   # An earlier name counts: a rename may not have reached the settings yet.
   grep -qx 'HTTPS_DNS_PROVIDER=dns_bawthub' "$manifest" || exit 0
   used=
@@ -92,22 +94,32 @@ call() {
 }
 header() { printf '%s\n' "$reply" | awk -v want="$1" 'tolower($1) == want { $1 = ""; sub(/^ /, ""); sub(/\r$/, ""); print; exit }'; }
 
+[[ -n "$manifest" ]] || rm -f "$identity.off"
 if [[ -n "$old_name" ]]; then
   reply="$(call PUT "/v1/installs/$id/address" "{\"ip\":\"$ip\"}")" || reply=
 else
   reply="$(call POST /v1/installs "{\"ip\":\"$ip\"}")" || reply=
 fi
+# Turned off while this refresh was on its way: it may have published after the
+# installer's removal, so remove it again. The marker is written before that
+# removal, so either this sees it or the removal came last.
+if [[ -n "$manifest" && -e "$identity.off" ]]; then
+  reply="$(call DELETE "/v1/installs/$id/address" '')" || reply=
+  # Emptied, the marker keeps this off and the installer's next run tries again.
+  [[ "${reply##*$'\n'}" =~ ^(200|404)$ ]] || : > "$identity.off"
+  exit 0
+fi
 if [[ "${reply##*$'\n'}" == 429 ]]; then
   fail_status=75  # Temporary: the installer must not ask again right away.
-  # Retry-After is seconds; say it in the largest whole unit that fits.
-  wait_s="$(header retry-after:)"; [[ "$wait_s" =~ ^[0-9]+$ ]] || wait_s=60
-  if (( wait_s >= 5400 )); then wait_text="about $(( (wait_s + 1800) / 3600 )) hours"
-  elif (( wait_s >= 90 )); then wait_text="about $(( (wait_s + 30) / 60 )) minutes"
-  else wait_text="a minute"; fi
+  # Retry-After is seconds. Say the time itself, rounded up to a minute: the
+  # installer keeps this text and shows it again later. GNU date, then macOS.
+  wait_s="$(header retry-after:)"; [[ "$wait_s" =~ ^[0-9]{1,7}$ ]] || wait_s=60
+  retry_at=$(( $(date +%s) + 10#$wait_s + 59 ))
+  retry_at="$(date -d "@$retry_at" '+%b %-d at %-I:%M %p %Z' 2>/dev/null || date -r "$retry_at" '+%b %-d at %-I:%M %p %Z')"
   if [[ -z "$old_name" ]]; then
-    fail "The name service gives each network only a few new names per day, and this network has used today's. Try again in $wait_text."
+    fail "The name service gives each network only a few new names per day, and this network has used today's. Try again after $retry_at."
   fi
-  fail "The name service is limiting requests from this network. Try again in $wait_text; the saved identity is unchanged."
+  fail "The name service is limiting requests from this network. Try again after $retry_at; the saved identity is unchanged."
 fi
 [[ "${reply##*$'\n'}" == 200 ]] ||
   fail 'The name service did not update DNS. The saved identity is unchanged; retry with the same install.'

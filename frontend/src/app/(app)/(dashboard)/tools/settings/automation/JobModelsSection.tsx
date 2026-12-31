@@ -9,7 +9,9 @@ import { useIsAdmin } from "@/lib/useIsAdmin";
 import { ModelSelect } from "@/app/models/ModelSelect";
 import { endpointName } from "@/app/models/endpointOptions";
 import type { ConfigSchemaEntry, ModelEndpoint } from "@/lib/api-types";
-import { jobModelEndpoint, useJobEndpoints } from "@/app/tools/jobModel";
+import { JOB_MODEL_NOTE, jobModelEndpoint, jobModelReach, saveJobModel, useJobEndpoints } from "@/app/tools/jobModel";
+import { NARRATOR_MODEL_KEY, modelAndAccount, useAccountOf, useNarratorDefault } from "@/app/tools/narratorModel";
+import { useProviders } from "@/app/providers/useProviders";
 import { endpointRef } from "@/app/tools/routing/api";
 import {
   GLOBAL_SETTINGS, clearRuntimeSetting, saveRuntimeSetting, useConfigSchema, useRuntimeSettings,
@@ -40,6 +42,7 @@ const ORDER = [
   "summarization_model",
   "extraction_model",
   "profile_maintenance_model",
+  NARRATOR_MODEL_KEY,
   BACKUP_KEY,
 ];
 
@@ -52,7 +55,9 @@ export default function JobModelsSection() {
   const schemaQuery = useConfigSchema();
   const settingsQuery = useRuntimeSettings(GLOBAL_SETTINGS);
   const endpointsQuery = useJobEndpoints();
-  const endpoints = endpointsQuery.data;
+  const narratorEndpoints = useJobEndpoints("narrator");
+  const narratorDefault = useNarratorDefault(null).data;
+  const accountOf = useAccountOf(useProviders().providers);
 
   // Overrides stored at global scope, keyed by setting key (string values only).
   const overrides = useMemo(() => {
@@ -86,7 +91,8 @@ export default function JobModelsSection() {
   // Upsert (value) or clear (empty -> inherit) a global setting.
   const saveMutation = useMutation({
     mutationFn: async ({ key, endpoint }: { key: string; endpoint: ModelEndpoint | null }) => {
-      if (endpoint) await saveRuntimeSetting(queryClient, GLOBAL_SETTINGS, key, endpointRef(endpoint));
+      if (endpoint && key === BASE_KEY) await saveJobModel(queryClient, endpoint);
+      else if (endpoint) await saveRuntimeSetting(queryClient, GLOBAL_SETTINGS, key, endpointRef(endpoint));
       else await clearRuntimeSetting(queryClient, GLOBAL_SETTINGS, key);
       return { key, cleared: !endpoint };
     },
@@ -106,6 +112,7 @@ export default function JobModelsSection() {
     },
   });
 
+  const reach = jobModelReach(settingsQuery.data);
   const loading = schemaQuery.isLoading || settingsQuery.isLoading;
 
   return (
@@ -142,6 +149,9 @@ export default function JobModelsSection() {
         <div className="mt-4 space-y-3">
           {modelSettings.map(([key, def]) => {
             const isBase = key === BASE_KEY;
+            const isNarrator = key === NARRATOR_MODEL_KEY;
+            const list = isNarrator ? narratorEndpoints : endpointsQuery;
+            const endpoints = list.data;
             const stored = overrides.get(key);
             const hasOverride = stored !== undefined;
             // Base always shows an effective value; jobs show "" (inherit) when unset.
@@ -150,6 +160,9 @@ export default function JobModelsSection() {
             const endpoint = value ? jobModelEndpoint(value, endpoints ?? []) : undefined;
             const base = maintValue ? jobModelEndpoint(maintValue, endpoints ?? []) : undefined;
             const sameProvider = key === BACKUP_KEY && !!endpoint && endpoint.access_vendor === base?.access_vendor;
+            // Unset, Narrator uses the model BawtHub picks for it.
+            const picked = isNarrator && !hasOverride && narratorDefault?.source === "haiku" ? narratorDefault.model : null;
+            const pickedName = picked ? `Default: ${modelAndAccount(picked, endpoints ?? [], accountOf)}` : undefined;
             const isSaving =
               saveMutation.isPending && saveMutation.variables?.key === key;
             return (
@@ -173,14 +186,17 @@ export default function JobModelsSection() {
                     ) : null}
                   </div>
                   {def.help ? (
-                    <p className="mt-0.5 text-caption leading-snug text-[var(--text-muted)]">
+                    <p className="mt-0.5 text-caption leading-snug text-[var(--text-secondary)]">
                       {def.help}
                     </p>
+                  ) : null}
+                  {isBase && isAdmin && reach ? (
+                    <p className="mt-0.5 text-caption leading-snug text-[var(--text-secondary)]">{reach}</p>
                   ) : null}
                 </div>
                 {!isAdmin ? (
                   <p className="min-w-0 text-body text-white/85 [overflow-wrap:anywhere]">
-                    {endpoint ? endpointName(endpoint) : value || (inheriting ? (base ? endpointName(base) : maintValue) : "") || (key === "subagent_model" ? "Same as the main model" : "None")}
+                    {endpoint ? (isNarrator ? modelAndAccount(value, endpoints ?? [], accountOf) : endpointName(endpoint)) : value || pickedName || (inheriting ? (base ? endpointName(base) : maintValue) : "") || (key === "subagent_model" ? "Same as the main model" : "None")}
                   </p>
                 ) : <ModelSelect
                   mode="endpoint"
@@ -189,10 +205,15 @@ export default function JobModelsSection() {
                   currentLabel={value || null}
                   onChange={(picked) => saveMutation.mutate({ key, endpoint: picked })}
                   endpoints={endpoints}
-                  loading={endpointsQuery.isLoading}
-                  error={endpointsQuery.error?.message ?? null}
+                  loading={list.isLoading}
+                  error={list.error?.message ?? null}
+                  accountOf={isNarrator ? accountOf : undefined}
+                  noneLabel={pickedName ?? (isNarrator && hasOverride ? "Use the default" : undefined)}
                   includeNone={!isBase}
+                  headerNote={isBase || key === BACKUP_KEY || INHERITS_BASE.has(key) ? JOB_MODEL_NOTE : undefined}
+                  confirmsCurrent={isBase}
                   size="sm"
+                  triggerClassName="max-sm:min-h-11"
                   disabled={isSaving}
                   placeholder={
                     isBase

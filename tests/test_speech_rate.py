@@ -15,6 +15,8 @@ import bawthub.openai_realtime_api_events as ora
 from bawthub.handler import BawtHubHandler
 from bawthub.tts.azure_provider import AzureTTSProvider, speech_rate_attr
 from bawthub.tts.moshi_provider import MoshiTTSProvider
+from bawthub.tts.settings import AzureSettings
+from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
 from bawthub.tts.voice_speed import asked_speech_rate
 from tests.call_reply import start_reply
 
@@ -56,6 +58,31 @@ def test_azure_session_carries_the_rate() -> None:
     template = AzureTTSProvider(speech_key="k", speech_region="r")
     session = template.new_session(voice="en-US-SampleNeural", speech_rate=1.15)
     assert vars(session)["_speech_rate"] == 1.15
+
+
+@pytest.mark.parametrize(
+    ("bot", "stored", "asked", "kept"),
+    [
+        (None, None, "+10%", "+10%"),  # Nothing set: the site's.
+        (None, "slow", None, "slow"),  # Azure's own default rate stays.
+        (1.2, "slow", "+20%", "+20%"),
+        (1.0, "slow", None, None),  # Normal on purpose, not "unset".
+        (1.0, None, None, None),
+    ],
+)
+def test_azure_falls_back_to_the_sites_speed(
+    bot: float | None, stored: str | None, asked: str | None, kept: str | None
+) -> None:
+    store = TtsSettingsStore(MemoryRepository())
+    store.patch_settings("playback", {"speech_speed": 1.1})
+    set_store(store)
+    try:
+        provider = AzureTTSProvider(speech_key="k", speech_region="r", speech_rate=bot)
+        provider._provider_settings = AzureSettings(default_rate=stored)  # pyright: ignore[reportPrivateUsage]
+        assert provider._resolve_rate() == asked  # pyright: ignore[reportPrivateUsage]
+        assert vars(provider)["_provider_settings"].default_rate == kept
+    finally:
+        set_store(None)
 
 
 class _Session:

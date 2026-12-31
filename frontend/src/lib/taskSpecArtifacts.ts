@@ -1,8 +1,9 @@
 /**
  * TASK-3558: Playground artifacts a task names as its design spec (an approved
  * mockup, a reference page). Stored on AgentTask.specArtifacts as a JSON array
- * of {id, revision?, caption?}: the artifact id, optionally the revision the
- * spec was approved at, and a few words saying what it shows. The card links
+ * of {id, revision?, caption?, approved_by?}: the artifact id, optionally the
+ * revision the spec was approved at, a few words saying what it shows, and
+ * whether the yes was the user's own. The card links
  * each to the Playground; a coder pulls the exact file with
  * `bh-playground pull <id> [--revision N]`.
  * Shared by the Hono server (validation, locked add/remove) and the task UI.
@@ -15,6 +16,8 @@ export interface SpecArtifact {
   revision?: number;
   /** Plain words saying what it shows, e.g. "Approved settings mockup". */
   caption?: string;
+  /** The user said yes to this revision, in chat or on a call; absent = whoever attached it approved it (TASK-4946). */
+  approved_by?: "user";
 }
 
 export interface SpecArtifactsEdit {
@@ -35,7 +38,7 @@ function parseOne(item: unknown, at: string): Result<SpecArtifact> {
   if (!item || typeof item !== "object" || Array.isArray(item)) {
     return { ok: false, error: `${at} must be a Playground id or {id, revision?, caption?}` };
   }
-  const { id, revision, caption, ...rest } = item as Record<string, unknown>;
+  const { id, revision, caption, approved_by: approvedBy, ...rest } = item as Record<string, unknown>;
   if (Object.keys(rest).length) return { ok: false, error: `${at} has unknown fields: ${Object.keys(rest).join(", ")}` };
   const cleanId = typeof id === "string" ? id.trim() : "";
   if (!ARTIFACT_ID_RE.test(cleanId)) return { ok: false, error: `${at}.id must be a Playground artifact id (pg_…)` };
@@ -49,6 +52,10 @@ function parseOne(item: unknown, at: string): Result<SpecArtifact> {
     const clean = caption.trim();
     if (clean.length > SPEC_ARTIFACT_CAPTION_MAX) return { ok: false, error: `${at}.caption must be at most ${SPEC_ARTIFACT_CAPTION_MAX} characters` };
     if (clean) out.caption = clean;
+  }
+  if (approvedBy !== undefined && approvedBy !== null) {
+    if (approvedBy !== "user" || !out.revision) return { ok: false, error: `${at}.approved_by can only be "user", with the revision they approved` };
+    out.approved_by = approvedBy;
   }
   return { ok: true, value: out };
 }

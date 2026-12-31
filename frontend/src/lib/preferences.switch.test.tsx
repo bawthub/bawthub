@@ -254,3 +254,25 @@ test("one entry changed while its bot is renamed is saved under the new ID, queu
   assert.equal(requests.length, 0);
   act(() => root.unmount());
 });
+
+test("a page starts from the settings last seen here, still loading, and the server's answer replaces them (TASK-4753)", { timeout: 5000 }, async () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: win.localStorage });
+  try {
+    requests.length = 0; useAppStore.setState({ selectedUser: "a" });
+    const first = mount();
+    assert.equal(first.seen.voice, null);
+    take("GET", "a").resolve({ voice: "saved" }); await settle(); await pastFlush();
+    act(() => first.root.unmount());
+
+    const again = mount();
+    assert.equal(again.seen.voice, "saved"); assert.equal(again.seen.loading, true);
+    take("GET", "a").resolve({ voice: "changed elsewhere" }); await settle();
+    assert.equal(again.seen.voice, "changed elsewhere"); assert.equal(again.seen.loading, false);
+    assert.equal(requests.length, 0, "what was remembered is never written back");
+    act(() => again.root.unmount());
+  } finally {
+    win.localStorage.clear();
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage); else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});

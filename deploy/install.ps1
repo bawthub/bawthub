@@ -18,7 +18,8 @@
 #     your network can reach it
 # Then it runs the same signed release's install.sh inside that Linux system,
 # which verifies and installs BawtHub. Re-running it is safe: finished steps
-# are skipped. It asks Windows for administrator permission once.
+# are skipped. It asks Windows for administrator permission once. On a PC that
+# already has BawtHub it offers to open, update, change or uninstall it instead.
 # The release workflow stamps the two values below; an unstamped copy
 # (a source checkout) uses the latest bawthub/bawthub release.
 #
@@ -26,7 +27,7 @@
 #   bh uninstall
 # If bh is missing (Windows refuses to run the .ps1 without -ExecutionPolicy):
 #   powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall
-param([switch]$Yes, [switch]$Elevated, [switch]$Unattended, [switch]$Resume, [string]$Owner = '',
+param([switch]$Yes, [switch]$Elevated, [switch]$Unattended, [switch]$Resume, [switch]$Update, [string]$Owner = '', [int]$Starter = 0,
   [switch]$Uninstall, [switch]$RemoveTask, [switch]$EraseDistro, [switch]$RemoveWslSettings)
 $ReleaseRepo = ''
 $ReleaseTag = ''
@@ -70,7 +71,22 @@ function Set-StartupTask {
 function Test-StartupTask($Task) {
   [bool]($Task.Triggers | Where-Object { $_.Repetition.Interval })
 }
+function Test-Admin {
+  ([Security.Principal.WindowsPrincipal]$([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+# Home and work networks only: not the Wi-Fi in a cafe.
+$RuleName = 'BawtHub-Inbound'
+$RuleProfiles = @('Domain', 'Private')
+function Test-FirewallRule($Rule) { "$($Rule.Profiles)" -eq ($RuleProfiles -join ', ') }
+# Windows calls many home networks public, and there the rule lets nobody in.
+function Test-PublicNetwork {
+  $online = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue |
+    Where-Object { "$($_.IPv4Connectivity)" -eq 'Internet' })
+  $online.Count -gt 0 -and -not ($online | Where-Object { "$($_.NetworkCategory)" -ne 'Public' })
+}
 # <<< startup-task
+$ReasonFile = Join-Path $env:TEMP 'bawthub-install-stopped.txt'
 $WslCreator = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'
 $Ports = @(80, 443, 3000, 8443)
 $env:WSL_UTF8 = '1'
@@ -78,20 +94,77 @@ $env:WSL_UTF8 = '1'
 # the after-restart resume skip only the "Continue?" (already answered).
 $Quiet = $Unattended -or ($Yes -and -not $Elevated -and -not $Resume)
 
-function Say([string]$Text) { Write-Host "BawtHub: $Text" }
+# >>> install-log
+# The whole install in one file Windows can open: what this script said, and the
+# logs from inside Linux. Never the setup code, which is a password.
+$InstallLog = Join-Path $Home_ 'install.log'
+function Write-Log([string[]]$Lines) {
+  if ($Uninstall) { return }  # it removes this folder
+  try {
+    New-Item -ItemType Directory -Force $Home_ | Out-Null
+    if ((Test-Path $InstallLog) -and (Get-Item $InstallLog).Length -gt 5MB) { Move-Item $InstallLog "$InstallLog.old" -Force }
+    $safe = @($Lines | ForEach-Object { "$_" -replace '(?i)(#code=|setup code:\s*|OWNER_SETUP_CODE=)\S+', '$1(hidden)' })
+    [IO.File]::AppendAllText($InstallLog, (($safe -join "`r`n") + "`r`n"))
+  } catch { }  # a log that can't be written never stops the install
+}
+# What a command inside Linux prints. As base64: see Invoke-QuietStep.
+function Read-Linux([string]$Command, [string]$User) {
+  $ErrorActionPreference = 'Continue'
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Command))
+  $was = $null
+  try { $was = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+  & wsl.exe -d $Distro -u $User --cd '~' -e bash -c "bash <(echo $encoded | base64 -d)" 2>$null
+  try { if ($was) { [Console]::OutputEncoding = $was } } catch { }
+}
+function Add-LinuxLog([string]$Title, [string[]]$Lines) {
+  if ($Lines) { Write-Log (@("--- $Title ---") + $Lines + "--- end of $Title ---") }
+}
+# <<< install-log
+function Say([string]$Text) {
+  Write-Host "BawtHub: $Text"
+  Write-Log "$(Get-Date -Format 'HH:mm:ss') $Text"
+}
+# An error nobody planned for (a failed download) still reaches the log and the
+# window this was started from.
+trap {
+  Write-Log "Stopped: $_"
+  if ($Elevated) { try { [IO.File]::WriteAllText($ReasonFile, "$_") } catch { } }
+  break
+}
 # For uninstall questions: drop anything typed before the question was shown, so
 # a stray key pressed during a slow step never answers it. No console: nothing to drop.
 function Read-Fresh([string]$Prompt) {
   try { while ([Console]::KeyAvailable) { [Console]::ReadKey($true) | Out-Null } } catch { }
   Read-Host $Prompt
 }
+# Under every failure, also one that says running it again won't help: no advice, just the fact.
+$AgainNote = 'If you run the install line again, finished steps are skipped.'
 function Stop-Install([string]$Message) {
   Write-Host ''
   Write-Host "Could not finish: $Message" -ForegroundColor Red
-  Write-Host 'Fix that, then run the install line again. Finished steps are skipped.'
-  if ($Elevated -and -not $Unattended) { Read-Host 'Press Enter to close' | Out-Null }
+  Write-Host $AgainNote
+  Write-Log "Could not finish: $Message"
+  if (-not $Uninstall) { Show-LogPath }
+  if ($Elevated) {
+    # The window this was started from repeats the reason once this one is gone.
+    try { [IO.File]::WriteAllText($ReasonFile, $Message) } catch { }
+    if (-not $Unattended) { Read-Host 'Press Enter to close' | Out-Null }
+    exit 1
+  }
   # A plain `throw` would close the window for `irm | iex` in some hosts; return instead.
   break
+}
+
+function Show-LogPath {
+  if (Test-Path $InstallLog) { Write-Host "  Install log: $InstallLog"; Write-Host "  To read it, run: notepad ""$InstallLog""" }
+}
+# A download that fails ends the run in plain words; the exact error is in the log.
+function Save-Download([string]$From, [string]$To, [string]$What) {
+  try { Invoke-WebRequest $From -OutFile $To -UseBasicParsing }
+  catch {
+    Write-Log "Download failed: ${From}: $_"
+    Stop-Install "$What could not be downloaded. Check your internet connection."
+  }
 }
 
 function Invoke-Wsl([string[]]$Arguments) {
@@ -100,10 +173,6 @@ function Invoke-Wsl([string[]]$Arguments) {
   $ErrorActionPreference = 'Continue'
   & wsl.exe @Arguments 2>$null | Out-Null
   return $LASTEXITCODE
-}
-function Test-Admin {
-  ([Security.Principal.WindowsPrincipal]$([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 function Test-WslReady {
   # Windows 11 ships a wsl.exe stub that waits for a key press to install WSL,
@@ -120,6 +189,104 @@ function Test-Distro {
 function In-Distro([string]$Command, [string]$User = 'root') {
   return (Invoke-Wsl @('-d', $Distro, '-u', $User, '-e', 'bash', '-c', $Command))
 }
+# This script as a file, for a new window: a copy of the file it runs from, or
+# a download when it was piped (irm | iex).
+function Get-ScriptFile {
+  $script = Join-Path $env:TEMP 'bawthub-install.ps1'
+  if (-not $PSCommandPath) { Save-Download $SelfUrl $script 'The BawtHub installer' }
+  elseif ($PSCommandPath -ne $script) { Copy-Item $PSCommandPath $script -Force }
+  return $script
+}
+
+# ── The BawtHub inside the Linux system ─────────────────────────────────────
+# install.sh knows what is installed, its address and whether setup is finished
+# (its "open" action). An installation from before that action uses a download.
+# STATE is none, unfinished, removed, no-docker, stopped or running. RETRY is the
+# menu choice for an address that could not be set up. The setup code is never
+# part of this.
+function Get-BawtHub {
+  $ErrorActionPreference = 'Continue'
+  $facts = @{ STATE = ''; ADDRESS = ''; SETUP = ''; RETRY = '' }
+  $lines = & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "bash bawthub/deploy/install.sh open --facts 2>/dev/null || curl -fsSL --proto '=https' '$Url' | bash -s -- open --facts" 2>$null
+  foreach ($line in @($lines)) {
+    if ("$line" -match '^(STATE|ADDRESS|SETUP|RETRY)=(.*)$') { $facts[$Matches[1]] = $Matches[2].Trim() }
+  }
+  return $facts
+}
+# Shows the address (and the setup link and code until there is an owner
+# account) in this window and opens the browser of the person signed in to
+# Windows. An administrator window must not start the browser itself, or it
+# would run as administrator: it asks the desktop to.
+function Open-BawtHub([switch]$BrowserOnly) {
+  $ErrorActionPreference = 'Continue'
+  $admin = Test-Admin
+  if (-not $BrowserOnly) {
+    $quietly = if ($admin -or $Quiet) { 'export BAWTHUB_NO_BROWSER=1;' } else { '' }
+    & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "$quietly if grep -q -e --facts bawthub/deploy/install.sh 2>/dev/null; then bash bawthub/deploy/install.sh open; else curl -fsSL --proto '=https' '$Url' | bash -s -- open; fi"
+    if ($LASTEXITCODE -ne 0) { return }
+  }
+  if (-not $admin -or $Quiet) { return }
+  $link = "$(& wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "bash bawthub/deploy/install.sh open --link 2>/dev/null || curl -fsSL --proto '=https' '$Url' | bash -s -- open --link" 2>$null)".Trim()
+  if ($link -notmatch '^https?://[A-Za-z0-9.:\[\]-]+(/setup#code=[A-Za-z0-9_-]+)?$') { return }
+  try {
+    # ShellWindows, then the desktop itself (SWC_DESKTOP = 8, SWFO_NEEDDISPATCH = 1).
+    $windows = [Activator]::CreateInstance([type]::GetTypeFromCLSID([guid]'9BA05972-F6A8-11CF-A442-00A0C90A8F39'))
+    $handle = 0
+    $windows.FindWindowSW(0, 0, 8, [ref]$handle, 1).Document.Application.ShellExecute($link)
+    Write-Host '  Opening it in your browser.'
+  } catch { Write-Host '  To open it, copy the address above into your browser.' }
+}
+# Runs the same signed release's install.sh, which verifies the release before
+# it changes anything. Read $LASTEXITCODE afterwards.
+function Invoke-LinuxInstaller([string]$Action) {
+  $ErrorActionPreference = 'Continue'  # its stderr progress is not a failure; use its exit code
+  # This window opens the browser, never the Linux side of an administrator one.
+  $with = 'BAWTHUB_NO_BROWSER=1 '
+  if ($Quiet) { $with += 'BAWTHUB_NONINTERACTIVE=1 ' }
+  # This PC's Wi-Fi/Ethernet address (the default route's), so install.sh can
+  # offer the free HTTPS name: under WSL it can't tell that address apart itself.
+  $lanIp = ''
+  try {
+    $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+    $lanIp = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1).IPAddress
+  } catch { $lanIp = '' }
+  if ($lanIp -match '^\d+\.\d+\.\d+\.\d+$') { $with += "BAWTHUB_LAN_ADDRESS=$lanIp " }
+  # Its newest log now, so an old one isn't added again when it makes none.
+  $newest = 'ls -t .local/state/bawthub/install-*.log 2>/dev/null | head -n 1'
+  $before = "$(Read-Linux $newest $LinuxUser)".Trim()
+  # Where it says why it stopped; never what an earlier run left there.
+  $script:LinuxReason = ''
+  $stopFile = '.bawthub-install-stopped'
+  Read-Linux "rm -f $stopFile" $LinuxUser | Out-Null
+  $with += "BAWTHUB_STOP_FILE=~/$stopFile "
+  Write-Log "$(Get-Date -Format 'HH:mm:ss') running the BawtHub installer: $Action"
+  & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "set -o pipefail; curl -fsSL --proto '=https' '$Url' | ${with}bash -s -- $Action"
+  $code = $LASTEXITCODE
+  $after = "$(Read-Linux $newest $LinuxUser)".Trim()
+  if ($after -and $after -ne $before) { Add-LinuxLog 'BawtHub installer' (Read-Linux "cat '$after'" $LinuxUser) }
+  if ($code) {
+    $script:LinuxReason = ((Read-Linux "cat $stopFile 2>/dev/null; rm -f $stopFile" $LinuxUser) -join "`n").Trim()
+    if (-not $script:LinuxReason) {
+      # install.sh itself ends with 1, 3 or 4; the rest here are curl's own.
+      $script:LinuxReason = if ($code -in 5, 6, 7, 22, 28, 35, 56, 60) { "The BawtHub installer could not be downloaded from $Url. Check this computer's internet connection." }
+        else { 'The installer stopped without reporting why. Open the install log below for details.' }
+    }
+  }
+  $global:LASTEXITCODE = $code
+}
+function Show-Done {
+  Write-Host 'Done. On this computer:' -ForegroundColor Green
+  Write-Host "  - BawtHub runs in its own Linux system ""$Distro"" with Docker Engine$(if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) { ' and your NVIDIA card' })."
+  Write-Host "  - The startup task ""$TaskName"" keeps it running from boot, even with nobody signed in."
+  Write-Host '  - bh works in PowerShell and Command Prompt (bh open, bh status, bh chat, bh update).'
+  if ($hvFirewall -and (Test-PublicNetwork)) {
+    Write-Host '  - Phones and other computers can''t reach BawtHub yet, because Windows treats this network as public.' -ForegroundColor Yellow
+    Write-Host '    If it is your home or work network: Settings > Network & internet > Wi-Fi or Ethernet > your network > Private network.'
+  }
+  Write-Host '  To remove it later: bh uninstall'
+  Show-LogPath
+}
+
 # WSL 2 runs in a small virtual machine, which needs the processor's
 # virtualization switched on in the PC's firmware (BIOS/UEFI). When it is off,
 # WSL fails with 0x80370102.
@@ -231,7 +398,7 @@ function Install-WindowsBh {
   New-Item -ItemType Directory -Force $BinDir | Out-Null
   $saved = Join-Path $BinDir 'install.ps1'
   if ($PSCommandPath) { if ($PSCommandPath -ne $saved) { Copy-Item $PSCommandPath $saved -Force } }
-  else { Invoke-WebRequest $SelfUrl -OutFile $saved -UseBasicParsing }
+  else { Save-Download $SelfUrl $saved 'The BawtHub installer' }
   $cmd = @(
     '@echo off',
     'rem Written by the BawtHub installer: runs bh inside BawtHub''s WSL Linux system.',
@@ -275,7 +442,7 @@ function Remove-WindowsBh {
 if ($Uninstall) {
   $taskThere = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
   $ruleThere = [bool](Get-Command Get-NetFirewallHyperVRule -ErrorAction SilentlyContinue) -and
-    [bool](Get-NetFirewallHyperVRule -Name 'BawtHub-Inbound' -ErrorAction SilentlyContinue)
+    [bool](Get-NetFirewallHyperVRule -Name $RuleName -ErrorAction SilentlyContinue)
   $distroThere = (Test-WslReady) -and (Test-Distro)
   if (-not $Elevated) {
     if ($distroThere -and (In-Distro 'test -e /etc/bawthub-wsl') -ne 0) {
@@ -314,8 +481,7 @@ if ($Uninstall) {
     }
     if (-not (Test-Admin)) {
       Say 'Windows is asking for permission to remove the parts you chose.'
-      $script = $PSCommandPath
-      if (-not $script) { $script = Join-Path $env:TEMP 'bawthub-install.ps1'; Invoke-WebRequest $SelfUrl -OutFile $script -UseBasicParsing }
+      $script = if ($PSCommandPath) { $PSCommandPath } else { Get-ScriptFile }
       $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"",'-Uninstall', '-Elevated', '-Owner', "`"$Me`"")
       if ($RemoveTask) { $argv += '-RemoveTask' }
       if ($EraseDistro) { $argv += '-EraseDistro' }
@@ -337,7 +503,7 @@ if ($Uninstall) {
   }
   if ($RemoveTask) {
     Remove-StartupTask
-    if ($ruleThere) { Say 'removing the firewall rule...'; Remove-NetFirewallHyperVRule -Name 'BawtHub-Inbound' }
+    if ($ruleThere) { Say 'removing the firewall rule...'; Remove-NetFirewallHyperVRule -Name $RuleName }
   }
   if ($EraseDistro -and (Test-Distro)) {
     # Checked again here: only a Linux system this installer made is erased.
@@ -350,7 +516,7 @@ if ($Uninstall) {
     $notBack = @(Invoke-RetireNames)
     if ($notBack) {
       Write-Host "  Could not give back the free HTTPS name: $($notBack -join ', ') (the name service did not answer or refused)." -ForegroundColor Yellow
-      $go = (-not $Unattended) -and ((Read-Fresh 'Erase anyway? The name then stays taken for good. Type ERASE, or press Enter to stop and try later') -ceq 'ERASE')
+      $go = (-not $Unattended) -and ((Read-Fresh 'If you erase now, the name and this computer''s network address may stay in public DNS. Erase anyway? Type ERASE, or press Enter to stop and try later') -ceq 'ERASE')
       if (-not $go) { Stop-Install 'Nothing was erased. Run bh uninstall again later to give the name back and erase.' }
     }
     Say "erasing the Linux system ""$Distro""..."
@@ -377,6 +543,7 @@ if ($Uninstall) {
   return
 }
 
+if (-not $Elevated) { Write-Log @('', "==== BawtHub install line, $(Get-Date -Format 'yyyy-MM-dd HH:mm') ====") }
 # ── 1. What is already in place ─────────────────────────────────────────────
 if (-not $Elevated) { Say 'checking this computer...' }
 # WSL, the startup task and the restart resume all belong to the Windows user
@@ -410,7 +577,58 @@ $haveNet = $netMode -ne '' -and $cfg -match '(?im)^\s*vmIdleTimeout\s*='
 # Windows opening its own address (the HTTPS name) needs hostAddressLoopback.
 $haveLoopback = $cfg -match '(?im)^\s*hostAddressLoopback\s*='
 $hvFirewall = [bool](Get-Command New-NetFirewallHyperVRule -ErrorAction SilentlyContinue)
-$haveRule = (-not $hvFirewall) -or [bool](Get-NetFirewallHyperVRule -Name 'BawtHub-Inbound' -ErrorAction SilentlyContinue)
+$haveRule = (-not $hvFirewall) -or (Test-FirewallRule (Get-NetFirewallHyperVRule -Name $RuleName -ErrorAction SilentlyContinue))
+$windowsReady = $haveDistro -and $haveEngine -and $haveGpu -and $haveTask -and $haveNet -and $haveLoopback -and $haveRule
+
+# Already installed? Say so, and offer what makes sense then.
+$found = @{ STATE = '' }
+if ($haveDistro -and -not $Elevated) { $found = Get-BawtHub }
+$installed = $Update -or ($found.STATE -in @('running', 'stopped', 'no-docker'))
+if ($installed -and -not $Yes) {
+  $first = 'Open BawtHub'
+  Write-Host ''
+  if ($found.STATE -eq 'running' -and $found.SETUP) {
+    $first = 'Finish setup'
+    Write-Host "BawtHub is installed and running, but owner setup isn't finished." -ForegroundColor Cyan
+  } elseif ($found.STATE -eq 'running') { Write-Host 'BawtHub is already installed on this PC, and running.' -ForegroundColor Cyan }
+  elseif ($found.STATE -eq 'stopped') {
+    $first = 'Start BawtHub and open it'
+    Write-Host 'BawtHub is already installed on this PC, but it is stopped.' -ForegroundColor Cyan
+  } else {
+    $first = ''
+    Write-Host 'BawtHub is already installed on this PC, but it is not running. Update or repair can fix that.' -ForegroundColor Cyan
+  }
+  if ($found.ADDRESS) { Write-Host "  Address: $($found.ADDRESS)" }
+  Write-Host ''
+  $choices = @()
+  if ($first) { $choices += $first }
+  $retry = if ($found.STATE -in @('running', 'stopped')) { $found.RETRY } else { '' }
+  if ($retry) { $choices += $retry }
+  $choices += "Update or repair$(if (-not $windowsReady) { ' (Windows will ask for administrator permission)' })"
+  $choices += 'Change settings', 'Uninstall', 'Quit'
+  $i = 1; foreach ($c in $choices) { Write-Host "  $i) $c"; $i++ }
+  Write-Host ''
+  $answer = "$(Read-Host 'Choose [1]')".Trim()
+  if (-not $answer) { $answer = '1' }
+  $pick = if ($answer -match '^[1-9]$' -and [int]$answer -le $choices.Count) { $choices[[int]$answer - 1] } else { '' }
+  if (-not $pick) { Write-Host "Nothing was changed. To choose, run the install line again and type 1 to $($choices.Count)."; return }
+  if ($pick -eq 'Quit') { return }
+  if ($pick -eq $first) { Open-BawtHub; Add-BhToSession; return }
+  if ($pick -eq $retry) { Invoke-LinuxInstaller 'configure --retry-address'; if ($LASTEXITCODE -eq 0) { Open-BawtHub }; return }
+  if ($pick -eq 'Change settings') { Invoke-LinuxInstaller 'configure'; return }
+  if ($pick -eq 'Uninstall') {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Get-ScriptFile) -Uninstall
+    return
+  }
+  if ($windowsReady) {
+    # Windows needs nothing, so neither a list nor administrator permission.
+    Invoke-LinuxInstaller 'update'
+    if ($LASTEXITCODE -ne 0) { Write-Host 'The update did not finish. Read its message above.' -ForegroundColor Yellow; return }
+    try { Install-WindowsBh; Add-BhToSession } catch { Write-Host "  The Windows bh command could not be updated: $_" -ForegroundColor Yellow }
+    return
+  }
+  $Update = $true
+}
 
 # ── 2. Say what will happen, then ask once ──────────────────────────────────
 $plan = @()
@@ -423,14 +641,19 @@ if (-not $haveGpu) { $plan += 'Let those containers use your NVIDIA graphics car
 if (-not $haveNet) { $plan += 'Keep WSL running instead of letting it sleep when idle, and share this PC''s network address with it so phones and computers on your Wi-Fi can reach BawtHub' }
 if (-not $haveLoopback) { $plan += 'Let this PC open BawtHub at its own network address too, not only phones and other computers' }
 if (-not $haveTask) { $plan += "Set up a Windows startup task (""$TaskName"") so BawtHub starts when the PC turns on and comes back if it stops, even with nobody signed in" }
-if (-not $haveRule) { $plan += "Open ports $($Ports -join ', ') to your network for BawtHub" }
-$plan += 'Download and install BawtHub itself (about 12 GB; before that download it asks a few questions, such as the name for its address)'
+if (-not $haveRule) { $plan += "Open ports $($Ports -join ', ') to your private (home or work) networks for BawtHub, not public ones" }
+if (-not $haveDistro -and -not $Quiet) { $plan += 'Ask if you want a free HTTPS address. It comes from a BawtHub service that runs on Cloudflare, and you are told what that service sees before you choose' }
+$plan += if ($installed) { 'Update or repair BawtHub itself. Your data and settings are kept' }
+  elseif ($found.STATE -eq 'unfinished') { 'Finish installing BawtHub itself (about 12 GB in all; what was already downloaded is kept)' }
+  else { 'Download and install BawtHub itself (about 12 GB; before that download it asks a few questions, such as the name for its address)' }
 
 if (-not $Elevated) {
   Write-Host ''
-  Write-Host 'BawtHub will do this on this computer:' -ForegroundColor Cyan
+  if ($found.STATE -eq 'unfinished') { Write-Host 'An earlier BawtHub install on this PC did not finish. To finish it, this will:' -ForegroundColor Cyan }
+  elseif ($found.STATE -eq 'removed') { Write-Host 'BawtHub was removed from this PC; its data and settings are still here. To install it again, this will:' -ForegroundColor Cyan }
+  else { Write-Host 'BawtHub will do this on this computer:' -ForegroundColor Cyan }
   $i = 1; foreach ($p in $plan) { Write-Host "  $i. $p"; $i++ }
-  Write-Host '  Needs about 20 GB free disk space. Windows will ask for administrator permission once.'
+  Write-Host "  $(if (-not $installed) { 'Needs about 20 GB free disk space. ' })Windows will ask for administrator permission once."
   Write-Host ''
   if (-not $Yes) {
     $answer = Read-Host 'Continue? [Y/n]'
@@ -440,19 +663,34 @@ if (-not $Elevated) {
 
 # ── 3. Administrator permission (one prompt) ────────────────────────────────
 if (-not (Test-Admin)) {
-  $script = Join-Path $env:TEMP 'bawthub-install.ps1'
-  if ($PSCommandPath) { Copy-Item $PSCommandPath $script -Force }
-  else { Invoke-WebRequest $SelfUrl -OutFile $script -UseBasicParsing }
-  Say 'Windows is asking for permission. The install continues in the new window that opens.'
+  $script = Get-ScriptFile
+  Remove-Item $ReasonFile -Force -ErrorAction SilentlyContinue
+  Say 'Windows is asking for permission. The install continues in the new window that opens. Keep this window: it shows how to open BawtHub at the end.'
   try {
-    $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Yes', '-Elevated')
+    $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Yes', '-Elevated', '-Starter', $PID)
     $argv += @('-Owner', "`"$Me`"")
     if ($Quiet) { $argv += '-Unattended' }
-    # Wait for it, so bh works in this window once it finishes.
-    Start-Process powershell.exe -Verb RunAs -ArgumentList $argv -Wait
+    if ($Update) { $argv += '-Update' }
+    # Wait for it: what to do next is shown here, not in a window that closes.
+    $window = Start-Process powershell.exe -Verb RunAs -ArgumentList $argv -Wait -PassThru
   } catch { Stop-Install 'Administrator permission was not given.' }
-  Add-BhToSession
-  if (Get-Command bh -ErrorAction SilentlyContinue) { Say 'the bh command works in this window now (try: bh status).' }
+  $code = $window.ExitCode
+  Write-Host ''
+  if ($code -eq 3) {
+    Write-Host 'Windows needs to restart to finish turning on WSL. After the restart, sign in and the BawtHub install carries on by itself.' -ForegroundColor Yellow
+  } elseif ($code) {
+    $reason = if (Test-Path $ReasonFile) { [IO.File]::ReadAllText($ReasonFile) } else { 'The administrator window closed before the install finished.' }
+    Remove-Item $ReasonFile -Force -ErrorAction SilentlyContinue
+    Write-Host "The install did not finish: $reason" -ForegroundColor Red
+    Write-Host $AgainNote
+    Show-LogPath
+  } else {
+    Add-BhToSession
+    Show-Done
+    Open-BawtHub
+  }
+  # After a restart Windows opened this window itself, and would close it now.
+  if ($Resume -and -not $Quiet) { Read-Host 'Press Enter to close' | Out-Null }
   return
 }
 
@@ -473,6 +711,7 @@ if (-not $wslReady) {
     Write-Host 'After the restart, sign in and the BawtHub install carries on by itself.'
     if ($Quiet) { Write-Host 'Restart Windows when ready.' }
     elseif ((Read-Host 'Restart now? [Y/n]') -notmatch '^(n|no)$') { Restart-Computer -Force }
+    if ($Elevated) { exit 3 }
     return
   }
 }
@@ -522,12 +761,12 @@ if (-not $haveDistro) {
   $tar = Join-Path $Home_ $RootfsName
   # Saved to a file: Windows PowerShell returns an untyped download as bytes.
   $sumsFile = Join-Path $Home_ 'SHA256SUMS'
-  Invoke-WebRequest "$RootfsBase/SHA256SUMS" -OutFile $sumsFile -UseBasicParsing
+  Save-Download "$RootfsBase/SHA256SUMS" $sumsFile 'Ubuntu''s checksum list'
   $sums = Get-Content $sumsFile
   $want = ($sums | Where-Object { $_ -match "\s\*?$([regex]::Escape($RootfsName))$" } | Select-Object -First 1) -replace '\s.*$', ''
   if (-not $want) { Stop-Install 'Could not read Ubuntu''s checksum list.' }
   if (-not (Test-Path $tar) -or (Get-FileHash $tar -Algorithm SHA256).Hash -ne $want.ToUpper()) {
-    Invoke-WebRequest "$RootfsBase/$RootfsName" -OutFile $tar -UseBasicParsing
+    Save-Download "$RootfsBase/$RootfsName" $tar 'Ubuntu'
   }
   if ((Get-FileHash $tar -Algorithm SHA256).Hash -ne $want.ToUpper()) {
     Remove-Item $tar -Force
@@ -627,8 +866,10 @@ function Invoke-QuietStep([string]$Script) {
   $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($wrapped))
   & wsl.exe -d $Distro -u root -e bash -c "bash <(echo $encoded | base64 -d)"
   $code = $LASTEXITCODE
+  # This step's part: from its own "== date" line on.
+  Add-LinuxLog 'Linux setup step' (Read-Linux "tac $StepLog | sed '/^== /q' | tac" 'root')
   if ($code -ne 0) {
-    Write-Host "  Last lines of $StepLog (inside WSL):" -ForegroundColor Yellow
+    Write-Host '  Last lines of what it did:' -ForegroundColor Yellow
     & wsl.exe -d $Distro -u root -e tail -n 15 $StepLog | Out-Host
   }
   return $code
@@ -676,40 +917,28 @@ systemctl restart docker
 }
 
 # ── 9. Firewall ─────────────────────────────────────────────────────────────
-if ($hvFirewall -and -not (Get-NetFirewallHyperVRule -Name 'BawtHub-Inbound' -ErrorAction SilentlyContinue)) {
-  Say "opening ports $($Ports -join ', ') to your network..."
-  New-NetFirewallHyperVRule -Name 'BawtHub-Inbound' -DisplayName 'BawtHub' -Direction Inbound `
-    -VMCreatorId $WslCreator -Protocol TCP -LocalPorts $Ports -Action Allow | Out-Null
+if (-not $haveRule) {
+  Say "opening ports $($Ports -join ', ') to your private networks..."
+  if (Get-NetFirewallHyperVRule -Name $RuleName -ErrorAction SilentlyContinue) {
+    Set-NetFirewallHyperVRule -Name $RuleName -Profiles $RuleProfiles
+  } else {
+    New-NetFirewallHyperVRule -Name $RuleName -DisplayName 'BawtHub' -Direction Inbound -Profiles $RuleProfiles `
+      -VMCreatorId $WslCreator -Protocol TCP -LocalPorts $Ports -Action Allow | Out-Null
+  }
 }
 
 # ── 10. BawtHub itself ──────────────────────────────────────────────────────
 Say "starting the BawtHub installer from github.com/$ReleaseRepo..."
-# install.sh verifies the release signature before it changes anything.
-$ErrorActionPreference = 'Continue'  # the installer's stderr progress is not a failure; use its exit code
 # "install" skips its menu (the list above already said what happens); -Yes
 # also answers its questions with their defaults.
-$noAsk = if ($Quiet) { 'BAWTHUB_NONINTERACTIVE=1 ' } else { '' }
-# This PC's Wi-Fi/Ethernet address (the default route's), so install.sh can
-# offer the free HTTPS name: under WSL it can't tell that address apart itself.
-$lanIp = ''
-try {
-  $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
-  $lanIp = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1).IPAddress
-} catch { $lanIp = '' }
-if ($lanIp -match '^\d+\.\d+\.\d+\.\d+$') { $noAsk += "BAWTHUB_LAN_ADDRESS=$lanIp " }
-& wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "set -o pipefail; curl -fsSL --proto '=https' '$Url' | ${noAsk}bash -s -- install"
+Invoke-LinuxInstaller $(if ($Update) { 'update' } else { 'install' })
 $rc = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
 try { Install-WindowsBh; Add-BhToSession } catch { Write-Host "  The Windows bh command could not be added: $_" -ForegroundColor Yellow }
 Write-Host ''
-if ($rc -ne 0) {
-  Write-Host 'The BawtHub installer stopped. Read its message above; its log is in WSL under ~/.local/state/bawthub/.' -ForegroundColor Yellow
-} else {
-  Write-Host 'Done. On this computer:' -ForegroundColor Green
-  Write-Host "  - BawtHub runs in its own Linux system ""$Distro"" with Docker Engine$(if ($hasGpu) { ' and your NVIDIA card' })."
-  Write-Host "  - The startup task ""$TaskName"" keeps it running from boot, even with nobody signed in."
-  Write-Host '  - Open BawtHub at the address shown above.'
-  Write-Host '  - bh works in PowerShell and Command Prompt (bh status, bh chat, bh update).'
-  Write-Host '  To remove it later: bh uninstall'
-}
-if ($Elevated -and -not $Unattended) { Read-Host 'Press Enter to close' | Out-Null }
+if ($rc -ne 0) { Stop-Install $script:LinuxReason }
+# The window this was started from says how to open BawtHub. If someone closed
+# it, or there never was one, this window does, and stays open.
+if ($Elevated -and $Starter -and (Get-Process -Id $Starter -ErrorAction SilentlyContinue)) { exit 0 }
+Show-Done
+Open-BawtHub -BrowserOnly
+if (($Elevated -or $Resume) -and -not $Quiet) { Read-Host 'Press Enter to close' | Out-Null }

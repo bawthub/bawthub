@@ -1,7 +1,9 @@
+import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { useVoiceCallControls } from "../../voiceCallControls";
 import { GutterRow } from "../GutterRow";
 import type { MessageAuthor } from "../messageAuthor";
 import type { Message } from "../messageTypes";
+import { narratorName } from "./narratorLine";
 // Styles: NarratorBubble.css, imported by globals.css.
 
 /** TASK-4696: what Narrator said on a call, under the reply it told in short.
@@ -16,19 +18,25 @@ export function NarratorBubble({ lines }: { lines: readonly Message[] }) {
     .filter(Boolean);
   if (!texts.length) return null;
   const now = speaking && line.text.trim() ? spokenNow(texts.pop()!) : null;
+  const name = narratorName(lines.at(-1)!.id);
   return (
-    <div role="group" aria-label="OpenAI Narrator" className="narrator-bubble" data-narrator={speaking ? "speaking" : "said"} data-sounding={sounding || undefined}>
+    <div role="group" aria-label={name} className="narrator-bubble" data-narrator={speaking ? "speaking" : "said"} data-sounding={sounding || undefined}>
       <div className="narrator-label">
         {speaking && <span className="narrator-meter" aria-hidden="true"><i /><i /><i /><i /><i /></span>}
-        OpenAI Narrator{speaking && <small>Speaking</small>}
+        {name}{speaking && <small>Speaking</small>}
       </div>
       <div>
-        {[...texts, now?.before].filter(Boolean).join(" ")}
+        {[...texts, now?.before].filter(Boolean).map((text, i) => (
+          // A line can carry the link to what the call couldn't open itself (TASK-4746).
+          APP_LINK.test(text!) ? <CoreMarkdown key={i} content={text!} /> : `${i ? " " : ""}${text}`
+        ))}
         {now && <>{" "}<span className="narrator-now">{now.sentence}<span className="narrator-word">{now.word}</span></span></>}
       </div>
     </div>
   );
 }
+
+const APP_LINK = /\]\(\//;
 
 /** Narrator's words with no reply above them, in line with where one would be. */
 export function NarratorRow({ lines, author }: { lines: readonly Message[]; author: MessageAuthor }) {

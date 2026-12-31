@@ -73,6 +73,7 @@ from bawthub.tts.realtime_queue import DEFAULT_LEAD_S, PacedOutput
 # active; SSML mode buffers tokens and submits one speak_ssml_async call per
 # turn (Azure's TextStream input doesn't accept SSML).
 from bawthub.tts.settings import AzureSettings, AzureVoiceConfig, get_store
+from bawthub.tts.voice_speed import default_speed
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +371,8 @@ class AzureTTSProvider(BaseTTSProvider):
         # None for session instances and tests (credentials are fixed).
         credentials: "Callable[[], AzureCredentials | None] | None" = None,
         # TASK-2788: the caller's speed choice (1.0 = normal). It wins over
-        # the stored default rate and works on both streaming and SSML paths.
+        # the stored default rate, which wins over the site's speed; it works
+        # on both streaming and SSML paths.
         speech_rate: float | None = None,
     ):
         self._credentials = credentials
@@ -800,6 +802,21 @@ class AzureTTSProvider(BaseTTSProvider):
             settings = store.get(AzureSettings)
         return cfg, settings
 
+    def _resolve_rate(self) -> str | None:
+        """The rate to ask Azure for: the bot's speed, else the stored default
+        rate, else the site's speed (TASK-4962). None leaves it to the
+        stored rate or Azure's normal."""
+        settings = self._provider_settings or AzureSettings()
+        speed = self._speech_rate
+        if speed is None:
+            if settings.default_rate:
+                return None
+            speed = default_speed()
+        rate = speech_rate_attr(speed)
+        # Normal speed is a choice too: it clears a stored default rate.
+        self._provider_settings = settings.model_copy(update={"default_rate": rate})
+        return rate
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -824,13 +841,9 @@ class AzureTTSProvider(BaseTTSProvider):
         )
         # TASK-2788: the caller's speed rides the streaming request's rate,
         # so it never forces the slower buffered SSML path on its own.
-        rate = speech_rate_attr(self._speech_rate)
+        rate = self._resolve_rate()
         if rate is not None:
             logger.info("Azure speech rate %s for voice=%s", rate, self.voice)
-            if self._use_ssml:
-                self._provider_settings = (settings or AzureSettings()).model_copy(
-                    update={"default_rate": rate}
-                )
 
         # Endpoint selection — the websocket v2 path is required for the
         # TextStream input type, but it doesn't fire synthesis_completed

@@ -11,6 +11,7 @@ test("every kind of saved setting moves, and only what names the bot", () => {
     [KEYS.hiddenBots]: ["other"],
     [KEYS.botOrder]: ["a", "old", "older"],
     [KEYS.voiceSpeeds]: { old: 1.2, new: 0.9, a: 1 },
+    [KEYS.avatarPins]: { old: "/models/old.vrm" },
     [KEYS.boardView]: { bot: "old", q: "old" },
     [LOOK_AT_PREF_KEY]: { items: [
       { title: "old", setBy: "old", link: "/chat/old?message=1" },
@@ -23,6 +24,7 @@ test("every kind of saved setting moves, and only what names the bot", () => {
     [KEYS.selectedBot]: "new",
     [KEYS.botOrder]: ["a", "new", "older"],
     [KEYS.voiceSpeeds]: { new: 1.2, a: 1 },
+    [KEYS.avatarPins]: { new: "/models/old.vrm" },
     [KEYS.boardView]: { bot: "new", q: "old" },
     [LOOK_AT_PREF_KEY]: { items: [
       { title: "old", setBy: "new", link: "/chat/new?message=1" },

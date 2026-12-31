@@ -6,6 +6,7 @@ import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
 import { useChatStore } from "../useChatStore";
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
 import { dropHeldMessage, drawHeldMessage, parseHeldMessage, type HeldMessage } from "./heldBotMessages";
+import { absorbJoined } from "./joinedMessages";
 import { parseWaitReason, type WaitReason } from "./queuedWaitReason";
 import { useStartingOrdinaryTurns, type StartingTurn } from "./startingQueuedTurns";
 
@@ -36,6 +37,8 @@ interface OpenDelivery {
   sessionId: string | null;
   /** TASK-4004: set on a message from a bot or the system. */
   held: HeldMessage | null;
+  /** TASK-4901: the user's messages that were added to this one. */
+  joinedIds: string[];
   steering: boolean;
 }
 
@@ -66,6 +69,7 @@ function openOrdinaryDeliveries(rows: unknown[], botId: string, userId: string):
       attachments: normalizeHistoryAttachments(row.user_attachments),
       createdAt: Number.isFinite(createdAt) ? createdAt : null,
       sessionId: heldSessionId(row.metadata ?? {}),
+      joinedIds: Array.isArray(row.metadata?.joined_message_ids) ? row.metadata.joined_message_ids.filter((id) => typeof id === "string") : [],
       held, steering: row.status === "STEERING",
     });
   }
@@ -74,11 +78,14 @@ function openOrdinaryDeliveries(rows: unknown[], botId: string, userId: string):
 
 /** TASK-1822: a reload, second tab or thread switch has no local row for a
  * held send, so rebuild it from the durable delivery. A row already on screen
- * (this tab's own send or the persisted message) is left alone. */
+ * (this tab's own send or the persisted message) only gains what joined it. */
 function restoreHeldRow(botId: string, userId: string, messageId: string, held: OpenDelivery): void {
   if (held.text === null || !eventTargetsDisplayedThread(botId, held.sessionId)) return;
   const chat = useChatStore.getState();
-  if (chat.getBotState(botId).messages.some((message) => message.id === messageId)) return;
+  if (chat.getBotState(botId).messages.some((message) => message.id === messageId)) {
+    if (held.joinedIds.length) absorbJoined(botId, messageId, held.joinedIds, { content: held.text, attachments: held.attachments });
+    return;
+  }
   chat.upsertMessage(botId, {
     id: messageId,
     role: "user",
@@ -125,7 +132,7 @@ export async function hydrateOrdinaryQueuedDeliveries(
     if (held.held) {
       if (lifecycle && lifecycle !== "QUEUED" && lifecycle !== "STEERING") continue;
       const steering = lifecycle ? lifecycle === "STEERING" : held.steering;
-      store.held(messageId, botId, deliveryId, steering, lifecycle ? undefined : waitReason);
+      store.held(messageId, botId, deliveryId, steering, lifecycle ? undefined : waitReason, held.held.joinKey);
       if (!steering) drawHeldMessage(botId, held.held, held.createdAt ?? Date.now());
       continue;
     }

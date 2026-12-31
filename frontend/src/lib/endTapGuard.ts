@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef } from "react";
 
 const PRESS_FRESH_MS = 2000;
-const APPEARED_MS = 400;
+export const APPEARED_MS = 400;
 
 export interface EndPress { at: number; x: number; y: number; target: EventTarget | null }
 /**

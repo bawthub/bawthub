@@ -76,7 +76,7 @@ export async function declinePhone(bot: string, declined: boolean): Promise<void
   apply(user, bot, await setPhoneDeclined(bot, user, declined));
 }
 
-/** A `topic_report` frame: the report as it now is. The chat adds the message that told it. */
+/** A `topic_report` frame: the report as it now is. */
 export function handleTopicReport(event: { bot_id?: unknown; user_id?: unknown; report?: ReportWatch | null }): void {
   if (typeof event.bot_id !== "string" || typeof event.user_id !== "string") return;
   if (event.user_id.toLowerCase() !== currentUser().toLowerCase()) return;

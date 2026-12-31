@@ -1,4 +1,5 @@
 import { requestJson } from "@/lib/apiClient";
+import { noteDefaultSpeed } from "./defaultSpeed";
 
 // TTS settings API (TASK-946). Backend: bawthub/tts/settings/admin_routes.py.
 // Settings save per provider (only changed fields); voices save per voice.
@@ -55,10 +56,12 @@ export type PocketWorkerVoice = PocketVoiceConfig & { available: boolean; detail
 
 export type PlaybackSettings = {
   chat_output_gain: number;
+  /** The speed of every bot and voice with none of its own. */
+  speech_speed: number;
 };
 
 export type MoshiMixSource = { path: string; weight: number };
-export type MoshiVoiceConfig = { path_on_server: string; description?: string; local?: boolean; mix?: MoshiMixSource[]; /** Playback speed at the same pitch; absent is 1. */ speed?: number };
+export type MoshiVoiceConfig = { path_on_server: string; description?: string; local?: boolean; mix?: MoshiMixSource[]; /** Playback speed at the same pitch; absent follows the site's. */ speed?: number };
 export type AzureVoiceConfig = { style?: string | null; style_degree?: number | null; role?: string | null };
 
 export type TtsVoice<C = Record<string, unknown>> = {
@@ -118,12 +121,19 @@ export function createTtsSettingsApi(baseUrl: string) {
   const voiceUrl = (provider: VoiceProvider, id: string) =>
     url(`/voices/${provider}/${encodeURIComponent(id)}`);
   return {
-    getConfig: () => requestJson<TtsConfig>(url("/config")),
+    getConfig: async () => {
+      const config = await requestJson<TtsConfig>(url("/config"));
+      noteDefaultSpeed(config.providers?.playback?.settings.speech_speed);
+      return config;
+    },
     registerPocketVoice: (body: FormData) =>
       requestJson<TtsVoice<PocketVoiceConfig>>(url("/pocket/voices"), { method: "POST", body }),
     pocketWorkerVoices: () => requestJson<{ voices: PocketWorkerVoice[] }>(url("/pocket/voices")),
-    patchSettings: <S>(provider: SettingsProvider, delta: Partial<S>) =>
-      requestJson<PatchResult<S>>(url(`/settings/${provider}`), json("PATCH", delta)),
+    patchSettings: async <S>(provider: SettingsProvider, delta: Partial<S>) => {
+      const result = await requestJson<PatchResult<S>>(url(`/settings/${provider}`), json("PATCH", delta));
+      if (provider === "playback") noteDefaultSpeed((result.settings as PlaybackSettings).speech_speed);
+      return result;
+    },
     putVoice: <C>(provider: VoiceProvider, id: string, body: { name?: string; enabled: boolean; config: C }) =>
       requestJson<TtsVoice<C>>(voiceUrl(provider, id), json("PUT", body)),
     deleteVoice: (provider: VoiceProvider, id: string) =>

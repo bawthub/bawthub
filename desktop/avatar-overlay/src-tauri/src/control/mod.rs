@@ -371,10 +371,11 @@ fn resume_soon(app: &AppHandle, after: Duration) {
     });
 }
 
-fn window<'a>(app: &'a AppHandle, label: &str, page: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+/// One of the app's own windows, above the avatar.
+pub fn window<'a>(app: &'a AppHandle, label: &str, page: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     // On a Mac, the first click would otherwise only bring the app forward:
     // Stop has to work at once.
-    let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into())).resizable(false).always_on_top(true).accept_first_mouse(true);
+    let b = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into())).resizable(false).maximizable(false).always_on_top(true).accept_first_mouse(true);
     // Every WebView2 window of one app must start with the same arguments.
     #[cfg(windows)]
     let b = match app.config().app.windows.first().and_then(|w| w.additional_browser_args.clone()) {

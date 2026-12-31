@@ -37,3 +37,21 @@ def test_heard_offset_counts_only_played_words():
     assert "one two three four"[: t.heard_offset(0.9)] == "one two"
     assert t.heard_offset(2.0) == 0
     assert t.heard_offset(0.0) == len("one two three four")
+
+
+def test_the_last_word_of_each_speech_session_ends_with_its_audio():
+    # TASK-4833: Moshi times it a second or two past the audio.
+    t = HeardTracker("m", "b", "u")
+    asyncio.run(_feed(t, ["one two. three four."]))
+    t.add_timing("one", stop_s=0.5)
+    t.add_timing("two.", stop_s=2.6)
+    t.add_audio(1.0)
+    t.end_segment()
+    assert t.heard_offset(0.2) == len("one")
+    assert t.heard_offset(0.0) == len("one two.")
+    t.add_timing("three", stop_s=1.5)
+    t.add_timing("four.", stop_s=3.6)
+    t.add_audio(1.0)
+    t.end_segment()
+    assert t.heard_offset(0.4) == len("one two. three")
+    assert t.heard_offset(0.0) == len("one two. three four.")

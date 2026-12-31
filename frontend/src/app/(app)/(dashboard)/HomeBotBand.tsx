@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useHomeBotOrder } from "./useHomeBotOrder";
+import { useHomeRowOrder } from "./useHomeRowOrder";
 import { BotTile } from "@/app/_components/BotTile";
 import FloatingBotList from "@/app/(app)/FloatingBotList";
 import { requestBotActions } from "@/app/(app)/botActionsRequest";
@@ -13,7 +13,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
 import { HOME_PINNED_BOTS_KEY, toggleHomePin } from "./homeBotGroups";
 import { usePreferences } from "@/lib/preferences";
-import { useSteadyOrder } from "@/lib/useSteadyOrder";
+import { useMouseDragScroll } from "@/lib/toolbarScroll";
 import { useLongPress } from "@/app/(app)/longPress";
 import { Pin } from "lucide-react";
 import HomeBotMenu from "./HomeBotMenu";
@@ -21,16 +21,12 @@ import { isContextMenuKey } from "./homeBotMenuPlacement";
 
 /** Home's direct-to-chat roster: the same tiles, order and live-turn signal as the bot surfaces. */
 export default function HomeBotBand() {
-  const { bots, isLoading, visibleBots, sortedBots: liveOrder, pins, busyIds, activityReady } = useHomeBotOrder();
-  // TASK-3518: tiles keep their place while the page is open; working shows on the tile.
-  const sortedBots = useSteadyOrder(liveOrder, (bot) => bot.slug, !isLoading && activityReady, pins.join(","));
+  const { bots, isLoading, visibleBots, sortedBots, pins, busyIds } = useHomeRowOrder();
   const prefs = usePreferences();
   const colors = useBotColors();
   const navigateToBot = useNavigateToBot();
   const stripRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; scrollLeft: number; dragging: boolean } | null>(null);
-  const suppressClickUntilRef = useRef(0);
-  const [dragging, setDragging] = useState(false);
+  const dragScroll = useMouseDragScroll();
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   useEffect(() => {
     const strip = stripRef.current;
@@ -66,43 +62,6 @@ export default function HomeBotBand() {
     return () => strip.removeEventListener("wheel", onWheel);
   }, []);
 
-  // Mouse drag scrolls the strip; touch stays native so swipes keep their momentum.
-  const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== "mouse" || event.button !== 0 || event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) return;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      scrollLeft: event.currentTarget.scrollLeft,
-      dragging: false,
-    };
-  }, []);
-  const onPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    const dx = event.clientX - drag.startX;
-    if (!drag.dragging) {
-      if (Math.abs(dx) < 4 || Math.abs(dx) < Math.abs(event.clientY - drag.startY)) return;
-      drag.dragging = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(true);
-    }
-    event.preventDefault();
-    event.currentTarget.scrollLeft = drag.scrollLeft - dx;
-  }, []);
-  const onPointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (drag.dragging) suppressClickUntilRef.current = Date.now() + 150;
-    dragRef.current = null;
-    setDragging(false);
-  }, []);
-  const onClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (Date.now() > suppressClickUntilRef.current) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }, []);
   const onStripKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
     event.preventDefault();
@@ -144,13 +103,9 @@ export default function HomeBotBand() {
         aria-label="Choose a bot; use left and right arrow keys to scroll"
         tabIndex={0}
         onKeyDown={onStripKeyDown}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onClickCapture={onClickCapture}
+        {...dragScroll}
         style={{ maskImage: edgeMask }}
-        className={`min-w-0 overflow-x-auto overscroll-x-contain rounded-lg scrollbar-hide touch-pan-x focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-cyan-300 ${dragging ? "cursor-grabbing select-none" : "cursor-grab"}`}
+        className="min-w-0 cursor-grab overflow-x-auto overscroll-x-contain rounded-lg scrollbar-hide touch-pan-x focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-cyan-300 data-dragging:cursor-grabbing data-dragging:select-none"
       >
         <div className="flex min-h-[119px] w-max min-w-full items-stretch gap-3 px-0.5 py-2">
           {visibleBots.length > 0 ? (

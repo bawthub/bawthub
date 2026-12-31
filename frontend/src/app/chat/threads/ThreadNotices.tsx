@@ -43,7 +43,9 @@ export function ThreadNotices({ botId, userId, threadId }: {
       <div role="note" aria-label="Private conversation" data-private-notice={thread.id}
         className={`${ROW} border-amber-300/25 text-amber-100`}>
         <Lock aria-hidden="true" className="ml-1 h-3.5 w-3.5 shrink-0 text-amber-200" />
-        <span className="min-w-0 flex-1 truncate">Private: not saved to your history, gone when you leave</span>
+        <span className="min-w-0 flex-1 truncate">
+          Private: <span className="@max-md/notice:sr-only">not saved to your history, </span>gone when you leave
+        </span>
       </div>
     );
   }

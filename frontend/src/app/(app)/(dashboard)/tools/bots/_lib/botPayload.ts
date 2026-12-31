@@ -1,7 +1,7 @@
 import type { BotProfileDetail, BotProfilePatch } from "@/app/tools/api";
 import { UNSET_BOT_COLOR } from "@/lib/botColorUtils";
 import { changedTags } from "@/lib/botTags";
-import { modelOptional, supportsQuotaFallback } from "./modelRule";
+import { modelOptional } from "./modelRule";
 import type { BotEditorForm } from "./types";
 
 const backendOf = (form: BotEditorForm): string | null =>
@@ -125,8 +125,9 @@ function secondaryEdit(
   activeProfile: BotProfileDetail | null,
   baseline: BotEditorForm | null,
 ): { secondary_endpoint_id?: number | null } {
-  const capable = supportsQuotaFallback(form.harness) && form.secondary_endpoint_id !== form.endpoint_id;
-  const value = capable ? form.secondary_endpoint_id : null;
+  // Saved as shown, even where the main model keeps it from taking over: it
+  // works again once the main model is one it can stand in for.
+  const value = backendOf(form) && form.secondary_endpoint_id !== form.endpoint_id ? form.secondary_endpoint_id : null;
   if (!activeProfile) return { secondary_endpoint_id: value };
   // The primary moved onto the stored fallback: clear it in the same save,
   // since the API rejects a fallback equal to the primary.

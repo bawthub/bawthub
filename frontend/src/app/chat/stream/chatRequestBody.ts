@@ -55,5 +55,6 @@ export function chatRequestBody(
     // TASK-2853: Send anyway on a freeze refusal (this one message).
     ...(params.sendPastFreeze ? { send_past_freeze: true } : {}),
     ...(params.afterTurn ? { after_turn: true } : {}),
+    ...(params.join ? { join: params.join } : {}),
   };
 }

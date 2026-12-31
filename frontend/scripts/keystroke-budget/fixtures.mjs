@@ -71,7 +71,7 @@ const routes = {
   "GET /api/chat/proxy/v1/bots/*/queue-hold": () => ({ hold: null }),
   "GET /api/chat/proxy/v1/config/schema": () => ({ bot_type: null, settings: {}, groups: [] }),
   "GET /api/chat/proxy/v1/inter-bot-deliveries": list("deliveries"),
-  "GET /api/preferences/slash-commands": list("commands"),
+  "GET /api/preferences/slash-commands": () => ({ commands: [], removed: [] }),
   "GET /api/chat/tool-calls": list("events"),
   "GET /api/tasks/tasks": () => ({ tasks: [], total: 0 }),
   "GET /api/bot-colors": () => ({ colors: [], asOf: Date.now() }),
@@ -94,7 +94,7 @@ async function navigation(server) {
   const load = (path) => server.ssrLoadModule(`/src/lib/navigation/${path}.ts`);
   navigationPayload ??= Promise.all(["catalog", "styles", "home", "main", "shortcuts"].map(load))
     .then(([catalog, styles, home, main, shortcuts]) => ({
-      version: 1, mainVersion: 1, entityId: USER, canAdmin: false,
+      version: 1, mainVersion: 1, entityId: USER, canAdmin: true,
       catalog: [...catalog.NAVIGATION_CATALOG], launcherStyles: [...styles.LAUNCHER_STYLES], customDestinations: [],
       favorites: [], shortcuts: shortcuts.withDefaultActionShortcuts([]),
       home: home.DEFAULT_HOME_MENU, main: main.DEFAULT_MAIN_MENU,

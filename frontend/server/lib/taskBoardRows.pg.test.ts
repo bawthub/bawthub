@@ -43,7 +43,7 @@ before(async () => {
           tasks.push({
             id, shortId: `TASK-${n}`, title: n % 5 === 0 ? `Fix the ÉCRAN ${n}` : `Card ${n}`, status,
             priority: ["URGENT", "MEDIUM", "LOW"][n % 3],
-            agentBotId: [null, "alpha", "bravo"][(n + i) % 3], projectId: [null, "p1", "p2"][(n >> 2) % 3],
+            agentBotId: [null, "alpha", "bravo"][(n + i) % 3], labels: [[], ["phone"], ["bot idea", "phone", "all"]][n % 3], projectId: [null, "p1", "p2"][(n >> 2) % 3],
             // Milliseconds apart, so the order never rests on a tie; one card sits exactly on each edge.
             updatedAt: new Date(ago(age).getTime() - (status === "COMPLETED" && !archived && clock === "none" ? 0 : n)),
             archivedAt: archived ? ago(age) : null,
@@ -80,7 +80,8 @@ const parse = (query: string) => {
 test("every board reply is the one laying out every card gives", { skip }, async () => {
   const every = await readGridRows(prisma);
   const filters = ["", "bot=alpha", "project=p1", "project=none", "priority=LOW", "bot=bravo&project=p2&priority=URGENT",
-    "waiting=RESTART", "lane=done", "q=card", "q=TASK-12", "q=alpha+project", "q=%22Project+p2%22", "q=%C3%A9cran", "q=100%25_", "q=%00", "q=nothing-has-this"];
+    "waiting=RESTART", "lane=done", "q=card", "q=TASK-12", "q=alpha+project", "q=%22Project+p2%22", "q=%C3%A9cran", "q=100%25_", "q=%00", "q=nothing-has-this",
+    "label=phone", "label=all", "label=Bot+Idea", "q=label%3A%22bot+idea%22", "q=label%3Aphone+card", "q=idea"];
   let compared = 0;
   for (const view of ["kanban", "status"]) {
     for (const updated of ["", "1h", "24h", "48h", "7d", "30d", "all"]) {

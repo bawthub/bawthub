@@ -98,7 +98,7 @@ test("attaching a design spec approves that version in the Playground, once its 
     approvals.push(`${init?.method} ${String(url).replace("http://llm", "")} ${init?.body}`);
     return Response.json({}, { status });
   }) as typeof fetch;
-  const approval = (revision: number) => `POST /v1/playground/${pg}/approve?user=operator {"revision":${revision}}`;
+  const approval = (revision: number) => `POST /v1/playground/${pg}/approve?user=operator {"revision":${revision},"approved_by":"user"}`;
   const taken = () => approvals.splice(0);
   try {
     const card = await ask("POST", "tasks", { title: "Build it" });
@@ -108,7 +108,7 @@ test("attaching a design spec approves that version in the Playground, once its 
     await ask("PATCH", at, { title: "Build it now" });
     assert.deepEqual(taken(), [], "an unrelated edit");
 
-    const checkLinks = [{ label: "Mockup", path: `/bots/playground?open=${pg}`, steps: ["Pick one"] }];
+    const checkLinks = [{ label: "Mockup", path: `/media/playground?open=${pg}`, steps: ["Pick one"] }];
     const asked = await ask("PATCH", at, { status: "NEEDS_USER", agentBotId: "helper", checkLinks, specArtifactsAdd: [{ id: pg, revision: 3 }] });
     assert.equal(asked.status, 200);
     assert.deepEqual(taken(), [], "still a question");

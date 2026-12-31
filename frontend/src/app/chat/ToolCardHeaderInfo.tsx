@@ -18,8 +18,9 @@ import { isMcpStyleToolName, normalizeToolName, toolNamespaceDescriptor } from "
 import { toolResultSummary } from "./toolResults/summaries";
 import { isRecallToolName, recallNarrowOutcome } from "./recallResult";
 import { isStoredReviewHeader, useStoredReviewHeader } from "./toolResults/useStoredReviewHeader";
-import { wakeupSummary } from "./toolResults/controlResults";
+import { wakeupNarrowSummary } from "./toolResults/controlResults";
 import { WakeupAudience } from "./toolResults/WakeupAudience";
+import { WakeupNarrowOutcome } from "./toolResults/WakeupNarrowOutcome";
 import { PathDetail } from "@/app/_components/PathDetail";
 import { MiddleEllipsis } from "@/app/_components/MiddleEllipsis";
 import { MONO } from "./toolBodies/ToolBodyLayout";
@@ -108,7 +109,9 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
   // TASK-3877: a phone-width recall card has room for its outcome only; below 28rem,
   // so two cards side by side on desktop keep the count and question. Screen readers keep the whole line.
   const isWakeup = normalizeToolName(call.name) === "schedule_wakeup";
-  const narrowOutcome = !toolResultSummary(call) ? null : isRecallToolName(call.name) ? recallNarrowOutcome(call) : isWakeup ? wakeupSummary(call, true) : null;
+  const hasOutcome = !!toolResultSummary(call);
+  const wakeup = hasOutcome && isWakeup ? wakeupNarrowSummary(call) : null;
+  const narrowOutcome = wakeup ? <WakeupNarrowOutcome {...wakeup} /> : hasOutcome && isRecallToolName(call.name) ? recallNarrowOutcome(call) : null;
   const detailIsPath = !!detail && !!meta.pathDetail;
   const detailIsCommand = normalizeToolName(call.name) === "Bash";
   // TASK-2051: applied Edit/MultiEdit/Write name the file and ±counts here.
@@ -150,7 +153,8 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
         </span>
       ) : (descriptor || detail) ? (
         <span ref={summaryRef} data-tool-header-summary="1" title={namespaceOnly && command ? rawDescriptor : undefined}
-          className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+          // A phone's wake-up card keeps room for the short clock ("22:45") or that it's over ("Cancelled", "Canc…" on the narrowest): a long bot name is cut instead.
+          className={`flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden ${wakeup?.clock ? "group-aria-[expanded=false]/tool-header:@max-[28rem]/tool-card:min-w-8" : wakeup?.ended ? "group-aria-[expanded=false]/tool-header:@max-[19rem]/tool-card:min-w-9 group-aria-[expanded=false]/tool-header:@min-[19rem]/tool-card:@max-[28rem]/tool-card:min-w-14" : ""}`}>
           {descriptor && (
             <span title={descriptorTitle} className={`truncate text-tool-header italic text-white/65 ${shellDescribed ? "min-w-0 flex-1 @[32rem]/tool-card:max-w-[45%] @[32rem]/tool-card:flex-none" : detail ? "max-w-[45%] shrink-0" : "min-w-0 flex-1"} ${preferResult && detail ? "hidden @[32rem]/tool-card:inline" : ""}`}>
               {descriptor}
@@ -168,7 +172,7 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
                 </span>
                 {narrowOutcome && (
                   <span aria-hidden="true" title={detail} data-narrow-outcome="1"
-                    className={`hidden min-w-0 flex-1 truncate text-tool-header text-white/70 ${isWakeup ? "group-aria-[expanded=false]/tool-header:@max-[28rem]/tool-card:block" : "@max-[28rem]/tool-card:block"} ${MONO}`}>
+                    className={`hidden min-w-0 flex-1 truncate text-tool-header text-white/70 ${isWakeup ? "@container/wakeup-slot group-aria-[expanded=false]/tool-header:@max-[28rem]/tool-card:block" : "@max-[28rem]/tool-card:block"} ${MONO}`}>
                     {narrowOutcome}
                   </span>
                 )}

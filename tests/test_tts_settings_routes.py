@@ -44,7 +44,10 @@ async def test_config_grouped_by_provider(client: httpx.AsyncClient):
     assert body["providers"]["pocket"]["settings"]["enabled"] is False
     assert "voices" not in body["providers"]["playback"]
     assert body["providers"]["moshi"]["voices"] == []
-    assert body["providers"]["playback"]["settings"] == {"chat_output_gain": 2.6}
+    assert body["providers"]["playback"]["settings"] == {
+        "chat_output_gain": 2.6,
+        "speech_speed": 1.0,
+    }
     assert body["providers"]["moshi"]["defaults"]["temp"] == 0.5
     assert {f["key"] for f in body["moshi_fields"]} >= {
         "temp",
@@ -62,7 +65,7 @@ async def test_patch_settings(
     )
     assert r.status_code == 200
     assert r.json() == {
-        "settings": {"chat_output_gain": 3.0},
+        "settings": {"chat_output_gain": 3.0, "speech_speed": 1.0},
         "changed": True,
         "restart_required": False,
     }

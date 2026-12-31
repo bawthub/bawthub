@@ -12,7 +12,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 // The real scripts, with the guard's limit lowered so the proof stays small.
 mkdirSync(join(dir, "scripts"));
-for (const name of ["heavy-check-guard.cjs", "run-strict-node-tests.mjs", "run-pg-tests.mjs", "node-test-css.mjs"]) {
+for (const name of ["heavy-check-guard.cjs", "run-strict-node-tests.mjs", "run-pg-tests.mjs", "node-test-css.mjs", "node-test-mock-timers.mjs"]) {
   copyFileSync(join(scripts, name), join(dir, "scripts", name));
 }
 const source = readFileSync(join(scripts, "test-memory-guard.cjs"), "utf8");

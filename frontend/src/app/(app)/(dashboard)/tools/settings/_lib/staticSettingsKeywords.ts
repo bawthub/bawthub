@@ -14,6 +14,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Description", detail: "A short description bots use about you." },
     { label: "Profile attributes", detail: "Facts bots have learned about you; edit or delete them, with confidence." },
     { label: "Refresh profile", detail: "Reload your profile." },
+    { label: "Change password", detail: "Set a new sign-in password, on your Account tab." },
   ],
   "/settings/appearance": [
     { label: "Show chat timeline", detail: "Show the timeline beside chat." },
@@ -26,7 +27,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Favorites", detail: "Pinned pages in the nav bar; label, icon, color." },
     { label: "Main menu structure", detail: "Groups, rows, placement and hidden pages in the main menu." },
     { label: "Home launcher", detail: "Launcher cards, columns, card and launcher color." },
-    { label: "Home sections", detail: "Show or hide Home sections: bots, needs you, look at, task activity, quotas." },
+    { label: "Home sections", detail: "Edit Home: move, resize, show or hide sections such as bots, needs you, look at, task activity and limits." },
     { label: "Keyboard shortcuts", detail: "Record, edit and delete shortcuts." },
     { label: "Saved versions", detail: "Saved navigation layouts you can restore." },
     { label: "Saved site links", detail: "Custom links with path or URL and exact route matching." },
@@ -47,6 +48,9 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Built-in MCP servers", detail: "MCP servers that come with this installation." },
     { label: "Who can use it", detail: "Choose which bots or tags may use a server's tools." },
     { label: "Sign in, test or remove a server", detail: "Connect a server, list its tools, or delete it with its sign-in and grants." },
+  ],
+  "/settings/computer-access": [
+    { label: "Computer access", detail: "Allow or stop bots signing in to the computer BawtHub runs on." },
   ],
   "/settings/host-access": [
     { label: "Add host", detail: "Label, host, port and login user for a computer bots may reach over SSH." },

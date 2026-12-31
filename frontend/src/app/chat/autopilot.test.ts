@@ -57,8 +57,14 @@ describe("decideAutopilot", () => {
     assert.equal(decideAutopilot(go("/tasks"), view({ autopilotOff: ["helper"] })), "offer");
   });
   it("offers a page that would replace the chat", () => {
-    assert.equal(decideAutopilot(go("/chat/builder"), view()), "offer");
+    assert.equal(decideAutopilot(go("/chat/helper"), view()), "offer");
     assert.equal(decideAutopilot(go("/voice"), view()), "offer");
+  });
+  it("puts another bot's chat beside the asking bot's", () => {
+    assert.equal(decideAutopilot(go("/chat/builder"), view()), "navigate");
+    assert.equal(decideAutopilot(go("/chat/builder"), view({ pathname: "/chat/helper", pinnedBot: null })), "navigate");
+    assert.equal(decideAutopilot(go("/chat/builder"), view({ pathname: "/chat/helper", pinnedBot: "critic" })), "offer");
+    assert.equal(decideAutopilot(go("/chat/builder"), view({ pathname: "/chat/helper", pinnedBot: null, wide: false })), "offer");
   });
   it("ignores tabs that don't show that bot's chat", () => {
     assert.equal(decideAutopilot(go("/tasks", "builder"), view()), "ignore");
@@ -105,6 +111,26 @@ describe("during a live call (TASK-4510)", () => {
   it("still honours the autopilot switch and refuses external paths", () => {
     assert.equal(decideAutopilot(inCall("/tasks"), { ...phone, autopilotOff: ["helper"] }), "offer");
     assert.equal(decideAutopilot(inCall("https://example.com/"), phone), "ignore");
+  });
+});
+
+describe("a typed request (TASK-4913)", () => {
+  const typed = (path: string, over = {}) => ({ ...go(path), message_id: "m1", ...over });
+  const sender = (over: Partial<AutopilotView> = {}) => view({ sentHere: (id) => id === "m1", ...over });
+  const other = (over: Partial<AutopilotView> = {}) => view({ sentHere: () => false, ...over });
+
+  it("is only for the window that sent it, whatever the page", () => {
+    for (const path of ["/chat/builder", "/tasks"]) {
+      assert.equal(decideAutopilot(typed(path), sender()), "navigate");
+      assert.equal(decideAutopilot(typed(path), sender({ pathname: "/chat/helper", wide: false })), "offer");
+      assert.equal(decideAutopilot(typed(path), other()), "ignore");
+    }
+    assert.equal(decideAutopilot(typed("", { task: "TASK-1" }), other()), "ignore");
+  });
+  it("keeps to that window while a call runs in another", () => {
+    const event = typed("/tasks", { on_call: true });
+    assert.equal(decideAutopilot(event, sender()), "navigate");
+    assert.equal(decideAutopilot(event, other({ callHere: "helper" })), "ignore");
   });
 });
 
@@ -167,6 +193,15 @@ describe("runAutopilot", () => {
     assert.equal(await run, "navigated");
     assert.deepEqual(t.pushed, ["/repos?x=1"]);
     assert.deepEqual(t.acks, ["claimed", "navigated"]);
+  });
+  it("pins the asking bot's open chat beside the chat it opens", async () => {
+    const t = tab(view({ pathname: "/chat/helper", pinnedBot: null }));
+    const run = runAutopilot({ ...event, path: "/chat/builder" }, t.deps);
+    await new Promise((resolve) => setTimeout(resolve));
+    t.resolveClaim(true);
+    assert.equal(await run, "navigated");
+    assert.equal(t.state.pinnedBot, "helper");
+    assert.deepEqual(t.pushed, ["/chat/builder"]);
   });
   it("does nothing when the claim is refused (the tool already answered)", async () => {
     const t = tab(view());
@@ -334,7 +369,7 @@ describe("runAutopilot", () => {
     });
     it("opens a Playground item's path as a popup too, keeping the page and the pin", async () => {
       const id = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
-      const item = { ...card, task: undefined, path: `/bots/playground?open=${id}` };
+      const item = { ...card, task: undefined, path: `/media/playground?open=${id}` };
       const t = tab(view({ pathname: "/chat/helper", pinnedBot: "loopy" }));
       const run = runAutopilot(item, t.deps);
       await Promise.resolve();

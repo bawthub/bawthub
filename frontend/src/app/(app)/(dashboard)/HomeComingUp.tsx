@@ -25,7 +25,8 @@ import { COMING_UP_EXAMPLES, COMING_UP_SHOWN, comingUpWhen, parseComingUpChanged
 import { usePreferences } from "@/lib/preferences";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { useRouter } from "@/lib/routing";
-import { useBots } from "@/lib/useBots";
+import { useBotsToDraw } from "@/lib/useBots";
+import { keptQuery, startFromLastKnown, useLastKnown } from "@/lib/lastKnown";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
 import { HomeIdleLine } from "./HomeIdleLine";
@@ -177,7 +178,10 @@ export function useComingUp(user: string) {
   const query = useQuery({
     queryKey: key, enabled: !!user, staleTime: 30_000, retry: false,
     queryFn: ({ signal }) => scheduleRequest<ComingUp>(user, "/coming-up", { signal, cache: "no-store" }),
+    ...startFromLastKnown<ComingUp>(user, "coming-up"),
   });
+  const { data, loaded } = keptQuery(query);
+  useLastKnown("coming-up", loaded ? data : undefined);
   // Rows showing Undo. The list drops them when the server does; these keep their place.
   const [removed, setRemoved] = useState<ReadonlyMap<string, ComingUpItem>>(new Map());
   const [restored, setRestored] = useState<string | null>(null);
@@ -232,24 +236,26 @@ export function useComingUp(user: string) {
   };
 
   const items = useMemo(() => sortComingUp([
-    ...(query.data?.items ?? []).filter((item) => !removed.has(item.id)), ...removed.values(),
-  ]), [query.data, removed]);
-  return { data: query.data, failed: query.isError && !query.data, items, removed: useMemo(() => new Set(removed.keys()), [removed]), restored, error,
+    ...(data?.items ?? []).filter((item) => !removed.has(item.id)), ...removed.values(),
+  ]), [data, removed]);
+  return { data, loaded, failed: query.isError && !data, items, removed: useMemo(() => new Set(removed.keys()), [removed]), restored, error,
     remove: (item: ComingUpItem) => save(item, true), undo: (item: ComingUpItem) => save(item, false) };
 }
 
-export default function HomeComingUp({ wide = false }: { wide?: boolean }) {
+export default function HomeComingUp({ idle = false }: { /** Says so when nothing is scheduled, instead of taking no room. */ idle?: boolean }) {
   const user = useAppStore((state) => state.selectedUser);
-  const { data, failed, items, removed, restored, error, remove, undo } = useComingUp(user);
+  const { data, loaded, failed, items, removed, restored, error, remove, undo } = useComingUp(user);
   const now = useMinuteNow();
-  const { bots } = useBots();
+  const { bots, isLoading } = useBotsToDraw();
   const colors = useBotColors();
   const prefs = usePreferences();
   const router = useRouter();
   // `started` is null on an install from before the first-run setup: no examples there.
-  const starter = useFirstRun().data?.started?.bot_id;
-  const offering = !!starter && data?.reminded === false && bots.some((bot) => bot.slug === starter)
-    && !prefs.loading && !prefs.get(ACCOUNT_PREF_KEYS.comingUpExamplesHidden, false);
+  const firstRun = useFirstRun().data;
+  const starter = firstRun?.started?.bot_id;
+  const offering = useLastKnown("coming-up-examples", !loaded || !firstRun || prefs.loading || isLoading ? undefined
+    : !!starter && data?.reminded === false && bots.some((bot) => bot.slug === starter)
+      && !prefs.get(ACCOUNT_PREF_KEYS.comingUpExamplesHidden, false)) ?? false;
 
   const botOf = (slug: string | null): ComingUpBot | null => {
     if (!slug) return null;
@@ -266,6 +272,6 @@ export default function HomeComingUp({ wide = false }: { wide?: boolean }) {
 
   return <HomeComingUpPanel items={items} removed={removed} restored={restored} botOf={botOf} timeZone={viewerTimeZone()} now={now}
     onRemove={remove} onUndo={undo} error={error}
-    idle={!wide ? undefined : failed ? "Couldn’t load" : data ? "Nothing scheduled" : null}
+    idle={!idle ? undefined : failed ? "Couldn’t load" : data ? "Nothing scheduled" : null}
     examples={offering ? { onTry, onHide: () => prefs.set(ACCOUNT_PREF_KEYS.comingUpExamplesHidden, true) } : null} />;
 }

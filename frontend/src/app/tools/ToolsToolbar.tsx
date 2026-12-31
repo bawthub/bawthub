@@ -19,9 +19,9 @@ const TOOLBARS: Record<string, { label: string }> = {
   "/ops/schedules": { label: "Schedules options" },
   "/ops/turn-logs": { label: "Turn log options" },
   "/chat/history": { label: "Chat history options" },
-  "/studio/media": { label: "Media options" },
+  "/media/saved": { label: "Saved media options" },
   "/ops/approvals": { label: "Approvals actions" },
-  "/bots/playground": { label: "Playground options" },
+  "/media/playground": { label: "Playground options" },
   "/repos": { label: "Repository options" },
   "/repos/files": { label: "File options" },
 };
@@ -91,8 +91,7 @@ export function ToolsToolbarContent({ pathname, controls, detail }: {
   return (
     <div className="flex min-w-0 items-center gap-1.5" data-tools-controls={pathname}>
       {controls.bot && <div className="min-w-0 max-w-44 shrink-0">
-        <BotSelectorChip value={controls.bot.value} onChange={controls.bot.onChange}
-          includeInactive={controls.bot.includeInactive} />
+        <BotSelectorChip value={controls.bot.value} onChange={controls.bot.onChange} />
       </div>}
       {choices.map((choice) => <Choice key={choice.label} choice={choice} />)}
       {controls.search && <SearchControl key={pathname} query={controls.search.value}

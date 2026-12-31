@@ -38,6 +38,8 @@ export interface FailedConnection {
   can_continue?: boolean;
   /** So few parameters that its answers are often wrong. */
   small?: boolean;
+  /** no_models on Ollama: one to download that this computer can hold, or null when it can't hold any. */
+  starter?: { model_id: string; download: string } | null;
 }
 
 export type ConnectionResult = ReadyConnection | FailedConnection;

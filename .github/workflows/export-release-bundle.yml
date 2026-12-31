@@ -24,6 +24,10 @@ on:
         type: choice
         default: none
         options: [none, prerelease, release]
+      avatar_run:
+        description: "Public repository only: ID of a successful run for the same SHA and tag (the dry run) whose signed desktop avatar is reused instead of built again"
+        required: false
+        type: string
 
 permissions: {}
 
@@ -38,7 +42,7 @@ jobs:
   # part of the BawtHub install. Third-party crates run code while this builds,
   # so it never sees the update signing key; the next job signs the result.
   avatar-overlay-build:
-    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && inputs.avatar_run == ''
     needs: release-commit
     runs-on: windows-latest
     timeout-minutes: 60
@@ -78,7 +82,7 @@ jobs:
 
   # TASK-3949: the same avatar for Mac, attached with install-avatar.sh.
   avatar-overlay-mac-build:
-    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && inputs.avatar_run == ''
     needs: release-commit
     runs-on: macos-15
     timeout-minutes: 60
@@ -114,14 +118,16 @@ jobs:
   # The signing keys are given to this job alone, on a fresh machine that
   # builds nothing. A Mac, because only a Mac can sign a Mac app.
   avatar-overlay:
-    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' && inputs.avatar_run == ''
     needs: [avatar-overlay-build, avatar-overlay-mac-build]
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: read
+    # The name carries the SHA: a later run reusing this artifact (avatar_run)
+    # has no other record of which commit it was built from.
     outputs:
-      artifact: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
+      artifact: avatar-overlay-${{ inputs.tag }}-${{ inputs.sha }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -153,7 +159,7 @@ jobs:
           desktop/avatar-overlay/macos-package.sh "${TAG#v}" avatar-unsigned/app.tar.gz avatar-out
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
+          name: avatar-overlay-${{ inputs.tag }}-${{ inputs.sha }}-${{ github.run_attempt }}
           path: avatar-out/
           if-no-files-found: error
           retention-days: 7
@@ -166,10 +172,13 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     env:
       SHA: ${{ inputs.sha }}
       TAG: ${{ inputs.tag }}
       PUBLISH: ${{ inputs.publish }}
+    outputs:
+      avatar: ${{ steps.reuse.outputs.artifact }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -187,6 +196,32 @@ jobs:
           deploy/is_pin_commit.sh "$SHA" "$tagged" \
             || { echo "::error::$SHA is not the tenant-pin commit of $TAG ($tagged)"; exit 1; }
           case "$PUBLISH" in none|prerelease|release) ;; *) echo "::error::publish must be none, prerelease or release"; exit 1 ;; esac
+      # TASK-4722: only a finished, successful run of this same workflow from
+      # main can lend its signed avatar, and only for this SHA and tag. Anything
+      # else stops the release; it never falls back to building or guessing.
+      - name: The reused avatar is this release's own
+        id: reuse
+        if: inputs.avatar_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AVATAR_RUN: ${{ inputs.avatar_run }}
+        run: |
+          set -euo pipefail
+          [[ "$AVATAR_RUN" =~ ^[1-9][0-9]*$ ]] || { echo "::error::avatar_run must be a run ID"; exit 1; }
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AVATAR_RUN")" || { echo "::error::cannot read run $AVATAR_RUN"; exit 1; }
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/export-release-bundle.yml" and .event == "workflow_dispatch"
+            and .head_branch == "main" and .repository.full_name == $repo and .head_repository.full_name == $repo
+            and .status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
+            || { echo "::error::run $AVATAR_RUN is not a successful run of this workflow on main"; exit 1; }
+          git merge-base --is-ancestor "$(jq -r .head_sha <<< "$run")" HEAD || { echo "::error::run $AVATAR_RUN used a workflow that is not on main"; exit 1; }
+          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AVATAR_RUN/artifacts?per_page=100")" || { echo "::error::cannot list the artifacts of run $AVATAR_RUN"; exit 1; }
+          name="$(jq -er --arg prefix "avatar-overlay-$TAG-$SHA-" '
+            [.artifacts[] | select((.expired | not) and (.name | startswith($prefix))) | .name]
+            | if length == 1 then .[0] else empty end' <<< "$artifacts")" \
+            || { echo "::error::run $AVATAR_RUN does not hold exactly one unexpired signed avatar for $TAG at $SHA"; exit 1; }
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          echo "- Desktop avatar reused from run $AVATAR_RUN (\`$name\`)" >> "$GITHUB_STEP_SUMMARY"
 
   # TASK-2589: a public repository publishes a signed release folder without
   # images (make-release-bundle.sh --no-images): install.sh, release.txt,
@@ -197,11 +232,17 @@ jobs:
   # Releases are made only by this manual dispatch, for the tag's tenant-pin
   # commit.
   publish:
-    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    # With avatar_run the avatar jobs are skipped, which would skip this job too
+    # without a status function; so both results are checked here.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+      && needs.release-commit.result == 'success'
+      && needs.avatar-overlay.result == (inputs.avatar_run == '' && 'success' || 'skipped')
     needs: [release-commit, avatar-overlay]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -244,8 +285,11 @@ jobs:
           bundle-out: ${{ steps.stage.outputs.dir }}/release.sigstore.json
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          name: ${{ needs.avatar-overlay.outputs.artifact }}
+          name: ${{ inputs.avatar_run == '' && needs.avatar-overlay.outputs.artifact || needs.release-commit.outputs.avatar }}
           path: ${{ runner.temp }}/avatar
+          # Without a token the action reads this run, whatever run-id says.
+          run-id: ${{ inputs.avatar_run || github.run_id }}
+          github-token: ${{ inputs.avatar_run != '' && github.token || '' }}
       # Signed on its own so install.sh's checksum list (every file it
       # fetches) stays unchanged.
       - name: Stage the desktop avatar

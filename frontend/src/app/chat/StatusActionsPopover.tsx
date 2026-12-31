@@ -2,19 +2,14 @@
 
 import React, { useCallback, useRef, useState } from "react";
 import {
-  CalendarClock,
   FileDiff,
   FilePenLine,
-  GitBranch,
   Image,
   Camera,
-  ListChecks,
   Maximize2,
-  MessagesSquare,
   MoreHorizontal,
   Palette,
   RefreshCw,
-  Volume2,
   VolumeX,
   Bot,
   Slash,
@@ -29,7 +24,7 @@ import type { useContinuitySetting } from "./settings/useContinuitySetting";
 import { BotColorPicker } from "./BotColorPicker";
 import { COMPOSER_ICON_BUTTON, COMPOSER_ICON_BUTTON_OPEN } from "./composerRowStyles";
 import ChatVoiceRow from "./voice/ChatVoiceRow";
-import ChatVoiceSection, { ChatVoiceColumn } from "./voice/ChatVoiceSection";
+import { ChatVoiceColumn } from "./voice/ChatVoiceSection";
 import AnchoredChatActionsPanel from "./AnchoredChatActionsPanel";
 import { ComposerMenuLayout, ComposerMenuStatusHeader } from "./ComposerMenuPanels";
 import {
@@ -43,12 +38,11 @@ import {
 import { SortableActionTileGrid } from "./action-tiles/SortableActionTileGrid";
 import { useActionTileOrder } from "./action-tiles/useActionTileOrder";
 import { settingsTiles } from "./action-tiles/settingsTiles";
-import { useScheduleShortcut } from "./useScheduleShortcut";
+import { appActionTile } from "./action-tiles/appActionTile";
 import { ComposerMenuCallBar } from "./ComposerMenuCallBar";
-import { WorkingMemoryDialog, useWorkingMemoryApplies } from "./WorkingMemoryDialog";
-import { useSpeakToggle } from "./voice/useSpeakToggle";
+import type { ChatActionContext } from "@/lib/appActionTypes";
+import { runAppAction } from "../appActions/appActionStore";
 import { useRouter } from "@/lib/routing";
-import type { SendMessageOptions } from "./stream/useSendMessage";
 import { ToolCardDisplayControls, ToolCardQuickSegment } from "./ToolCardDisplayControls";
 import { useToolCardShortcut } from "./toolCardShortcut";
 import BubbleSizeControl from "./BubbleSizeControl";
@@ -120,18 +114,16 @@ export interface StatusActionsPopoverProps {
   /** TASK-3068: desktop with a camera only; opens the in-app capture dialog. */
   onTakePhoto?: () => void;
 
-  // Imperative callbacks back into ChatUI
-  handleSend: (overrideText?: string | null, options?: SendMessageOptions) => void | Promise<void>;
+  /** This chat, for the tiles that are app actions. */
+  actions: ChatActionContext;
   /** The next three are left out by pages without the chat; their menu items are then hidden. */
   loadRecentHistory?: (showLoading?: boolean) => Promise<void>;
   openSystemPromptEditor?: () => void;
   openPersonaSwitcher?: () => void;
   /** Unset for someone the server keeps it from. */
   hasActivePersona?: boolean;
-  /** Opens the conversation switcher modal (ThreadSwitcher, TASK-255). */
-  openThreadSwitcher: () => void;
-  /** TASK-3888: opens a side chat; `unavailable` says why it can't now. Absent = no tile. */
-  sideChat?: { start: () => void; unavailable: string | null };
+  /** TASK-3888: this chat can have a side chat at all; without it, no tile. */
+  sideChatSupported?: boolean;
   continuity: ReturnType<typeof useContinuitySetting>;
   statusSlot?: React.ReactNode; // phone usage/timer status (TASK-2490)
   onOpenCommands?: () => void; // "Commands" tile = typing "/" (TASK-2490)
@@ -166,8 +158,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     openSystemPromptEditor,
     openPersonaSwitcher,
     hasActivePersona,
-    openThreadSwitcher,
-    sideChat, continuity, statusSlot, onOpenCommands, floating = false,
+    actions,
+    sideChatSupported = false, continuity, statusSlot, onOpenCommands, floating = false,
   } = props;
   // TASK-2804: every open starts on Voice for chat bots, on Chat for agent bots.
   const openingSection: ComposerMenuSectionId = isAgentBot ? "main" : "voice";
@@ -181,12 +173,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     if (composerActionsOpen) { setSection(openingSection); setFullMenu(false); }
   }
   useToolCardShortcut();
-  // TASK-2138's full-screen voice picker, opened from the Voice section.
-  const [voicePopupBot, setVoicePopupBot] = useState<string | null>(null);
-
   const router = useRouter();
-  // TASK-3131: the quick tile flips Speak responses like Settings › Voice's switch.
-  const { enabled: speakOn, toggle: toggleSpeak } = useSpeakToggle(selectedBot);
 
   // Global default for tool-card output wrapping (individual cards can still be
   // flipped via their inline header toggle). See toolWrap.ts.
@@ -206,11 +193,6 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const closeColorPicker = useCallback(() => setColorPickerOpen(false), []);
   const currentBotColorName = (botColor || "bright_black").toLowerCase();
 
-  // Working memory (TASK-1333): the bot editor's owner view in a dialog.
-  const [workingMemoryOpen, setWorkingMemoryOpen] = useState(false);
-  const closeWorkingMemory = useCallback(() => setWorkingMemoryOpen(false), []);
-  const workingMemoryApplies = useWorkingMemoryApplies(isAgentBot);
-
   const sseOk = sseStatus === "connected";
   // The menu never tints for a running turn; Stop alone shows that (TASK-2695).
   // TASK-3130: a bare icon in the composer row; only a broken link tints it.
@@ -221,8 +203,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     : "!text-red-400/80";
 
   const close = () => setComposerActionsOpen(false);
-  const openSchedule = useScheduleShortcut(selectedBot, selectedUser, close);
-  const scheduleDisabled = !selectedBot || !selectedUser;
+  const { sideUnavailable, isPrivate, speakOn } = actions;
   // TASK-3130: New chat is the composer row's pencil and + only attaches, so
   // the menu always carries Photos and Schedule a message.
   void hideNewChatButton;
@@ -243,31 +224,21 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     // TASK-3131: New chat and Attach left the tiles; the message box's pencil
     // and + cover them (TASK-3130).
     // Conversation switcher (TASK-255).
-    {
-      key: "conversations", order: 10, icon: MessagesSquare, iconColor: "text-violet-300",
-      label: "Conversations", shortLabel: "Chats", title: "Switch, rename, or start conversations",
-      disabled: !selectedBot, ariaHasPopup: true,
-      onClick: () => { close(); openThreadSwitcher(); },
-    },
-    {
-      key: "side-chat", order: 15, icon: GitBranch, iconColor: "text-violet-300",
-      label: sideChat?.unavailable === "End call first" ? "Side chat unavailable" : sideChat?.unavailable ?? "Start side chat",
-      shortLabel: "Side chat", title: sideChat?.unavailable ?? "Ask something separate. Main keeps working.",
-      show: !!sideChat, disabled: !!sideChat?.unavailable || !selectedUser,
-      onClick: () => { close(); sideChat?.start(); },
-    },
+    appActionTile("conversations", actions, close, { order: 10, ariaHasPopup: true }),
+    appActionTile("private-chat", actions, close, {
+      order: 12, ...(isPrivate && { label: "Already private", shortLabel: "Already private", title: "This chat is already private" }),
+    }),
+    appActionTile("side-chat", actions, close, {
+      order: 15, show: sideChatSupported,
+      ...(sideUnavailable && { label: sideUnavailable === "End call first" ? "Side chat unavailable" : sideUnavailable, title: sideUnavailable }),
+    }),
     {
       key: "commands", order: 40, icon: Slash, iconColor: "text-cyan-300",
       label: "Commands", title: "Slash commands (same as typing /)",
       show: !!onOpenCommands,
       onClick: () => { close(); onOpenCommands?.(); },
     },
-    {
-      key: "working-memory", order: 50, icon: ListChecks, iconColor: "text-emerald-300",
-      label: "Working memory", shortLabel: "Memory", title: "View and edit this bot's working-memory list for this user",
-      show: workingMemoryApplies, disabled: !selectedBot, ariaHasPopup: true,
-      onClick: () => { close(); setWorkingMemoryOpen(true); },
-    },
+    appActionTile("working-memory", actions, close, { order: 50, show: actions.memoryApplies, ariaHasPopup: true }),
     {
       key: "attach-photos", order: 60, icon: Image, iconColor: "text-sky-300",
       label: "Photos", shortLabel: "Photos", title: "Pick photos or videos from your gallery",
@@ -280,35 +251,34 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       show: !!onTakePhoto, ariaHasPopup: true,
       onClick: () => { close(); onTakePhoto?.(); },
     },
-    {
-      key: "schedule-prompt", order: 70, icon: CalendarClock, iconColor: "text-sky-300",
-      label: "Schedule a message", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
-      disabled: scheduleDisabled, onClick: openSchedule,
-    },
+    appActionTile("schedule-prompt", actions, close, { order: 70 }),
     // TASK-3149: Settings is a button beside Refresh in the bottom bar.
     // TASK-3131: Speak response is a one-tap toggle; voice choice and volume
     // stay in Settings › Voice.
-    {
-      key: "speak-response", order: 85, icon: speakOn ? Volume2 : VolumeX,
-      iconColor: speakOn ? "text-cyan-300" : "text-cyan-400",
-      label: speakOn ? "Speak on" : "Speak off",
+    appActionTile("speak-response", actions, close, {
+      order: 85, label: speakOn ? "Speak on" : "Speak off",
       title: speakOn ? "Speaking responses aloud: on" : "Speaking responses aloud: off",
+      ...(!speakOn && { icon: VolumeX }),
       // TASK-3459: the quick menu's voice row carries this switch now.
       show: false,
       toggle: true, active: speakOn, activeText: "!text-cyan-300/90", ariaPressed: speakOn,
-      onClick: toggleSpeak,
-    },
+    }),
     {
       key: "edit-bot", order: 88, icon: Bot, iconColor: "text-orange-300",
       label: "Edit bot", title: "Open this bot's editor",
       show: !fullMenu, disabled: !selectedBot,
       onClick: () => { close(); router.push(`/bots?bot=${encodeURIComponent(selectedBot)}`); },
     },
+    appActionTile("personas", actions, close, {
+      order: 14, show: !fullMenu && !!openPersonaSwitcher, ariaHasPopup: true,
+      toggle: true, active: hasActivePersona, activeText: "!text-cyan-300/90",
+      ...(hasActivePersona && { label: "Persona on", iconColor: "text-cyan-300", title: "A persona override is active. Switch, edit, or create personas." }),
+    }),
     ...settingsTiles({
-      shown: !fullMenu, selectedBot, isAgentBot, hasActivePersona, toolWrap, setToolWrap,
+      shown: !fullMenu, selectedBot, isAgentBot, toolWrap, setToolWrap,
       chatDebugOn, setChatDebugOn, historyOn, setHistory, summariesOn, setSummaries, continuityLoading,
       injectUserPrefix, setInjectUserPrefix, changedFilesVisible, setChangedFilesVisible,
-      thinking, nextThinking, close, openSystemPromptEditor, openPersonaSwitcher, openColorPicker: () => setColorPickerOpen(true),
+      thinking, nextThinking, close, openSystemPromptEditor, openColorPicker: () => setColorPickerOpen(true),
     }),
   ];
 
@@ -323,12 +293,6 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
 
   return (
     <>
-      {showVoiceSection && selectedBot && voicePopupBot === selectedBot && (
-        <ChatVoiceSection selectedBot={selectedBot} onClose={() => {
-          setVoicePopupBot(null);
-          requestAnimationFrame(() => menuTriggerRef.current?.focus());
-        }} />
-      )}
       {colorPickerOpen && selectedBot && (
         <BotColorPicker
           botColorName={currentBotColorName}
@@ -336,17 +300,10 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           onClose={closeColorPicker}
         />
       )}
-      {workingMemoryOpen && selectedBot && (
-        <WorkingMemoryDialog
-          selectedBot={selectedBot}
-          selectedUser={selectedUser}
-          onClose={closeWorkingMemory}
-        />
-      )}
       <button
         ref={menuTriggerRef}
         type="button"
-        onClick={() => { setVoicePopupBot(null); setComposerActionsOpen((p) => !p); }}
+        onClick={() => setComposerActionsOpen((p) => !p)}
         onMouseDown={(e) => e.preventDefault()}
         aria-label="Menu"
         aria-haspopup="menu"
@@ -367,7 +324,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
 
       {composerActionsOpen && (() => {
         // The chat actions: touch tiles, or one row of compact desktop rows when wide.
-        const actions = (rows: boolean, quick = false) => {
+        const tileRows = (rows: boolean, quick = false) => {
           const seq = orderedVisibleSeq;
           // Five compact rows don't fit their labels in the menu width (TASK-2764): wrap to threes.
           // TASK-2784 tiles: one compact row, two rows only past five actions.
@@ -474,7 +431,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           if (id === "main") return mainSection(wide);
           return hasVoice ? <>
             {!wide && <MenuActionRow icon={Maximize2} label="Full-screen voice picker" popup
-              onClick={() => { close(); setVoicePopupBot(selectedBot); }} />}
+              onClick={() => { close(); runAppAction("voice", { chat: actions }); }} />}
             <ChatVoiceColumn selectedBot={selectedBot} dense={wide} />
           </> : null;
         };
@@ -507,7 +464,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
                   {hasVoice && <ChatVoiceRow selectedBot={selectedBot} onOpen={() => openFullMenu("voice")} />}
                 </div>
               )}
-              {actions(false, true)}
+              {tileRows(false, true)}
               {refreshBar}
             </AnchoredChatActionsPanel>
           );

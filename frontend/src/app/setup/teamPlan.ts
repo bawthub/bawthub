@@ -54,6 +54,28 @@ export const ROLE_COPY: Record<TeamRole, { label: string; plural: string; job: s
   assistant: { label: "Assistant", plural: "Assistants", job: "Your everyday helper: quick questions, writing and ideas." },
 };
 
+/** Follows "<bot> can". True of every bot setup creates, whatever its role, connection
+ *  or model: a new install starts with computer access off (TASK-4073). */
+export const NEW_BOT_ABILITIES = "search the web and work inside BawtHub. Bots can use the computer’s files or run commands only if you allow computer access.";
+
+/** What the plan does with a bot; no action when it isn't in the plan, so whether it exists isn't known. */
+interface PlannedBot { name: string; action?: string }
+
+/**
+ * An assistant's job, saying it is no less able than the coordinator beside
+ * it (TASK-4906). Setup only knows the abilities of bots it creates: one that
+ * already exists gets the job alone, and only two new ones are compared.
+ */
+export function assistantJob(assistant: PlannedBot, coordinator: PlannedBot | null): string {
+  const { job } = ROLE_COPY.assistant;
+  if (assistant.action === "skip") return job;
+  const roles = coordinator ? ` ${assistant.name} handles quick requests; ${coordinator.name} hands out tasks.` : "";
+  if (assistant.action === "create" && coordinator?.action === "create") {
+    return `${job}${roles} Both can ${NEW_BOT_ABILITIES}`;
+  }
+  return `${job}${roles} ${assistant.action === "create" ? assistant.name : "A new assistant"} can ${NEW_BOT_ABILITIES}`;
+}
+
 /** Layer order: who sits above whom. */
 const ORDER: TeamRole[] = ["lead", "coordinator", "coder", "reviewer", "arbiter", "assistant"];
 

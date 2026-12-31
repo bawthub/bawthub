@@ -213,3 +213,12 @@ test("replyText: the final text wins; otherwise a partial only extends what is c
   assert.equal(replyText({ committed: "", partial: "Live" }), "Live");
   assert.equal(replyText({}), "");
 });
+
+test("TASK-4791: a failure note made here is the app's only when the bot gave nothing", () => {
+  const author = (overrides: Partial<TurnFallbackInput>, responseText?: string) =>
+    buildFailedTurnMessage(input([], { partialReasoning: "", ...overrides }), { responseText }).author?.displayName;
+  assert.equal(author({}), "BawtHub");
+  assert.equal(author({ partialText: "Half an answer" }), undefined);
+  assert.equal(author({ partialReasoning: "hm" }), undefined);
+  assert.equal(author({}, "text the server names the author of"), undefined);
+});

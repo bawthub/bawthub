@@ -8,12 +8,10 @@ import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
 import { callStopNote } from "../callAudioDiagnostics";
-import { refuseMissedMicTap, sayCallBlocked } from "./callTapNotice";
+import { sayCallBlocked } from "./callTapNotice";
 import { CallCapsule } from "./CallCapsule";
 import { hangUpCall } from "../callHangUp";
-import { afterPaint } from "@/lib/afterPaint";
-import { DESKTOP_AVATAR } from "@/lib/desktopMode";
-import { useAvatarPreCall } from "./preCall";
+import { startCall } from "./startCall";
 
 export function ComposerCallButtonView({ inCall, starting, blocked = null, onPress }: { inCall: boolean; starting: boolean; blocked?: string | null; onPress: () => void }) {
   const label = inCall ? "End call" : starting ? "Starting call…" : blocked ?? "Start voice call";
@@ -38,30 +36,38 @@ export function ComposerCallButtonView({ inCall, starting, blocked = null, onPre
   );
 }
 
-export default function ComposerCallButton({ botId, blocked = null }: {
+/** One chat's call as its controls show it; `cannotCall` says why a new one can't start. */
+export function useChatCall(botId: string | null, blocked: string | null) {
+  // This chat's call keeps its place while it ends.
+  const ending = useVoiceCallControls((s) => (s.ending && (!botId || s.ending.controls.callBot === botId) ? s.ending : null));
+  const live = useVoiceCallControls((s) => s.controls);
+  const startRequested = useVoiceCallControls((s) => s.startRequested);
+  const requestedBot = useVoiceCallControls((s) => s.requestedBot);
+  const controls = ending?.controls ?? live;
+  // Another pane's call doesn't make this pane's button read as "in call".
+  const mine = !botId || !controls?.callBot || controls.callBot === botId;
+  const inCall = !!controls?.inCall && mine;
+  return {
+    ending, controls, inCall,
+    // Any pending start (from any pane) shows as starting and blocks a second
+    // request; requestStart is also first-wins in the store.
+    starting: startRequested || (!!controls?.isStarting && mine),
+    // A call on another pane's bot: this pane can't start one, and hang-up
+    // lives on the floating bar (which falls back here if that pane closes).
+    cannotCall: controls?.inCall && !mine ? "You're already in a call in another chat." : blocked,
+    shown: inCall || (mine && !!controls?.isStarting) || (startRequested && requestedBot === botId),
+  };
+}
+
+export default function ComposerCallButton({ botId = null, blocked = null }: {
   botId?: string | null;
   /** Why a call can't start in this chat now; a call already running keeps its controls. */
   blocked?: string | null;
 }) {
-  // This chat's call keeps its place while it ends.
-  const ending = useVoiceCallControls((s) => (s.ending && (!botId || s.ending.controls.callBot === botId) ? s.ending : null));
-  const live = useVoiceCallControls((s) => s.controls);
-  const controls = ending?.controls ?? live;
+  const { ending, controls, inCall, cannotCall, shown, ...call } = useChatCall(botId, blocked);
   /** Shows the tap before the start's own work, and the browser's snapshot for it, hold up the screen. */
   const [pressed, setPressed] = useState(false);
-  const startRequested = useVoiceCallControls((s) => s.startRequested);
-  const requestStart = useVoiceCallControls((s) => s.requestStart);
-  // Another pane's call doesn't make this pane's button read as "in call".
-  const mine = !botId || !controls?.callBot || controls.callBot === botId;
-  const inCall = !!controls?.inCall && mine;
-  // Any pending start (from any pane) shows as starting and blocks a second
-  // request; requestStart is also first-wins in the store.
-  const starting = pressed || startRequested || (!!controls?.isStarting && mine);
-  // A call on another pane's bot: this pane can't start one, and hang-up
-  // lives on the floating bar (which falls back here if that pane closes).
-  const cannotCall = controls?.inCall && !mine ? "You're already in a call in another chat." : blocked;
-  const requestedBot = useVoiceCallControls((s) => s.requestedBot);
-  const shown = inCall || (mine && !!controls?.isStarting) || (startRequested && requestedBot === botId);
+  const starting = pressed || call.starting;
   if (controls && botId && shown) return <CallCapsule controls={controls} />;
   return (
     <ComposerCallButtonView
@@ -76,45 +82,9 @@ export default function ComposerCallButton({ botId, blocked = null }: {
         } else if (cannotCall) {
           sayCallBlocked(cannotCall);
         } else if (!starting) {
-          if (refuseMissedMicTap("composer-button", botId ?? null)) return;
-          // The avatar window has no chat menu, so its call button opens the pre-call view.
-          if (DESKTOP_AVATAR && botId) return useAvatarPreCall.setState({ bot: botId });
-          setPressed(true);
-          afterPaint(() => startWithTransition(() => {
-            setPressed(false);
-            requestStart(botId ?? null, "composer-button");
-          }));
+          startCall(botId, "composer-button", setPressed);
         }
       }}
     />
   );
-}
-
-/** The phone button grows into the capsule where the browser supports view transitions. */
-function startWithTransition(start: () => void) {
-  type Transition = { ready?: Promise<unknown>; finished?: Promise<unknown>; updateCallbackDone?: Promise<unknown> };
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => Transition | undefined };
-  if (typeof doc.startViewTransition !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    start();
-    return;
-  }
-  // The browser skips or aborts the animation when another transition runs, the tab is hidden
-  // or the DOM changes underneath it; that only loses the animation, never the call.
-  let started = false;
-  const run = () => {
-    if (started) return;
-    started = true;
-    start();
-  };
-  let transition: Transition | undefined;
-  try {
-    transition = doc.startViewTransition(run);
-  } catch {
-    run();
-    return;
-  }
-  const ignore = () => {};
-  transition?.ready?.catch(ignore);
-  transition?.finished?.catch(ignore);
-  transition?.updateCallbackDone?.catch(run);
 }

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Message } from "./useChatStore";
 import { toolsApi, type ModelPricing } from "../tools/api";
 import { accessPathKey, useTurnProvider } from "./usage/turnProvider";
-import { recordedTurnCost } from "./usage/turnCostSemantics";
+import { recordedTurnCost, withEarlierCost } from "./usage/turnCostSemantics";
 
 type Usage = NonNullable<Message["tokenUsage"]>;
 
@@ -71,9 +71,10 @@ export function useTurnCost(
     enabled: metered && allowed && reported == null && !!pricedModel,
     staleTime: 10 * 60_000,
   });
-  if (!metered || !allowed) return { usd: null, estimated: false };
-  if (reported != null) return recordedTurnCost(usage, provider?.billingMode);
+  const total = (cost: TurnCost) => withEarlierCost(cost, usage.route_switch, metered);
+  if (!metered || !allowed) return total({ usd: null, estimated: false });
+  if (reported != null) return total(recordedTurnCost(usage, provider?.billingMode));
   // Compute from this render's own model/tokens; no stale previous estimate.
   const estimate = pricedModel ? computeCost(usage, prices?.get(pricedModel)) : null;
-  return { usd: estimate, estimated: estimate != null };
+  return total({ usd: estimate, estimated: estimate != null });
 }

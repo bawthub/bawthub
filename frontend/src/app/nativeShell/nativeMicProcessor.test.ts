@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 const source = readFileSync(new URL("../../../public/native-mic-processor.js", import.meta.url), "utf8");
 const RATE = 48000, FRAME = RATE * 0.08;
 interface Processor {
-  port: { onmessage: (event: { data: Float32Array }) => void };
+  port: { onmessage: (event: { data: { samples: Float32Array; early: boolean } }) => void };
   process: (inputs: unknown[], outputs: Float32Array[][]) => boolean;
 }
 
@@ -20,7 +20,7 @@ function mic() {
   });
   const processor = new ProcessorClass();
   return {
-    push: (level: number) => processor.port.onmessage({ data: new Float32Array(FRAME).fill(level) }),
+    push: (level: number, early = false) => processor.port.onmessage({ data: { samples: new Float32Array(FRAME).fill(level), early } }),
     /** The level of each 80 ms the page then plays. */
     play: (frames: number) => Array.from({ length: frames }, () => {
       let last = 0;
@@ -51,4 +51,15 @@ test("a mic that keeps up is played as it came, pauses too", () => {
   const { push, play } = mic();
   const said = [0, 0, 0.2, 0, 0, 0, 0.3, 0];
   assert.deepEqual(said.flatMap((level) => { push(level); return play(1); }), said);
+});
+
+test("TASK-4805: talking straight through a slow start loses none of it, nor what follows; later a stall is still cut", () => {
+  const { push, play } = mic();
+  const words = (from: number, count: number) => Array.from({ length: count }, (_, i) => Math.round((0.1 + ((from + i) % 80) / 100) * 100) / 100);
+  const before = words(0, 40), after = words(40, 20);
+  for (const level of before) push(level, true);
+  const heard = after.flatMap((level) => { push(level); return play(1); });
+  assert.deepEqual([...heard, ...play(40)], [...before, ...after]);
+  for (const level of [0, ...words(0, 40)]) push(level);
+  assert.equal(play(1)[0], words(0, 40)[28], "only the last second");
 });

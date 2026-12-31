@@ -115,9 +115,9 @@ FIRST = "please find the site that has the creature on it."  # 4 s
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("before", ["", "hello there bot."], ids=["first", "later"])
-@pytest.mark.parametrize("short", [[], ["stop"]], ids=["sentence", "stop first"])
+@pytest.mark.parametrize("said", ["did it fail?", FIRST], ids=["short", "long"])
 async def test_a_whole_sentence_nobody_heard_is_recovered_without_a_turn(
-    monkeypatch: pytest.MonkeyPatch, before: str, short: list[str]
+    monkeypatch: pytest.MonkeyPatch, before: str, said: str
 ) -> None:
     """The level gate knows the caller only when they were heard before."""
     async with voice_call(monkeypatch) as call:
@@ -130,12 +130,34 @@ async def test_a_whole_sentence_nobody_heard_is_recovered_without_a_turn(
         call.rest(3)
         await asyncio.sleep(0.2)
         call.recognizer.go_silent()
-        for word_ in short:
-            call.say(word_)
-            call.rest(3)
-        call.say(FIRST)
+        call.say(said)
         await call.event("response.audio.done", place)
-        assert " ".join(call.bots.heard[-1].split()) == " ".join([*short, FIRST])
+        assert call.bots.heard[-1] == said
+        assert call.recognizer.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["did it fail?", FIRST], ids=["short", "long"])
+@pytest.mark.parametrize("spoken", ["", "One sec. "], ids=["silent", "said a line"])
+async def test_a_question_nobody_heard_reaches_a_bot_still_working(
+    monkeypatch: pytest.MonkeyPatch, said: str, spoken: str
+) -> None:
+    """TASK-4875: it was lost, as only a call waiting for the caller looked."""
+    async with voice_call(monkeypatch) as call:
+        working = asyncio.Event()
+        call.bots.replies.append([spoken, working, "Done."] if spoken else [working])
+        call.say("run the check.")
+        await call.until(lambda: call.bots.heard, "the first message")
+        if spoken:
+            await call.event("response.audio.delta")
+            # Until it has been heard, as playback here is slower than the mic.
+            await asyncio.sleep(call.reply_seconds() + 1)
+        call.rest(6)
+        await call.until(lambda: not call.unsaid_frames(), "a long quiet")
+        call.recognizer.go_silent()
+        call.say(said)
+        await call.until(lambda: len(call.bots.heard) == 2, "the question")
+        assert call.bots.heard[1] == said
         assert call.recognizer.calls == 2
 
 
@@ -225,7 +247,7 @@ async def unheard_sound(
         for _ in range(12):
             quiet = np.zeros((1, SAMPLES_PER_FRAME), dtype=np.int16)
             await handler.receive((SAMPLE_RATE, quiet))
-        await asyncio.sleep(0.02)
+        await reconnected(handler)
 
 
 @pytest.mark.asyncio
@@ -336,7 +358,7 @@ async def test_a_failed_dial_keeps_the_connection_and_is_not_a_try(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("why", ["echo", "bot speaking", "paused", "word"])
+@pytest.mark.parametrize("why", ["echo", "paused", "word"])
 async def test_sound_that_needs_no_fresh_recognizer(
     monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
@@ -345,8 +367,6 @@ async def test_sound_that_needs_no_fresh_recognizer(
         await connect(monkeypatch, handler, old, Recognizer())
         if why == "echo":
             monkeypatch.setattr(handler.barge_in, "reply_playing_at", lambda _: True)
-        elif why == "bot speaking":
-            handler.chatbot.chat_history = [{"role": "assistant", "content": "Hi."}]
         elif why == "paused":
             handler.paused = True
         judge = AsyncMock(return_value=0.9)
@@ -424,6 +444,7 @@ class Recognizer:
         self.pause_prediction = type("Pause", (), {"value": 1.0})()
         self.audio: list[np.ndarray] = []
         self.sent = asyncio.Event()
+        self.read = asyncio.Event()  # the call is done with every word
         self.closes_after: int | None = None
 
     @property
@@ -447,6 +468,7 @@ class Recognizer:
         for text, start in self.words:
             self.last_word = word(text, start)
             yield self.last_word
+        self.read.set()
         await asyncio.Event().wait()
 
 
@@ -493,6 +515,13 @@ async def reconnect(handler: BawtHubHandler) -> None:
     await handler.stt_link._reconnect()  # pyright: ignore[reportPrivateUsage]
 
 
+async def reconnected(handler: BawtHubHandler) -> None:
+    """Wait out the reconnect under way, if any, however slow the host is."""
+    task = handler.stt_link.reconnect_task
+    if task is not None:
+        await asyncio.wait({task}, timeout=30)
+
+
 @pytest.mark.asyncio
 async def test_other_voices_and_the_reply_in_the_replay_are_judged_by_when_they_spoke(
     monkeypatch: pytest.MonkeyPatch,
@@ -517,7 +546,7 @@ async def test_other_voices_and_the_reply_in_the_replay_are_judged_by_when_they_
         handler.barge_in.echo.add("other", 26.0)
         await reconnect(handler)
         fresh.sent.set()
-        await asyncio.sleep(0.05)
+        await fresh.read.wait()
         assert handler.chatbot.chat_history[-1]["content"] == "mine too"
         assert handler.turn_word_secs == pytest.approx([3.0, 11.0], abs=FRAME_TIME_SEC)
         await handler.cleanup()
@@ -577,7 +606,7 @@ async def test_the_last_word_read_again_is_not_said_twice(
         old.last_word = word(last, 50 * FRAME_TIME_SEC + REPLAY_LEAD_SEC)
         await reconnect(handler)
         fresh.sent.set()
-        await asyncio.sleep(0.05)
+        await fresh.read.wait()
         assert handler.chatbot.chat_history[-1]["content"] == turn
         await handler.cleanup()
 
@@ -598,7 +627,7 @@ async def test_a_connection_lost_early_in_its_replay_does_not_repeat_the_last_wo
         await reconnect(handler)
         assert numbers(fresh) == list(range(50, 100))
         fresh.sent.set()
-        await asyncio.sleep(0.05)
+        await fresh.read.wait()
         assert handler.chatbot.chat_history[-1]["content"] == "morning"
         await handler.cleanup()
 
@@ -636,7 +665,7 @@ async def test_a_connection_lost_during_the_replay_is_replayed_again(
         await talk(handler, 0, 20)
         await reconnect(handler)
         await talk(handler, 20, 1)  # finds the connection gone
-        await asyncio.sleep(0.05)
+        await reconnected(handler)
         assert numbers(third) == list(range(21))
         await handler.cleanup()
 

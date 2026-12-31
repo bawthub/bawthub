@@ -11,10 +11,11 @@ const KEYBOARD_LINE_PX = 48;
  * through the scroll lock's own reader-move path, so stick-to-bottom keeps a
  * scroll up, and paging down onto the bottom resumes following.
  */
-export function useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scrollUserTo, unlockAndFollow, threshold }: {
+export function useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scrollUserTo, scrollToEnd, unlockAndFollow, threshold }: {
   scrollContainerRef: RefObject<HTMLElement | null>;
   scrollPage: (direction: "previous" | "next") => void;
   scrollUserTo: (targetTop: (el: HTMLElement) => number) => void;
+  scrollToEnd: () => void;
   unlockAndFollow: () => void;
   /** Same bottom threshold the scroll lock re-follows within. */
   threshold: number;
@@ -33,7 +34,7 @@ export function useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scroll
       if (transcripts.length !== 1 || transcripts[0] !== el) return;
       if ([...doc.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(visible)) return;
       event.preventDefault();
-      if (action.kind === "bottom") { unlockAndFollow(); return; }
+      if (action.kind === "bottom") { scrollToEnd(); return; }
       if (action.kind === "page") scrollPage(action.direction);
       else if (action.kind === "top") scrollUserTo(() => 0);
       else scrollUserTo((node) => Math.max(0, Math.min(node.scrollHeight - node.clientHeight, node.scrollTop + action.direction * KEYBOARD_LINE_PX)));
@@ -42,5 +43,5 @@ export function useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scroll
     };
     window.addEventListener("keydown", handleBackgroundKey);
     return () => window.removeEventListener("keydown", handleBackgroundKey);
-  }, [scrollContainerRef, scrollPage, scrollUserTo, unlockAndFollow, threshold]);
+  }, [scrollContainerRef, scrollPage, scrollUserTo, scrollToEnd, unlockAndFollow, threshold]);
 }

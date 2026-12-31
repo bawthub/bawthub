@@ -1,6 +1,7 @@
 ## Twemoji emoji pictures (CC BY 4.0)
 
-The emoji picker's picture sheet (twitter-64.webp) contains Twemoji graphics.
+The emoji picker's picture sheet (twitter-64.webp) and the site's emoji font
+(twemoji.woff2, twemoji-safari.woff2) contain Twemoji graphics.
 
 Copyright 2020 Twitter, Inc and other contributors. Licensed under the Creative
 Commons Attribution 4.0 International License:
@@ -10,6 +11,12 @@ Upstream: https://github.com/twitter/twemoji
 The sheet is img/twitter/sheets-256/64.png from emoji-datasource-twitter
 15.0.1, with the 31 pictures that come from other vendors removed, saved as
 lossless WebP. Upstream: https://github.com/iamcal/emoji-data
+
+The font is made from the SVG files of Twemoji 14.0.2, plus those of its
+continuation, version 17.0.3, for emoji added since. The drawings are converted
+to font outlines and one of ours is added, a chess rook. Continuation: Copyright
+Jason Sofonia and Justine De Caires, CC BY 4.0,
+https://github.com/jdecked/twemoji
 
 emoji-datasource-twitter is distributed under the MIT License:
 

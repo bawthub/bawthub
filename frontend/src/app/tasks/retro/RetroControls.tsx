@@ -20,19 +20,21 @@ import {
 } from "./retroFilters";
 
 const PICKER = "h-8 px-2.5 text-caption";
+/** Shown while stepped back, so "Last 24 hours" is still there to return to. */
+const EARLIER = { value: "earlier", label: "Earlier 24 hours" } as const;
 
 type Props = { view: RetroView; setView: (v: RetroView) => void };
 
 function RangePicker({ view, onPick }: { view: RetroView; onPick: (p: RetroPreset) => void }) {
-  const preset = presetOf(view);
+  const earlier = !!view.hours24?.end;
   return (
     <label className="shrink-0 w-36">
       <span className="sr-only">Date range</span>
-      <Select<RetroPreset>
+      <Select<RetroPreset | "earlier">
         size="sm"
-        value={preset}
-        onChange={onPick}
-        options={RETRO_PRESETS}
+        value={earlier ? "earlier" : presetOf(view)}
+        onChange={(p) => { if (p !== "earlier") onPick(p); }}
+        options={earlier ? [EARLIER, ...RETRO_PRESETS] : RETRO_PRESETS}
         triggerClassName={PICKER}
       />
     </label>
@@ -52,11 +54,11 @@ function CustomDates({ view, setView, pairRef }: Props & { pairRef: RefObject<HT
     <>
       <div ref={pairRef} className="flex shrink-0 items-center gap-1.5">
         <label className="shrink-0 w-36">
-          <span className="sr-only">From (UTC)</span>
+          <span className="sr-only">From</span>
           <Input type="date" value={view.from} max={view.to} onChange={(e) => set("from", e.target.value)} className="h-8 py-0 text-caption" />
         </label>
         <label className="shrink-0 w-36">
-          <span className="sr-only">To (UTC)</span>
+          <span className="sr-only">To</span>
           <Input type="date" value={view.to} min={view.from} onChange={(e) => set("to", e.target.value)} className="h-8 py-0 text-caption" />
         </label>
       </div>
@@ -112,7 +114,7 @@ function RolePicker({ view, setView }: Props) {
 
 export default function RetroControls() {
   const { view, setView } = useRetroView();
-  const days = spanDays(view.from, view.to);
+  const span = view.hours24 ? "24 hours" : `${spanDays(view.from, view.to)} days`;
   // Picking "Custom range" brings both dates into view on a narrow row. Only the pick does:
   // a reload, an arrow or a date edit leaves the row where it is.
   const datePair = useRef<HTMLDivElement>(null);
@@ -132,13 +134,13 @@ export default function RetroControls() {
       {/* The range picker is always in view, so only bots and roles count. */}
       <FilterCount count={view.bots.length + view.roles.length} />
       <button type="button" className={arrow} onClick={() => setView(stepRange(view, -1))}
-        aria-label={`Previous ${days} days`} title={`Previous ${days} days`}>
+        aria-label={`Previous ${span}`} title={`Previous ${span}`}>
         <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
       </button>
       <RangePicker view={view} onPick={pick} />
       {presetOf(view) === "custom" ? <CustomDates view={view} setView={setView} pairRef={datePair} /> : null}
       <button type="button" className={arrow} onClick={() => setView(stepRange(view, 1))} disabled={atLatest(view)}
-        aria-label={`Next ${days} days`} title={`Next ${days} days`}>
+        aria-label={`Next ${span}`} title={`Next ${span}`}>
         <ChevronRight className="h-3.5 w-3.5" aria-hidden />
       </button>
       <BotPicker view={view} setView={setView} />

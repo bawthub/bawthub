@@ -11,13 +11,18 @@ usage() {
     '       bh [--dir DIR] [--manifest FILE] [--context NAME] [--installer FILE] ACTION [OPTIONS]' \
     '' \
     '  start | stop | restart           Use existing containers; keep all data' \
+    '  open                            Show the address and open it in your browser (with the setup' \
+    '                                  link and code until the owner account exists)' \
     '  status [--service]              Show service and endpoint health (--service: API status)' \
     '  chat [OPTIONS] [MESSAGE...]     Chat with a bot from the terminal (bh chat --help)' \
     '  jobs [runs [N] | run TYPE]      Show scheduled jobs and runs, or run one now' \
     '  version [--offline]             Compare installed versions with the latest release' \
     '  logs [-f] [--tail N] [SERVICE...]  Show logs (including stopped services)' \
+    '  backup COMMAND ...              Nightly backup, second copy and restore (bh backup --help)' \
+    '  reset-password                  Set a new password for the owner; keeps all data' \
     '  api COMMAND ...                 Call the llm-bawt API with this install'"'"'s key (bh api --help);' \
     '                                  /api/tasks reads need a bot turn, so they work for bots only' \
+    '  away start | status | stop      Reach BawtHub from your phone away from home (Linux)' \
     '  setup | install | configure | update | uninstall   Run the existing installer' \
     '  connect [URL]                   CLI-only: connect bh to a BawtHub on another machine' \
     '' \
@@ -55,9 +60,10 @@ done
 if (( $# == 0 )); then usage; exit 0; fi
 cmd="$1"; shift
 case "$cmd" in
-  start|stop|restart|setup|_version-inventory) (( $# == 0 )) || die "$cmd takes no arguments" ;;
+  start|stop|restart|setup|open|reset-password|_version-inventory) (( $# == 0 )) || die "$cmd takes no arguments" ;;
   status) [[ $# == 0 || ( $# == 1 && "$1" == --service ) ]] || die 'usage: bh status [--service]' ;;
-  chat|jobs|api) ;;
+  chat|jobs|api|backup) ;;
+  away) [[ $# == 1 && "$1" =~ ^(start|status|stop)$ ]] || die 'usage: bh away start|status|stop' ;;
   version) [[ $# == 0 || ( $# == 1 && "$1" == --offline ) ]] || die 'usage: bh version [--offline]' ;;
   logs)
     for (( i=1; i<=$#; i++ )); do
@@ -121,7 +127,7 @@ done
 # Persist names in the manifests of non-default tenants, as the installer does.
 unset TENANT_NAME COMPOSE_PROJECT_NAME BAWTHUB_CLI_INITIAL_PROJECT BAWTHUB_CLI_INITIAL_PORT
 case "$cmd" in
-  start|stop|restart|status|logs|version|_version-inventory|chat|jobs|api)
+  start|stop|restart|status|logs|version|_version-inventory|chat|jobs|api|away|backup|reset-password)
     unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
     export COMPOSE_DISABLE_ENV_FILE=1 ;;
 esac
@@ -274,6 +280,7 @@ stop_project() {
 }
 start_project() {
   (( services )) || die "project '$project' has no installed service containers; use bh setup to install or repair"
+  [[ ! -f "$(dirname "$manifest")/.backup/restoring" ]] || die "a restore from a backup didn't finish. bh backup status says how to finish it"
   compose_project start
 }
 
@@ -358,6 +365,40 @@ case "$cmd" in
       exec_flags+=(-t)
     fi
     exec docker exec "${exec_flags[@]}" "$bridge" bh api "${api_args[@]+"${api_args[@]}"}" ;;
+  reset-password)
+    # Runs in the web app's container, which has the sign-in database. The
+    # password goes in on stdin, never as an argument other processes can read.
+    [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
+    web="$(docker ps --no-trunc --quiet --filter "label=com.docker.compose.project=$project" \
+      --filter label=com.docker.compose.service=frontend --filter label=com.docker.compose.oneoff=False --filter status=running | head -n 1)" \
+      || die 'could not inspect the frontend service'
+    [[ -n "$web" ]] || die 'BawtHub is not running; start it with bh start'
+    if [[ -t 0 ]]; then
+      printf 'This sets a new password for the owner of this BawtHub. Chats, bots and settings stay.\n' >&2
+      while :; do
+        IFS= read -r -s -p 'New password (at least 8 characters, hidden): ' password; printf '\n' >&2
+        if (( ${#password} < 8 )); then printf 'That is too short. Try again.\n' >&2; continue; fi
+        IFS= read -r -s -p 'Type it again: ' again; printf '\n' >&2
+        [[ "$password" != "$again" ]] || break
+        printf "They don't match. Try again.\n" >&2
+      done
+    else
+      IFS= read -r password || [[ -n "$password" ]] || die 'no password on standard input'
+    fi
+    printf '%s\n' "$password" | docker exec -i "$web" node_modules/.bin/tsx server/scripts/auth-owner.ts password ;;
+  away)
+    [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
+    origin="$(TENANT_ENV="$manifest" bash "$root/deploy/bootstrap.sh" paths | awk -F= '
+      { value[$1] = substr($0, length($1) + 2) }
+      END {
+        if (value["HTTPS_DOMAIN"] != "") print "https://" value["HTTPS_DOMAIN"]
+        else if (value["PUBLIC_ORIGIN"] != "") print value["PUBLIC_ORIGIN"]
+        else print value["AUTH_URL"] != "" ? value["AUTH_URL"] : value["AGENT_ORIGIN"]
+      }')"
+    exec bash "$root/deploy/away.sh" "$1" "$project" "$origin" ;;
+  backup)
+    [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
+    BAWTHUB_DIR="$root" TENANT_ENV="$manifest" exec bash "$root/deploy/backup.sh" "$@" ;;
   start|stop|restart|status|logs)
     [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
     if [[ "$cmd" != status ]]; then
@@ -377,6 +418,11 @@ case "$cmd" in
         exec "$NODE" "$status_renderer" "$project" "${DOCKER_CONTEXT:-DOCKER_HOST}" ;;
       logs) compose_project logs "$@" ;;
     esac ;;
+  open)
+    [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
+    (( explicit_installer )) || installer="$root/deploy/install.sh"
+    [[ "$manifest" == "$root/deploy/tenant.env" ]] || export TENANT_ENV="$manifest"
+    BAWTHUB_DIR="$root" exec bash "$installer" open ;;
   setup|install|configure|update|uninstall)
     if [[ -n "$packaged_release" && ( -e "$root/.git" || -L "$root/.git" ) ]]; then
       case "$cmd" in install|update|setup) die 'Refusing to install over a Git checkout; use a separate installation directory.' ;; esac

@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "../micOpusRecorder";
 import { notify } from "@/lib/notifications/notify";
 import { useBackendServerUrl } from "../useBackendServerUrl";
+import { canAutoSend, watchEdits, type AutoSendState } from "./autoSend";
 import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { joinWord } from "./dictationText";
 import { gateDictationOnReadAloud } from "./readAloudGate";
@@ -80,6 +81,15 @@ type DictationSession = {
    * words or the end of dictation replace it.
    */
   partial: { length: number; shown: string } | null;
+  /** TASK-4823: sends by itself after a pause, into the chat it began in. */
+  auto: {
+    botId?: string;
+    offEdits: () => void;
+    /** The field before the first word. */
+    before: string;
+    /** When the final wording has been on screen long enough; null before it is. */
+    reviewEnds: number | null;
+  } | null;
 };
 
 // Server flush, final re-read (1.5 s) and cleanup (2.5 s); beyond this, give up.
@@ -89,7 +99,10 @@ type ServerFrame =
   | { type: "ready" }
   | { type: "word"; text: string }
   | { type: "partial"; text: string }
-  | { type: "done"; text?: string }
+  | { type: "checking" }
+  | { type: "review"; text: string; seconds: number }
+  | { type: "listening" }
+  | { type: "done"; text?: string; send?: boolean }
   | { type: "error"; message: string };
 
 /** Type `text` at the field's caret and tell React the value changed. */
@@ -119,9 +132,12 @@ function clearPartial(session: DictationSession) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-export function useDictation(targetRef: RefObject<DictationField | null>, chat?: DictationChat) {
+export function useDictation(targetRef: RefObject<DictationField | null>, chat?: DictationChat, onAutoSend?: () => void) {
   const backendUrl = useBackendServerUrl();
   const [status, setStatus] = useState<DictationStatus>("idle");
+  const [autoSend, setAutoSend] = useState<AutoSendState | null>(null);
+  const latestRef = useRef({ chat, onAutoSend });
+  useEffect(() => { latestRef.current = { chat, onAutoSend }; }, [chat, onAutoSend]);
 
   const sessionRef = useRef<DictationSession | null>(null);
 
@@ -133,6 +149,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     session.onFinish();
     session.field.removeEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
     session.offGate();
+    session.auto?.offEdits();
     if (session.stopTimer) clearTimeout(session.stopTimer);
     session.ws.onopen = null;
     session.ws.onmessage = null;
@@ -150,6 +167,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
       }
     });
     setStatus("idle");
+    setAutoSend(null);
 
     if (errorMessage) notify.error(`Dictation: ${errorMessage}`, { dedupeKey: "dictation-error" });
   }, []);
@@ -160,7 +178,8 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     const { field } = session;
     clearPartial(session);
     // Any edit between our words rules out the cleaned swap.
-    if (session.typed !== null && field.value !== session.typed) session.edited = true;
+    const left = session.typed ?? session.auto?.before;
+    if (left !== undefined && field.value !== left) session.edited = true;
     const piece = joinWord(field.value.slice(0, session.caret).slice(-1), word);
     if (piece) session.caret = insertAtCaret(field, piece, session.caret);
     session.typed = field.value;
@@ -188,12 +207,14 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     const lead = /^\s*/.exec(field.value.slice(start, caret))?.[0] ?? "";
     insertCleaned(field, lead + text, start, caret);
     session.caret = start + lead.length + text.length;
+    session.typed = field.value;
   }, []);
 
   const stop = useCallback(() => {
     const session = sessionRef.current;
     if (!session || session.stopTimer) return;
     setStatus("stopping");
+    setAutoSend(null);
     session.stopTimer = setTimeout(() => finish(session), STOP_TIMEOUT_MS);
     // stop() is a no-op while opus-recorder is loading. Wait for acquisition,
     // then drain the last encoded page before asking STT to flush its tail.
@@ -206,6 +227,18 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
         finish(session);
       }
     });
+  }, [finish]);
+
+  // TASK-4823: the review ran out. Whatever changed the field or the chat
+  // meanwhile keeps it as a draft.
+  const sendByItself = useCallback((session: DictationSession) => {
+    if (sessionRef.current !== session) return;
+    const { field, typed, edited } = session;
+    const stopped = session.stopTimer !== null;
+    finish(session);
+    const { chat: current, onAutoSend: send } = latestRef.current;
+    if (stopped || !session.auto || current?.botId !== session.auto.botId) return;
+    if (field.isConnected && !edited && typed !== null && field.value === typed) send?.();
   }, [finish]);
 
   const start = useCallback(() => {
@@ -221,11 +254,12 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     const recorder = createMicOpusRecorder(probe.sampleRate, true);
     void probe.close();
 
-    const ws = new WebSocket(dictationSocketUrl(backendUrl, chat));
+    const auto = Boolean(latestRef.current.onAutoSend) && canAutoSend(field);
+    const ws = new WebSocket(dictationSocketUrl(backendUrl, chat, undefined, auto));
     ws.binaryType = "arraybuffer";
     const session: DictationSession = {
       ws, recorder, field, caret, start: caret, typed: null, edited: false, started: Promise.resolve(), stopped: null, stopTimer: null,
-      sendFlush: null, onFinish: () => {}, partial: null,
+      sendFlush: null, onFinish: () => {}, partial: null, auto: null,
       // The draft is being sent. TASK-3252: stop like the mic button and let
       // the send wait (bounded) for the last words and the final re-read; a
       // sender that can't wait just ends it (TASK-2961: no late words into
@@ -246,6 +280,12 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     // dictation if it starts again (TASK-3097).
     session.offGate = gateDictationOnReadAloud(() => finish(session));
     field.addEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
+    if (auto) {
+      const before = field.value;
+      const isOurs = () => field.value === (session.partial?.shown ?? session.typed ?? before);
+      session.auto = { botId: chat?.botId, offEdits: watchEdits(field, isOurs, stop), before, reviewEnds: null };
+      setAutoSend("listening");
+    }
     const pending: Uint8Array<ArrayBuffer>[] = [];
     recorder.ondataavailable = (chunk: Uint8Array) => {
       if (sessionRef.current !== session) return;
@@ -263,8 +303,26 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
         setStatus((s) => (s === "connecting" ? "listening" : s));
       } else if (frame.type === "word") onWord(frame.text);
       else if (frame.type === "partial") onPartial(frame.text);
+      else if (frame.type === "checking") {
+        if (!session.stopTimer) setAutoSend("checking");
+      } else if (frame.type === "review") {
+        if (session.stopTimer) return;
+        clearPartial(session);
+        applyCleaned(session, frame.text);
+        if (session.auto) session.auto.reviewEnds = performance.now() + frame.seconds * 1000;
+        setAutoSend({ seconds: frame.seconds });
+      } else if (frame.type === "listening") {
+        if (session.auto) session.auto.reviewEnds = null;
+        setAutoSend(session.stopTimer ? null : "listening");
+      } else if (frame.type === "done" && frame.send && session.auto?.reviewEnds) {
+        // A stalled connection can deliver this right behind the review: the
+        // countdown on screen decides, and Cancel works until it is over.
+        ws.onclose = null;
+        ws.close();
+        setTimeout(() => sendByItself(session), session.auto.reviewEnds - performance.now());
+      }
       else if (frame.type === "done") {
-        if (frame.text) applyCleaned(session, frame.text);
+        if (frame.text && !frame.send) applyCleaned(session, frame.text);
         finish(session);
       }
       else if (frame.type === "error") finish(session, frame.message);
@@ -283,7 +341,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
       console.warn("[dictation] Microphone start failed", err);
       finish(session, err instanceof Error && err.name === "NotAllowedError" ? "microphone permission denied" : "microphone unavailable");
     });
-  }, [applyCleaned, backendUrl, chat, finish, onPartial, onWord, stop, targetRef]);
+  }, [applyCleaned, backendUrl, chat, finish, onPartial, onWord, sendByItself, stop, targetRef]);
 
   const toggle = useCallback(() => {
     if (sessionRef.current) stop();
@@ -295,5 +353,5 @@ export function useDictation(targetRef: RefObject<DictationField | null>, chat?:
     if (sessionRef.current) finish(sessionRef.current);
   }, [finish]);
 
-  return { status, toggle, stop };
+  return { status, autoSend, toggle, stop };
 }

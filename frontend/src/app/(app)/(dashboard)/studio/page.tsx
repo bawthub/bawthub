@@ -100,7 +100,7 @@ export default function StudioPage() {
   const providerOff = providerOffReason(selectedProvider, providers, mode, canManage);
   // Someone removed the picked model: say which one runs instead, unless that one has a notice of its own.
   const removedPick = library && saved?.modelId !== undefined && !picked && fallback && !ended && !providerOff
-    ? `${saved.modelName ?? "The model you picked"} was removed. Studio now uses ${fallback.display_name}, the default.` : null;
+    ? `${saved.modelName ?? "The model you picked"} was removed. This page now uses ${fallback.display_name}, the default.` : null;
   // One tap out, right in the notice: on touch a draft hides the model picker.
   const switchTo = providerOff
     ? models.find((item) => item.provider !== provider && !hasEnded(item) && providers.some((other) => other.provider === item.provider && other.configured !== false))
@@ -377,7 +377,7 @@ export default function StudioPage() {
             });
             if (!model.installed) {
               setSubmissionError(canManage ? "Install the local Wan 2.2 weights before generating video."
-                : "The local Wan 2.2 weights aren't installed. An admin can install them here in Studio.");
+                : "The local Wan 2.2 weights aren't installed. An admin can install them here.");
               return false;
             }
           } catch {
@@ -415,7 +415,7 @@ export default function StudioPage() {
         );
       } catch (err) {
         console.error("Failed to delete generation:", err);
-        notifyRequestFailure(err, made_in_chat ? "Couldn't remove it from Studio" : "Couldn't delete the generation", { source: "Studio" });
+        notifyRequestFailure(err, made_in_chat ? "Couldn't remove it from this page" : "Couldn't delete the generation", { source: "Media" });
       }
     },
     [queryClient, queryKey, setConfirmDeleteId],

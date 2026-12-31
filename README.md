@@ -15,6 +15,8 @@ Run Claude Code on a local model, your Claude plan or an API key. Watch every to
 - **Desktop & mobile:** keep up to four bots side by side on a wide screen, then pick up the same chats on a phone.
 - **Tools & logs:** commands, file edits and browser checks show up in the chat as they happen.
 - **Chat & context:** each bot has one chat that keeps going.
+- **Memory:** chat bots remember what matters about you, and you can read it, edit it or make them forget it. On a subscription sign-in, they remember only what you ask them to.
+- **Documents:** attach a PDF, Word, Excel, CSV, text or code file and ask about it. [What bots can read](docs/USER_GUIDE.md#documents).
 - **Bots & skills:** give a bot a name, a job and the instructions it needs.
 - **Tasks & code:** bots can review each other's work on the task before it reaches you.
 - **Usage & cost:** see what fills one reply, what one task used and what a whole week came to.
@@ -47,7 +49,7 @@ irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | ie
 - **Disk space:** the normal install, with voice and agent tools, takes about 31 GB. Chat and bots alone take about 12 GB. The download can take from a few minutes to an hour, depending on your connection.
 - **A model for your first bot:** a Claude or ChatGPT subscription, a provider API key, or a local model through Ollama or llama.cpp, which you set up yourself.
 
-The installer gives bots a shell and Docker access on the computer it runs on unless you turn that off, while installing or later. It checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
+On a new install, bots can't use the computer it runs on until you allow it in BawtHub. If you do, they can run commands and use Docker there as you; on Windows, they currently get full administrator rights on the PC. The installer checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
 
 [Installing, updating and removing](docs/INSTALL.md) has the settings and advanced options.
 
@@ -107,17 +109,20 @@ The rules cover the shell of bots running on Claude Code. They do not cover Code
 
 ## What stays on your computer, and what doesn't
 
+[Privacy and outside services](docs/PRIVACY.md) lists the outside services we know of, what each one gets and how to turn it off. In short:
+
 - Your chats, tasks and files are stored on your computer.
-- An online model gets the messages, files and tool results it needs for a reply. That includes the background model that writes summaries and titles and cleans up what you dictate, unless you pick a local one.
+- An online model gets the messages, files and tool results it needs for a reply. For your first bot's first week, that includes this computer's specs, such as its processor and memory. A separate background model writes summaries and titles and cleans up what you say. Bots on a local model use a local one for that, unless you choose an online one yourself.
 - Web searches go to a search service, and bots open web pages directly. Cloud voices and picture and video services get your text or images, if you add a key for them.
 - BawtHub asks GitHub once a day whether there is a new version. You can turn that off in Settings > Updates.
-- On Mac and Linux the installer offers a free HTTPS address, so other devices on your network can use the microphone. Registering it puts your computer's home network address in public DNS and refreshes it every few minutes. You can say no.
+- The installer offers a free HTTPS address, so other devices on your network can use the microphone. It comes from a BawtHub service that runs on Cloudflare, which puts your computer's home network address in public DNS and refreshes it every few minutes. Your chats don't go through it, and you can say no. [What it sees and keeps](docs/INSTALL.md#the-free-https-address).
 
 ## More
 
 - [bawthub.com](https://bawthub.com): every feature, with screenshots
 - [Installing, updating and removing](docs/INSTALL.md)
 - [User guide](docs/USER_GUIDE.md)
+- [Privacy and outside services](docs/PRIVACY.md)
 - [Deployment guide](deploy/README.md)
 - [YouTube](https://www.youtube.com/@bawthubbots)
 

@@ -13,6 +13,10 @@ test("a chat's dictation names its bot, user and thread", () => {
   );
 });
 
+test("only a dictation that sends by itself asks the server to end it", () => {
+  assert.equal(dictationSocketUrl("https://voice.test", undefined, undefined, true), "wss://voice.test/v1/stt/dictate?auto=1");
+});
+
 test("a field outside a chat has no context to send", () => {
   assert.equal(dictationSocketUrl("https://voice.test"), "wss://voice.test/v1/stt/dictate");
 });

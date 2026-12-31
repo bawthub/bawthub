@@ -69,6 +69,7 @@ import { registerTaskFleetRoutes } from "./task-fleet";
 import { registerTaskHomeRoutes } from "./task-home";
 import { publicErrorText } from "../lib/publicError";
 import { decodeActivityCursor, encodeActivityCursor } from "../lib/activityCursor";
+import { requestedCoordinator } from "../lib/taskCoordinator";
 import { campusChangedIds, readCampusTasks } from "../lib/taskCampus";
 import { CAMPUS_NOTES_LIMIT } from "@/lib/taskCampus";
 
@@ -130,6 +131,8 @@ taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
 
   const dispatchedModel = await getBotDefaultModel(botId).catch(() => null);
 
+  const coordinator = await requestedCoordinator(undefined, true, null);
+
   // The claim and its task.dispatched audit commit together; the project is
   // bumped after the commit, before the publish. Only a person may run
   // finished work again or dispatch a BUG task (the PATCH BUG lock).
@@ -139,9 +142,10 @@ taskRoutes.post("/api/tasks/tasks/:id/dispatch", async (c) => {
   // Re-dispatch and lifecycle edits invalidate it; embedding maintenance does not.
   const claimed = await TaskUpdateHandler.run(actor, async (ctx) => {
     const before = await claims.readClaimedFrom(ctx.tx, id);
-    if (!(await ctx.writeStatus(claims.dispatchClaim(id, botId, dispatchedModel, {
-      mode, allowBug: byPerson, reopen: byPerson && body.reopen === true,
-    })))) return null;
+    if (!(await ctx.writeStatus({
+      ...claims.dispatchClaim(id, botId, dispatchedModel, { mode, allowBug: byPerson, reopen: byPerson && body.reopen === true }),
+      coordinator: coordinator.ok ? coordinator.request : undefined,
+    }))) return null;
     const { dispatchClaimId } = await ctx.tx.agentTask.findUniqueOrThrow({ where: { id }, select: { dispatchClaimId: true } });
     await ctx.record({
       type: "task.dispatched", taskId: id, projectId: existing.projectId,
@@ -464,6 +468,9 @@ taskRoutes.get("/api/tasks/grid", async (c) => {
   const { tasks, total } = await readGridJson(prisma, { includeDeleted });
   return c.body(`{"tasks":${tasks},"total":${total},"at":${at}}`, 200, { "Content-Type": "application/json" });
 });
+
+// TASK-4931: the labels in use, most used first, for the pickers and `label:` suggestions.
+taskRoutes.get("/api/tasks/labels", async (c) => c.json({ labels: await taskStore.listLabels() }));
 
 // TASK-1346: grid rows carry only excerpts of description/response, so All
 // Tasks search asks here for the tasks whose full text matches.

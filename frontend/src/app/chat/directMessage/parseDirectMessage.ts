@@ -6,9 +6,8 @@
  * pane remount or bot switch without silently turning back into an ordinary
  * message for the bot whose composer it sits in.
  *
- * These triggers are built in and reserved: the custom slash-command API
- * rejects them (`@/lib/reservedSlashTriggers`), so a user-defined command can
- * never shadow them.
+ * The names it answers to are the "direct-message" action's, minus any a saved
+ * command has taken (`commandNames`).
  */
 
 import { isPrivateBot, type TaggedBot } from "@/lib/botTags";
@@ -37,9 +36,10 @@ export type DirectMessageDraft =
   /**
    * Choosing a recipient. `query` is the recipient fragment typed so far;
    * `chosen` (present only when non-empty) holds the bots already listed
-   * before it in a comma list (`/msg snark,ro`).
+   * before it in a comma list (`/msg snark,ro`), and `rest` (likewise) the
+   * message already written after the recipient.
    */
-  | { kind: "picking"; trigger: string; query: string; chosen?: string[] }
+  | { kind: "picking"; trigger: string; query: string; chosen?: string[]; rest?: string }
   /**
    * Recipient resolved. `body` is everything after `/msg <recipient> `.
    * A comma list naming several bots (`/msg snark,rook hi`) also carries
@@ -48,7 +48,12 @@ export type DirectMessageDraft =
   | { kind: "addressed"; trigger: string; recipient: string; recipients?: string[]; body: string };
 
 const NONE: DirectMessageDraft = { kind: "none" };
-const HEADER = /^\/(msg|m)(?:$|[ \t]+)/i;
+/** "/msg" on its own or followed by a space. */
+function readHeader(draft: string, names: readonly string[]): { trigger: string; length: number } | null {
+  const head = /^\/(\S+)(?:$|[ \t]+)/.exec(draft);
+  const trigger = head?.[1].toLowerCase();
+  return trigger && names.some((name) => name.toLowerCase() === trigger) ? { trigger, length: head![0].length } : null;
+}
 
 function norm(value: string): string {
   return value.trim().toLowerCase();
@@ -100,31 +105,36 @@ export function pickerOptions<T>(
 
 /**
  * Parse a composer draft. The header (`/msg <recipient>`) must be on the first
- * line; once addressed, the body may span lines. With `allowAll`, the token
- * `all` addresses every agent bot (recipient `ALL_RECIPIENT`).
+ * line, under one of `names`; once addressed, the body may span lines. With `allowAll`, the token
+ * `all` addresses every agent bot (recipient `ALL_RECIPIENT`). `under` is a
+ * message `/msg` was typed over (`messageUnder`): never read for recipients.
  */
 export function parseDirectMessage(
   draft: string,
+  names: readonly string[],
   candidates: readonly RecipientCandidate[],
   allowAll = false,
+  under: string | null = null,
 ): DirectMessageDraft {
-  const head = HEADER.exec(draft);
+  const head = readHeader(draft, names);
   if (!head) return NONE;
-  const trigger = head[1].toLowerCase();
-  const after = draft.slice(head[0].length);
-  const list = scanRecipientList(after);
+  const { trigger } = head;
+  const after = draft.slice(head.length);
+  const ownLength = under && after.endsWith(under) ? after.length - under.length : 0;
+  const list = scanRecipientList(under ? after.slice(0, ownLength) : after);
+  const rest = list.bodyStart === null ? under ?? "" : after.slice(list.bodyStart);
   if (list.names.length === 1) {
     // One recipient: a bot, or "all".
     const token = list.names[0];
-    if (list.bodyStart === null) return { kind: "picking", trigger, query: token };
+    if (list.bodyStart === null) return picking(trigger, token, [], rest);
     const recipient = resolveRecipient(candidates, token);
     const toAll = !recipient && allowAll && norm(token) === ALL_RECIPIENT;
-    if (!recipient && !toAll) return { kind: "picking", trigger, query: token };
+    if (!recipient && !toAll) return picking(trigger, token, [], rest);
     return {
       kind: "addressed",
       trigger,
       recipient: recipient ? recipient.slug : ALL_RECIPIENT,
-      body: after.slice(list.bodyStart),
+      body: rest,
     };
   }
   // A comma list: every name must be a bot ("all" isn't one), each once.
@@ -132,18 +142,17 @@ export function parseDirectMessage(
   const last = list.bodyStart === null ? list.names.length - 1 : list.names.length;
   for (let i = 0; i < last; i++) {
     const bot = resolveRecipient(candidates, list.names[i]);
-    if (!bot) return picking(trigger, list.names[i], chosen);
+    if (!bot) return picking(trigger, list.names[i], chosen, i === last - 1 ? rest : "");
     if (!chosen.includes(bot.slug)) chosen.push(bot.slug);
   }
-  if (list.bodyStart === null) return picking(trigger, list.names[last], chosen);
-  const body = after.slice(list.bodyStart);
+  if (list.bodyStart === null) return picking(trigger, list.names[last], chosen, rest);
   return chosen.length === 1
-    ? { kind: "addressed", trigger, recipient: chosen[0], body }
-    : { kind: "addressed", trigger, recipient: chosen[0], recipients: chosen, body };
+    ? { kind: "addressed", trigger, recipient: chosen[0], body: rest }
+    : { kind: "addressed", trigger, recipient: chosen[0], recipients: chosen, body: rest };
 }
 
-function picking(trigger: string, query: string, chosen: string[]): DirectMessageDraft {
-  return chosen.length ? { kind: "picking", trigger, query, chosen: [...chosen] } : { kind: "picking", trigger, query };
+function picking(trigger: string, query: string, chosen: string[], rest = ""): DirectMessageDraft {
+  return { kind: "picking", trigger, query, ...(chosen.length ? { chosen: [...chosen] } : {}), ...(rest ? { rest } : {}) };
 }
 
 /**

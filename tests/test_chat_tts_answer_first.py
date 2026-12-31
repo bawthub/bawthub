@@ -213,18 +213,86 @@ async def test_a_message_sent_before_the_report_is_answered_first(open_page: Any
 
 
 @pytest.mark.asyncio
-async def test_a_message_sent_before_the_reports_first_sound(open_page: Any):
-    silent, answer, report = Voice(limit=0), Voice(), Voice()
-    page = open_page(silent, answer, report)
+async def test_a_report_with_no_sound_yet_stays_text_once_they_send(open_page: Any):
+    """TASK-4930: it was written before their message, so it isn't read after it."""
+    page = open_page(Voice(limit=0), Voice(), Voice())
     page.turn("report", REPORT, by="bot", ts=100)
     await page.until(lambda: page.spoken() == ["report"])
     page.message("ask", "QUEUED")
     page.turn("answer", ANSWER, by="user", ts=101, sent="ask")
-    await page.until(lambda: page.spoken().count("report") == 2)
-    await page.finished("report")
-    assert page.spoken() == ["report", "answer", "report"]
-    assert report.sent == REPORT
-    assert {"type": "turn_pending", "turn_id": "report"} in page.frames
+    await page.finished("answer")
+    await asyncio.sleep(0.05)
+    assert page.spoken() == ["report", "answer"]
+    assert page.voices[1].sent == ANSWER
+
+
+@pytest.mark.asyncio
+async def test_a_message_into_a_running_turn_is_read_from_there_on(open_page: Any):
+    """TASK-4930: lines from before it are dropped, lines from after it are read."""
+    before, after = Voice(limit=0), Voice()
+    page = open_page(before, after)
+    page.event(
+        _type="turn_start",
+        turn_id="work",
+        trigger_message_id="first",
+        ts=100,
+        tts_scrubbed=True,
+        author={"entity_type": "user", "entity_id": "x"},
+    )
+    page.event(_type="tts_delta", turn_id="work", delta="Looking. ", tts_offset=0)
+    await page.until(lambda: before.sent != "")
+    page.event(
+        _type="steer_message",
+        turn_id="work",
+        message_id="steer",
+        author={"entity_type": "user", "entity_id": "x"},
+    )
+    page.event(_type="tts_delta", turn_id="work", delta="Found it.", tts_offset=9)
+    page.event(
+        _type="turn_complete",
+        turn_id="work",
+        status="ok",
+        tts_text="Looking. Found it.",
+    )
+    await page.finished("work")
+    assert page.words("work") == 2
+    assert after.sent == "Found it."
+    assert sum(f["type"] == "cut" for f in page.frames) == 2  # one a message
+
+
+@pytest.mark.asyncio
+async def test_a_turn_still_queued_when_they_send_is_read_from_there_on(open_page: Any):
+    """TASK-4930: its start was from before their message, its text from after."""
+    after = Voice()
+    page = open_page(Voice(limit=4), after)
+    page.turn("report", REPORT, by="bot", ts=100)
+    await page.until(lambda: page.words("report") == 4)
+    page.event(
+        _type="turn_start",
+        turn_id="work",
+        trigger_message_id="first",
+        ts=101,
+        tts_scrubbed=True,
+        author={"entity_type": "bot", "entity_id": "x"},
+    )
+    page.event(_type="tts_delta", turn_id="work", delta="Looking. ", tts_offset=0)
+    await asyncio.sleep(0.02)
+    assert page.spoken() == ["report"]  # the start waits behind it
+    page.event(
+        _type="steer_message",
+        turn_id="work",
+        message_id="steer",
+        author={"entity_type": "user", "entity_id": "x"},
+    )
+    page.event(_type="tts_delta", turn_id="work", delta="Found it.", tts_offset=9)
+    page.event(
+        _type="turn_complete",
+        turn_id="work",
+        status="ok",
+        tts_text="Looking. Found it.",
+    )
+    await page.finished("work")
+    assert after.sent == "Found it."
 
 
 @pytest.mark.asyncio
@@ -242,20 +310,16 @@ async def test_reports_wait_for_each_other_in_order(open_page: Any):
 
 
 @pytest.mark.asyncio
-async def test_a_report_waiting_its_turn_is_read_whole_after_the_answer(
-    open_page: Any,
-):
-    report, answer, news = Voice(limit=4), Voice(), Voice()
-    page = open_page(report, answer, news)
+async def test_a_report_waiting_its_turn_stays_text_once_they_send(open_page: Any):
+    page = open_page(Voice(limit=4), Voice(), Voice())
     page.turn("report", REPORT, by="bot", ts=100)
     await page.until(lambda: page.words("report") == 4)
     page.turn("news", "Another bot has finished its work too.", by="bot", ts=101)
     await asyncio.sleep(0.02)
-    page.turn("answer", ANSWER, by="user", ts=102)
-    await page.finished("news")
-    await asyncio.sleep(0.05)
-    assert page.spoken() == ["report", "answer", "news"]
-    assert news.sent == "Another bot has finished its work too."
+    page.turn("answer", ANSWER, by="user", ts=106)
+    page.turn("later", "This one came after your message.", by="bot", ts=107)
+    await page.finished("later")
+    assert page.spoken() == ["report", "answer", "later"]
 
 
 @pytest.mark.asyncio
@@ -297,6 +361,6 @@ async def test_a_command_without_a_spoken_answer_stops_an_unheard_report(
     page.event(
         _type="turn_start", turn_id="new", speak=False, author={"entity_type": "user"}
     )
-    await page.finished("report")
+    await page.until(lambda: {"type": "cut"} in page.frames)
     await asyncio.sleep(0.05)
     assert page.spoken() == ["report"]

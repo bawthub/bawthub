@@ -6,7 +6,7 @@
 import { failureShownByCaller } from "./backgroundRequest";
 
 export type ReportState = "on" | "paused" | "stopped";
-export type ReportStatus = "collecting" | "writing" | "written" | "headlines" | "nothing_new" | "no_sources";
+export type ReportStatus = "collecting" | "writing" | "written" | "headlines" | "nothing_new" | "no_sources" | "failed";
 
 export interface ReportItem {
   text: string;
@@ -16,8 +16,15 @@ export interface ReportItem {
   update?: boolean;
   /** Left out of an earlier report, and shown because nothing was new. */
   earlier?: boolean;
-  /** In a short written report: a story the model didn't write up. */
+  /** In a report from before the bot wrote its own: a story the model didn't write up. */
   headline?: boolean;
+}
+
+/** What a report's request waits for in the bot's queue. `until` is when a Stop's hold ends. */
+export interface ReportWait {
+  kind: "turn_running" | "system_hold";
+  gate: "user_stop" | "quiesce" | "freeze" | null;
+  until: string | null;
 }
 
 export interface TopicReport {
@@ -30,9 +37,13 @@ export interface TopicReport {
   updated_at: string;
   items: ReportItem[];
   source_count: number;
+  /** What each source did, once the bot looked. */
+  sources?: { id: string; label: string; found: number; error: string | null }[];
   missing: string[];
   message_id: string | null;
   opened: boolean;
+  /** Its request hasn't started yet. */
+  waiting?: ReportWait | null;
 }
 
 /** One bot's reports for the signed-in user. */
@@ -95,7 +106,7 @@ export function topicFindings(check: TopicCheck): string {
   if ("refused" in check) return check.refused;
   const { label, ready_made, answered, count = 0 } = check;
   if (ready_made) return `This is the ready-made ${label} report.`;
-  if (!answered) return "Couldn’t find stories just now. You can still use this topic.";
+  if (!answered) return "The news search didn’t answer just now. You can still use this topic.";
   // A longer name would take a third line on a phone and move the buttons under it.
   const about = label.length <= 20 ? ` about “${label}”` : "";
   // The report also asks the bot which names to search for, so an empty check says little about it.
@@ -162,17 +173,23 @@ export function nextDailyLabel(localTime: string, timeZone: string, now: Date = 
 
 export interface ReportLine { lead: string; strong: string; topic?: string; tail?: string }
 
-/** The controls' one-line state. */
-export function reportLine(watch: ReportWatch, now: Date = new Date()): ReportLine {
+/** The controls' one-line state. `underNotice`: the notice for a report that didn't come sits right above, with the next run. */
+export function reportLine(watch: ReportWatch, now: Date = new Date(), underNotice = false): ReportLine {
   if (watch.state === "paused") return { lead: "", strong: "Paused.", tail: " No reports until you resume." };
   if (watch.state === "stopped") return { lead: "", strong: "Stopped.", tail: " Past reports and tasks are still here." };
-  // Between a failed try and its retry, next_at is the retry; the page says that one itself.
-  if (watch.report?.status === "no_sources" && watch.cadence === "daily") {
-    return { lead: "Daily report: ", strong: nextDailyLabel(watch.local_time, watch.timezone, now) };
-  }
-  if (!watch.next_at) return { lead: "", strong: "Next report: soon" };
+  const daily = watch.cadence === "daily";
+  const unanswered = isUnanswered(watch.report);
   // A changed topic only shows in the report after the next run.
   const changed = !!watch.report && watch.report.topic !== watch.topic;
+  // A retry never comes later than the next report, so one at the report's own time is that report.
+  const isRetry = daily && !!watch.next_at && clockAt(watch.next_at, watch.timezone) !== clockLabel(watch.local_time);
+  if (underNotice && unanswered && watch.next_at && !isRetry) {
+    const name = daily ? "Daily report" : "Weekly report";
+    return changed ? { lead: `${name}: `, strong: watch.label } : { lead: name, strong: "" };
+  }
+  // Between a failed try and its retry, next_at is the retry; the page says that one itself.
+  if (unanswered && daily) return { lead: "Daily report: ", strong: nextDailyLabel(watch.local_time, watch.timezone, now) };
+  if (!watch.next_at) return { lead: "", strong: "Next report: soon" };
   return { lead: watch.cadence === "weekly" ? "Next weekly report: " : "Next report: ", strong: whenLabel(watch.next_at, watch.timezone, now), ...(changed ? { topic: watch.label } : {}) };
 }
 
@@ -220,9 +237,11 @@ export function earlierLine(report: TopicReport): string | null {
   return count ? `${count === 1 ? "One earlier story" : "A few earlier stories"} that didn’t make a report:` : null;
 }
 
-/** An empty search doesn't prove there was no news, so this only says none was found. */
-export const noSourcesLine = (report: TopicReport): string =>
-  report.source_count ? "I couldn’t get today’s news" : `I couldn’t find any ${newsAbout(report.noun)} just now`;
+/** The search itself failed. One that works and finds nothing is "nothing new". */
+export const NO_SOURCES_LINE = "Couldn’t get today’s news";
+
+/** The bot's turn failed. The app says so; nothing was written in the bot's name. */
+export const failedLine = (bot: string): string => `${bot} couldn’t finish this report`;
 
 /** Over the headlines that fill a short written report. */
 export function moreLine(items: ReportItem[]): string | null {
@@ -230,24 +249,14 @@ export function moreLine(items: ReportItem[]): string | null {
   return count ? `${count === 1 ? "One more headline" : "More headlines"}, not written up:` : null;
 }
 
-/** A written report this short, with nothing left to fill it, says that was all there was. */
-export function fewLine(watch: ReportWatch): string | null {
-  const told = watch.report?.status === "written" ? watch.report.items.length : 0;
-  if (told < 1 || told > 2 || moreLine(watch.report!.items)) return null;
-  // A ready-made topic's feeds reach further back than that.
-  const span = pickedTopic(watch.report!.topic) ? "" : ` from the last ${watch.cadence === "weekly" ? "week" : "24 hours"}`;
-  return `That’s all I found worth telling${span}.`;
-}
-
 const COUNTS = ["none", "one", "two", "three"];
 
-/** "NASA's feed didn't answer today. This is from the other three." */
+/** "Reddit didn't answer today. This is from the other three." */
 export function missingLine(report: TopicReport): string | null {
   const { missing } = report;
   const answered = report.source_count - missing.length;
   if (missing.length === 0 || answered <= 0) return null;
-  const who = missing.length === 1 ? `${missing[0]}’s feed`
-    : `The feeds of ${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`;
+  const who = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}`;
   return `${who} didn’t answer today. This is from the other ${COUNTS[answered] ?? answered}.`;
 }
 
@@ -255,9 +264,18 @@ export function missingLine(report: TopicReport): string | null {
 export const isReportRunning = (report: TopicReport | null | undefined): boolean =>
   report?.status === "collecting" || report?.status === "writing";
 
+/** The last try gave no report, so it is tried again. */
+const isUnanswered = (report: TopicReport | null): boolean => report?.status === "no_sources" || report?.status === "failed";
+
 /** The very first report hasn't come out yet, so the bot hasn't said hello. */
 export const isFirstReportDue = (watch: ReportWatch): boolean =>
   watch.first && (watch.report ? isReportRunning(watch.report) : watch.state === "on");
+
+/** Why a report's request hasn't started, and when it will. */
+function waitingLine({ gate, kind, until }: ReportWait, bot: string, timeZone: string): string {
+  if (gate === "user_stop") return `Paused after Stop${until ? ` until ${clockAt(until, timeZone)}` : ""}.`;
+  return kind === "turn_running" ? `Starts when ${bot} is free.` : "BawtHub is paused for a moment. It starts by itself after that.";
+}
 
 export interface ReportHeading { title: string; subtitle: string }
 
@@ -271,6 +289,9 @@ export function reportHeading(watch: ReportWatch, { bot, localModel }: { bot: st
   const total = report?.source_count || new Set(report?.items.filter((item) => !item.earlier && !item.headline).map((item) => item.source)).size;
   const sources = report?.missing.length ? `${total - report.missing.length} of ${total} sources` : `${total} ${total === 1 ? "source" : "sources"}`;
   const headlines = (shown: TopicReport) => ({ title: headlinesIn(shown, noun), subtitle: `${day}From ${sources}, not written up.` });
+  if (report?.waiting) {
+    return { title: `${noun[0].toUpperCase()}${noun.slice(1)} report waiting`, subtitle: waitingLine(report.waiting, bot, watch.timezone) };
+  }
   switch (report?.status) {
     case "written":
       return { title: first ? `Your first ${noun} report is in` : `Your ${noun} report`, subtitle: `${day}Written by ${bot} from ${sources}.` };
@@ -279,11 +300,12 @@ export function reportHeading(watch: ReportWatch, { bot, localModel }: { bot: st
     case "nothing_new":
       if (pickedNone(report)) return headlines(report);
       return { title: nothingNew(watch), subtitle: `${day}Checked ${total ? `${sources} ` : ""}at ${clockAt(report.updated_at, watch.timezone)}.` };
-    case "no_sources": {
-      if (first) return { title: "Your install is ready", subtitle: `${day}Your first ${noun} report is still to come.` };
+    case "no_sources":
+    case "failed": {
+      if (first) return { title: "Your install is ready", subtitle: day.trim() };
       const earlier = earlierThatDay(watch);
       return { title: `Your ${noun} report`,
-        subtitle: `${day}${earlier ? `An earlier report came at ${clockAt(earlier.slot, watch.timezone)}` : "Today’s report is still to come"}.` };
+        subtitle: `${day}${earlier ? `An earlier report came at ${clockAt(earlier.slot, watch.timezone)}.` : ""}`.trim() };
     }
     case "writing":
       return { title: `Your ${first ? "first " : ""}${noun} report is on its way`,
@@ -330,15 +352,15 @@ export async function fetchReportWatch(bot: string, user: string): Promise<Repor
 }
 
 export async function changeReportWatch(bot: string, user: string, change: ReportChange): Promise<ReportWatch | null> {
-  return reply(await fetch(path(bot, user), json("PUT", change)), "Couldn’t save that. Try again.");
+  return reply(await fetch(path(bot, user), failureShownByCaller(json("PUT", change))), "Couldn’t save that. Try again.");
 }
 
 export async function retryReport(bot: string, user: string): Promise<ReportWatch | null> {
-  return reply(await fetch(path(bot, user, "/retry"), { method: "POST" }), "Couldn’t try again just now.");
+  return reply(await fetch(path(bot, user, "/retry"), failureShownByCaller({ method: "POST" })), "Couldn’t try again just now.");
 }
 
 export async function setPhoneDeclined(bot: string, user: string, declined: boolean): Promise<ReportWatch | null> {
-  return reply(await fetch(path(bot, user, "/phone-offer"), json("PUT", { declined })), "Couldn’t save that. Try again.");
+  return reply(await fetch(path(bot, user, "/phone-offer"), failureShownByCaller(json("PUT", { declined }))), "Couldn’t save that. Try again.");
 }
 
 export async function markReportOpened(bot: string, user: string, reportId: string): Promise<void> {

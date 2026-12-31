@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
 import { createTaskRetroRoutes } from "./task-retros";
+import { usageTimeline } from "../../src/lib/usageTimeline";
 import { retroProcess, summarizeRetro, type TaskRetro } from "../../src/lib/taskRetro";
 
 const fixture: TaskRetro = { ...summarizeRetro([], 0, 0, new Map(), null),
@@ -19,7 +20,7 @@ function appFor(user: string | null, calls: unknown[]) {
     loadTaskRetro: async (...args) => { calls.push(args); return fixture; },
     loadWeeklyRetro: async (...args) => {
       calls.push(args); return { ...summarizeRetro([], 0, 0, new Map(), null),
-        start: args[0], end: args[1], warnings: [], tasks: [], unattributed: fixture.totals, spend: [], deletedBots: [] };
+        start: args[0], end: args[1], timeline: usageTimeline([], args[0], args[1], "UTC"), warnings: [], tasks: [], unattributed: fixture.totals, spend: [], deletedBots: [] };
     },
   }));
   return app;
@@ -39,7 +40,7 @@ test("weekly boundary is a half-open Monday UTC week", async () => {
   const calls: unknown[] = [];
   const app = appFor("person", calls);
   assert.equal((await app.request("/api/tasks/retros/weekly?week=2026-11-02")).status, 200);
-  assert.deepEqual(calls, [["2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z", { bots: [], roles: [] }]]);
+  assert.deepEqual(calls, [["2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z", { bots: [], roles: [] }, "UTC"]]);
   for (const week of ["2026-11-03", "not-a-date", "2026-02-30", ""]) {
     assert.equal((await app.request(`/api/tasks/retros/weekly?week=${week}`)).status, 400);
   }
@@ -49,12 +50,41 @@ test("range and filters: from/to inclusive whole UTC days, bots and roles passed
   const calls: unknown[] = [];
   const app = appFor("person", calls);
   assert.equal((await app.request("/api/tasks/retros/weekly?from=2026-11-25&to=2026-12-01&bots=al,vex,al&roles=coder")).status, 200);
-  assert.deepEqual(calls, [["2026-11-25T00:00:00.000Z", "2026-12-02T00:00:00.000Z", { bots: ["al", "vex"], roles: ["coder"] }]]);
+  assert.deepEqual(calls, [["2026-11-25T00:00:00.000Z", "2026-12-02T00:00:00.000Z", { bots: ["al", "vex"], roles: ["coder"] }, "UTC"]]);
   for (const q of ["from=2026-12-02&to=2026-12-01", "from=2026-01-01&to=2026-06-01", "from=2026-11-01", "from=x&to=2026-11-02",
     "from=2026-11-01&to=2026-11-02&roles=boss"]) {
     assert.equal((await app.request(`/api/tasks/retros/weekly?${q}`)).status, 400, q);
   }
   assert.equal(calls.length, 1);
+});
+test("days are the reader's own, through a clock change, and 92 of them are allowed", async () => {
+  const calls: unknown[][] = [];
+  const app = appFor("person", calls);
+  const bounds = async (query: string) => {
+    assert.equal((await app.request(`/api/tasks/retros/weekly?${query}`)).status, 200, query);
+    return calls.at(-1)!.slice(0, 2);
+  };
+  assert.deepEqual(await bounds("from=2026-11-01&to=2026-11-01&timeZone=America/New_York"), ["2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"]);
+  assert.deepEqual(await bounds("week=2026-11-02&timeZone=Asia/Kolkata"), ["2026-11-01T18:30:00.000Z", "2026-11-08T18:30:00.000Z"]);
+  assert.deepEqual(await bounds("from=2026-09-01&to=2026-12-01&timeZone=America/New_York"), ["2026-09-01T04:00:00.000Z", "2026-12-02T05:00:00.000Z"]);
+  assert.equal(calls.at(-1)![3], "America/New_York");
+  for (const q of ["from=2026-09-01&to=2026-12-02&timeZone=America/New_York", "from=2026-11-01&to=2026-11-01&timeZone=Mars/Base"]) {
+    assert.equal((await app.request(`/api/tasks/retros/weekly?${q}`)).status, 400, q);
+  }
+});
+test("range=24h is the exact 24 hours ending now, or at a given time", async () => {
+  const calls: unknown[] = [];
+  const app = appFor("person", calls);
+  const before = Date.now();
+  assert.equal((await app.request("/api/tasks/retros/weekly?range=24h&bots=al")).status, 200);
+  const [start, end, filter] = calls[0] as [string, string, unknown];
+  assert.ok(Date.parse(end) >= before && Date.parse(end) <= Date.now());
+  assert.equal(Date.parse(end) - Date.parse(start), 86_400_000);
+  assert.deepEqual(filter, { bots: ["al"], roles: [] });
+  assert.equal((await app.request("/api/tasks/retros/weekly?range=24h&end=2026-12-02T18:30:00.000Z")).status, 200);
+  assert.deepEqual((calls[1] as string[]).slice(0, 2), ["2026-12-01T18:30:00.000Z", "2026-12-02T18:30:00.000Z"]);
+  assert.equal((await app.request("/api/tasks/retros/weekly?range=24h&end=soon")).status, 400);
+  assert.equal(calls.length, 2);
 });
 test("invalid task reference is rejected before loading", async () => {
   const calls: unknown[] = [];

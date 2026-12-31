@@ -77,3 +77,16 @@ test("opening a saved custom range leaves the row at its start", async () => {
     assert.equal(ui.row.scrollLeft, 0);
   } finally { await ui.close(); }
 });
+
+test("stepping back from Last 24 hours names the earlier window and leaves a way back", async () => {
+  const ui = await mount("?range=24h");
+  const picker = () => ui.row.querySelector('[role="combobox"]')!.textContent;
+  try {
+    assert.equal(picker(), "Last 24 hours");
+    assert.equal(ui.dates(), 0);
+    await act(async () => ui.row.querySelector<HTMLElement>('[aria-label="Previous 24 hours"]')!.click());
+    assert.equal(picker(), "Earlier 24 hours");
+    await ui.pick("Last 24 hours");
+    assert.equal(picker(), "Last 24 hours");
+  } finally { await ui.close(); }
+});

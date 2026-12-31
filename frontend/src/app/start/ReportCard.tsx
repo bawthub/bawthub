@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CloudOff, ExternalLink, Loader2 } from "lucide-react";
-import { clockAt, earlierLine, fewLine, missingLine, moreLine, newsAbout, noSourcesLine, pickedNone, reportName, type ReportItem, type ReportWatch, type TopicReport } from "@/lib/topicReports";
+import { AlertTriangle, Clock, CloudOff, ExternalLink, Loader2 } from "lucide-react";
+import Link from "@/lib/AppLink";
+import { earlierLine, failedLine, missingLine, moreLine, newsAbout, NO_SOURCES_LINE, pickedNone, reportName, whenLabel, type ReportItem, type ReportWatch, type TopicReport } from "@/lib/topicReports";
 import ReportControls from "./ReportControls";
 import { tryReportNow } from "./reportStore";
 import { CARD, SECONDARY, TEXT_LINK } from "./styles";
@@ -53,26 +54,44 @@ function Written({ items }: { items: ReportItem[] }) {
   );
 }
 
-function Running({ children, over }: { children: string; over: boolean }) {
+function Running({ children }: { children: string }) {
   return (
-    <p role="status" className={`flex items-center gap-2 px-4 py-3 text-body text-cyan-100 sm:px-5 ${over ? "border-b border-white/10" : ""}`}>
+    <p role="status" className="flex items-center gap-2 px-4 py-3 text-body text-cyan-100 sm:px-5">
       <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /><span>{children}</span>
     </p>
   );
 }
 
-function NoSources({ watch, report }: { watch: ReportWatch; report: TopicReport }) {
+/** A request the bot hasn't started. What can be done about it is in the chat. */
+function Waiting({ slug, stopped }: { slug: string; stopped: boolean }) {
+  return (
+    <p role="status" className="flex items-center gap-2 px-4 text-body text-white/80 sm:px-5">
+      <Clock className="h-4 w-4 shrink-0 text-amber-200" aria-hidden="true" />
+      <span>
+        <Link href={`/chat/${encodeURIComponent(slug)}`} className={`inline-flex min-h-11 items-center font-medium ${TEXT_LINK}`}>Open chat</Link>
+        {stopped ? " to send it now or cancel." : " to see the request."}
+      </span>
+    </p>
+  );
+}
+
+/** The app's own notice for a report that didn't come. */
+function Unanswered({ watch, report, bot }: { watch: ReportWatch; report: TopicReport; bot: string }) {
   const [trying, setTrying] = useState(false);
-  const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const again = watch.next_at && watch.state === "on" ? ` I’ll try again at ${clockAt(watch.next_at, watch.timezone)}.` : "";
-  const sources = report.source_count;
+  const on = watch.state === "on";
+  // It may be a retry or the next normal report, and only llm-bawt knows which.
+  const next = on && watch.next_at ? `Next run ${whenLabel(watch.next_at, watch.timezone)}.` : "";
+  const failed = report.status === "failed";
+  const why = failed ? ""
+    : report.source_count > 1 && report.missing.length === report.source_count ? `None of the ${report.source_count} sources answered, so this computer may be offline.`
+      : "The news search isn’t working right now.";
+  const note = error ?? [why, next].filter(Boolean).join(" ");
   const attempt = async () => {
     setTrying(true);
     setError(null);
     try {
       await tryReportNow(watch.bot_id);
-      setTried(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t try again just now.");
     } finally {
@@ -83,32 +102,26 @@ function NoSources({ watch, report }: { watch: ReportWatch; report: TopicReport 
     <div className="flex flex-wrap items-start gap-3.5 px-4 py-4 sm:flex-nowrap sm:items-center sm:px-5">
       <CloudOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-200" aria-hidden="true" />
       <div className="min-w-0 flex-1 basis-[calc(100%-40px)] sm:basis-auto" role="status">
-        <h2 className="text-reading font-semibold text-white/90">{noSourcesLine(report)}</h2>
-        <p className="mt-1 text-body leading-6 text-white/65">
-          {error ?? (tried ? `Tried just now: still ${sources ? `no answer from the ${sources} sources` : "nothing"}.${again}`
-            : `${sources ? `None of the ${sources} sources answered, so this computer may be offline.` : "The news search may have missed some, or isn’t working right now."}${again}`)}
-        </p>
+        <h2 className="text-reading font-semibold text-white/90">{failed ? failedLine(bot) : NO_SOURCES_LINE}</h2>
+        {note && <p className="mt-1 text-body leading-6 text-white/65">{note}</p>}
       </div>
-      <button type="button" className={`${SECONDARY} max-sm:w-full`} disabled={trying} onClick={() => void attempt()}>{trying ? "Trying…" : "Try now"}</button>
+      {on && <button type="button" className={`${SECONDARY} max-sm:w-full`} disabled={trying} onClick={() => void attempt()}>{trying ? "Trying…" : "Try now"}</button>}
     </div>
   );
 }
 
-function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: string }) {
+function Body({ watch, bot }: { watch: ReportWatch; bot: string }) {
   const { report, previous } = watch;
   const one = report?.items.length === 1;
   switch (report?.status) {
     case "written": {
       const missing = missingLine(report);
-      const few = fewLine(watch);
-      return <><Written items={report.items} />{few && <p className="border-t border-white/10 px-4 py-3 text-body text-white/65 sm:px-5">{few}</p>}{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
+      return <><Written items={report.items} />{missing && <p className={`${AMBER} border-t`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{missing}</p>}</>;
     }
-    case "writing":
-      return <><Running over>{`${bot} is writing your report. ${one ? "This is the headline" : "These are the headlines"} it’s working from.`}</Running><Headlines items={report.items} /></>;
     case "headlines":
       return (
         <>
-          <p className={`${AMBER} border-b`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{`${model} didn’t answer, so ${bot} couldn’t write today’s report. ${one ? "This is the one headline" : "These are the headlines"} it collected.`}</p>
+          <p className={`${AMBER} border-b`}><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{`${bot} couldn’t write this report. ${one ? "This is the one headline" : "These are the headlines"} it collected.`}</p>
           <Headlines items={report.items} />
         </>
       );
@@ -126,7 +139,7 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
       return (
         <>
           <p className={`px-4 py-4 text-reading text-white/80 sm:px-5 ${earlier ? "border-b border-white/10" : ""}`}>{previous ? `Nothing new since ${reportName(previous.slot, watch.timezone)}.`
-            : `I found no ${newsAbout(report.noun)} from the last ${watch.cadence === "weekly" ? "week" : "24 hours"}.`}{earlier && ` ${earlier}`}</p>
+            : `${bot} found no ${newsAbout(report.noun)} from the last ${watch.cadence === "weekly" ? "week" : "24 hours"}.`}{earlier && ` ${earlier}`}</p>
           {earlier && <Headlines items={report.items} />}
           {!!previous?.items.length && (
             <details className="border-t border-white/10">
@@ -138,23 +151,20 @@ function Body({ watch, bot, model }: { watch: ReportWatch; bot: string; model: s
       );
     }
     case "no_sources":
-      // A new attempt starts the note over.
-      return <NoSources key={report.id} watch={watch} report={report} />;
+    case "failed":
+      return <Unanswered watch={watch} report={report} bot={bot} />;
     default:
       if (!report && watch.state !== "on") return <p className="px-4 py-4 text-reading text-white/80 sm:px-5">No report yet.</p>;
-      return (
-        <div className="min-h-[264px]">
-          <Running over={false}>{`Collecting today’s ${newsAbout(report?.noun ?? watch.noun)}${report?.source_count ? ` from ${report.source_count} sources` : ""}.`}</Running>
-        </div>
-      );
+      if (report?.waiting) return <Waiting slug={watch.bot_id} stopped={report.waiting.gate === "user_stop"} />;
+      return <Running>{report?.status === "writing" ? `${bot} is writing your report.` : `Collecting today’s ${newsAbout(report?.noun ?? watch.noun)}.`}</Running>;
   }
 }
 
 /** The report itself, in whatever state it is, with its controls. */
-export default function ReportCard({ watch, bot, model }: { watch: ReportWatch; bot: string; model: string }) {
+export default function ReportCard({ watch, bot }: { watch: ReportWatch; bot: string }) {
   return (
     <section aria-label={`${watch.report?.label ?? watch.label} report`} className={CARD}>
-      <Body watch={watch} bot={bot} model={model} />
+      <Body watch={watch} bot={bot} />
       <div className="border-t border-white/10 px-4 py-3 sm:px-5"><ReportControls watch={watch} /></div>
     </section>
   );

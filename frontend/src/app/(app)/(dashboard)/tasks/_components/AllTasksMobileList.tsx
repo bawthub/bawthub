@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskLabels } from "@/app/tasks/TaskLabels";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { useMemo, useState } from "react";
 import { ChevronRight, ListChecks } from "lucide-react";
@@ -90,12 +91,18 @@ export default function AllTasksMobileList({
           const hasSteps = task.stepsTotal > 0;
           const stepPercent = hasSteps ? Math.round((task.stepsDone / task.stepsTotal) * 100) : 0;
           return (
-            <button
+            // A click anywhere opens the task; its button (keyboard, screen readers) sits beside the labels, which are buttons too.
+            <div
               key={task.id}
-              type="button"
               onClick={() => onOpenTask(task.id)}
-              className="group w-full rounded-xl border border-sky-200/[0.12] bg-[var(--surface-1)] px-3 py-2.5 text-left transition duration-150 hover:bg-sky-300/[0.065] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] active:bg-sky-300/[0.09]"
+              className="group relative w-full cursor-pointer rounded-xl border border-sky-200/[0.12] bg-[var(--surface-1)] px-3 py-2.5 text-left transition duration-150 hover:bg-sky-300/[0.065] has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-[var(--focus-ring)] active:bg-sky-300/[0.09]"
             >
+              <button
+                type="button"
+                aria-label={`${task.shortId}: ${task.title}`}
+                onClick={(e) => { e.stopPropagation(); onOpenTask(task.id); }}
+                className="sr-only"
+              />
               <div className="flex items-center justify-between gap-3 text-caption">
                 <TaskTag shortId={task.shortId} />
                 <span className="whitespace-nowrap font-mono text-caption text-[var(--text-muted)]" title={new Date(task.updatedAt).toLocaleString()}>
@@ -128,7 +135,8 @@ export default function AllTasksMobileList({
                   <ChevronRight className="h-3.5 w-3.5" />
                 </span>
               </div>
-            </button>
+              <TaskLabels labels={task.labels} max={3} className="mt-2" />
+            </div>
           );
         })}
       </div>

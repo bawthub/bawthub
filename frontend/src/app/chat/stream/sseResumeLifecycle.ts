@@ -1,6 +1,7 @@
 import { HISTORY_RECONCILE_GAP_MS } from "../history/longGapRecovery";
 import type { LiveStream } from "@/lib/liveStream";
 import { emitAppResync, type AppResyncDetail, type AppResyncReason } from "@/lib/appResync";
+import { emitAppEvent } from "@/lib/appEvents";
 
 /** Foreground and reconnect signals for the app-level SSE transport. */
 interface ResumeState {
@@ -20,6 +21,8 @@ interface ResumeState {
   sinceVerdictPending?: AppResyncDetail | null;
   /** TASK-3691: the app process that sent the last hello. */
   bootId?: string | null;
+  /** The page came back from hidden and the stream hasn't caught up yet. */
+  returning?: boolean;
 }
 
 /** The wait before the nth reconnect: at most 4 s for the first minute, so a
@@ -85,6 +88,13 @@ export function createSseResumeLifecycle(
     scheduleReconnect(true);
   };
 
+  /** One app:returned per return from hidden, once this window is current. */
+  const caughtUp = (rereading: boolean) => {
+    if (!st.returning) return;
+    st.returning = false;
+    emitAppEvent("app:returned", { rereading });
+  };
+
   const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") {
       if (!st.wasHidden) st.hiddenAt = Date.now();
@@ -102,7 +112,9 @@ export function createSseResumeLifecycle(
     // in the last 30s is live, so a tab return does nothing. A frozen tab
     // (Safari/Android freeze) saw no frames, fails that check and reconnects;
     // the resume cursor (TASK-2029) replays what it missed.
+    st.returning = true;
     forceReconnect("tab visible", "wake");
+    if (st.es) caughtUp(false); // still live: nothing was missed
   };
 
   return {
@@ -137,6 +149,7 @@ export function createSseResumeLifecycle(
       st.sinceVerdictPending = replayPending && !unproven ? { reason, gapMs } : null;
       if (st.sinceVerdictPending) return false;
       emitAppResync({ reason, gapMs });
+      caughtUp(true);
       return restarted;
     },
     /**
@@ -150,8 +163,9 @@ export function createSseResumeLifecycle(
       st.sinceVerdictPending = null;
       let covered = false;
       try { covered = (JSON.parse(data) as { covered?: unknown }).covered === true; } catch { /* resync */ }
+      if (!covered) emitAppResync(pending);
+      caughtUp(!covered);
       if (covered) return null;
-      emitAppResync(pending);
       return pending;
     },
     onVisibilityChange,

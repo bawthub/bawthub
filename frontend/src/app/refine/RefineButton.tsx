@@ -15,6 +15,8 @@ export interface RefineButtonProps {
   instructionLoader?: (signal: AbortSignal) => Promise<string>;
   /** Explicit model override; otherwise maintenance_model is used. */
   model?: string;
+  /** The bot whose text this is. */
+  botId?: string;
   /** Open a composer to edit the instruction before sending. */
   editableInstruction?: boolean;
   onRefined: (refined: string) => void;
@@ -32,6 +34,7 @@ export default function RefineButton({
   instruction,
   instructionLoader,
   model,
+  botId,
   editableInstruction = false,
   onRefined,
   onError,
@@ -63,11 +66,11 @@ export default function RefineButton({
 
   const run = useCallback(async (usedInstruction: string | undefined) => {
     if (disabled || isRefining || !text.trim()) return;
-    const outcome = await refine({ text, instruction: usedInstruction, model });
+    const outcome = await refine({ text, instruction: usedInstruction, model, botId });
     if (!mountedRef.current) return;
     if (outcome.text != null) onRefined(outcome.text);
     else if (outcome.error) onError?.(outcome.error);
-  }, [disabled, isRefining, text, model, refine, onRefined, onError]);
+  }, [disabled, isRefining, text, model, botId, refine, onRefined, onError]);
 
   const handleButtonClick = useCallback(async () => {
     if (open) { setOpen(false); return; }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "@/lib/AppLink";
@@ -9,17 +9,14 @@ import { hrefQueryMatches } from "@/lib/navigation/trackedRepoRows";
 import { useLongPress } from "@/app/(app)/longPress";
 import { pillLinkFor, sectionPillClick, submenuTabStep } from "./navSectionGesture";
 import { closestActivePage } from "@/lib/navigation/main";
+import { pageGroupsFor } from "@/lib/navigation/pageGroups";
 import type { ResolvedMainMenuItem } from "@/lib/navigation/types";
-import { mouseCameHere } from "@/lib/ui/mouseCameHere";
-import { openModalOverlays } from "@/lib/ui/overlayStack";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
-import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, tint, toneOf, type NavPanelTab } from "./navPanel";
+import { flushAnchor, navPanelLeft, navPanelSize, VIEWPORT_GUTTER,headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, tint, toneOf, type NavPanelTab } from "./navPanel";
+import { useNavMenuOpen } from "./useNavMenuOpen";
+import NavPageGroups, { navPageGroupsWidth } from "./NavPageGroups";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 
-/** Desktop panels fit their content within these bounds; long labels ellipsize. */
-const VIEWPORT_GUTTER = 8;
-const OPEN_DELAY_MS = 120;
-const CLOSE_DELAY_MS = 220;
 /** Hover grace for moving diagonally from a page row into its flyout. */
 const SUBMENU_CLOSE_DELAY_MS = 320;
 const FLYOUT_GAP = 4;
@@ -27,10 +24,6 @@ const FLYOUT_GAP = 4;
 /** One row of a page's submenu (Chat › Conversation › a bot). */
 export type NavSubmenuEntry = { key: string; label: string; href: string; icon: ReactNode; current: boolean; onSelect?: () => void };
 export type NavSubmenu = { label: string; entries: NavSubmenuEntry[] };
-
-/** One menu open at a time across the bar. */
-let closeOther: (() => void) | null = null;
-
 
 /** What the arrow keys step through: links, and a custom panel's marked buttons. */
 function menuItems(panel: HTMLElement | null): HTMLElement[] {
@@ -77,7 +70,6 @@ export default function NavSectionMenu({
   const anchorRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<number | null>(null);
   const focusOnOpen = useRef(false);
   const panelId = useId();
   const flyoutRef = useRef<HTMLDivElement>(null);
@@ -89,27 +81,22 @@ export default function NavSectionMenu({
   const openRef = useRef(open);
   useEffect(() => { openRef.current = open; }, [open]);
   const pages = item.children.flatMap((child): ResolvedMainMenuItem[] => child.kind === "LINK" ? [child] : child.children);
+  // Settings' default list is drawn under headings, in a panel of a set width.
+  const pageGroups = useMemo(() => pageGroupsFor(item), [item]);
 
-  const clearTimer = () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-  };
+  // Keyboard focus inside the panel or on the button keeps it open.
+  const { show, hide: hideNow, cancel: clearTimer, scheduleClose, triggerHover, panelHover } = useNavMenuOpen({
+    open,
+    setOpen,
+    holdsFocus: () => {
+      const active = document.activeElement;
+      return Boolean(active && (panelRef.current?.contains(active) || flyoutRef.current?.contains(active) || buttonRef.current === active));
+    },
+  });
   const clearSubTimer = () => {
     if (subTimer.current !== null) window.clearTimeout(subTimer.current);
     subTimer.current = null;
   };
-  const hideNow = useCallback(() => {
-    clearTimer();
-    if (subTimer.current !== null) window.clearTimeout(subTimer.current);
-    subTimer.current = null;
-    setOpen(false);
-  }, []);
-  const show = useCallback(() => {
-    clearTimer();
-    if (closeOther && closeOther !== hideNow) closeOther();
-    closeOther = hideNow;
-    setOpen(true);
-  }, [hideNow]);
   // Touch/pen: a tap toggles the panel; press and hold goes to the shortcut
   // at 400 ms, and the click the browser sends after the hold is dropped.
   const goToShortcut = useCallback(() => {
@@ -136,43 +123,24 @@ export default function NavSectionMenu({
       if (openRef.current) hideNow(); else show();
     }
   }, [hold, hideNow, show]);
-  const scheduleClose = () => {
-    clearTimer();
-    timer.current = window.setTimeout(() => {
-      // Keyboard focus inside the panel or on the button keeps it open.
-      const active = document.activeElement;
-      if (active && (panelRef.current?.contains(active) || flyoutRef.current?.contains(active) || buttonRef.current === active)) return;
-      setOpen(false);
-    }, CLOSE_DELAY_MS);
-  };
-  const scheduleOpen = () => {
-    clearTimer();
-    // Switching straight from another open section menu is instant.
-    // A click on the pill can open a dialog (unsaved changes) before this fires;
-    // both share one layer, so a menu opening now would cover it.
-    timer.current = window.setTimeout(() => { if (openModalOverlays() === 0) show(); }, closeOther && closeOther !== hideNow ? 0 : OPEN_DELAY_MS);
-  };
-
   useEffect(() => () => {
-    clearTimer();
     clearSubTimer();
-    if (closeOther === hideNow) closeOther = null;
-  }, [hideNow]);
+  }, []);
 
   const place = useCallback(() => {
-    const rect = anchorRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    // Every width fits its content, phones included; clamp into the viewport.
-    const width = undefined;
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    // A plain list fits its content at every width; clamp into the viewport.
+    const width = pageGroups ? navPageGroupsWidth(pageGroups.length, window.innerWidth) : undefined;
     // Apply the content sizing before measuring, so a panel left open across a
     // resize is measured at its content width.
     const panel = panelRef.current;
-    const floor = anchorRef.current?.querySelector("a")?.getBoundingClientRect().width ?? 0;
+    const floor = anchor.querySelector("a")?.getBoundingClientRect().width ?? 0;
     if (panel && width === undefined) Object.assign(panel.style, navPanelSize(floor));
     const shown = width ?? panel?.getBoundingClientRect().width ?? floor;
-    const left = Math.min(Math.max(VIEWPORT_GUTTER, rect.left), window.innerWidth - shown - VIEWPORT_GUTTER);
     // The panel hangs flush off the bar's bottom edge, under a tab from the pill.
-    const { top, tab } = flushAnchor(anchorRef.current?.querySelector("a") ?? anchorRef.current!);
+    const { top, tab } = flushAnchor(anchor.querySelector("a") ?? anchor);
+    const left = navPanelLeft(tab, shown);
     setPosition({
       top,
       left,
@@ -180,7 +148,7 @@ export default function NavSectionMenu({
       maxHeight: Math.max(0, window.innerHeight - top - VIEWPORT_GUTTER),
       tab,
     });
-  }, []);
+  }, [pageGroups]);
 
   useLayoutEffect(() => {
     if (open) place();
@@ -372,7 +340,7 @@ export default function NavSectionMenu({
   // The pointer behind the coming chevron click; null for keyboard activation.
   const chevronPointer = useRef<string | null>(null);
   const renderPage = (page: ResolvedMainMenuItem) => {
-    const link = <NavPanelLink page={page} active={page.id === currentPage?.id} sectionTone={item.tone} onClick={hideNow} />;
+    const link = <NavPanelLink page={page} active={page.id === currentPage?.id} sectionTone={item.tone} onClick={hideNow} inColumns={!!pageGroups} />;
     const pageSub = submenuFor?.(page);
     if (!pageSub || pageSub.entries.length === 0) return <li key={page.id}>{link}</li>;
     const expanded = sub?.pageId === page.id;
@@ -411,8 +379,6 @@ export default function NavSectionMenu({
   // With no groups, the section heading would only repeat the pill (Bots › BOTS).
   const hasGroups = item.children.some((entry) => entry.kind !== "LINK");
 
-  // hideNow is a callback the panel calls on click, not a ref read during render.
-  // eslint-disable-next-line react-hooks/refs
   const customPanel = open ? panelFor?.(item, hideNow) ?? null : null;
   if (pages.length === 0 && !panelFor) {
     return <>{renderLink(false)}</>;
@@ -422,8 +388,7 @@ export default function NavSectionMenu({
     <span
       ref={anchorRef}
       className={`relative select-none [-webkit-touch-callout:none] ${fill ? "flex w-full min-w-0" : "inline-flex shrink-0"}`}
-      onPointerEnter={(event) => { if (event.pointerType === "mouse" && (open || mouseCameHere(event))) scheduleOpen(); }}
-      onPointerLeave={(event) => { if (event.pointerType === "mouse") scheduleClose(); }}
+      {...triggerHover}
       onPointerDownCapture={onLinkPointerDown}
       onPointerMoveCapture={(event) => hold.move(event)}
       onPointerUpCapture={(event) => { hold.up(event); }}
@@ -464,12 +429,15 @@ export default function NavSectionMenu({
             id={panelId}
             data-nav-section-menu={item.id}
             onKeyDown={onPanelKeyDown}
-            onPointerEnter={(event) => { if (event.pointerType === "mouse") { clearTimer(); } }}
-            onPointerLeave={(event) => { if (event.pointerType === "mouse") scheduleClose(); }}
-            className={NAV_PANEL_FLUSH_CLASS}
-            style={position
-              ? { top: position.top, left: position.left, maxHeight: position.maxHeight, ...navPanelSize(position.tab.width, position.width) }
-              : { top: 0, left: 0, visibility: "hidden", ...navPanelSize(0) }}
+            {...panelHover}
+            className={pageGroups ? `${NAV_PANEL_FLUSH_CLASS} sm:p-3` : NAV_PANEL_FLUSH_CLASS}
+            style={{
+              ...(position
+                ? { top: position.top, left: position.left, maxHeight: position.maxHeight, ...navPanelSize(position.tab.width, position.width) }
+                : { top: 0, left: 0, visibility: "hidden", ...navPanelSize(0) }),
+              // Two or three columns over a busy page need a more solid backing than one short list.
+              ...(pageGroups ? { backgroundColor: "rgba(9, 19, 40, 0.95)" } : {}),
+            }}
           >
             {customPanel ?? (drill && sub ? (
               <div data-submenu-drill onKeyDown={(event) => onSubKeyDown(event, sub.pageId)}>
@@ -486,6 +454,8 @@ export default function NavSectionMenu({
                   {drill.entries.map(renderSubEntry)}
                 </ul>
               </div>
+            ) : pageGroups ? (
+              <NavPageGroups groups={pageGroups} sectionTone={item.tone} idPrefix={panelId} label={`${item.label} pages`} renderPage={renderPage} />
             ) : (<>
             {hasGroups ? (
             <Link

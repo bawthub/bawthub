@@ -359,7 +359,8 @@ def _compose_findings():
         found.extend(
             (rel, name)
             for name, service in sorted(services.items())
-            if scan_service(service or {})
+            # `service: !reset null` in an overlay is a tag, not a service.
+            if isinstance(service, dict) and scan_service(service)
         )
     return tuple(found)
 

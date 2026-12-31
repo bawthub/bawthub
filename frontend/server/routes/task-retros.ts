@@ -4,13 +4,16 @@ import { boundUser } from "../lib/identity/requestUser";
 import { isTaskRef } from "../lib/taskConversationValidation";
 import { loadTaskRetro, loadWeeklyRetro, TaskRetroReadError } from "../lib/taskRetro";
 import { RETRO_ROLES } from "../../src/lib/taskRetro";
+import { dayStart, localDay, shiftDay } from "../../src/lib/viewerTimeZone";
 
 const DAY = 86_400_000;
 const MAX_DAYS = 92;
-function utcDay(value: string | undefined): Date | null {
+function calendarDay(value: string | undefined): string | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+  return Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && shiftDay(value, 0) === value ? value : null;
+}
+function isTimeZone(value: string): boolean {
+  try { localDay(0, value); return true; } catch { return false; }
 }
 
 export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro }) {
@@ -28,22 +31,32 @@ export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro })
     if (filter.roles.some((r) => !(RETRO_ROLES as readonly string[]).includes(r))) {
       return c.json({ error: `roles must be from: ${RETRO_ROLES.join(", ")}.` }, 400);
     }
-    let start: Date | null; let end: Date | null;
-    if (from !== undefined || to !== undefined) {
-      // TASK-2752: whole UTC days, from inclusive through to inclusive.
-      start = utcDay(from); const last = utcDay(to);
-      end = last && new Date(last.getTime() + DAY);
-      if (!start || !end || end <= start || end.getTime() - start.getTime() > MAX_DAYS * DAY) {
-        return c.json({ error: `from and to must be dates (YYYY-MM-DD, UTC), from ≤ to, at most ${MAX_DAYS} days.` }, 400);
+    // TASK-4821: days are the reader's own, midnight to midnight. A caller that names no zone means UTC.
+    const timeZone = c.req.query("timeZone") ?? "UTC";
+    if (!isTimeZone(timeZone)) return c.json({ error: "timeZone must be an IANA time zone." }, 400);
+    let start: Date; let end: Date;
+    if (c.req.query("range") === "24h") {
+      // TASK-4819: exact times, ending now or at `end`.
+      end = new Date(c.req.query("end") ?? Date.now());
+      if (!Number.isFinite(end.getTime())) return c.json({ error: "end must be a date and time." }, 400);
+      start = new Date(end.getTime() - DAY);
+    } else if (from !== undefined || to !== undefined) {
+      // TASK-2752: whole days, from inclusive through to inclusive.
+      const first = calendarDay(from); const last = calendarDay(to);
+      if (!first || !last || first > last || shiftDay(first, MAX_DAYS) <= last) {
+        return c.json({ error: `from and to must be dates (YYYY-MM-DD), from ≤ to, at most ${MAX_DAYS} days.` }, 400);
       }
+      start = new Date(dayStart(first, timeZone));
+      end = new Date(dayStart(shiftDay(last, 1), timeZone));
     } else {
-      // Calendar week: Monday midnight UTC, half-open [start, start + 7d).
-      start = utcDay(week);
-      if (!start || start.getUTCDay() !== 1) return c.json({ error: "week must be a valid Monday (YYYY-MM-DD), UTC." }, 400);
-      end = new Date(start.getTime() + 7 * DAY);
+      // Calendar week, from Monday's midnight to the next one's.
+      const monday = calendarDay(week);
+      if (!monday || new Date(`${monday}T00:00:00Z`).getUTCDay() !== 1) return c.json({ error: "week must be a valid Monday (YYYY-MM-DD)." }, 400);
+      start = new Date(dayStart(monday, timeZone));
+      end = new Date(dayStart(shiftDay(monday, 7), timeZone));
     }
     try {
-      return c.json(await deps.loadWeeklyRetro(start.toISOString(), end.toISOString(), filter));
+      return c.json(await deps.loadWeeklyRetro(start.toISOString(), end.toISOString(), filter, timeZone));
     } catch (e) { return failure(c, e); }
   });
   routes.get("/api/tasks/retros/task/:taskRef", async (c) => {

@@ -53,9 +53,9 @@ async function captureScreen(): Promise<string | null> {
  */
 export default function FeedbackDialog() {
   const pathname = usePathname() || "/";
-  const run = useAppActionStore((s) => s.feedback);
-  const closeFeedback = useAppActionStore((s) => s.closeFeedback);
-  const open = run !== null;
+  const run = useAppActionStore((s) => s.surfaces.feedback);
+  const closeSurface = useAppActionStore((s) => s.close);
+  const open = !!run;
 
   const [text, setText] = useState("");
   // A run with text (e.g. "/feedback the save button is gone") prefills once per run.
@@ -110,7 +110,7 @@ export default function FeedbackDialog() {
     } catch { /* the user cancelled the share prompt */ }
   }, [attach]);
 
-  const close = useCallback(() => { if (!lock.current) closeFeedback(); }, [closeFeedback]);
+  const close = useCallback(() => { if (!lock.current) closeSurface("feedback"); }, [closeSurface]);
 
   const save = useCallback(async () => {
     if (lock.current || uploading || (!text.trim() && !image)) return;
@@ -123,14 +123,14 @@ export default function FeedbackDialog() {
       setText("");
       setImage(null);
       lock.current = false;
-      closeFeedback();
+      closeSurface("feedback");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save");
     } finally {
       lock.current = false;
       setSaving(false);
     }
-  }, [text, image, uploading, pathname, put, closeFeedback]);
+  }, [text, image, uploading, pathname, put, closeSurface]);
 
   if (!open) return null;
   return (

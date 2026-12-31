@@ -41,8 +41,7 @@ export function subscribeDesktopAvatarBot(listener: () => void): () => void {
 
 /**
  * Show another bot in the desktop window, remembered for next start. Switches
- * in place: the loaded model stays (the model is a window setting, not the
- * bot's), only chat and voice move to the new bot.
+ * in place: chat, voice and the avatar pinned to the new bot (else the default).
  */
 export function desktopChooseBot(slug: string): void {
   if (!DESKTOP_AVATAR || !slug || slug === desktopBot) return;
@@ -214,13 +213,6 @@ export function useDesktopSignIn(): BrowserSignIn | null {
 }
 
 /**
- * TASK-4110: something drawn over the avatar that isn't part of her (the name
- * halo) must not take clicks. While `held`, whoever draws it calls `read` once
- * a frame, after the avatar and before the extra.
- */
-export const desktopMask: { held: boolean; read: (now: number) => void } = { held: false, read: () => {} };
-
-/**
  * Report where the avatar is drawn (a coarse alpha mask) so the desktop app
  * passes clicks through everywhere else, and let a press on the model drag
  * the window. Only inside the desktop app. Returns a cleanup.
@@ -257,7 +249,7 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
   const tick = (t: number) => {
     raf = requestAnimationFrame(tick);
     if (held) heldFrames++;
-    if (!desktopMask.held) read(t);
+    read(t);
   };
   const read = (t: number) => {
     if (held || avatarHidden) return;
@@ -280,12 +272,10 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
     sent = key;
     void invoke("set_mask", { cols: MASK_COLS, rows: MASK_ROWS, bits }).catch((e) => console.warn("desktop set_mask failed", e));
   };
-  desktopMask.read = read;
   raf = requestAnimationFrame(tick);
   // Pressing on the model rotates it; only the hover title bar drags the window.
   return () => {
     cancelAnimationFrame(raf);
-    if (desktopMask.read === read) desktopMask.read = () => {};
     window.removeEventListener("pointerdown", onDown, true);
     window.removeEventListener("pointerup", onUp, true);
     window.removeEventListener("pointercancel", onUp, true);

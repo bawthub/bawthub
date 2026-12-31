@@ -25,6 +25,8 @@ export interface UiNavigateEvent {
   expires_in: number;
   /** The user is on a live call with this bot, so only that call's device answers (TASK-4510). */
   on_call?: boolean;
+  /** The user typed the request in this message: only the window that sent it answers (TASK-4913). */
+  message_id?: string | null;
 }
 
 export type AutopilotDecision = "navigate" | "offer" | "ignore";
@@ -39,6 +41,8 @@ export interface AutopilotView {
   callHere?: string | null;
   /** Bot of the live call another window on this computer runs. */
   callBeside?: string | null;
+  /** Whether this window sent the message. */
+  sentHere?: (messageId: string) => boolean;
 }
 
 /**
@@ -104,6 +108,12 @@ export function showsChat(bot: string, view: AutopilotView): boolean {
     && (routeBot !== null || supportsWorkspaceSplit(view.pathname));
 }
 
+/** Whether the page at `route` leaves room for `bot`'s chat beside it: a split page, or another bot's chat (TASK-4913). */
+function sitsBeside(route: string, bot: string): boolean {
+  const other = chatRouteBot(route);
+  return other ? other !== bot : supportsWorkspaceSplit(route);
+}
+
 /**
  * Move only a wide tab already showing the bot's chat, with autopilot on, to a
  * page that can sit beside it (so the chat stays). Narrow tabs and pages that
@@ -115,13 +125,17 @@ export function showsChat(bot: string, view: AutopilotView): boolean {
  * TASK-4510: the window running a live call with the bot obeys at any width and
  * on any page, since a caller can't tap a link and the call goes on across
  * pages. The user's other devices then stay out of it.
+ *
+ * TASK-4913: a typed request is about the window it was typed in, so every other
+ * window leaves it alone, the call's own included.
  */
-export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" | "task" | "on_call">, view: AutopilotView): AutopilotDecision {
+export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" | "task" | "on_call" | "message_id">, view: AutopilotView): AutopilotDecision {
+  if (event.message_id && !view.sentHere?.(event.message_id)) return "ignore";
   if (view.callHere === event.bot_id) {
     if (!taskOf(event) && !routeOf(event.path)) return "ignore";
     return view.autopilotOff.includes(event.bot_id) ? "offer" : "navigate";
   }
-  if (event.on_call && view.callBeside !== event.bot_id) return "ignore";
+  if (event.on_call && !event.message_id && view.callBeside !== event.bot_id) return "ignore";
   if (taskOf(event) || artifactOf(event)) {
     // A popup opens over the current page, so the chat stays put and
     // the pin is irrelevant; a narrow tab still gets the link.
@@ -132,7 +146,7 @@ export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" |
   if (!route || !showsChat(event.bot_id, view)) return "ignore";
   if (!view.wide || view.autopilotOff.includes(event.bot_id)) return "offer";
   if (view.pinnedBot !== null && view.pinnedBot !== event.bot_id) return "offer";
-  return supportsWorkspaceSplit(route) ? "navigate" : "offer";
+  return sitsBeside(route, event.bot_id) ? "navigate" : "offer";
 }
 
 export type AckOutcome = "claimed" | "navigated" | "released" | "offered" | "no_page";
@@ -203,7 +217,7 @@ export async function runAutopilot(request: UiNavigateEvent, deps: AutopilotDeps
   }
   // Pin the open chat beside a page that has room for it; a phone just moves.
   if (before.wide && before.pinnedBot === null && showsChat(event.bot_id, before)
-      && supportsWorkspaceSplit(routeOf(event.path) ?? "")) deps.pin(event.bot_id);
+      && sitsBeside(routeOf(event.path) ?? "", event.bot_id)) deps.pin(event.bot_id);
   await deps.push(event.path);
   const ended = deps.location();
   if (ended === startUrl && ended !== committedForm(event.path)) {

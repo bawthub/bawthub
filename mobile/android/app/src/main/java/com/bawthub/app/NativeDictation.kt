@@ -20,7 +20,9 @@ import java.util.concurrent.TimeUnit
  * capture from start until [finish].
  *
  * Emits `listening` with `text` (every word so far), `final` with the
- * text (the server's cleaned wording when it sent one), or `error`.
+ * text (the server's cleaned wording when it sent one), or `error`. When the
+ * page asked for `auto=1` (TASK-4823), a pause emits `listening` with
+ * `checking`, then with the final wording and `reviewSeconds`, and `final` has `send` once they ran out.
  */
 class NativeDictation(
     private val url: String,
@@ -47,9 +49,14 @@ class NativeDictation(
                         synchronized(words) { if (words.isNotEmpty()) words.append(' '); words.append(word) }
                         emit(mapOf("state" to "listening", "text" to heard()))
                     }
+                    "checking" -> emit(mapOf("state" to "listening", "text" to heard(), "checking" to true))
+                    "review" -> emit(mapOf("state" to "listening", "text" to frame.optString("text"),
+                        "reviewSeconds" to frame.optDouble("seconds")))
+                    "listening" -> emit(mapOf("state" to "listening", "text" to heard()))
                     "done" -> {
                         val cleaned = frame.optString("text").takeIf { it.isNotBlank() }
-                        end(mapOf("state" to "final", "text" to (cleaned ?: heard())))
+                        end(mapOf("state" to "final", "text" to (cleaned ?: heard()),
+                            "send" to frame.optBoolean("send")))
                     }
                     "error" -> end(mapOf("state" to "error", "error" to "failed", "message" to frame.optString("message")))
                 }

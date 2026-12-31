@@ -16,11 +16,12 @@ test("the picker offers bots that can coordinate, never the card's worker", () =
 });
 
 test("the sentence says who has it, and only NEEDS_USER needs the user", () => {
-  assert.match(coordinatorStatus("REVIEW", "Lead"), /^Lead has the review/);
-  assert.match(coordinatorStatus("REVIEW", null), /^Finding a coordinator/);
-  assert.match(coordinatorStatus("NEEDS_USER", "Lead"), /needs you/);
-  assert.match(coordinatorStatus("IN_PROGRESS", "Lead"), /^Lead will be notified/);
-  assert.match(coordinatorStatus("QUEUED", null), /^An available coordinator/);
+  assert.match(coordinatorStatus("REVIEW", "Lead", true), /^Lead has the review/);
+  assert.match(coordinatorStatus("REVIEW", null, true), /^Finding a coordinator/);
+  assert.match(coordinatorStatus("NEEDS_USER", "Lead", true), /needs you/);
+  assert.match(coordinatorStatus("IN_PROGRESS", "Lead", true), /^Lead will be notified/);
+  assert.match(coordinatorStatus("QUEUED", null, false), /^When a bot gets this card/);
+  assert.match(coordinatorStatus("IN_PROGRESS", null, true), /^No coordinator assigned yet/);
 });
 
 test("a board card names its coordinator in review, and before that only when one is set", () => {

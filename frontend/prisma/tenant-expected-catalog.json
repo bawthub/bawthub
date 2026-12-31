@@ -50,7 +50,11 @@
     "20261228_task_coordinator",
     "20261228_task_review_to_needs_user",
     "20261229_iphone_ring",
-    "20261229_light_defaults"
+    "20261229_light_defaults",
+    "20261230_task_coordinator_set_at",
+    "20261231_monitor_push",
+    "20261231_removed_slash_command",
+    "20261231_task_labels"
   ],
   "tables": {
     "AgentActivity": {
@@ -1336,6 +1340,26 @@
           "generated": "",
           "enumType": null,
           "isArray": false
+        },
+        {
+          "name": "coordinatorSetAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "labels",
+          "type": "text[]",
+          "notNull": false,
+          "default": "ARRAY[]::text[]",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": true
         }
       ],
       "uniqueKeys": [
@@ -6827,6 +6851,26 @@
           "generated": "",
           "enumType": null,
           "isArray": false
+        },
+        {
+          "name": "pushedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "recoveryPushedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
         }
       ],
       "uniqueKeys": [
@@ -7932,6 +7976,43 @@
           ]
         }
       ],
+      "otherConstraints": []
+    },
+    "RemovedSlashCommand": {
+      "columns": [
+        {
+          "name": "actionId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "createdAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "RemovedSlashCommand_pkey",
+          "primary": true,
+          "columns": [
+            "actionId"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [],
       "otherConstraints": []
     },
     "SlashCommand": {

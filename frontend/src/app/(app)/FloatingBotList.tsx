@@ -27,11 +27,11 @@ import { useLongPress } from "./longPress";
 import { useRailHover } from "./railHover";
 import { botStripFaces, useBotStrip, useBotStripRoom } from "./botStrip";
 import { isActionCardKey, isKeyboardClick } from "./railAvatarKeys";
+import { MOUSE_DRAG_START_PX } from "@/lib/mouseDragStart";
 import { useAppStore } from "@/lib/useAppStore";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import type { BotSlug } from "@/lib/botSlug";
-import { openThreadSwitcher } from "../chat/threadSwitcherEvents";
 import ThreadSwitcher from "../chat/ThreadSwitcher";
 import { useIsWide, useSplitLayout, useSplitView } from "../chat/useSplitView";
 import { assignMain } from "../chat/splitPanes";
@@ -399,15 +399,13 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     });
   }, [actionsOnly, visibleBots, streamingBotIds, unreadBots, routeBotSlug, navigateToBot]);
 
-  // Conversations from the bot rail: chat surfaces mount the switcher-modal
-  // event listener (Composer). On non-chat pages (/tools, /tasks…) nobody is
-  // listening, so the dispatch reports unhandled and we mount the SAME
-  // ThreadSwitcher modal (bot picker included) right here instead of punting
-  // to the legacy full-page threads view.
+  // Conversations from the bot rail: a chat with this bot on screen opens its
+  // own switcher. Anywhere else (/tools, /tasks, another bot's chat) the SAME
+  // ThreadSwitcher modal (bot picker included) opens right here.
   const [conversationsBot, setConversationsBot] = useState<string | null>(null);
   const handleOpenConversations = useCallback((slug: string) => {
     if (!slug) return;
-    if (!openThreadSwitcher(slug)) setConversationsBot(slug);
+    if (!runAppAction("conversations", { botId: slug })) setConversationsBot(slug);
   }, [setConversationsBot]);
 
   // "Main" pane control: make `slug` the URL-driven main pane while keeping
@@ -1250,7 +1248,7 @@ function FloatingBotItem({
             return;
           }
           const dy = Math.abs(e.clientY - pointerStartYRef.current);
-          if (!isDragActiveRef.current && dy < 5) return; // threshold before starting drag
+          if (!isDragActiveRef.current && dy < MOUSE_DRAG_START_PX) return;
           if (!isDragActiveRef.current) {
             isDragActiveRef.current = true;
             onDragStart(pointerStartYRef.current);

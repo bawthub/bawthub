@@ -28,3 +28,14 @@ test("an alert starts at the earlier recorded time, and has none when the server
   assert.equal(start({ sinceAtLeast: true }), undefined);
   assert.equal(start({ since: null }), undefined);
 });
+
+test("a muted check is still a problem on the System page but raises no alert", () => {
+  const view = (muted?: boolean) => systemHealthView(parseSystemHealth({
+    status: "down", checkedAt: new Date().toISOString(), summary: { ok: 0, degraded: 0, down: 1 },
+    checks: [{ id: "1", slug: "job", name: "Job", group: "Host", kind: "http", critical: true,
+      status: "down", reason: "HTTP 500", latencyMs: null, since: null, muted }],
+  }), false);
+  assert.equal(view(true).problems.length, 1);
+  assert.deepEqual(systemHealthAlerts(view(true)), []);
+  assert.equal(systemHealthAlerts(view()).length, 1);
+});

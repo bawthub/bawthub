@@ -1,4 +1,4 @@
-import { FileDiff, FilePenLine, Lightbulb, LightbulbOff, Palette, Users, WrapText } from "lucide-react";
+import { FileDiff, FilePenLine, Lightbulb, LightbulbOff, Palette, WrapText } from "lucide-react";
 import {
   AgentPrefixIcon,
   DebugIcon,
@@ -13,7 +13,6 @@ export interface SettingsTileState {
   shown: boolean;
   selectedBot: string | null | undefined;
   isAgentBot: boolean;
-  hasActivePersona?: boolean;
   toolWrap: boolean;
   setToolWrap: (next: boolean) => void;
   chatDebugOn: boolean;
@@ -32,7 +31,6 @@ export interface SettingsTileState {
   close: () => void;
   /** Absent on pages without the editor; the tile is then hidden. */
   openSystemPromptEditor?: () => void;
-  openPersonaSwitcher?: () => void;
   openColorPicker: () => void;
 }
 
@@ -58,17 +56,6 @@ export function settingsTiles(s: SettingsTileState): ActionTileConfig[] {
         : "Quick edit the system message",
       show: s.shown && !!s.openSystemPromptEditor, disabled: noBot, ariaHasPopup: true,
       onClick: () => { s.close(); s.openSystemPromptEditor?.(); },
-    },
-    {
-      key: "personas", order: 14, icon: Users,
-      iconColor: s.hasActivePersona ? "text-cyan-300" : "text-cyan-400",
-      label: s.hasActivePersona ? "Persona on" : "Personas",
-      title: s.hasActivePersona
-        ? "A persona override is active. Switch, edit, or create personas."
-        : "Switch, edit, or create personas (system-prompt overrides)",
-      show: s.shown && !!s.openPersonaSwitcher, disabled: noBot, ariaHasPopup: true,
-      toggle: true, active: s.hasActivePersona, activeText: "!text-cyan-300/90",
-      onClick: () => { s.close(); s.openPersonaSwitcher?.(); },
     },
     {
       key: "tool-wrap", order: 72, icon: WrapText,

@@ -2,6 +2,7 @@
 import { type ComponentProps, type ReactNode, Suspense, useMemo, useState } from "react";
 import dynamic from "@/lib/lazyImport";
 import { ChevronRight } from "lucide-react";
+import { imageAttachments } from "../messageTypes";
 import { isWritingArgs, type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
 import { asRecord, str } from "../toolMeta";
 import { errorText, unwrapToolResult } from "../toolResults/parse";
@@ -25,7 +26,7 @@ const LazyToolDiffViewer = dynamic(() => import("../ToolDiffViewer"));
 function ToolDiffViewer(props: ComponentProps<typeof LazyToolDiffViewer>) {
   return (
     <Suspense fallback={
-      <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-caption text-white/75">
+      <div aria-busy="true" className="rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-caption text-white/75">
         Loading diff…
       </div>
     }>
@@ -140,12 +141,28 @@ function RequestedChange({ label, defaultOpen = false, children }: {
   );
 }
 
+/** Text that only stands in for a picture: Codex's "[image]", or Claude's list of image blocks with the bytes left out. */
+function isPicturePlaceholder(text: string): boolean {
+  if (text.trim() === "[image]") return true;
+  try {
+    const blocks: unknown = JSON.parse(text);
+    return Array.isArray(blocks) && blocks.length > 0
+      && blocks.every((block) => asRecord(block)?.type === "image" && asRecord(block)?.omitted === true);
+  } catch {
+    return false;
+  }
+}
+
 export function ReadBody({ call, expanded = false }: NativeProps) {
   const args = asRecord(call.arguments);
   const filePath = str(args?.file_path);
   const result = call.result == null ? "" : cleanReadResult(str(call.result));
+  // The card shows the picture itself (StepPictures). Real text and failures keep their response; Raw keeps it all.
+  const pictureOnly = call.status === "completed" && !toolCallFailed(call)
+    && imageAttachments(call.attachments).length > 0 && isPicturePlaceholder(result);
   return (
-    <NativeExchange call={call} expanded={expanded} response={resultContent(call, { text: result, filePath })}>
+    <NativeExchange call={call} expanded={expanded} hideResponse={expanded && pictureOnly}
+      response={resultContent(call, pictureOnly ? { text: "Image attached", plain: true } : { text: result, filePath })}>
       <FilePath path={filePath} />
     </NativeExchange>
   );

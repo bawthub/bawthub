@@ -18,17 +18,12 @@ import { isAgentBot, type BotRecord } from "@/lib/useBots";
  * active check.
  */
 
-/** "lg" leads a page: a 48px button, and rows with large avatars. */
-type Size = "sm" | "md" | "lg";
+type Size = "sm" | "md";
 
-const SMALL_TRIGGER = "rounded-lg border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.09] active:bg-white/[0.12]";
 const TRIGGER: Record<Size, string> = {
-  sm: `gap-1.5 px-2.5 py-1.5 text-caption ${SMALL_TRIGGER}`,
-  md: `gap-2 px-3 py-2 text-label ${SMALL_TRIGGER}`,
-  lg: "min-h-12 justify-center gap-2 rounded-2xl border-white/20 bg-white/[0.08] px-4 text-reading font-semibold text-white hover:bg-white/[0.14] active:bg-white/[0.18] focus-visible:outline-2 focus-visible:outline-cyan-300",
+  sm: "gap-1.5 px-2.5 py-1.5 text-caption",
+  md: "gap-2 px-3 py-2 text-label",
 };
-/** Narrowest panel at "lg"; it is never narrower than its button. */
-const LARGE_PANEL = 250;
 
 export interface BotSelectProps {
   /** Options to choose from. */
@@ -40,8 +35,6 @@ export interface BotSelectProps {
   colorMap?: BotColorMap;
   /** Trigger text when nothing is selected. */
   placeholder?: string;
-  /** Says what the button does instead of the current bot, where the page already shows it. */
-  triggerLabel?: string;
   /** Split options into Chatbots / Agents sections. */
   groupByKind?: boolean;
   align?: "left" | "right";
@@ -61,7 +54,6 @@ export function BotSelect({
   onChange,
   colorMap: colorMapProp,
   placeholder = "Select bot…",
-  triggerLabel,
   groupByKind = false,
   align = "left",
   direction = "below",
@@ -76,8 +68,6 @@ export function BotSelect({
   const emptyMessage = useBotListMessage("No bots available");
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const large = size === "lg";
-  const [panelWidth, setPanelWidth] = useState(LARGE_PANEL);
 
   const current = useMemo(
     () => bots.find((b) => b.slug === value) ?? null,
@@ -112,16 +102,13 @@ export function BotSelect({
         ref={buttonRef}
         type="button"
         disabled={disabled}
-        onClick={(e) => {
-          setPanelWidth(Math.max(LARGE_PANEL, e.currentTarget.offsetWidth));
-          setOpen((v) => !v);
-        }}
-        className={`inline-flex max-w-full items-center border transition disabled:cursor-not-allowed disabled:opacity-40 ${TRIGGER[size]} ${className}`}
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex max-w-full items-center rounded-lg border border-white/12 bg-white/[0.05] text-white/80 transition hover:bg-white/[0.09] active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-40 ${TRIGGER[size]} ${className}`}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
       >
-        {triggerLabel ? <span className="truncate">{triggerLabel}</span> : current ? (
+        {current ? (
           <BotChip
             name={current.name}
             palette={currentPalette}
@@ -136,7 +123,7 @@ export function BotSelect({
           <span className="truncate text-white/50">{placeholder}</span>
         )}
         <ChevronDown
-          className={`shrink-0 transition-transform ${large ? "h-5 w-5" : "ml-1 h-3 w-3 text-white/45"} ${open ? "rotate-180" : ""}`}
+          className={`ml-1 h-3 w-3 shrink-0 text-white/45 transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
 
@@ -146,15 +133,13 @@ export function BotSelect({
         anchorRef={buttonRef}
         align={align}
         direction={direction}
-        className={`max-h-[60vh] w-max min-w-[8rem] ${large ? "max-w-[calc(100vw-1rem)]" : "max-w-[13rem]"} overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-slate-900/75 p-1.5 shadow-2xl shadow-black/60 ring-1 ring-inset ring-white/[0.06] backdrop-blur-2xl ${panelClassName}`}
+        className={`max-h-[60vh] w-max min-w-[8rem] max-w-[13rem] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-slate-900/75 p-1.5 shadow-2xl shadow-black/60 ring-1 ring-inset ring-white/[0.06] backdrop-blur-2xl ${panelClassName}`}
       >
         {/* The list is portaled to <body>, so a pointerdown here lands outside
             any popover or modal that closes on an outside pointerdown (the
             All Tasks Filters menu), which would unmount this picker before
             the option's click. Same guard as lib/ui Select. */}
-        {/* 14px: the panel's own padding and border, which its button's width already covers. */}
-        <div role="listbox" aria-label={ariaLabel} onPointerDown={(e) => e.stopPropagation()}
-          style={large ? { width: panelWidth - 14 } : undefined}>
+        <div role="listbox" aria-label={ariaLabel} onPointerDown={(e) => e.stopPropagation()}>
           {groups.map((group, gi) => (
             <div key={group.label ?? gi} className={gi > 0 ? "mt-1" : undefined}>
               {group.label && (
@@ -172,7 +157,7 @@ export function BotSelect({
                     role="option"
                     aria-selected={active}
                     onClick={() => handleSelect(bot.slug)}
-                    className={`flex w-full items-center rounded-lg text-left transition ${large ? "min-h-[52px] gap-3 px-2 text-body" : "gap-2 px-2 py-1.5 text-label"} ${
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-label transition ${
                       active
                         ? "bg-white/[0.10] text-white"
                         : "text-white/75 hover:bg-white/[0.06] hover:text-white"
@@ -182,11 +167,11 @@ export function BotSelect({
                       avatar={bot.avatar}
                       avatarRender={bot.avatar_render}
                       palette={palette}
-                      size={large ? "row" : "xs"}
+                      size="xs"
                     />
                     <span className="truncate">{bot.name}</span>
                     {active && (
-                      <Check className={`ml-auto shrink-0 text-cyan-300/80 ${large ? "h-5 w-5" : "h-3.5 w-3.5"}`} />
+                      <Check className="ml-auto h-3.5 w-3.5 shrink-0 text-cyan-300/80" />
                     )}
                   </button>
                 );

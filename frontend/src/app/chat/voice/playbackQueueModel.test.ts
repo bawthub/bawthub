@@ -63,6 +63,15 @@ test("a long wait with nothing playing ahead is stuck", () => {
   assert.equal(r.view().stuck, true);
 });
 
+test("a waiting reply whose voice is down says so at once; one with another voice doesn't", () => {
+  const r = rig();
+  r.arbiter.turnPending("s1", "vex", "t1");
+  r.arbiter.turnPending("s2", "nova", "t2");
+  const v = queueView(r.arbiter.getState(), (k) => r.arbiter.detail(k), r.arbiter.now(), (botId) => botId === "vex");
+  assert.deepEqual(v.waiting.map((w) => [w.botId, w.stuck]), [["vex", "voice is down"], ["nova", null]]);
+  assert.equal(v.stuck, true);
+});
+
 test("skipTurn drops a waiting reply without touching the one playing", async () => {
   const r = rig();
   r.arbiter.turnStart("s1", "vex", "t1");

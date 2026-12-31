@@ -46,7 +46,7 @@ class ShellPlugin : Plugin() {
         const val SHELL_API = 1
         /** Uploaded files (chat images and attachments) on the server. */
         private const val UPLOADS_PATH = "/api/chat/uploads/"
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute", "push", "pushSeen", "download", "ring", "updateApp")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "servers", "dictate", "dictateAutoSend", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen", "startRoute", "push", "pushSeen", "download", "ring", "updateApp")
         const val NOTIFICATIONS = "notifications"
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
@@ -316,14 +316,31 @@ class ShellPlugin : Plugin() {
     @PluginMethod
     fun dictateStart(call: PluginCall) {
         val url = call.getString("url") ?: return call.reject("No url")
-        activity ?: return call.reject("No activity")
+        val m = main ?: return call.reject("No activity")
         dictation?.stop()
-        dictation = NativeDictation(url) { notifyListeners("dictation", toJs(it)) }.also { it.start() }
+        val request = ++dictationRequest
+        whenMicAllowed(m) { allowed ->
+            if (request != dictationRequest) return@whenMicAllowed
+            if (allowed) dictation = NativeDictation(url) { notifyListeners("dictation", toJs(it)) }.also { it.start() }
+            else notifyListeners("dictation", toJs(mapOf("state" to "error", "error" to "permission")))
+        }
         call.resolve()
+    }
+
+    /** Count starts and stops, so one stopped while Android was asking doesn't open the mic afterwards. */
+    @Volatile private var dictationRequest = 0
+    @Volatile private var callMicRequest = 0
+
+    /** [then], on the plugin thread: whether the mic is allowed. */
+    private fun whenMicAllowed(m: MainActivity, handsFree: Boolean = false, then: (allowed: Boolean) -> Unit) {
+        m.runOnUiThread {
+            m.micPermission.ask(handsFree) { allowed -> bridge.execute { then(allowed) } }
+        }
     }
 
     /** Drops native dictation so the web view can open the mic (a call is starting). */
     fun releaseNativeMic() {
+        dictationRequest++
         dictation?.stop()
     }
 
@@ -331,6 +348,7 @@ class ShellPlugin : Plugin() {
     @PluginMethod
     fun dictateStop(call: PluginCall) {
         val cancel = call.getBoolean("cancel", false) == true
+        dictationRequest++
         if (cancel) dictation?.stop() else dictation?.finish()
         call.resolve()
     }
@@ -339,18 +357,23 @@ class ShellPlugin : Plugin() {
      * TASK-3383: the hands-free call's mic. The phone's own mic is read natively
      * (MicCapture, never call mode) and each 80 ms frame goes to the page as a
      * `callMic` event `{ pcm }`: base64 int16 mono at 24 kHz. Resolves
-     * `{ ok }`, or `{ ok: false, error }` ("permission", "busy").
+     * `{ ok }`, or `{ ok: false, error }` ("permission", "busy", or "cancelled":
+     * stopped while Android was asking for the mic).
      */
     private var callMic: MicCapture? = null
 
     @PluginMethod
     fun callMicStart(call: PluginCall) {
-        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            activity?.let { androidx.core.app.ActivityCompat.requestPermissions(it, arrayOf(android.Manifest.permission.RECORD_AUDIO), 3383) }
-            return call.resolve(JSObject().put("ok", false).put("error", "permission"))
+        val m = main ?: return call.reject("No activity")
+        val request = ++callMicRequest
+        whenMicAllowed(m, handsFree = true) { allowed ->
+            val current = request == callMicRequest
+            if (allowed && current) openCallMic(call)
+            else call.resolve(JSObject().put("ok", false).put("error", if (current) "permission" else "cancelled"))
         }
+    }
+
+    private fun openCallMic(call: PluginCall) {
         dictation?.stop()
         callMic?.stop()
         val mic = MicCapture("call-mic")
@@ -364,12 +387,15 @@ class ShellPlugin : Plugin() {
 
     @PluginMethod
     fun callMicStop(call: PluginCall) {
+        callMicRequest++
         callMic?.stop()
         callMic = null
         call.resolve()
     }
 
     override fun handleOnDestroy() {
+        dictationRequest++
+        callMicRequest++
         callMic?.stop()
         callMic = null
         stopSoundWatch?.invoke()

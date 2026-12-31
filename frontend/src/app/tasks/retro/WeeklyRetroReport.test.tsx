@@ -3,12 +3,13 @@ import test, { after } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { RETRO_NOTES, retroTotals, summarizeRetro, type RetroTurn, type WeeklyRetro } from "@/lib/taskRetro";
+import { RETRO_NOTES, retroTotals, summarizeRetro, tokenTotal, type RetroTurn, type WeeklyRetro } from "@/lib/taskRetro";
 import { spendOf, spendRows, type UsageCharges } from "@/lib/usageSpend";
+import { usageTimeline } from "@/lib/usageTimeline";
 import { WeeklyRetroReport } from "./WeeklyRetroReport";
 import { spendGroups, spendItems } from "./SpendBreakdown";
 import type { UsageView } from "./retroFilters";
-import { compact, costItem, costSlices, dateRange, nextSort, percentText, ringOf, roleRows, shareOf, sortRows, tokenTotal } from "./weeklyRetroRows";
+import { compact, costItem, costSlices, dateRange, nextSort, percentText, ringOf, roleRows, shareOf, sortRows, timeRange } from "./weeklyRetroRows";
 
 const turn = (id: string, bot: string, task: string, cost: number | null, requests: number | null = 2): RetroTurn => ({
   id, bot_id: bot, task_ref: task, created_at: "2026-11-03T00:00:00.000Z", ended_at: null, attribution_source: "exact",
@@ -25,6 +26,7 @@ function weekly(turns: RetroTurn[], left: RetroTurn[] = [], warnings: string[] =
     ...summarizeRetro(turns, turns.length + left.length, 0, new Map([["robin", ["coder"]]]), null),
     tasks: refs.map((shortId) => ({ shortId, title: `Title ${shortId}`, status: "IN_PROGRESS",
       totals: retroTotals(turns.filter((t) => t.task_ref === shortId)) })),
+    timeline: usageTimeline(turns, "2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z", "UTC"),
     unattributed: retroTotals(left), warnings: [...warnings, ...RETRO_NOTES],
     spend: spendRows([...turns, ...left], charges, () => true, true), deletedBots: charges.bots.deleted,
   };
@@ -229,7 +231,7 @@ test("the graph shows the open view's own rows and total, and the other views st
     assert.deepEqual(page.match(/Cost by \w+/g), [title]);
     // Overview counts task work and the others everything, so each says which.
     assert.deepEqual(page.match(/Task work only|All usage|Task tokens|Task activity/g),
-      by === "overview" ? ["Task work only"] : ["All usage", "Task tokens", "Task activity"]);
+      by === "overview" ? ["Task work only", "Task work only"] : ["All usage", "Task tokens", "Task activity", "Task tokens", "Task tokens", "Task tokens"]);
     const open = ["model", "account", "bot"].filter((name) => page.includes(`<div><section class="panel" aria-label="By ${name}"`));
     assert.deepEqual(open, by === "overview" ? ["model", "account", "bot"].filter(() => false) : [by.slice(0, -1)]);
   }
@@ -258,4 +260,9 @@ test("an opened row says each line's turns, unpriced turns and share of that row
   const robin = page.slice(page.lastIndexOf("<details", page.lastIndexOf("robin", page.indexOf("Includes background work"))));
   assert.match(robin, /2<em> turns<\/em>.*?1<em> unpriced<\/em>.*?API charges.*?100%.*?\$1\.00/);
   assert.match(robin, /1<em> turn<\/em>.*?—<em> unpriced<\/em>.*?subscription estimates.*?100%.*?\$6\.00/);
+});
+
+test("a 24-hour range shows both times and the time zone", () => {
+  assert.equal(timeRange("2026-12-28T23:50:00Z", "2026-12-29T23:50:00Z", "America/New_York").replaceAll("\u202f", " "),
+    "Dec 28, 6:50 PM – Dec 29, 6:50 PM EST");
 });

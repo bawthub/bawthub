@@ -49,8 +49,11 @@ export function toForm(
     avatar: profile.avatar || "",
     default_voice: defaultVoice,
     live_voice_model: text(settingValue(botRuntimeSettings, "live_voice_model")),
+    narrates_calls: settingValue(botRuntimeSettings, "narrates_calls") === true,
+    narrator_model: text(settingValue(botRuntimeSettings, "narrator_model")),
     live_voice_name: text(settingValue(botRuntimeSettings, "live_voice_name")),
     live_voice_answers: settingValue(botRuntimeSettings, "live_voice_answers") === "answer" ? "answer" : "",
+    pronoun: text(settingValue(botRuntimeSettings, "pronoun")),
     system_prompt: profile.system_prompt || "",
     default_model: profile.default_model || "",
     harness:
@@ -86,5 +89,6 @@ export function toForm(
     agent_timeout: amount(settingValue(botRuntimeSettings, TIMEOUT_KEY)),
     agent_compact_size: compactSizeField(botRuntimeSettings),
     agent_prompt_cache_ttl: storedRow(botRuntimeSettings, PROMPT_CACHE_TTL_KEY),
+    job_model_source: settingValue(botRuntimeSettings, "job_model_source") === "own" ? "own" : "shared",
   };
 }

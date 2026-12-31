@@ -1070,8 +1070,8 @@ url_encode() {
 }
 
 VOICE="${VOICE:-pocket}"
-[[ "$VOICE" == "pocket" || "$VOICE" == "external" || "$VOICE" == "off" ]] || \
-  die "VOICE must be pocket, external or off (got: $VOICE)"
+[[ "$VOICE" == "pocket" || "$VOICE" == "live" || "$VOICE" == "external" || "$VOICE" == "off" ]] || \
+  die "VOICE must be pocket, live, external or off (got: $VOICE)"
 # IMAGE_SOURCE=published (default) accepts only immutable GHCR digests.
 # IMAGE_SOURCE=local is the dev loop: app/frontend may also be images built on
 # THIS Docker host by deploy/build-local.sh. The localhost/ registry prefix can
@@ -1139,7 +1139,7 @@ fi
 if [[ "$IMAGE_SOURCE" == "local" ]]; then
   log "IMAGE_SOURCE=local — TEST TENANT: app=$APP_IMAGE_REF frontend=$TENANT_FRONTEND_IMAGE_REF agent-bridge=$AGENT_BRIDGE_IMAGE_REF"
 fi
-if [[ "$VOICE" == "pocket" ]]; then
+if [[ "$VOICE" == "pocket" || "$VOICE" == "live" ]]; then
   [[ "${POCKET_IMAGE_REF:-}" =~ ^ghcr\.io/bawthub/(public-)?pocket-tts@sha256:[0-9a-f]{64}$ ]] || \
     die "POCKET_IMAGE_REF must be a published ghcr.io/bawthub/pocket-tts@sha256:<64 hex>"
   [[ "${VOICE_BACKEND_IMAGE_REF:-}" =~ ^ghcr\.io/bawthub/(public-)?voice-backend@sha256:[0-9a-f]{64}$ ]] || \
@@ -1231,6 +1231,10 @@ if [[ "$ACTION" == "paths" ]]; then
   # Scope for the installer's uninstall (TASK-2507): read-only, no Docker.
   printf 'TENANT_NAME=%s\nPROJECT=%s\nSECRETS_DIR=%s\nMANIFEST=%s\nDEPLOY_DIR=%s\n' \
     "$TENANT_NAME" "$TENANT_NAME" "$SECRETS_DIR" "$MANIFEST" "$HERE"
+  # What `bh backup` copies (deploy/backup.sh).
+  printf 'SECRET_KEY_FILE=%s\nEXTERNAL_DB=%s\nDB_USER=%s\nDB_APP=%s\nDB_FRONTEND=%s\n' \
+    "${LLM_BAWT_SECRET_KEY_FILE:-$SECRETS_DIR/.llm-bawt-secret-key}" "$([[ -z "${EXTERNAL_POSTGRES_HOST:-}" ]] && echo 0 || echo 1)" \
+    "${LLM_BAWT_POSTGRES_USER:-llm_bawt}" "${LLM_BAWT_POSTGRES_DATABASE:-llm_bawt}" "${FRONTEND_POSTGRES_DATABASE:-bawthub_frontend}"
   # The session override exactly as up will see it (sourced manifest plus
   # inherited environment), before the access mode fills in a default.
   printf 'AUTH_SESSIONS=%s\n' "${BAWTHUB_AUTH_SESSIONS:-}"
@@ -2009,8 +2013,9 @@ render_houses() {
   if [[ "$BAWT_HOUSE_PREVIEW_GATE" == on ]]; then preview_auth="trusted anonymous"
   elif [[ "$ACCESS" == signin ]]; then preview_auth="untrusted anonymous"
   else preview_auth="untrusted selected-subject"; fi
-  local tools_env=""
+  local tools_env="" tools_network=""
   if [[ "$AGENT_TOOLS" == "1" ]]; then
+    tools_network=$'\n    networks: [default, tools]'
     tools_env=$'\n      - CRAWL4AI_API_TOKEN_FILE=/run/bridge-tokens/crawl4ai'
   fi
   tmp_c="$DESIRED_HOUSES_COMPOSE_FILE"
@@ -2045,7 +2050,7 @@ render_houses() {
   house-$id:
     image: \${AGENT_BRIDGE_IMAGE_REF}
     container_name: \${TENANT_NAME:-bawthub}-house-$id
-    dns_search: ["."]
+    dns_search: ["."]$tools_network
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["python", "-m", "claude_code_bridge"]
@@ -2210,6 +2215,10 @@ case "$VOICE" in
       log "voice: local CPU Pocket preset (text-in / voice-out; add CPU_STT_IMAGE_REF for microphone input)"
     fi
     ;;
+  live)
+    FILES+=("-f" "$COMPOSE_DIR/docker-compose.voice.yml" "-f" "$COMPOSE_DIR/docker-compose.voice-live.yml")
+    log "voice: calls through a live speech model only (no local TTS/STT)"
+    ;;
   external)
     FILES+=("-f" "$COMPOSE_DIR/docker-compose.external-voice.yml")
     log "voice: external backend (no local TTS/STT)"
@@ -2226,6 +2235,7 @@ remove_voice_leftovers() {
     if [[ "$GPU" == "1" && -n "${WHISPER_IMAGE_REF:-}" ]]; then kept+="stt-final "; fi
     if [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then kept+="cpu-stt "; fi
   fi
+  [[ "$VOICE" != live ]] || kept+="voice-backend "
   for svc in pocket-tts voice-backend cpu-stt tts stt stt-final; do
     [[ "$kept" == *" $svc "* ]] && continue
     ids+=" $(docker ps -aq --filter "label=com.docker.compose.project=$TENANT_NAME" \
@@ -2393,6 +2403,11 @@ EOF
   runner_json "$kind" | write_if_changed "$state/public/runner.json" || true
   chmod 644 "$state/public/runner.json"
 }
+# Databases from a backup with the key from before would make every saved login
+# unreadable, so a restore that was cut off has to finish first.
+if [[ "$ACTION" == up && -f "$(dirname "$MANIFEST")/.backup/restoring" ]]; then
+  die "a restore from a backup didn't finish. bh backup status says how to finish it"
+fi
 if [[ "$MODE" == dev ]]; then
   :
 elif [[ "$UPDATE_RUNNER" == 0 ]]; then
@@ -2403,6 +2418,12 @@ elif [[ -d "$HERE/../.git" && ! -f "$HERE/../.bawthub-source" ]]; then
 elif [[ "$ACTION" == up ]] && ! install_update_runner; then
   rm -f "$UPDATE_RUNNER_DIR/public/runner.json"
   log "update runner: unavailable here (needs launchd or a systemd user session); Settings › Updates shows the update command"
+fi
+# A nightly backup that is on gets its schedule back after an uninstall that
+# kept the data, and follows the installation if this changed it.
+if [[ "$ACTION" == up && -f "$(dirname "$MANIFEST")/.backup/config" ]]; then
+  BAWTHUB_DIR="$(cd "$HERE/.." && pwd -P)" TENANT_ENV="$MANIFEST" bash "$HERE/backup.sh" _schedule ||
+    log "WARNING the nightly backup could not be scheduled (reason above). Run: bh backup on"
 fi
 if [[ "$MODE" != dev && -f "$UPDATE_RUNNER_DIR/public/runner.json" ]]; then
   export TENANT_UPDATE_RUNNER_DIR="$UPDATE_RUNNER_DIR"
@@ -2499,7 +2520,7 @@ fi
 # running dev server is stopped first so two installs never share the volume.
 dev_frontend_sync() {
   compose stop frontend >/dev/null 2>&1 || true
-  DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -T -e DATABASE_URL \
+  DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -T -e DATABASE_URL -e CHECKPOINT_DISABLE=1 \
     --entrypoint sh frontend scripts/dev-deps-sync.sh "$@"
 }
 # Published overlay is always last in the shared driver's Compose command.
@@ -3023,7 +3044,8 @@ case "$ACTION" in
       heartbeat_start "Updating the database"
       # The service env holds only DATABASE_URL_FILE; the Prisma CLI needs the
       # URL itself, passed by name to this removed one-shot (TASK-2842).
-      DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -e DATABASE_URL \
+      # CHECKPOINT_DISABLE: no usage report to Prisma (docs/PRIVACY.md).
+      DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -e DATABASE_URL -e CHECKPOINT_DISABLE=1 \
         --entrypoint /app/node_modules/.bin/prisma frontend migrate deploy || \
         die "frontend migration failed (no app/frontend started)${DB_BACKUP:+; the databases from before it are saved in $DB_BACKUP}"
       heartbeat_stop
@@ -3222,12 +3244,12 @@ PY
             if (!audio.ok || !audio.headers.get("content-type")?.includes("audio/wav") || (await audio.arrayBuffer()).byteLength <= 44) throw Error("Preset speech did not produce a WAV");
           ' >/dev/null 2>&1
           ;;
-        external)
+        live|external)
           compose exec -T -e "FE_API=http://localhost:$fe_api_port" frontend node -e '
             const token = (await import("node:fs")).readFileSync(process.env.BAWTHUB_SERVICE_TOKEN_FILE, "utf8").trim();
             const headers = {"Authorization": "Bearer " + token, "X-Agent-Cron": "bootstrap-verify"};
             const r = await fetch(process.env.FE_API + "/api/v1/health", {headers, signal:AbortSignal.timeout(12000)});
-            if (!r.ok) throw Error("External voice backend not healthy");
+            if (!r.ok) throw Error("Voice backend not healthy");
           ' >/dev/null 2>&1
           ;;
         *) return 0 ;;
@@ -3545,7 +3567,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
       if [[ "$VOICE" == pocket && -n "$REPLY" ]] && (( REPLY < VOICE_MIN_MIB )); then
         log "voice ($VOICE) : FAIL (not enough memory for voice: have ${REPLY} MiB, need ${VOICE_MIN_MIB})"
       else
-        log "voice ($VOICE) : FAIL (pocket: model, catalog or synthesis; external: backend health)"
+        log "voice ($VOICE) : FAIL (pocket: model, catalog or synthesis; live and external: backend health)"
       fi
     fi
     (( agent_ok )) || log "agent runtime : FAIL ($agent_detail; inspect the agent-bridge logs)"

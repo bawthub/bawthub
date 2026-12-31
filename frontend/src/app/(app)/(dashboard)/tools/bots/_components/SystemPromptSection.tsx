@@ -46,6 +46,7 @@ function InsertMenu({ onInsert, disabled }: { onInsert: (snippet: PromptSnippet)
 }
 
 export function SystemPromptSection({
+  slug,
   form,
   setForm,
   saved,
@@ -64,6 +65,7 @@ export function SystemPromptSection({
 }: {
   /** The server keeps the prompt from this person: the card says so instead. */
   readOnly?: boolean;
+  slug: string;
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
   /** The prompt as the bot has it now, and how often the form was put back to it. */
@@ -83,7 +85,7 @@ export function SystemPromptSection({
 }) {
   const asText = readOnly || promptPreview;
   const writer = usePromptWriter({
-    text: form.system_prompt, name: form.name, saved,
+    text: form.system_prompt, name: form.name, bot: slug, saved,
     onText: (system_prompt) => setForm((prev) => prev && { ...prev, system_prompt }),
   });
   const busy = !!writer.busy;

@@ -6,7 +6,9 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PreferencesContext } from '@/lib/preferences';
 import { AssistantTurn } from '../AssistantTurn';
+import { REASONING_WINDOW_MODE_KEY } from '../reasoning/reasoningWindowMode';
 import { ToolCardExpansionMemory } from '../ToolCardExpansionMemory';
 import { StreamingHeightLock } from '../StreamingHeightLock';
 import type { ToolActivityCall } from '../activity/agentActivity';
@@ -127,12 +129,72 @@ async function scenario(scrolledUp: boolean) {
       foldHoldsPlace: foldJump <= 1,
       saveHoldsPlace: !scrolledUp || saveJump <= 1,
     };
-    return { ok: Object.values(checks).every(Boolean), checks, gaps, lineHeights, foldJump, saveJump };
+    return { name: 'auto', scrolledUp, ok: Object.values(checks).every(Boolean), checks, gaps, lineHeights, foldJump, saveJump };
+  } finally { sampler.dispose(); flushSync(() => root.unmount()); client.clear(); host.remove(); }
+}
+
+/** TASK-4956: on Min a thought the reader opened folds back to its card when
+ *  closed, still there to reopen. At the latest the chat follows, so what is
+ *  below the thought holds still; scrolled up, the thought itself does. */
+async function minScenario(scrolledUp: boolean) {
+  const turn = `min-${Date.now()}-${turns++}`;
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${window.innerWidth}px;z-index:2147483647;background:#0f172a;color:white;`;
+  document.body.append(host);
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  const root = createRoot(host);
+  let api!: Api;
+  const prefs = {
+    get: <T,>(key: string, fallback: T) => (key === REASONING_WINDOW_MODE_KEY ? 'min' as T : fallback),
+    set() {}, remove() {}, setEntry() {}, initialize: async () => null, owner: null, loadError: false, loading: false,
+  };
+  const render = (lock: boolean) => flushSync(() => root.render(<QueryClientProvider client={client}><PreferencesContext.Provider value={prefs}><ToolCardExpansionMemory>
+    <Fixture turn={turn} lock={lock} expose={value => { api = value; }} /></ToolCardExpansionMemory></PreferencesContext.Provider></QueryClientProvider>));
+  render(false);
+  const sampler = createLayoutFrameSampler();
+  const rows = () => [...host.querySelectorAll<HTMLElement>('[data-thought-row]')];
+  const states = () => rows().map(row => row.getAttribute('aria-expanded')).join();
+  const shot = async (label: string) => { if (!scrolledUp) await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(label); };
+  const frames = async (ms: number) => { const end = performance.now() + ms; do await sampler.next(); while (performance.now() < end); };
+  const still = () => (scrolledUp ? rows()[0] : host.querySelectorAll('.tool-card')[1])?.getBoundingClientRect().top ?? Infinity;
+  /** Clicks the thought; how far what should hold still strays in the next
+   *  600 ms, and how far off it ends. */
+  const click = async () => {
+    const at = still(); let moved = 0;
+    rows()[0].click();
+    const end = performance.now() + 600;
+    do {
+      await sampler.next();
+      moved = Math.max(moved, Math.abs(still() - at));
+    } while (performance.now() < end);
+    return { moved, off: Math.abs(still() - at) };
+  };
+  try {
+    const text = 'A short answer.';
+    flushSync(() => api.show({ reasoning: first, calls: calls.slice(0, 1) })); await frames(400);
+    flushSync(() => api.show({ reasoning: first, calls: calls.slice(0, 2), text })); await frames(400);
+    if (scrolledUp) { render(true); await frames(300); }
+    const before = states(); const height = rows()[0]?.offsetHeight; await shot('min-1-folded');
+    const openMove = await click(); const opened = states(); await shot('min-2-open');
+    const closeMove = await click(); const closed = states(); const closedHeight = rows()[0]?.offsetHeight; await shot('min-3-closed');
+    flushSync(() => api.show({ reasoning: first, calls: calls.slice(0, 2), text, saved: true })); await frames(500);
+    const saved = states(); await shot('min-4-saved');
+    const savedOpenMove = await click(); const reopened = states();
+    const savedCloseMove = await click(); const reclosed = states();
+    const checks = {
+      opens: before === 'false' && opened === 'true',
+      foldsBackToTheSameCard: closed === 'false' && closedHeight === height,
+      staysAfterSave: saved === 'false',
+      reopens: reopened === 'true' && reclosed === 'false',
+      // While the reply is written, StreamingHeightLock holds any fold for 300 ms first.
+      holdsPlace: closeMove.off <= 1 && (!scrolledUp || closeMove.moved <= 1)
+        && [openMove, savedOpenMove, savedCloseMove].every(move => move.moved <= 1),
+    };
+    return { name: 'min', scrolledUp, ok: Object.values(checks).every(Boolean), checks, openMove, closeMove, savedOpenMove, savedCloseMove };
   } finally { sampler.dispose(); flushSync(() => root.unmount()); client.clear(); host.remove(); }
 }
 
 export async function verifyThoughtMarker() {
-  const following = await scenario(false);
-  const scrolledUp = await scenario(true);
-  return { ok: following.ok && scrolledUp.ok, following, scrolledUp };
+  const results = [await minScenario(false), await minScenario(true), await scenario(false), await scenario(true)];
+  return { ok: results.every(result => result.ok), results };
 }

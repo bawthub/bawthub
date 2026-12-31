@@ -56,7 +56,7 @@ test("an undelivered push is refused without a row", { skip }, async () => {
 test("a new version of an approved Playground item adds no entry and puts its line back", { skip }, async () => {
   const { dismissLookAtArtifact, readActiveLookAt, replaceLookAt } = await import("../lib/lookAtStore");
   const artifactId = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
-  await replaceLookAt("test-user", [{ text: "Approve this", link: `/bots/playground?open=${artifactId}` }], "examplebot");
+  await replaceLookAt("test-user", [{ text: "Approve this", link: `/media/playground?open=${artifactId}` }], "examplebot");
   await dismissLookAtArtifact("test-user", artifactId);
   assert.deepEqual((await readActiveLookAt("test-user")).items, []);
   const response = await app.request("/internal/notifications/playground", {

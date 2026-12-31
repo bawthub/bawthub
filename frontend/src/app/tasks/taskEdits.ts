@@ -4,6 +4,7 @@ import { replaceEqualDeep, useMutation, useQueryClient, type MutationOptions, ty
 import { PROJECT_LIST_QUERY, agentsApi, type AgentProject, type AgentTask } from "@/app/tasks/api";
 import { clearsFocus } from "@/lib/taskFocus";
 import { applyImageLabelsEdit, readImageLabels } from "@/lib/taskImageLabels";
+import { applyLabelEdit } from "@/lib/taskLabels";
 import { TASKS_GRID_QUERY_KEY, type AllTasksRow, type TasksGrid as Grid } from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
 import { optimisticFocusRank } from "@/app/(app)/(dashboard)/tasks/_components/focusChipState";
 import { applyMove, movedFields } from "@/app/(app)/(dashboard)/tasks/board/boardModel";
@@ -83,7 +84,10 @@ function editedFields(client: QueryClient, task: CachedTask, edit: TaskEdit, at:
     ...plain,
     ...movedFields(task, { status, archived }, at, { blockedReason, waitingOn, waitingReason }),
   };
-  if (Object.keys(plain).length > 0) fields.updatedAt = at;
+  if (edit.labelsAdd || edit.labelsRemove) {
+    fields.labels = applyLabelEdit(task.labels ?? [], { add: edit.labelsAdd ?? [], remove: edit.labelsRemove ?? [] });
+  }
+  if (Object.keys(plain).length > 0 || fields.labels) fields.updatedAt = at;
   if (edit.projectId !== undefined) {
     const p = client.getQueryData<AgentProject[]>(PROJECT_LIST_QUERY.queryKey)?.find((project) => project.id === edit.projectId);
     if (p) fields.project = { id: p.id, name: p.name, color: p.color, icon: p.icon };

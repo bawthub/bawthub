@@ -1,14 +1,23 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
+import { markChatPaneFocused, registerChatPane, type ChatPane } from "../appActions/chatPanes";
+import { testChat } from "../appActions/testChat";
 import { focusComposerShortcut } from "./focusComposerShortcut";
+import { useSplitView } from "./useSplitView";
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
   document: { configurable: true, value: win.document }, Element: { configurable: true, value: win.Element },
   getComputedStyle: { configurable: true, value: win.getComputedStyle.bind(win) },
 });
 const visible = <T extends Element>(el: T): T => { Object.defineProperty(el, "getClientRects", { value: () => [{ width: 100, height: 40 }] }); return el; };
-beforeEach(() => document.body.replaceChildren());
+let closes: Array<() => void> = [];
+beforeEach(() => { document.body.replaceChildren(); closes.forEach((close) => close()); closes = []; useSplitView.setState({ pinnedBot: null }); });
+function chat(botId: string) {
+  const el = input(); const column = document.createElement("div"); column.append(el); document.body.append(column);
+  const pane: ChatPane = { element: () => column, context: () => testChat({ botId }) };
+  closes.push(registerChatPane(pane)); return { el, pane };
+}
 function input() { const el = visible(document.createElement("textarea")); el.dataset.chatComposer = "true"; el.value = "unchanged draft"; document.body.append(el); return el; }
 function key(target: Element = document.body, options: ConstructorParameters<typeof win.KeyboardEvent>[1] = {}) {
   const event = new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options });
@@ -73,8 +82,30 @@ test("nested controls and explicit Enter owners still own keys inside a scroll r
 for (const html of ['<dialog open></dialog>', '<div role="dialog"></div>', '<div role="alertdialog"></div>', '<div aria-modal="true"></div>']) {
   test(`visible dialog blocks background focus: ${html}`, () => { input(); const host = document.createElement("div"); host.innerHTML = html; visible(host.firstElementChild!); document.body.append(host); assert.equal(focusComposerShortcut(key()), false); });
 }
-test("no or ambiguous visible composer leaves Enter untouched", () => {
-  assert.equal(focusComposerShortcut(key()), false); input(); input(); assert.equal(focusComposerShortcut(key()), false);
+test("no visible composer, or several with none pinned or used, leaves Enter untouched", () => {
+  assert.equal(focusComposerShortcut(key()), false);
+  chat("scout"); chat("rook");
+  const event = key();
+  assert.equal(focusComposerShortcut(event), false); assert.equal(event.defaultPrevented, false);
+});
+test("several chats: the pinned bot's composer, even after typing in another", () => {
+  useSplitView.setState({ pinnedBot: "rook" });
+  const scout = chat("scout"); const rook = chat("rook");
+  assert.equal(focusComposerShortcut(key()), true); assert.ok(document.activeElement === rook.el);
+  rook.el.blur(); markChatPaneFocused(scout.pane);
+  assert.equal(focusComposerShortcut(key()), true); assert.ok(document.activeElement === rook.el);
+});
+test("several chats, none pinned or the pinned one not on screen: the one used last", () => {
+  chat("scout"); const rook = chat("rook"); markChatPaneFocused(rook.pane);
+  for (const pinnedBot of [null, "nova"]) {
+    useSplitView.setState({ pinnedBot }); rook.el.blur();
+    assert.equal(focusComposerShortcut(key()), true); assert.ok(document.activeElement === rook.el);
+  }
+});
+test("a pinned composer that can't be typed in is skipped", () => {
+  useSplitView.setState({ pinnedBot: "nova" });
+  chat("nova").el.disabled = true; chat("scout"); const rook = chat("rook"); markChatPaneFocused(rook.pane);
+  assert.equal(focusComposerShortcut(key()), true); assert.ok(document.activeElement === rook.el);
 });
 test("hidden/disabled/read-only/inert composers cannot receive shortcut focus", () => {
   for (const mode of ["hidden", "disabled", "readOnly", "inert"]) {

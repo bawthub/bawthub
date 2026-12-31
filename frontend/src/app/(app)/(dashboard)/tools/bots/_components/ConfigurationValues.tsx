@@ -2,12 +2,12 @@ import { endpointName, endpointScopeFor, isSelectable, routeDescriptor, runtimeF
 import { useFallbackEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
 import { Notice } from "@/lib/ui";
 import { ADMIN_ONLY_VALUE } from "@/lib/useIsAdmin";
-import { supportsQuotaFallback } from "../_lib/modelRule";
+import { fallbackRow } from "../_lib/modelRule";
 import type { BotEditorForm } from "../_lib/types";
 
 /** What ConfigurationSection edits, as plain values for someone who isn't an admin; the server withholds the backend ones. */
 export function ConfigurationValues({ form }: { form: BotEditorForm }) {
-  const withFallback = supportsQuotaFallback(form.harness);
+  const { shown: withFallback, problem: fallbackProblem } = fallbackRow(form);
   const endpoints = useModelEndpoints(endpointScopeFor(form.agent_backend)).data;
   const fallbacks = useFallbackEndpoints(withFallback);
   const selected = endpoints?.find((endpoint) => endpoint.id === form.endpoint_id);
@@ -26,7 +26,7 @@ export function ConfigurationValues({ form }: { form: BotEditorForm }) {
     ...(withFallback ? [[
       "Fallback model",
       fallbackName,
-      "Used for the rest of a turn when the main model hits a limit",
+      fallbackProblem ?? "Used for the rest of a turn when the main model hits a limit",
     ] as [string, string, string]] : []),
     ...(claudeCode ? [
       ["Effort", ADMIN_ONLY_VALUE],

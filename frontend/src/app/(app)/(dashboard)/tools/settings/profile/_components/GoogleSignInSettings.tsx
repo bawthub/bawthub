@@ -1,3 +1,4 @@
+import { SecretField } from "@/lib/ui/SecretField";
 import { useState, type ChangeEvent } from "react";
 import { GOOGLE_CLIENT_JSON_MAX_BYTES, parseGoogleClientJson } from "@/lib/auth/googleClientJson";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -160,7 +161,7 @@ function GoogleEditor({ settings, onClose, onSaved }: { settings: OidcSettings; 
             <input id="google-client-id" autoComplete="off" required value={clientId} disabled={busy || reading} onChange={(e) => setClientId(e.target.value)} className="min-h-11 w-full rounded-lg border border-white/20 bg-black/20 px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300" />
           </label>
           <label className="block space-y-2" htmlFor="google-client-secret"><span>Client secret{existing ? " (leave blank to keep stored secret)" : " *"}</span>
-            <input id="google-client-secret" type="password" autoComplete="new-password" required={!existing} value={secret} disabled={busy || reading} onChange={(e) => setSecret(e.target.value)} className="min-h-11 w-full rounded-lg border border-white/20 bg-black/20 px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300" />
+            <SecretField id="google-client-secret" required={!existing} value={secret} disabled={busy || reading} onChange={(e) => setSecret(e.target.value)} className="min-h-11 w-full rounded-lg border border-white/20 bg-black/20 px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300" />
           </label>
           <p className="break-all text-[var(--text-secondary)]">Redirect URI: {settings.google.redirectUri}</p>
           {settings.google.error ? <p role="alert" className="text-rose-200">{settings.google.error}</p> : null}

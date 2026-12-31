@@ -1,5 +1,5 @@
-"""Speech speed: the one a page asks for its bot (TASK-4523), and the one saved
-on a Moshi voice (TASK-3838).
+"""Speech speed: the one a page asks for its bot (TASK-4523), else the one saved
+on a Moshi voice (TASK-3838), else the site's default (TASK-4962).
 
 Moshi has no speed control, so its audio is time-stretched as it arrives:
 faster or slower speech at the same pitch.
@@ -49,10 +49,18 @@ def saved_voice_config(path: str | None) -> dict[str, Any]:
     return rows[0].config if rows else {}
 
 
+def default_speed() -> float:
+    """The site's speed, for a bot and voice with none of their own."""
+    from bawthub.tts.settings import PlaybackSettings, get_store
+
+    return get_store().get(PlaybackSettings).speech_speed
+
+
 def saved_speed(path: str | None) -> float:
-    """The voice's saved speed; normal speed when settings can't be read."""
+    """The voice's saved speed, else the site's; normal speed when settings
+    can't be read."""
     try:
-        return float(saved_voice_config(path).get("speed") or 1.0)
+        return float(saved_voice_config(path).get("speed") or default_speed())
     except Exception as exc:
         logger.warning("Voice speed unavailable for %r: %r", path, exc)
         return 1.0

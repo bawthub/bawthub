@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { callStartNote } from "./callAudioDiagnostics";
 import type { CallAttachmentReport } from "./callAttachments";
-import type { ConversationPhase } from "@/lib/wire/voice";
+import type { ConversationPhase, Speaker } from "@/lib/wire/voice";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS, type DevicePrefKey } from "@/lib/prefKeys";
 import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
@@ -57,9 +57,12 @@ export interface VoiceCallControls {
   setSpeed: (speed: number | null) => void;
   /** TASK-4740: move the call to this bot. Nothing changes until it has moved; `switchRefused` says when it can't. */
   switchBot: (bot: string) => void;
-  /** TASK-4742: Narrator speaks on this call, not the bot itself. This call only; rejects with why it can't. */
-  setNarrator: (on: boolean) => Promise<void>;
+  /** TASK-4742: who speaks on this call. Says whether the bot's next calls start that way too; rejects with why it can't. */
+  setSpeaker: (speaker: Speaker) => Promise<boolean>;
 }
+
+/** TASK-4918: the choice holds, but the bot's next call won't start with it. */
+export const SPEAKER_NOT_SAVED = "Changed for this call only: it couldn't be saved for later calls.";
 
 /** TASK-4740: a bot picked by hand that the call couldn't move to. */
 export interface SwitchRefused {
@@ -93,7 +96,10 @@ export interface PendingSubmit {
 }
 
 export const REVIEW_SECONDS_CHOICES = [0, 1, 2, 3, 5, 8] as const;
-export const DEFAULT_REVIEW_SECONDS = 3;
+/** For anyone who never chose: long enough to show that a message can be cancelled or edited. */
+export const DEFAULT_REVIEW_SECONDS = 1;
+/** With review off, how long words spoken into a queued message or a draft wait for this window to take them. */
+export const COMPOSER_REVIEW_SECONDS = 3;
 
 /** TASK-2863: seconds of caller silence before the bot checks in; 0 = off. */
 export const QUIET_CHECK_CHOICES = [0, 30, 60, 120] as const;
@@ -130,8 +136,8 @@ export interface CallResume {
   seconds: number;
   muted: boolean;
   paused: boolean;
-  /** Whether Narrator spoke on it. Without it the bot's own setting holds. */
-  narrator?: boolean | null;
+  /** Who spoke on it. Without it the bot's own setting holds. */
+  speaker?: Speaker | null;
 }
 
 /** `source` of a start the shared call asked for; it runs in this window. */
@@ -208,8 +214,8 @@ interface VoiceCallControlsState {
   turnFailed: boolean;
   /** Id of this window's call once its server session is set up. */
   callSession: string | null;
-  /** TASK-4742: Narrator speaks on the call on screen, or the bot itself; null until the voice server says. */
-  narrator: boolean | null;
+  /** TASK-4742: who speaks on the call on screen; null until the voice server says. */
+  speaker: Speaker | null;
   /** TASK-4241: the bot this window's call is about to go on with. */
   callSwitch: { id: string; bot: string } | null;
   /** Set by `refuseSwitch`, for a moment. */
@@ -253,6 +259,8 @@ interface VoiceCallControlsState {
   voiceLine: VoiceLine | null;
   /** The words heard next are this line's; the same id again changes nothing. */
   voiceLineBegan: (id: string, bot: string, tells?: string) => void;
+  /** What is heard next isn't that line's. */
+  voiceLineEnded: () => void;
   /** The call is over: its last line stays until the saved message can have come. */
   dropVoiceLine: (id: string) => void;
   appendBotSpeech: (delta: string) => void;
@@ -336,7 +344,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   callConnected: false,
   turnFailed: false,
   callSession: null,
-  narrator: null,
+  speaker: null,
   callSwitch: null,
   switchRefused: null,
   startRequested: false,
@@ -400,6 +408,7 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   voiceLineBegan: (id, bot, tells) => set((s) => (s.voiceLine?.id === id ? s : {
     voiceLine: { id, bot, tells, text: "", at: Date.now() / 1000, answers: s.heardItems.map(({ item }) => item), over: false },
   })),
+  voiceLineEnded: () => set((s) => (s.voiceLine && !s.voiceLine.over ? { voiceLine: { ...s.voiceLine, over: true } } : s)),
   dropVoiceLine: (id) => set((s) => (s.voiceLine?.id === id ? { voiceLine: null } : s)),
   appendBotSpeech: (delta) => set((s) => ({
     botReply: joinTranscript(s.botReply, delta),

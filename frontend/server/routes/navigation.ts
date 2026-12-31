@@ -4,6 +4,7 @@ import { guardedUser } from "../lib/identity/requestUser";
 import { isAutomationSession } from "../lib/automationSession";
 import {
   listNavigationRevisions,
+  listPages,
   loadNavigationPayload,
   NavigationPermissionError,
   NavigationRevisionNotFoundError,
@@ -52,6 +53,15 @@ navigationRoutes.get("/api/preferences/navigation", async (c) => {
     return c.json(await loadNavigationPayload(guardedUser(c)));
   } catch (error) {
     return navigationErrorResponse(c, error, "GET /api/preferences/navigation", "Failed to load navigation");
+  }
+});
+
+/** For a call that opens a page by name (TASK-4746). */
+navigationRoutes.get("/api/preferences/navigation/pages", async (c) => {
+  try {
+    return c.json({ pages: await listPages() });
+  } catch (error) {
+    return navigationErrorResponse(c, error, "GET /api/preferences/navigation/pages", "Failed to list pages");
   }
 });
 

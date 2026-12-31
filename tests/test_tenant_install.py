@@ -22,6 +22,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 BASH = os.environ.get("INSTALL_TEST_BASH", "bash")
@@ -248,6 +249,12 @@ case "$*" in
   'inspect --format '*.Mounts*) echo "held-container|/host_mnt$BAWTHUB_DIR/deploy/compose/forward.cjs|/opt/forward.cjs" ;;
   'exec held-container cat /opt/forward.cjs') printf '%s\\n' "$FAKE_HELD" ;;
   'ps -q --filter label=com.docker.compose.project='*) [ "${FAKE_RUNNING:-0}" = 1 ] && echo running-container ;;
+  # FAKE_FRONTEND: the web container's state; it carries the setup code.
+  'ps -a --no-trunc --quiet --filter label=com.docker.compose.project=sample --filter label=com.docker.compose.service=frontend '*)
+    [ -z "${FAKE_FRONTEND:-}" ] || echo web-container ;;
+  'inspect --format {{.State.Status}}|'*)
+    printf '%s\\n' "$FAKE_FRONTEND|3000" "AGENT_ORIGIN=${FAKE_ORIGIN:-http://localhost:3000}" BAWTHUB_AUTH_SESSIONS=on \\
+      "BAWTHUB_AUTH_URL=${FAKE_ORIGIN:-http://localhost:3000}" BAWTHUB_OWNER_SETUP_CODE=SAMP-CODE ;;
   'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
   'ps -aq '*'service=agent-bridge') [ -z "${FAKE_BRIDGE_KEY:-}" ] || echo sample-bridge ;;
   'cp sample-bridge:/home/bridge/.ssh/id_ed25519.pub -')
@@ -508,6 +515,8 @@ esac
                 else "exit 22"
             )
             reply = (
+                # Asks for the status code only.
+                'case " $* " in *" --request DELETE "*) printf 200; exit ;; esac\n'
                 "for a; do last=$a; done\n"
                 'current=$(cat "$HOME/lan-current" 2>/dev/null || echo ' + name + ")\n"
                 'case "$last" in\n'
@@ -521,7 +530,9 @@ esac
                 "esac\n"
             )
         return (
-            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
+            # The installed BawtHub itself answers, and is no call to the service.
+            '#!/bin/sh\ncase "$*" in *" http://localhost:"*/api/health) exit 0 ;; esac\n'
+            'printf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
             'case " $* " in *" --config - "*) cat >/dev/null ;; esac\n' + reply
         )
 
@@ -554,7 +565,10 @@ esac
         )
         self.assertEqual(result.returncode, 75)
         self.assertIn("only a few new names per day", result.stderr)
-        self.assertIn("Try again in about 17 hours.", result.stderr)
+        # A time, not a wait: the installer shows this again on later days.
+        self.assertRegex(
+            result.stderr, r"Try again after [A-Z][a-z]{2} \d+ at \d+:\d\d [AP]M \S+\."
+        )
         self.assertNotIn("did not update DNS", result.stderr)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux host route fixture")
@@ -572,14 +586,19 @@ esac
             "esac\n",
         )
         result = self.run_install(
-            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+            "install",
+            "--core-only",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         shown = result.stdout + result.stderr
         self.assertEqual(shown.count("only a few new names per day"), 1, shown)
-        self.assertIn("Try again in about 17 hours.", result.stdout)
+        self.assertIn("Try again after ", result.stdout)
+        self.assertNotIn(" hours", result.stdout)
         self.assertIn(
-            f'bash "{self.dir}/deploy/install.sh" configure --managed-https',
+            f'bash "{self.dir}/deploy/install.sh" configure --retry-address',
             result.stdout,
         )
         self.assertTrue((self.dir / "deploy/install.sh").is_file())
@@ -588,29 +607,33 @@ esac
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )
-    def test_first_install_takes_a_free_name_by_default(self):
-        name = self.stub_broker()
+    def test_an_install_that_cannot_ask_takes_no_name(self):
+        self.stub_broker(friendly=True)
         result = self.run_install(
             "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        # Port 443 is free on this Linux host, so the address needs no port.
-        self.assertIn(f"Open: https://{name}\n", result.stdout)
-        text = self.env_file.read_text()
-        self.assertIn(f"\nHTTPS_DOMAIN={name}\n", text)
-        self.assertIn("\nHTTPS_DNS_PROVIDER=dns_bawthub\n", text)
-        self.assertIn("\nHTTPS_PORT=443\n", text)
-        self.assertIn("https://broker.example.test/v1/installs", self.broker_calls())
-        self.assertNotIn("No free HTTPS name", result.stdout)
+        self.assertEqual(self.broker_calls(), "")
+        self.assertNotIn("dns_bawthub", self.env_file.read_text())
+        self.assertIn("Open: http://", result.stdout)
+        self.assertIn(
+            f'bash "{self.dir}/deploy/install.sh" configure --managed-https',
+            result.stdout,
+        )
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )
     def test_free_name_uses_8443_when_443_is_taken(self):
-        name = self.stub_broker()
+        self.stub_broker(friendly=True)
+        name = "hub.names.example.test"
         self.write_listeners("tcp", (443, "0A"))
         result = self.run_install(
-            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+            "install",
+            "--core-only",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"Open: https://{name}:8443\n", result.stdout)
@@ -622,15 +645,41 @@ esac
     def test_refused_free_name_still_finishes_the_install(self):
         self.stub_broker(refuse=True)
         result = self.run_install(
-            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+            "install",
+            "--core-only",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Open: http://", result.stdout)
-        self.assertIn("No free HTTPS name this time", result.stdout)
-        self.assertIn("configure --managed-https", result.stdout)
         text = self.env_file.read_text()
         self.assertNotIn("dns_bawthub", text)
         self.assertNotIn("\nHTTPS_DOMAIN=i-", text)
+        said = result.stdout
+        self.assertIn('The address you asked for, "hub", was not set up.', said)
+        self.assertIn("configure --retry-address", said)
+        # First, before the address that does work.
+        self.assertLess(said.index('"hub", was not'), said.index("Open: http://"))
+        # Every later look says it again, first.
+        env: dict[str, Any] = {"FAKE_FRONTEND": "running"}
+        opened = self.run_install("open", **env).stdout
+        self.assertLess(opened.index('"hub", was not'), opened.index("Open: http://"))
+        facts = self.run_install("open", "--facts", **env).stdout
+        self.assertIn('RETRY=Try the address "hub" again\n', facts)
+        # The menu offers it; Enter tries the same name, and then it is over.
+        self.stub_broker(friendly=True)
+        status, output = self.run_terminal(
+            [("Choose [1]:", "2"), ("Name [hub]:", "")],
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            **env,
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn('2) Try the address "hub" again', output)
+        self.assertIn("Open: https://hub.names.example.test", output)
+        self.assertNotIn("was not set up", output)
+        facts = self.run_install("open", "--facts", **env).stdout
+        self.assertIn("RETRY=\n", facts)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
@@ -642,17 +691,22 @@ esac
             with self.subTest(flag):
                 shutil.rmtree(self.dir, ignore_errors=True)
                 (self.root / "home/bootstrap-calls").unlink(missing_ok=True)
-                name = self.stub_broker()
+                self.stub_broker(friendly=True)
+                name = "hub.names.example.test"
                 result = self.run_install(
                     "install",
                     "--core-only",
+                    "--name",
+                    "hub",
                     BAWTHUB_LAN_NAME_API="https://broker.example.test",
                     **{flag: "1"},
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.bootstrap_calls().count("up"), 2)
                 self.assertIn("Open: http://", result.stdout)
-                self.assertIn("free HTTPS name could not start", result.stdout)
+                self.assertIn(
+                    "certificate or HTTPS images did not arrive", result.stdout
+                )
                 env = self.env_file.read_text()
                 self.assertIn("\nHTTPS_DOMAIN=\n", env)
                 self.assertNotIn(f"HTTPS_DOMAIN={name}", env)
@@ -662,21 +716,29 @@ esac
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )
     def test_free_name_and_optional_parts_fall_back_only_as_needed(self):
-        name = self.stub_broker()
+        self.stub_broker(friendly=True)
+        name = "hub.names.example.test"
         # Voice alone fails: HTTPS stays, voice and agent tools go off.
         result = self.run_install(
-            BAWTHUB_LAN_NAME_API="https://broker.example.test", FAKE_OPTIONAL_FAIL="1"
+            "install",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            FAKE_OPTIONAL_FAIL="1",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         env = self.env_file.read_text()
         self.assertIn(f"\nHTTPS_DOMAIN={name}\n", env)
         self.assertIn("\nVOICE=off\n", env)
-        self.assertNotIn("free HTTPS name could not start", result.stdout)
+        self.assertNotIn("certificate or HTTPS images did not arrive", result.stdout)
         self.assertIn("so voice replies and agent tools are off for now", result.stdout)
         # Both fail: the install still starts with neither.
         shutil.rmtree(self.dir)
         (self.root / "home/bootstrap-calls").unlink()
         result = self.run_install(
+            "install",
+            "--name",
+            "hub",
             BAWTHUB_LAN_NAME_API="https://broker.example.test",
             FAKE_OPTIONAL_FAIL="1",
             FAKE_NO_CERT="1",
@@ -686,16 +748,21 @@ esac
         env = self.env_file.read_text()
         self.assertIn("\nHTTPS_DOMAIN=\n", env)
         self.assertIn("\nVOICE=off\n", env)
-        self.assertIn("free HTTPS name could not start", result.stdout)
+        self.assertIn("certificate or HTTPS images did not arrive", result.stdout)
         self.assertIn("so voice replies and agent tools are off for now", result.stdout)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )
     def test_core_failure_keeps_the_free_name_for_the_rerun(self):
-        name = self.stub_broker()
+        self.stub_broker(friendly=True)
+        name = "hub.names.example.test"
         result = self.run_install(
-            BAWTHUB_LAN_NAME_API="https://broker.example.test", FAKE_BOOTSTRAP_FAIL="1"
+            "install",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            FAKE_BOOTSTRAP_FAIL="1",
         )
         self.assertNotEqual(result.returncode, 0)
         env = self.env_file.read_text()
@@ -750,7 +817,10 @@ esac
     def test_unattended_first_install_claims_a_short_word_name(self):
         id_name = self.stub_broker(friendly=True)
         result = self.run_install(
-            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+            "install",
+            "--core-only",
+            "--managed-https",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         found = re.search(r"\nHTTPS_DOMAIN=(.*)\n", self.env_file.read_text())
@@ -799,6 +869,198 @@ esac
                 self.assertIn("3 to 30", result.stderr)
         result = self.run_install("install", "--name", "hub", "--no-managed-https")
         self.assertNotEqual(result.returncode, 0)
+
+    def last_address_call(self) -> str:
+        return re.findall(
+            r"--request (PUT|DELETE) .*/address$", self.broker_calls(), re.M
+        )[-1]
+
+    def hide_calls(self) -> int:
+        return len(
+            re.findall(r"--request DELETE \S+/address$", self.broker_calls(), re.M)
+        )
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_turning_the_free_name_off_takes_it_out_of_dns_and_on_brings_it_back(self):
+        self.stub_broker(friendly=True)
+        api = {"BAWTHUB_LAN_NAME_API": "https://broker.example.test"}
+        result = self.run_install("install", "--core-only", "--name", "hub", **api)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        identity = self.dir / "deploy/.lan-name"
+        marker = self.dir / "deploy/.lan-name.off"
+        saved = identity.read_text()
+        self.assertEqual(self.hide_calls(), 0)
+
+        result = self.run_install("configure", "--https-domain", "off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hide_calls(), 1)
+        self.assertIn("hub.names.example.test is off", result.stderr)
+        self.assertNotIn(saved.splitlines()[1], self.broker_calls())
+        self.assertEqual(identity.read_text(), saved)
+        # The refresher, one already running included, stops before the call.
+        self.assertIn(
+            "stop com.bawthub.lan-name.sample.service",
+            (self.root / "home/lan-timer-calls").read_text(),
+        )
+        # Once is enough: later changes don't contact the service.
+        result = self.run_install("configure", "--port", "3111")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hide_calls(), 1)
+
+        result = self.run_install("configure", "--managed-https", **api)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Open: https://hub.names.example.test", result.stdout)
+        self.assertEqual(self.last_address_call(), "PUT")
+        self.assertFalse(marker.exists())
+
+        # Your own domain replaces it, so the free one comes down too.
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "hub.example.test",
+            "--https-dns",
+            "cloudflare",
+            "--https-credentials",
+            str(self.https_credentials("CF_Token=cf-sample\n")),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hide_calls(), 2)
+        self.assertIn("\nHTTPS_DOMAIN=hub.example.test\n", self.env_file.read_text())
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_a_refresh_under_way_when_the_name_goes_off_does_not_leave_it_published(
+        self,
+    ):
+        name = self.stub_broker()
+        result = self.run_install(
+            "install",
+            "--core-only",
+            "--managed-https",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        identity = self.dir / "deploy/.lan-name"
+        marker = self.dir / "deploy/.lan-name.off"
+
+        def refresh():
+            done = subprocess.run(
+                [
+                    BASH,
+                    str(self.dir / "deploy/compose/https/managed-name.sh"),
+                    str(identity),
+                    "",
+                    str(self.env_file),
+                ],
+                env=self.install_env(),
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+        # The installer turns the name off while the refresh is sending.
+        stub = self.broker_curl(name)
+        self._exe(
+            self.bin / "curl",
+            stub.replace(
+                "#!/bin/sh\n",
+                f'#!/bin/sh\ncase " $* " in *" PUT "*) : > "{marker}" ;; esac\n',
+                1,
+            ),
+        )
+        refresh()
+        self.assertEqual(self.last_address_call(), "DELETE")
+        self.assertTrue(marker.exists())
+        # Off, a leftover refresh says nothing to the service.
+        before = self.broker_calls()
+        refresh()
+        self.assertEqual(self.broker_calls(), before)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_uninstall_keeping_data_takes_the_free_name_out_of_dns_until_install(self):
+        self.stub_broker(friendly=True)
+        api = {"BAWTHUB_LAN_NAME_API": "https://broker.example.test"}
+        result = self.run_install("install", "--core-only", "--name", "hub", **api)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_install("uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hide_calls(), 1)
+        self.assertTrue((self.dir / "deploy/.lan-name.off").exists())
+        result = self.run_install("install", **api)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.last_address_call(), "PUT")
+        self.assertFalse((self.dir / "deploy/.lan-name.off").exists())
+        self.assertIn("Open: https://hub.names.example.test", result.stdout)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_free_name_that_could_not_be_taken_down_is_said_and_tried_again(self):
+        self.stub_broker(friendly=True)
+        result = self.run_install(
+            "install",
+            "--core-only",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.stub_broker(refuse=True)
+        off = ("configure", "--https-domain", "off")
+        result = self.run_install(*off)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Could not take hub.names.example.test", result.stderr)
+        self.assertIn(
+            f'bash "{self.dir}/deploy/install.sh" configure --https-domain off',
+            result.stderr,
+        )
+        # Not confirmed (an interrupted run leaves the same), so any later run
+        # tries again; once confirmed, only turning it off again does.
+        marker = self.dir / "deploy/.lan-name.off"
+        self.assertEqual(marker.read_text(), "")
+        self.stub_broker(friendly=True)
+        for args, calls in (
+            (("configure", "--port", "3111"), 2),
+            (("configure", "--port", "3112"), 2),
+            (off, 3),
+        ):
+            result = self.run_install(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.hide_calls(), calls, args)
+        self.assertEqual(marker.read_text(), "done\n")
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_an_install_that_never_got_a_free_name_is_not_told_it_had_one(self):
+        self.stub_broker(friendly=True)
+        api = {"BAWTHUB_LAN_NAME_API": "https://broker.example.test"}
+        result = self.run_install("install", "--core-only", "--name", "hub", **api)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        identity = self.dir / "deploy/.lan-name"
+        marker = self.dir / "deploy/.lan-name.off"
+        # What enrolling leaves when the service never answered.
+        identity.write_text("".join(identity.read_text().splitlines(True)[:2]))
+        off = ("configure", "--https-domain", "off")
+        self.stub_broker(refuse=True)
+        result = self.run_install(*off)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "Could not check that this computer's network address is out of public DNS",
+            result.stderr,
+        )
+        self.assertNotIn("Could not take", result.stderr)
+        self.stub_broker(friendly=True)
+        result = self.run_install(*off)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("public DNS", result.stderr)
+        self.assertEqual(marker.read_text(), "done\n")
 
     def test_free_name_flags_conflict_and_opt_out_is_install_only(self):
         result = self.run_install(
@@ -1266,8 +1528,12 @@ esac
         self.assertEqual(self.env_file.read_text(), before)
 
     def test_a_failed_part_is_named_with_its_own_next_step(self):
-        failed = self.run_install(FAKE_PART_FAIL="1")
+        stop = self.root / "stopped"
+        failed = self.run_install(FAKE_PART_FAIL="1", BAWTHUB_STOP_FILE=str(stop))
         self.assertEqual(failed.returncode, 1)
+        # install.ps1's window gets all of it: the part, its reason, the next step.
+        self.assertIn("ops-reconciler) did not start: mixed versions", stop.read_text())
+        self.assertIn("Running this again won't help.", stop.read_text())
         _, _, end = failed.stderr.partition("Could not finish: ")
         self.assertIn("ops-reconciler) did not start: mixed versions", end)
         self.assertIn("Running this again won't help.", end)
@@ -1288,8 +1554,13 @@ esac
     def test_an_update_that_went_back_says_which_part_failed(self):
         self.existing_install()
         self.publish_release("d")
-        result = self.run_install("update", FAKE_PART_FAIL="1")
+        stop = self.root / "stopped"
+        result = self.run_install(
+            "update", FAKE_PART_FAIL="1", BAWTHUB_STOP_FILE=str(stop)
+        )
         self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("your previous version is running.", stop.read_text())
+        self.assertIn("mixed versions", stop.read_text())
         _, _, end = result.stderr.partition("your previous version is running.")
         self.assertIn("ops-reconciler) did not start: mixed versions", end)
         self.assertIn("Running this again won't help.", end)
@@ -1327,9 +1598,14 @@ esac
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )
     def test_a_passing_core_failure_keeps_the_free_https_name(self):
-        name = self.stub_broker()
+        self.stub_broker(friendly=True)
+        name = "hub.names.example.test"
         result = self.run_install(
-            BAWTHUB_LAN_NAME_API="https://broker.example.test", FAKE_CORE_FAIL="1"
+            "install",
+            "--name",
+            "hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            FAKE_CORE_FAIL="1",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.bootstrap_calls().count("up"), 2)
@@ -1354,7 +1630,7 @@ esac
         import http.server
         import threading
 
-        for name in ("bh", "bh-chat.cjs", "bh-render.cjs"):
+        for name in ("bh", "bh-chat.cjs", "bh-render.cjs", "bh-turn-status.cjs"):
             shutil.copy(DEPLOY / name, self.src / "deploy" / name)
         self.commit_src("bh")
         token = "bhpat_" + "s" * 43
@@ -1938,6 +2214,10 @@ esac
         self.assertEqual(status, 0, output)
         self.assertEqual(self.broker_calls(), "")
         self.assertNotIn("dns_bawthub", self.env_file.read_text())
+        # What the service sees and publishes comes before the question.
+        self.assertLess(
+            output.index("Anyone can look up"), output.index("free BawtHub HTTPS name")
+        )
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
@@ -1958,9 +2238,11 @@ esac
         )
         self.assertEqual(status, 0, output)
         self.assertNotIn("Choose [1]:", output)
-        self.assertRegex(
-            output, r"Press Enter for https://[a-z0-9-]+\.names\.example\.test"
-        )
+        # Only the name the person accepted goes to the service, never the
+        # suggestion, which is two words and a number, not their login name.
+        self.assertRegex(output, r"Press Enter to use [a-z]+-[a-z]+-\d\d, or")
+        checked = re.findall(r"/v1/names/(\S+)", self.broker_calls())
+        self.assertEqual(set(checked), {"hub"})
         self.assertIn("Setting up https://hub.names.example.test", output)
         self.assertIn("Settings > Updates, under Address", output)
         self.assertIn(
@@ -1976,6 +2258,34 @@ esac
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )
+    def test_a_taken_name_and_one_not_allowed_are_said_apart(self):
+        self.stub_broker(friendly=True)
+        curl = self.bin / "curl"
+        curl.write_text(
+            curl.read_text().replace(
+                "  */v1/names/*)",
+                '  */v1/names/theirs) printf \'{"label":"theirs","available":false,"reason":"taken"}\' ;;\n'
+                '  */v1/names/admin) printf \'{"label":"admin","available":false,"reason":"reserved"}\' ;;\n'
+                "  */v1/names/*)",
+            )
+        )
+        status, output = self.run_terminal(
+            [
+                ("free BawtHub HTTPS name", ""),
+                ("Name [", "theirs"),
+                ("theirs is taken; try another name.", "admin"),
+                ("admin isn't allowed as a name; try another.", "hub"),
+            ],
+            piped=True,
+            args=("install", "--core-only"),
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("Setting up https://hub.names.example.test", output)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
     def test_explicit_install_asks_nothing_when_told_not_to(self):
         self.stub_broker(friendly=True)
         status, output = self.run_terminal(
@@ -1987,7 +2297,47 @@ esac
         self.assertEqual(status, 0, output)
         self.assertNotIn("free BawtHub HTTPS name", output)
         self.assertNotIn("Name [", output)
-        self.assertIn("HTTPS_DNS_PROVIDER=dns_bawthub", self.env_file.read_text())
+        self.assertEqual(self.broker_calls(), "")
+        self.assertNotIn("dns_bawthub", self.env_file.read_text())
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_an_install_that_cannot_ask_says_what_the_name_service_gets_first(self):
+        self.stub_broker()
+        # Every call to the service notes whether the notice was out by then.
+        curl = self.bin / "curl"
+        curl.rename(self.bin / "curl-broker")
+        shown = self.root / "shown"
+        self._exe(
+            curl,
+            f'#!/bin/sh\ngrep -c "Anyone can look up" "{shown}" >> "$HOME/notice-first"\n'
+            f'exec "{self.bin}/curl-broker" "$@"\n',
+        )
+        with shown.open("w") as err:
+            result = subprocess.run(
+                [
+                    BASH,
+                    str(self.src / "deploy/install.sh"),
+                    "install",
+                    "--core-only",
+                    "--managed-https",
+                ],
+                env=self.install_env(
+                    BAWTHUB_LAN_NAME_API="https://broker.example.test"
+                ),
+                stdout=subprocess.DEVNULL,
+                stderr=err,
+                start_new_session=True,
+                timeout=60,
+            )
+        text = shown.read_text()
+        self.assertEqual(result.returncode, 0, text)
+        calls = (self.root / "home/notice-first").read_text().split()
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {"1"}, "the service was called before the notice")
+        self.assertIn("name service at broker.example.test", text)
+        self.assertNotIn("Cloudflare", text)
 
     def test_first_terminal_install_hands_off_bot_selection_to_browser(self):
         status, output = self.run_terminal(
@@ -2037,6 +2387,195 @@ esac
         status, output = self.run_terminal([("Choose [1]:", "4")])
         self.assertEqual(status, 0, output)
         self.assertFalse(self.dir.exists())
+
+    def installed(self, owner: str = "done", **extra: str) -> dict[str, Any]:
+        """An installation whose web UI answers with this owner-setup state."""
+        self.assertEqual(self.run_install().returncode, 0)
+        self._exe(
+            self.bin / "curl",
+            '#!/bin/sh\ncase "$*" in */api/setup/owner) '
+            f'echo \'{{"state":"{owner}"}}\' ;; esac\n',
+        )
+        return {"FAKE_FRONTEND": "running", "DISPLAY": ":9", **extra}
+
+    def opened(self) -> str:
+        """What the browser was asked to open; it is started in the background."""
+        path = self.root / "home/opened"
+        deadline = time.monotonic() + 5
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return path.read_text().strip() if path.exists() else ""
+
+    def assert_code_not_saved(self, code: str) -> None:
+        for path in (self.root / "home/.local/state").rglob("*"):
+            if path.is_file():
+                self.assertNotIn(code, path.read_text(errors="replace"))
+
+    def test_rerun_offers_to_finish_setup_while_there_is_no_owner(self):
+        env = self.installed("pending")
+        for piped in (False, True):
+            with self.subTest(piped=piped):
+                (self.root / "home/opened").unlink(missing_ok=True)
+                status, output = self.run_terminal(
+                    [("Choose [1]:", "")], piped=piped, **env
+                )
+                self.assertEqual(status, 0, output)
+                self.assertIn("owner setup isn't finished", output)
+                self.assertIn("1) Finish setup", output)
+                link = "http://localhost:3000/setup#code=SAMP-CODE"
+                self.assertIn(f"Finish owner setup: {link}", output)
+                self.assertIn("One-time setup code: SAMP-CODE", output)
+                self.assertEqual(self.opened(), link)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        self.assert_code_not_saved("SAMP-CODE")
+
+    def test_rerun_on_a_finished_install_offers_to_open_it(self):
+        env = self.installed(FAKE_ORIGIN="https://hub.example.test")
+        status, output = self.run_terminal([("Choose [1]:", "1")], **env)
+        self.assertEqual(status, 0, output)
+        self.assertIn("already installed on this computer, and running", output)
+        self.assertIn("Address: https://hub.example.test", output)
+        for item in ("1) Open BawtHub", "2) Update or repair", "3) Change settings"):
+            self.assertIn(item, output)
+        self.assertNotIn("SAMP-CODE", output)
+        self.assertNotIn("setup isn't finished", output)
+        self.assertEqual(self.opened(), "https://hub.example.test")
+        # Quit is last, and changes nothing.
+        status, output = self.run_terminal([("Choose [1]:", "5")], **env)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_rerun_menu_still_updates_and_changes_settings(self):
+        env = self.installed()
+        status, output = self.run_terminal([("Choose [1]:", "2")], **env)
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.bootstrap_calls(), ["up", "up"])
+        status, output = self.run_terminal(
+            [("Choose [1]:", "3"), ("Voice replies", "\x04")], **env
+        )
+        self.assertIn("Voice replies", output)
+
+    def test_rerun_after_a_half_finished_install_offers_to_finish_it(self):
+        env = self.installed()
+        pending = self.env_file.parent / ".first-install-pending"
+        pending.write_text("sample\n")
+        status, output = self.run_terminal([("Choose [1]:", "4")], **env)
+        self.assertEqual(status, 0, output)
+        self.assertIn("did not finish", output)
+        self.assertIn("1) Finish the install", output)
+        self.assertNotIn("already installed", output)
+        ran = self.run_install("open")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("did not finish", ran.stderr)
+
+    def test_open_with_nobody_at_the_screen_prints_no_code_and_opens_nothing(self):
+        env = self.installed("pending")
+        bh = self.env_file.parent / "bh"
+        shutil.copy(DEPLOY / "bh", bh)
+        ran = self.run_install("open", **env)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("Open: http://localhost:3000", ran.stdout)
+        self.assertIn("run this in a terminal: bh open", ran.stdout)
+        self.assertNotIn("SAMP-CODE", ran.stdout + ran.stderr)
+        # An install from before `bh open` is not told to run it.
+        bh.write_text("#!/bin/sh\n")
+        older = self.run_install("open", **env).stdout
+        self.assertNotIn("bh open", older)
+        self.assertIn("To see this again, run the install line again.", older)
+        settings: tuple[dict[str, Any], ...] = (
+            {"BAWTHUB_NONINTERACTIVE": "1"},
+            {"BAWTHUB_NO_BROWSER": "1"},
+            {"DISPLAY": ""},
+        )
+        for off in settings:
+            with self.subTest(off=off):
+                status, output = self.run_terminal([], args=("open",), **{**env, **off})
+                self.assertEqual(status, 0, output)
+                self.assertNotIn("Opening it", output)
+        self.assertFalse((self.root / "home/opened").exists())
+
+    def test_open_facts_for_windows_never_hold_the_code(self):
+        self.assertEqual(
+            self.run_install("open", "--facts").stdout.split()[0], "STATE=none"
+        )
+        env = self.installed("pending")
+        facts = self.run_install("open", "--facts", **env).stdout
+        self.assertEqual(
+            facts,
+            "STATE=running\nADDRESS=http://localhost:3000\nSETUP=needed\nRETRY=\n",
+        )
+        link = self.run_install("open", "--link", **env).stdout
+        self.assertEqual(link, "http://localhost:3000/setup#code=SAMP-CODE\n")
+        stopped = self.run_install(
+            "open", "--facts", **{**env, "FAKE_FRONTEND": "exited"}
+        )
+        self.assertIn("STATE=stopped\n", stopped.stdout)
+        self.assertIn("SETUP=\n", stopped.stdout)
+
+    def test_an_address_that_does_not_answer_here_opens_localhost_and_says_why(self):
+        env = self.installed("pending", FAKE_ORIGIN="https://hub.example.test")
+        curl = self.bin / "curl"
+        answers = curl.read_text().replace(
+            "*/api/setup/owner)", "*https://hub.*) exit 6 ;; */api/setup/owner)"
+        )
+        self._exe(curl, answers)
+        status, output = self.run_terminal([], args=("open",), **env)
+        self.assertEqual(status, 0, output)
+        self.assertIn("Open: http://localhost:3000", output)
+        self.assertIn("https://hub.example.test, did not answer from here", output)
+        self.assertEqual(self.opened(), "http://localhost:3000/setup#code=SAMP-CODE")
+        # Nothing answers: say so first, keep the address, open nothing.
+        (self.root / "home/opened").unlink()
+        self._exe(curl, "#!/bin/sh\nexit 7\n")
+        status, said = self.run_terminal([], args=("open",), **env)
+        self.assertEqual(status, 0, said)
+        self.assertIn("neither address answered from this computer", said)
+        self.assertIn("Address: https://hub.example.test", said)
+        self.assertNotIn("Open:", said)
+        self.assertNotIn("in your browser", said)
+        self.assertFalse((self.root / "home/opened").exists())
+        self.assertEqual(self.run_install("open", "--link", **env).stdout, "")
+
+    def test_an_install_nothing_answers_at_is_not_called_ready(self):
+        curl = self.bin / "curl"
+        body = curl.read_text().split("\n", 1)[1]
+        self._exe(
+            curl,
+            '#!/bin/bash\ncase "$*" in *--max-time\\ 8*/api/health) exit 7 ;; esac\n'
+            + body,
+        )
+        self._exe(self.bin / "sleep", "#!/bin/sh\n")
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1")], piped=True, FAKE_SETUP="1", DISPLAY=":9"
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("installed, but it didn't answer from this computer", output)
+        self.assertIn("run bh open to check again", output)
+        self.assertIn("Address: http://localhost:3000", output)
+        for wrong in ("BawtHub is ready", "setup code", "/setup", "in your browser"):
+            self.assertNotIn(wrong, output)
+        self.assertFalse((self.root / "home/opened").exists())
+
+    def test_a_first_install_opens_the_setup_link_and_survives_a_bad_browser(self):
+        self._exe(
+            self.bin / "xdg-open", '#!/bin/sh\necho "$*" >> "$HOME/opened"\nexit 4\n'
+        )
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1")], piped=True, FAKE_SETUP="1", DISPLAY=":9"
+        )
+        self.assertEqual(status, 0, output)
+        self.assertEqual(
+            self.opened(), "http://localhost:3000/setup#code=sample-once-code"
+        )
+        self.assert_code_not_saved("sample-once-code")
+
+    def test_configure_without_options_asks_in_a_terminal(self):
+        env = self.installed()
+        _, output = self.run_terminal(
+            [("Voice replies", "\x04")], args=("configure",), **env
+        )
+        self.assertIn("Voice replies", output)
+        self.assertNotIn("Choose [1]:", output)
 
     def test_noninteractive_env_bypasses_menu_with_tty(self):
         status, output = self.run_terminal([], BAWTHUB_NONINTERACTIVE="1")
@@ -2817,7 +3356,10 @@ esac
             if line.startswith("image ls "):
                 self.assertIn(" ghcr.io/bawthub/", line)
             elif " ls " in line or line.startswith("ps -aq "):
-                self.assertIn("label=com.docker.compose.project=sample", line)
+                self.assertRegex(
+                    line,
+                    r"label=(com\.docker\.compose\.project|com\.bawthub\.away-network)=sample( |$)",
+                )
 
     def test_wipe_removes_what_it_set_up_on_the_host(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -2830,6 +3372,10 @@ esac
         for tenant in ("sample", "other"):
             for kind in ("path", "service"):
                 (units / f"bawthub-update-runner-{tenant}.{kind}").write_text("x\n")
+            for kind in ("timer", "service"):
+                (units / f"bawthub-backup-{tenant}.{kind}").write_text("x\n")
+        backups = self.root / "home/bawthub-backups/sample"
+        backups.mkdir(parents=True)
         for name in ("ollama", "llama-cpp"):
             for kind in ("socket", "service"):
                 (units / f"bawthub-{name}-relay.{kind}").write_text("x\n")
@@ -2842,11 +3388,15 @@ esac
         self.assertEqual(
             sorted(p.name for p in units.iterdir()),
             [
+                "bawthub-backup-other.service",
+                "bawthub-backup-other.timer",
                 "bawthub-update-runner-other.path",
                 "bawthub-update-runner-other.service",
             ],
         )
         self.assertIn("Left on: the SSH server", result.stderr)
+        self.assertTrue(backups.is_dir())
+        self.assertIn(f"your backups in {backups}", result.stderr)
 
     def test_wipe_rejects_custom_shared_secrets(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -3250,7 +3800,7 @@ esac
             [("Choose [1]:", "1"), ("Update now? [Y/n]:", "n")]
         )
         self.assertEqual(status, 0, output)
-        self.assertIn("1) Update / repair", output)
+        self.assertIn("1) Install it again", output)
         self.assertIn("Stays off: cpu stt", output)
         self.assertEqual(self.bootstrap_calls(), ["up"])
         self.assertEqual(self.env_file.read_text(), before)
@@ -4934,6 +5484,275 @@ class WindowsInstallerQuotingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 7)
 
 
+@unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
+class WindowsAlreadyInstalledTests(unittest.TestCase):
+    """TASK-4900: the install line on a PC that already has BawtHub."""
+
+    PS1 = (DEPLOY / "install.ps1").read_text()
+
+    def rerun(
+        self,
+        answer: str,
+        state: str = "running",
+        setup: str = "",
+        ready: bool = True,
+        retry: str = "",
+    ):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, body in (
+            (
+                "wsl.exe",
+                '#!/bin/bash\necho "$*" >> "$CALLS"\ncase "$*" in *--facts*) '
+                'printf "STATE=%s\\r\\nADDRESS=http://localhost:3000\\r\\nSETUP=%s\\r\\nRETRY=%s\\r\\n" '
+                '"$STATE" "$SETUP" "$RETRY" ;; *"base64 -d"*) c="${!#}"; c="${c#*echo }"; '
+                'c="$(echo "${c%% *}" | base64 -d)"; case "$c" in '
+                'ls*) [ ! -e "$CALLS.ran" ] || echo new.log ;; '
+                "cat*) printf 'step one\\nopen https://hub.example.test/setup#code=SAMP-CODE\\n' ;; esac ;; "
+                '*"bash -s -- "*) touch "$CALLS.ran" ;; esac\n',
+            ),
+            ("powershell.exe", '#!/bin/bash\necho "powershell $*" >> "$CALLS"\n'),
+        ):
+            (root / name).write_text(body)
+            (root / name).chmod(0o755)
+        log = self.PS1[self.PS1.index("# >>> install-log") :]
+        log = log[: log.index("# <<< install-log")]
+        helpers = self.PS1[self.PS1.index("# This script as a file") :]
+        helpers = helpers[: helpers.index("# WSL 2 runs in a small virtual")]
+        menu = self.PS1[self.PS1.index("$windowsReady = ") :]
+        menu = menu[: menu.index("# ── 3. Administrator")]
+        flags = "; ".join(
+            f"${n} = $true"
+            for n in "haveDistro haveEngine haveGpu haveNet haveLoopback haveRule wslReady".split()
+        )
+        (root / "menu.ps1").write_text(
+            f"""$ErrorActionPreference = 'Stop'
+{flags}; $haveTask = ${str(ready).lower()}; $Ports = @(80)
+$Distro = 'BawtHub'; $LinuxUser = 'bawthub'; $TaskName = 't'
+$Home_ = '{root}/BawtHub'; $Uninstall = $false
+{log}
+function Show-LogPath {{ }}
+$Url = 'https://example.test/install.sh'; $SelfUrl = 'x'
+$Yes = $false; $Elevated = $false; $Update = $false; $Quiet = $false
+function Test-Admin {{ $false }}
+function Get-ScriptFile {{ 'saved.ps1' }}
+function Install-WindowsBh {{ }}
+function Add-BhToSession {{ }}
+$script:answers = [Collections.Queue]::new(@('{answer}', 'n'))
+function Read-Host($p) {{ Write-Host "${{p}}:"; $script:answers.Dequeue() }}
+{helpers.replace("function Get-ScriptFile {", "function Unused {")}
+{menu}
+Write-Host "carried on to administrator, update=$Update"
+"""
+        )
+        done = subprocess.run(
+            ["pwsh", "-NoProfile", "-File", str(root / "menu.ps1")],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={
+                **os.environ,
+                "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                "TEMP": str(root),
+                "CALLS": str(root / "calls"),
+                "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1",
+                "STATE": state,
+                "SETUP": setup,
+                "RETRY": retry,
+            },
+        )
+        self.assertEqual(done.stderr, "")
+        saved = root / "BawtHub/install.log"
+        self.log = saved.read_text() if saved.exists() else ""
+        # Reading a log is not an action.
+        calls = (root / "calls").read_text().splitlines()
+        return done.stdout, [c for c in calls if "base64 -d" not in c]
+
+    def test_an_address_that_was_refused_can_be_tried_again(self):
+        out, calls = self.rerun("2", retry='Try the address "hub" again')
+        self.assertIn('2) Try the address "hub" again', out)
+        self.assertIn("6) Quit", out)
+        self.assertTrue(calls[-2].endswith("-- configure --retry-address"), calls)
+        self.assertIn("install.sh open; else", calls[-1])
+
+    def test_the_linux_log_is_kept_on_windows_without_the_setup_code(self):
+        self.rerun("2")
+        self.assertIn("running the BawtHub installer: update", self.log)
+        self.assertIn(
+            "--- BawtHub installer ---\nstep one\n", self.log.replace("\r", "")
+        )
+        self.assertIn("setup#code=(hidden)", self.log)
+        self.assertNotIn("SAMP-CODE", self.log)
+
+    def stopped(self, linux: str) -> str:
+        """The reason the window shows after the Linux installer runs `linux`."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        # What an earlier run left must never be shown for this one.
+        (root / ".bawthub-install-stopped").write_text("an old failure\n")
+        (root / "BawtHub").mkdir()
+        (root / "BawtHub/install.log").write_text("Could not finish: an old failure\n")
+        (root / "wsl.exe").write_text(
+            '#!/bin/bash\ncd "$HOME"; for last; do :; done\n'
+            'case "$last" in *"bash -s"*) ' + linux + ' ;; *) bash -c "$last" ;; esac\n'
+        )
+        (root / "wsl.exe").chmod(0o755)
+        log = self.PS1[self.PS1.index("# >>> install-log") :]
+        log = log[: log.index("# <<< install-log")]
+        run = self.PS1[self.PS1.index("function Invoke-LinuxInstaller") :]
+        run = run[: run.index("function Show-Done")]
+        (root / "run.ps1").write_text(
+            f"""$Distro = 'BawtHub'; $LinuxUser = 'bawthub'; $Quiet = $false
+$Home_ = '{root}/BawtHub'; $Uninstall = $false; $Url = 'https://example.test/i.sh'
+{log}
+{run}
+Invoke-LinuxInstaller 'install'
+Write-Host "$LASTEXITCODE|$script:LinuxReason"
+"""
+        )
+        done = subprocess.run(
+            ["pwsh", "-NoProfile", "-File", str(root / "run.ps1")],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={
+                **os.environ,
+                "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                "HOME": str(root),
+                "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1",
+            },
+        )
+        self.assertEqual(done.stderr, "")
+        self.assertFalse((root / ".bawthub-install-stopped").exists())
+        return done.stdout.strip()
+
+    def test_the_window_shows_only_why_this_run_stopped(self):
+        self.assertEqual(self.stopped("exit 0"), "0|")
+        self.assertEqual(
+            self.stopped(
+                "printf 'It broke.\\n  web: no memory\\n' > .bawthub-install-stopped; exit 1"
+            ),
+            "1|It broke.\n  web: no memory",
+        )
+        self.assertIn("could not be downloaded", self.stopped("exit 6"))
+        self.assertIn("without reporting why", self.stopped("exit 1"))
+        # The file is handed to the installer by that name.
+        self.assertIn(
+            "asked",
+            self.stopped(
+                '[[ "$last" == *"BAWTHUB_STOP_FILE=~/.bawthub-install-stopped "* ]] '
+                "&& echo asked > .bawthub-install-stopped; exit 1"
+            ),
+        )
+
+    def test_the_footer_never_overrules_the_reason(self):
+        stop = self.PS1[self.PS1.index("$AgainNote = ") :]
+        stop = stop[: stop.index("function Show-LogPath")]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "stop.ps1"
+            script.write_text(
+                "$Uninstall = $true; $Elevated = $false; function Write-Log { }\n"
+                + stop
+                + 'Stop-Install "Running this again won\'t help."\n'
+            )
+            done = subprocess.run(
+                ["pwsh", "-NoProfile", "-File", str(script)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={**os.environ, "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"},
+            )
+        self.assertIn(
+            "Could not finish: Running this again won't help.\n"
+            "If you run the install line again, finished steps are skipped.",
+            done.stdout,
+        )
+        # The window it was started from says the same line.
+        self.assertEqual(self.PS1.count("Write-Host $AgainNote"), 2)
+
+    def test_a_failed_download_stops_in_plain_words(self):
+        part = self.PS1[self.PS1.index("$AgainNote = ") :]
+        part = part[: part.index("function Invoke-Wsl(")]
+        get = self.PS1[self.PS1.index("function Get-ScriptFile {") :]
+        get = get[: get.index("# ── The BawtHub inside")]
+        with tempfile.TemporaryDirectory() as tmp:
+            piped = Path(tmp) / "piped.ps1"
+            piped.write_text(
+                "$ErrorActionPreference = 'Stop'; $Uninstall = $Elevated = $false\n"
+                "$InstallLog = 'none'; $SelfUrl = 'http://127.0.0.1:9/install.ps1'\n"
+                'function Write-Log($Text) { Write-Host "LOG $Text" }\n'
+                f"{part}{get}$script = Get-ScriptFile; Write-Host 'carried on'\n"
+            )
+            # Run as text like irm | iex, so the script has to download itself.
+            done = subprocess.run(
+                [
+                    "pwsh",
+                    "-NoProfile",
+                    "-Command",
+                    f"Get-Content -Raw '{piped}' | Invoke-Expression",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={
+                    **os.environ,
+                    "TEMP": tmp,
+                    "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1",
+                },
+            )
+        self.assertIn(
+            "Could not finish: The BawtHub installer could not be downloaded. "
+            "Check your internet connection.\n",
+            done.stdout,
+        )
+        self.assertIn("LOG Download failed: http://127.0.0.1:9/", done.stdout)
+        self.assertNotIn("carried on", done.stdout)
+        self.assertNotIn("Invoke-WebRequest", done.stdout + done.stderr)
+        # Every download to a file goes through it.
+        self.assertEqual(self.PS1.count("-OutFile"), 1)
+
+    def test_enter_opens_it_or_finishes_setup(self):
+        for setup, first in (("", "1) Open BawtHub"), ("needed", "1) Finish setup")):
+            with self.subTest(setup=setup):
+                out, calls = self.rerun("", setup=setup)
+                self.assertIn(first, out)
+                self.assertIn("Address: http://localhost:3000", out)
+                self.assertNotIn("12 GB", out)
+                self.assertNotIn("carried on", out)
+                self.assertIn("install.sh open; else", calls[-1])
+
+    def test_other_choices_need_no_administrator(self):
+        for answer, expected in (
+            ("2", "bash -s -- update"),
+            ("3", "bash -s -- configure"),
+            ("4", "-File saved.ps1 -Uninstall"),
+        ):
+            with self.subTest(answer=answer):
+                out, calls = self.rerun(answer)
+                self.assertTrue(calls[-1].endswith(expected), calls)
+                self.assertNotIn("carried on", out)
+        for answer in ("5", "9", "x"):
+            with self.subTest(answer=answer):
+                out, calls = self.rerun(answer)
+                self.assertEqual(len(calls), 1)
+                self.assertNotIn("carried on", out)
+
+    def test_repair_of_a_missing_windows_part_says_it_needs_permission(self):
+        out, _ = self.rerun("2", ready=False)
+        self.assertIn("Update or repair (Windows will ask", out)
+        self.assertIn("startup task", out)
+        self.assertNotIn("12 GB", out)
+        self.assertIn("Nothing was changed.", out)
+
+    def test_a_half_finished_install_is_not_called_installed(self):
+        out, _ = self.rerun("n", state="unfinished")
+        self.assertIn("did not finish. To finish it", out)
+        self.assertNotIn("already installed", out)
+        self.assertNotIn("Choose [1]", out)
+
+
 class WindowsUninstallTests(unittest.TestCase):
     """TASK-3857: uninstall runs on a default Windows and hears only real answers."""
 
@@ -5103,6 +5922,85 @@ class LocalModelRelayTests(unittest.TestCase):
         self.assertEqual(self.run_relays(system="Darwin"), ({}, []))
 
 
+class DeviceIdTests(unittest.TestCase):
+    """TASK-4890: the id the name service recognises a computer by."""
+
+    GUID = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0"
+    FUNCTION, COPY = (
+        re.findall(r"(?ms)^device_id\(\) \{\n.*?^\}\n", path.read_text())[0]
+        for path in (DEPLOY / "compose/https/device-id.sh", DEPLOY / "install.sh")
+    )
+
+    def device(self, kernel: str, *, machine: str = "linux-1", reg: str = "") -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "osrelease").write_text(kernel + "\n")
+            (root / "machine-id").write_text(machine + "\n")
+            exe = root / "mnt/c/Windows/System32/reg.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"MZ\x90\x00")
+            exe.chmod(0o755)
+            # As on a real PC, Linux can't run a Windows program itself; WSL's
+            # /init does, given its path and then its command line.
+            init = root / "init"
+            init.write_text(
+                "#!/bin/sh\ncat > /dev/null\n"
+                f'[ "$1 $2 $3" = "{exe} {exe} query" ] || exit 9\n'
+                '[ "$WSL_INTEROP" = /run/WSL/1_interop ] || exit 9\n'
+                + (reg or "exit 1\n")
+            )
+            init.chmod(0o755)
+            function = (
+                self.FUNCTION.replace(
+                    "/proc/sys/kernel/osrelease", str(root / "osrelease")
+                )
+                .replace("/etc/machine-id", str(root / "machine-id"))
+                .replace("/mnt/*", f"{root}/mnt/*")
+                .replace(" /init ", f" {init} ")
+            )
+            done = subprocess.run(
+                [
+                    BASH,
+                    "-c",
+                    f"set -Eeuo pipefail\nuname() {{ echo Linux; }}\n{function}\ndevice_id",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout.strip()
+
+    def windows(self, guid: str) -> str:
+        return (
+            "printf '\\r\\nHKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\Cryptography\\r\\n"
+            f"    MachineGuid    REG_SZ    {guid}\\r\\n\\r\\n'\n"
+        )
+
+    def test_the_installer_carries_the_same_function(self):
+        self.assertEqual(self.FUNCTION, self.COPY)
+
+    def test_wsl_uses_windows_own_id_so_it_outlives_the_linux_system(self):
+        wsl = "6.6.87.2-microsoft-standard-WSL2"
+        ours = self.device(wsl, machine="linux-1", reg=self.windows(self.GUID))
+        self.assertRegex(ours, r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            ours,
+            self.device(wsl, machine="linux-2", reg=self.windows(self.GUID.lower())),
+        )
+        other = self.windows(self.GUID.replace("0F1E", "AAAA"))
+        self.assertNotEqual(ours, self.device(wsl, reg=other))
+        # No answer sends nothing, never the Linux system's own id.
+        self.assertEqual(self.device(wsl), "")
+        self.assertEqual(self.device(wsl, reg="echo ERROR: Access is denied.\n"), "")
+
+    def test_linux_keeps_its_machine_id(self):
+        plain = self.device("6.8.0-generic", reg=self.windows(self.GUID))
+        self.assertEqual(
+            plain, hashlib.sha256(b"bawthub-device:v1:linux-1").hexdigest()
+        )
+
+
 @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
 class WindowsLinuxStartupTests(unittest.TestCase):
     """TASK-4249: a wsl.exe that never returns no longer freezes the install."""
@@ -5232,6 +6130,7 @@ class WindowsStartupTaskTests(unittest.TestCase):
         failures: int = 99,
         bundle: str = "",
         listed: bool = True,
+        says: str = "",
     ):
         """Run install.sh's refresh_windows_side against a stand-in PowerShell.
 
@@ -5252,21 +6151,29 @@ class WindowsStartupTaskTests(unittest.TestCase):
         if wsl:
             (root / "marker").touch()
         shell = root / "powershell.exe"
-        shell.write_text(
-            f'#!/bin/sh\n[ "$(pwd -P)" = "$(cd "{root}" && pwd -P)" ] || {{ echo "Invalid argument"; exit 1; }}\n'
+        shell.write_bytes(b"MZ\x90\x00")
+        shell.chmod(0o755)
+        # As on some real PCs, Linux can't run a Windows program itself; WSL's
+        # /init does, given its path and then its command line.
+        init = root / "init"
+        init.write_text(
+            f'#!/bin/sh\n[ "$1 $2" = "{shell} {shell}" ] || exit 9\nshift 2\n'
+            f'[ "$(pwd -P)" = "$(cd "{root}" && pwd -P)" ] || {{ echo "Invalid argument"; exit 1; }}\n'
             f'printf "%s\\n" "$WSL_INTEROP" "$@" > "{root}/call"\ncat > "{root}/stdin"\n'
+            f'printf "%s\\r\\n" "{says}"\n'
             f'echo x >> "{root}/tries"\n[ $(wc -l < "{root}/tries") -gt {failures} ] || exit {exit_code}\n'
         )
-        shell.chmod(0o755)
+        init.chmod(0o755)
         found = re.search(r"(?ms)^refresh_windows_side\(\) \{\n.*?^\}\n", self.INSTALL)
         assert found
         function = found[0].replace("/etc/bawthub-wsl", str(root / "marker"))
+        function = function.replace(" /init ", f" {init} ")
         function = re.sub(r"/mnt/c/\S+powershell\.exe", str(shell), function)
         result = subprocess.run(
             [
                 BASH,
                 "-c",
-                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\nsleep() {{ :; }}\n{function}\nrefresh_windows_side',
+                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\nsleep() {{ :; }}\nPORTS_PUBLIC=0\n{function}\nrefresh_windows_side\necho "$PORTS_PUBLIC" > "$TEMP_DIR/public"',
             ],
             env={
                 **os.environ,
@@ -5284,6 +6191,7 @@ class WindowsStartupTaskTests(unittest.TestCase):
         tries = root / "tries"
         self.tries = len(tries.read_text().splitlines()) if tries.exists() else 0
         if call.exists():
+            self.ports_public = (root / "public").read_text().strip() == "1"
             self.sent = base64.b64decode((root / "stdin").read_bytes()).decode()
         return result.stdout, call.read_text().splitlines() if call.exists() else None
 
@@ -5307,6 +6215,40 @@ class WindowsStartupTaskTests(unittest.TestCase):
         )
         self.assertIn("'Disabled'", script)
         self.assertLess(len(call[-1]), 30000)  # Windows caps a command line at 32,767
+
+    def test_the_ports_open_on_private_networks_only(self):
+        """TASK-4887: the rule used to cover every network, public Wi-Fi included."""
+        self.assertIn("$RuleProfiles = @('Domain', 'Private')", self.PS1)
+        # However the rule is made or changed, it names those networks.
+        rules = re.findall(
+            r"(?m)^ .*(?:New|Set)-NetFirewallHyperVRule -Name.*", self.PS1
+        )
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            self.assertIn("-Profiles $RuleProfiles", rule)
+
+    def test_an_update_limits_an_older_firewall_rule(self):
+        _, call = self.refresh()
+        assert call
+        script = base64.b64decode(call[-1]).decode("utf-16-le")
+        change = script.index(
+            "Set-NetFirewallHyperVRule -Name $RuleName -Profiles $RuleProfiles"
+        )
+        # A home network Windows calls public would lose its phones.
+        self.assertLess(script.index("if (Test-PublicNetwork)"), change)
+        # The task part ends the script early when it has nothing to do.
+        self.assertLess(change, script.index("{ exit 0 }"))
+
+    def test_an_update_that_leaves_the_ports_open_says_so(self):
+        """What Windows prints when it leaves the rule reaches the closing note."""
+        _, call = self.refresh()
+        assert call
+        self.assertFalse(self.ports_public)
+        script = base64.b64decode(call[-1]).decode("utf-16-le")
+        left = re.search(r"if \(Test-PublicNetwork\) \{ '([^']+)' \}", script)
+        assert left
+        self.refresh(exit_code=0, says=left[1])
+        self.assertTrue(self.ports_public)
 
     def test_an_update_replaces_the_saved_uninstaller_before_the_task(self):
         """Its older copy would erase BawtHub but leave the repeating task."""
@@ -5344,6 +6286,49 @@ class WindowsStartupTaskTests(unittest.TestCase):
 
     def test_nothing_runs_outside_the_windows_install(self):
         self.assertEqual(self.refresh(wsl=False), ("", None))
+
+    def test_the_windows_browser_opens_where_linux_cannot_run_windows_programs(self):
+        found = re.search(r"(?ms)^open_in_browser\(\) \{\n.*?^\}\n", self.INSTALL)
+        assert found
+        for level, opened in (("8192", True), ("12288", False)):
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name in ("whoami.exe", "rundll32.exe"):
+                    (root / name).write_bytes(b"MZ\x90\x00")
+                    (root / name).chmod(0o755)
+                init = root / "init"
+                init.write_text(
+                    '#!/bin/sh\n[ "$1" = "$2" ] || exit 9\ncase "$1" in\n'
+                    f'*/whoami.exe) echo "S-1-16-{level}" ;;\n'
+                    f'*/rundll32.exe) echo "$4" > "{root}/opened" ;;\nesac\n'
+                )
+                init.chmod(0o755)
+                function = (
+                    found[0]
+                    .replace("/mnt/c/Windows/System32", str(root))
+                    .replace("/init ", f"{init} ")
+                )
+                done = subprocess.run(
+                    [
+                        BASH,
+                        "-c",
+                        "set -Eeuo pipefail\nuname() { echo Linux; }\nTTY_AVAILABLE=1\n"
+                        f"{function}\nopen_in_browser http://localhost:3000",
+                    ],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "WSL_INTEROP": "/run/WSL/9_interop",
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(done.returncode == 0, opened, done.stderr)
+                self.assertEqual((root / "opened").exists(), opened)
+                if opened:
+                    self.assertEqual(
+                        (root / "opened").read_text(), "http://localhost:3000\n"
+                    )
 
 
 class WindowsMemoryTimerTests(unittest.TestCase):

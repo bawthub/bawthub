@@ -7,6 +7,7 @@ import { setRequestUser } from "../lib/identity/requestUser";
 type Row = { entityId: string; key: string; value: string };
 const rows: Row[] = [];
 let app: Hono<AppEnv>;
+const published: unknown[][] = [];
 
 before(async () => {
   mock.module("../lib/prisma", { namedExports: { prisma: {
@@ -27,6 +28,11 @@ before(async () => {
     },
     $transaction: async (writes: Promise<unknown>[]) => Promise.all(writes),
   } } });
+  mock.module("../lib/taskWrites/publish", { namedExports: { publishAvatarModelChanged: async (...args: unknown[]) => { published.push(args); } } });
+  mock.module("../lib/preferenceEntry", { namedExports: {
+    PREFERENCE_ENTRY_PRUNERS: {},
+    patchPreferenceEntry: async (_owner: string, _key: string, entry: string, value: unknown) => ({ other: "/models/c.vrm", ...(value === null ? {} : { [entry]: value }) }),
+  } });
   const { preferenceRoutes } = await import("./preferences");
   app = new Hono<AppEnv>();
   app.use("*", async (c, next) => {
@@ -189,4 +195,18 @@ test("a bot-driven browser reads the user's preferences but its writes are not s
     method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ "bawthub-selected-bot": "chosen" }),
   });
   assert.equal(rows.find(row => row.entityId === owner && row.key === "bawthub-selected-bot")?.value, JSON.stringify("chosen"));
+});
+
+test("pinning an avatar to a bot, or unpinning it, tells open viewers which bot (TASK-4741)", async () => {
+  published.length = 0;
+  for (const value of ["/models/b.vrm", null]) {
+    const saved = await app.request("/api/preferences/entry", {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "avatar-bot-pins", entry: "ada", value }),
+    });
+    assert.equal(saved.status, 200);
+  }
+  assert.deepEqual(published, [
+    ["preference-test-user", "/models/b.vrm", { scope: "pin", bot: "ada" }],
+    ["preference-test-user", null, { scope: "pin", bot: "ada" }],
+  ]);
 });

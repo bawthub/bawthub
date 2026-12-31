@@ -24,6 +24,7 @@ const SECTION_OVERRIDES: Readonly<Record<string, string>> = {
   avatar: "chat",
   "avatar.animations": "settings",
   "ops.turn-logs": "chat",
+  "bots.playground": "studio",
 };
 
 /**

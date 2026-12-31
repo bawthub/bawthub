@@ -3,6 +3,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useNavigationQuery } from "@/lib/navigation/client";
 import { activeMainSection, findMainMenuItem, resolveMainMenu } from "@/lib/navigation/main";
+import { pageGroupEntriesFor } from "@/lib/navigation/pageGroups";
 import { usePathname } from "@/lib/routing";
 import SecondaryNav from "./SecondaryNav";
 import SectionTabStrip from "./SectionTabStrip";
@@ -12,7 +13,8 @@ const NO_ENTRIES: ResolvedMainMenuEntry[] = [];
 
 /**
  * The section bar for one main-menu destination (Tools, Tasks, Studio): its
- * child pages as text tabs under the app nav, overflowing into More. When the
+ * child pages as text tabs under the app nav, overflowing into More. Settings'
+ * pages come in groups, so its tabs are the groups, each a drop-down. When the
  * page has views or controls, they join the tabs' row when everything fits,
  * else take the page header row beneath it (TASK-2168, TASK-3777).
  */
@@ -36,11 +38,11 @@ export default function MainMenuSubNav({
     const menu = resolveMainMenu(navigation.data);
     return activeMainSection(pathname, menu) ?? findMainMenuItem(menu, destinationKey);
   }, [navigation.data, pathname, destinationKey]);
-  const entries = section?.children ?? NO_ENTRIES;
+  const groups = useMemo(() => (section ? pageGroupEntriesFor(section) : null), [section]);
 
   return (
     <SecondaryNav
-      left={<SectionTabStrip entries={entries} />}
+      left={<SectionTabStrip entries={groups ?? section?.children ?? NO_ENTRIES} dropdowns={groups !== null} />}
       views={views}
       right={controls}
       rightLabel={controlsLabel}

@@ -42,7 +42,7 @@ export function useArchiveAll(onError: (message: string) => void) {
 
   const archive = useMutation({
     mutationFn: ({ scope, targets }: { scope: BoardScope; targets: readonly string[] }) => agentsApi.archiveAllDone({
-      ids: targets, view: scope.view, q: scope.query, project: scope.filters.project, bot: scope.filters.bot, priority: scope.filters.priority,
+      ids: targets, view: scope.view, q: scope.query, project: scope.filters.project, bot: scope.filters.bot, priority: scope.filters.priority, label: scope.filters.label,
     }),
     onMutate: ({ targets }) => optimistic(queryClient, new Set(targets), new Date().toISOString()),
     onSuccess: (result) => setBatch(result.count > 0 && result.archivedAt

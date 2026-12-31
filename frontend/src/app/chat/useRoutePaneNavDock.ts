@@ -2,6 +2,23 @@
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
+const LEFT = "--workspace-route-pane-left";
+const DURATION = "--workspace-nav-dock-duration";
+
+/** Every element inherits these, so a write restyles the whole page: only write a change. */
+function setRootVar(name: string, value: string) {
+  const { style } = document.documentElement;
+  if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
+}
+
+function release(owner: string) {
+  const root = document.documentElement;
+  if (root.dataset.routePaneNavDockOwner !== owner) return;
+  delete root.dataset.routePaneNavDockOwner;
+  setRootVar(DURATION, "0s");
+  setRootVar(LEFT, "0px");
+}
+
 /** Publishes a split's right-pane edge for the fixed primary navigation. */
 export function useRoutePaneNavDock({
   active,
@@ -18,41 +35,34 @@ export function useRoutePaneNavDock({
    *  dock re-measures and re-observes the new pane. */
   targetKey?: string;
 }) {
-  // True once the initial dock measurement has been painted (after the
-  // first requestAnimationFrame). The drag-duration effect skips until
-  // then so it doesn't clobber the 0s suppression set during the dock.
-  const dockedRef = useRef(false);
+  // True until a snapped position has been painted.
+  const snapping = useRef(false);
   useLayoutEffect(() => {
     const root = document.documentElement;
     const pane = routePaneRef.current;
     if (!active || !pane) {
-      dockedRef.current = false;
+      release(owner);
       return;
     }
 
-    // Suppress the CSS transition for the initial dock so the nav snaps
-    // to the route pane's left edge instead of sliding from the viewport
-    // left (the default 0px before this hook publishes a real value).
-    root.style.setProperty("--workspace-nav-dock-duration", "0s");
+    const left = () => `${Math.round(pane.getBoundingClientRect().left)}px`;
+    const measure = () => setRootVar(LEFT, left());
 
-    const measure = () => {
-      root.dataset.routePaneNavDockOwner = owner;
-      root.style.setProperty(
-        "--workspace-route-pane-left",
-        `${Math.round(pane.getBoundingClientRect().left)}px`,
-      );
-    };
-
+    // A new pane's edge snaps into place instead of sliding from the old one.
+    // Switching the chat inside the same pane moves nothing (TASK-4907).
+    if (root.dataset.routePaneNavDockOwner !== owner || root.style.getPropertyValue(LEFT) !== left()) {
+      snapping.current = true;
+    }
+    root.dataset.routePaneNavDockOwner = owner;
+    const duration = isDragging ? "0s" : "0.28s";
+    setRootVar(DURATION, snapping.current ? "0s" : duration);
     measure();
 
     // Restore the transition on the next frame so subsequent layout
     // changes (divider release, viewport resize) animate smoothly.
     const raf = requestAnimationFrame(() => {
-      dockedRef.current = true;
-      root.style.setProperty(
-        "--workspace-nav-dock-duration",
-        isDragging ? "0s" : "0.28s",
-      );
+      snapping.current = false;
+      setRootVar(DURATION, duration);
     });
 
     const observer = new ResizeObserver(measure);
@@ -62,23 +72,8 @@ export function useRoutePaneNavDock({
       cancelAnimationFrame(raf);
       observer.disconnect();
       window.removeEventListener("resize", measure);
-      dockedRef.current = false;
-      if (root.dataset.routePaneNavDockOwner === owner) {
-        delete root.dataset.routePaneNavDockOwner;
-        root.style.setProperty("--workspace-nav-dock-duration", "0s");
-        root.style.setProperty("--workspace-route-pane-left", "0px");
-      }
     };
   }, [active, isDragging, owner, routePaneRef, targetKey]);
 
-  // Drag-duration override. Skipped until the initial dock has painted
-  // (dockedRef) to avoid racing the 0s suppression in the main effect.
-  useLayoutEffect(() => {
-    if (!active || !dockedRef.current) return;
-    const root = document.documentElement;
-    root.style.setProperty(
-      "--workspace-nav-dock-duration",
-      isDragging ? "0s" : "0.28s",
-    );
-  }, [active, isDragging]);
+  useLayoutEffect(() => () => release(owner), [owner]);
 }

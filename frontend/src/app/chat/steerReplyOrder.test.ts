@@ -83,6 +83,19 @@ test("live: an HTTP-stream reply committed next to its prompt is reordered after
   assert.equal(typeof messages[2].timestamp, "string", "keeps the ISO representation");
 });
 
+test("TASK-4833: a second steer never moves Narrator's line about the first", () => {
+  const store = startTurn();
+  store.upsertMessage(bot, { id: "steer-1", role: "user", content: "Wait", timestamp: 2000, steerTurnId: "turn-long",
+    interruptSourceMessageId: "trigger", interruptContentOffset: 5 });
+  // Cut off by the next steer, and saved just before the prompt it tells.
+  store.upsertMessage(bot, { id: "lv-own-2", role: "assistant", content: "They're explaining", timestamp: 1999.9, tellsMessageId: "steer-1" });
+  sendSteer();
+  store.upsertMessage(bot, { id: "lv-own-3", role: "assistant", content: "They heard you.", timestamp: 2599.9, tellsMessageId: steer.id });
+  const messages = useChatStore.getState().getBotState(bot).messages;
+  assert.deepEqual(messages.map((m) => m.id), ["trigger", "lv-own-2", "steer-1", "lv-own-3", "bot-steer"]);
+  assert.equal(messages[1].timestamp, 1999.9);
+});
+
 test("a steer into another turn leaves this reply next to its prompt", () => {
   startTurn();
   useChatStore.getState().setTurnMessageMapping(bot, "other-turn", "other-trigger");

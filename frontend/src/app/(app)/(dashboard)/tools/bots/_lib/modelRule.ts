@@ -2,9 +2,26 @@ import type { ModelEndpoint } from "@/app/tools/api";
 import { endpointScopeFor, harnessForPick, isSelectable, runtimeLabel } from "@/app/models/endpointOptions";
 import type { BotEditorForm } from "./types";
 
-/** Harnesses whose quota failures can fall back to a Claude Code secondary (TASK-2836). */
+/**
+ * Harnesses whose quota failures can fall back to a Claude Code secondary
+ * (TASK-2836). Not claude-proxy: its turns go to another provider, and the
+ * bridge never moves a conversation between providers (TASK-4797).
+ */
 export function supportsQuotaFallback(harness: string | null | undefined): boolean {
-  return ["claude-code", "claude-proxy", "codex"].includes((harness ?? "").trim().toLowerCase());
+  return ["claude-code", "codex"].includes((harness ?? "").trim().toLowerCase());
+}
+
+/**
+ * The fallback row: hidden where nothing could take over, except to say so
+ * beside one that is already saved.
+ */
+export function fallbackRow(form: Pick<BotEditorForm, "harness" | "secondary_endpoint_id">): { shown: boolean; problem: string | null } {
+  const capable = supportsQuotaFallback(form.harness);
+  const stuck = !capable && form.secondary_endpoint_id !== null;
+  return {
+    shown: capable || stuck,
+    problem: stuck ? "Can't take over: the main model doesn't run at Anthropic, and a Claude Code conversation can't move between providers." : null,
+  };
 }
 
 /**

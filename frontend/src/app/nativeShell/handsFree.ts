@@ -218,9 +218,19 @@ const MIC_ANSWER_MS = 60_000;
 /** How often sound from the phone's mic asks the page's stopped audio to run again. */
 const RESUME_EVERY_MS = 1_000;
 
+/** How long the page's audio may stay stopped, on screen, while the phone's mic already sends sound. */
+export const PAGE_AUDIO_SECONDS = 3;
+
 /** The call was hung up before its mic opened: nothing went wrong, so nothing is reported. */
 export class CallGivenUp extends Error {
   constructor() { super("Voice startup cancelled"); }
+}
+
+/** TASK-4862: the phone's mic works, but iOS keeps the page's audio stopped. New audio may still run. */
+export class PageAudioStopped extends Error {
+  constructor(readonly details: { state: string; frames: number; resume: string }) {
+    super("The phone didn't let BawtHub use its audio. Close BawtHub from the app switcher, open it again and call");
+  }
 }
 
 export interface NativeMicSource {
@@ -247,6 +257,16 @@ export function startNativeMicSource(
   let node: AudioWorkletNode | null = null;
   let early: Float32Array[] = [];
   let resumedAt = 0;
+  let frames = 0;
+  /** The last answer to a resume, for the call's log: iOS may never give one. */
+  let resumeResult = "no answer";
+  const resume = () => {
+    if (Date.now() - resumedAt < RESUME_EVERY_MS) return;
+    resumedAt = Date.now();
+    audioContext.resume().then(() => { resumeResult = "done"; }, (error) => { resumeResult = String(error); });
+  };
+  /** The page's audio ran while the mic sent sound. */
+  let ran = false;
   let asked = false;
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -257,14 +277,16 @@ export function startNativeMicSource(
   const off = onShellEvent<{ pcm?: string }>("callMic", (d) => {
     if (!d?.pcm) return;
     onSound?.();
-    if (audioContext.state === "running") soundArrived();
-    else if (Date.now() - resumedAt >= RESUME_EVERY_MS) {
+    frames++;
+    if (audioContext.state === "running") {
+      ran = true;
+      soundArrived();
+    } else {
       // A page resumed while its app was in the background stays interrupted, with nothing to say so later (TASK-4536).
-      resumedAt = Date.now();
-      void audioContext.resume().catch(() => undefined);
+      resume();
     }
     const frame = decodeNativeFrame(d.pcm, audioContext.sampleRate);
-    if (node) node.port.postMessage(frame, [frame.buffer]);
+    if (node) node.port.postMessage({ samples: frame, early: !ran }, [frame.buffer]);
     else early.push(frame);
   });
   // At once when the call is given up, so it can't close the next call's mic later.
@@ -295,7 +317,14 @@ export function startNativeMicSource(
     }
     // Counted in seconds the page ran, so an app iOS paused still has time for its mic when it returns (TASK-4536).
     let seconds = 0;
+    let stoppedSeconds = 0;
     timer = setInterval(() => {
+      // Off screen iOS stops the audio itself, and it comes back with the app.
+      const blocked = frames > 0 && audioContext.state !== "running" && document.visibilityState === "visible";
+      stoppedSeconds = blocked ? stoppedSeconds + 1 : 0;
+      if (stoppedSeconds >= PAGE_AUDIO_SECONDS) {
+        fail(new PageAudioStopped({ state: audioContext.state, frames, resume: resumeResult }));
+      }
       if (++seconds >= FIRST_FRAME_SECONDS) fail(new Error("The phone's microphone didn't start. Try calling again"));
     }, 1_000);
     await firstFrame;
@@ -314,7 +343,7 @@ export function startNativeMicSource(
       await addAudioWorklet(audioContext, "native-mic-processor");
       if (stopped) return heard.then(() => { throw new CallGivenUp(); });
       node = new AudioWorkletNode(audioContext, "native-mic-processor", { numberOfInputs: 0, outputChannelCount: [1] });
-      for (const frame of early) node.port.postMessage(frame, [frame.buffer]);
+      for (const frame of early) node.port.postMessage({ samples: frame, early: true }, [frame.buffer]);
       early = [];
       return node;
     },

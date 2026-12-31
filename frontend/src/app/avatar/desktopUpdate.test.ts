@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { markBox, type TauriInvoke } from "@/lib/desktopMode";
-import { openingNotice, updateActions, type DesktopUpdateNotice } from "./desktopUpdate";
+import { followOffer, noticeHere, openingNotice, updateActions, type DesktopUpdateNotice } from "./desktopUpdate";
 
 const app = (answers: Record<string, unknown>): TauriInvoke => async (cmd) => {
   if (!(cmd in answers)) throw new Error(`Command ${cmd} not found`);
@@ -46,6 +46,42 @@ test("a download in progress keeps its notice and can't be started twice; a fail
   assert.deepEqual(shown.at(-1), { kind: "failed", version: "1.0.1" });
   void install("1.0.1");
   assert.deepEqual(calls, ["install_update", "install_update"]);
+});
+
+test("Update names the version shown; one that replaced it is offered, not installed", async () => {
+  const asked: unknown[] = [];
+  const shown: DesktopUpdateNotice[] = [];
+  const { install } = updateActions(() => async (_cmd, args) => { asked.push(args); return "1.0.2"; }, (n) => shown.push(n));
+  await install("1.0.1");
+  assert.deepEqual(asked, [{ version: "1.0.1" }]);
+  assert.deepEqual(shown.at(-1), { kind: "available", version: "1.0.2" });
+});
+
+test("an offer follows what the other window found, and nothing else changes", () => {
+  const old: DesktopUpdateNotice = { kind: "available", version: "1.0.1" };
+  const failed: DesktopUpdateNotice = { kind: "failed", version: "1.0.1" };
+  const newer = { version: "1.0.2", about: true };
+  assert.deepEqual(followOffer(old, newer), { kind: "available", version: "1.0.2" });
+  assert.deepEqual(followOffer(failed, newer), { kind: "available", version: "1.0.2" });
+  assert.equal(followOffer(old, { version: "1.0.1", about: true }), old);
+  assert.equal(followOffer(old, { version: null, about: true }), null);
+  assert.equal(followOffer(failed, { version: null, about: true }), failed);
+  // "Later" and a running download stay as they are.
+  assert.equal(followOffer(null, newer), null);
+  const installing: DesktopUpdateNotice = { kind: "installing", version: "1.0.1" };
+  assert.equal(followOffer(installing, newer), installing);
+});
+
+test("only About asks while it is open; the offer is back when it closes", () => {
+  const offer: DesktopUpdateNotice = { kind: "available", version: "1.0.1" };
+  assert.equal(noticeHere(offer, { version: "1.0.1", about: true }), null);
+  assert.equal(noticeHere(offer, { version: "1.0.1", about: false }), offer);
+  assert.equal(noticeHere(offer, null), offer);
+  const current: DesktopUpdateNotice = { kind: "current" };
+  assert.equal(noticeHere(current, { version: "1.0.1", about: true }), current);
+  // About has nothing to show yet, so the failure stays here.
+  const failed: DesktopUpdateNotice = { kind: "failed", version: "1.0.1" };
+  assert.equal(noticeHere(failed, { version: null, about: true }), failed);
 });
 
 test("a second check while one runs is ignored", async () => {

@@ -15,7 +15,13 @@ export function useTextareaFallbackResize(textareaRef: RefObject<HTMLTextAreaEle
     if (typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content")) return;
     const el = textareaRef.current;
     if (!el) return;
+    // Hold the parent's height while measuring: a box inside the chat that
+    // collapses, even unpainted, cuts the page short and drags its scroll along.
+    const parent = el.parentElement;
+    const held = parent?.style.minHeight ?? "";
+    if (parent) parent.style.minHeight = `${parent.offsetHeight}px`;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    if (parent) parent.style.minHeight = held;
   }, [textareaRef]);
 }

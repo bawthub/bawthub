@@ -46,7 +46,7 @@ test("catalog metadata owns document titles and page chrome", () => {
   assert.equal(findNavigationDestination("/bots/memory")?.chrome.pageOwnedSubNav, false);
   assert.equal(findNavigationDestination("/avatar")?.chrome.bookmark, false);
   assert.equal(findNavigationDestination("/repos")?.chrome.botControls, true);
-  for (const route of ["/repos", "/tools", "/tasks", "/avatar/animations", "/studio"]) {
+  for (const route of ["/repos", "/tools", "/tasks", "/avatar/animations", "/media"]) {
     assert.equal(findNavigationDestination(route)?.chrome.autoHideBotBar, true, route);
   }
   for (const route of ["/chat/snark", "/avatar", "/avatar/snark"]) {
@@ -77,7 +77,7 @@ test("a new install's Home starts with six tiles and nothing pinned (TASK-4027)"
     ["💬", "Chat", "Talk with your bots"],
     ["📋", "Tasks", "Give bots work and follow it"],
     ["🤖", "Bots", "Add bots and change them"],
-    ["🎬", "Studio", "Make pictures and video"],
+    ["🎬", "Media", "Make pictures and video"],
     ["🎁", "Playground", "Things bots made for you"],
     ["🧑‍🎤", "Avatar", "A 3D character to talk to"],
   ]);

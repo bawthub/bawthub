@@ -11,6 +11,7 @@
  * mic and sound are off), and an avatar window that loses the server hangs up.
  */
 import {
+  SPEAKER_NOT_SAVED,
   restoreTypedTextOnRefusal,
   setCallStarter,
   settleTypedTextAdmitted,
@@ -21,6 +22,7 @@ import {
   type PendingSubmit,
   type VoiceCallControls,
 } from "../voiceCallControls";
+import type { Speaker } from "@/lib/wire/voice";
 import { emitCallAttachmentEvent, onCallAttachmentEvent, type CallAttachmentEvent, type CallAttachmentReport } from "../callAttachments";
 import { callComposerFinal, startCallComposer } from "../callComposer";
 import { recoverUnsentCallWords } from "../callUnsentWords";
@@ -50,7 +52,7 @@ interface SharedCall {
   speed?: number | null;
   callSession?: string | null;
   callThread?: string | null;
-  narrator?: boolean | null;
+  speaker?: Speaker | null;
   liveUserText: string;
   heardUserText: string;
   liveUserPartial: string;
@@ -82,7 +84,7 @@ function sharedCall(s: Store): SharedCall | null {
     conversationPhase: c.conversationPhase, voices: c.voices, voiceId: c.voiceId, speed: c.speed,
     callSession: c.callSession ?? null,
     callThread: s.callThread,
-    narrator: s.narrator,
+    speaker: s.speaker,
     liveUserText: s.liveUserText, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
     voiceLine: s.voiceLine, heardItems: s.heardItems, botReply: s.botReply, botHeard: s.botHeard, botSpeaking: s.botSpeaking, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
     switchRefused: s.switchRefused,
@@ -246,7 +248,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
         if (running) command("switch_bot", to);
         else refuseSwitch(to, "connecting");
       },
-      setNarrator: async (on) => command("set_narrator", on), // the window running it says why not
+      setSpeaker: async (speaker) => { command("set_speaker", speaker); return true; }, // the window running it says why not
     };
   };
 
@@ -269,7 +271,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       sentSettings = { ...sentSettings, callThread: state.callThread ?? null };
       store.setState({ callThread: state.callThread ?? null });
     }
-    if ("narrator" in state) store.setState({ narrator: state.narrator ?? null });
+    if ("speaker" in state) store.setState({ speaker: state.speaker ?? null });
     store.setState(words);
   };
 
@@ -318,7 +320,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       callError: null,
       resume: state.callDuration === undefined
         ? null
-        : { seconds: state.callDuration, muted: !!state.isMuted, paused: !!state.isPaused, narrator: state.narrator ?? null },
+        : { seconds: state.callDuration, muted: !!state.isMuted, paused: !!state.isPaused, speaker: state.speaker ?? null },
     });
     if (avatar) chooseBot(bot);
     role = "starting";
@@ -364,7 +366,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       case "set_voice": void Promise.resolve(c.setVoice(typeof msg.value === "string" ? msg.value : null)).catch(() => {}); break; // it reports its own failure
       case "set_speed": c.setSpeed(typeof msg.value === "number" ? msg.value : null); break;
       case "switch_bot": if (typeof msg.value === "string") c.switchBot(msg.value); break;
-      case "set_narrator": void c.setNarrator(!!msg.value).catch((error: Error) => notice(error.message)); break;
+      case "set_speaker": void c.setSpeaker(msg.value as Speaker).then((saved) => { if (!saved) notice(SPEAKER_NOT_SAVED); }, (error: Error) => notice(error.message)); break;
       case "attachment": c.sendAttachment?.(msg.value as CallAttachmentReport); break;
       case "send_text": {
         const text = String(msg.value ?? "");

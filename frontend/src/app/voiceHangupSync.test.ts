@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { syncCanonicalTimeline } from "./useVoiceCallEngine";
 import { useChatStore } from "./chat/useChatStore";
+import { useOrdinaryQueuedDeliveries } from "./chat/turns/ordinaryQueuedDeliveries";
 
 test("the repaint completes with no component mounted and keeps the thread", async () => {
   const bot = "sample-bot";
@@ -51,4 +52,31 @@ test("a line saved while the repaint was on its way stays on screen", async () =
   arrive(Response.json({ messages: [asked] }));
   assert.equal(await synced, true);
   assert.deepEqual(useChatStore.getState().bots[bot]?.messages.map((m) => m.id), ["lv-1", "lv-2"]);
+});
+
+/* TASK-4824: a message the call holds is on screen but not saved, so the
+   repaint after each spoken turn took it, and its Send now, away. */
+test("a message still waiting for the bot stays on screen, also when it starts during the repaint", async () => {
+  const bot = "sample-bot-4";
+  const store = useChatStore.getState();
+  const queue = useOrdinaryQueuedDeliveries.getState();
+  const said = { id: "w-1", role: "assistant", content: "Hello", timestamp: 1 } as never;
+  const waiting = (id: string, timestamp: number, unsent = true) => ({ id, role: "user", content: id, timestamp, unsent }) as never;
+  store.setMessages(bot, [said, waiting("w-2", 2), waiting("w-3", 3), waiting("w-4", 5, false)]);
+  queue.held("w-2", bot, "delivery-2", false);
+  queue.held("w-3", bot, "delivery-3", false);
+  queue.queued("w-4", bot, "delivery-4"); // the user's own
+  let arrive!: (response: Response) => void;
+  const synced = syncCanonicalTimeline(bot, null, () => new Promise<Response>((resolve) => { arrive = resolve; }));
+  queue.retire("w-2", "delivery-2");
+  arrive(Response.json({ messages: [said] }));
+  assert.equal(await synced, true);
+  const shown = () => useChatStore.getState().bots[bot]?.messages.map((m) => [m.id, !!m.unsent]);
+  assert.deepEqual(shown(), [["w-1", false], ["w-2", true], ["w-3", true], ["w-4", false]]);
+  // Once saved, the saved copy takes its place.
+  assert.equal(await syncCanonicalTimeline(bot, null, async () => Response.json({ messages: [said,
+    { id: "w-2", role: "user", content: "w-2", timestamp: 4 }] })), true);
+  assert.deepEqual(shown(), [["w-1", false], ["w-3", true], ["w-2", false], ["w-4", false]]);
+  queue.retire("w-3", "delivery-3");
+  queue.retire("w-4", "delivery-4");
 });

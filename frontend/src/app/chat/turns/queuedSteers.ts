@@ -17,6 +17,8 @@ export interface QueuedSteer {
   recoverySince?: number;
   /** The server queued it as its own later turn (maintenance), not a steer. */
   separateTurn?: boolean;
+  /** A durable delivery owns it (said on a call), so nothing typed joins it. */
+  spoken?: boolean;
 }
 
 /** States still waiting on their target turn's run; "sending" is owned by its HTTP request. */
@@ -92,6 +94,7 @@ export const useQueuedSteers = create<QueuedSteersState>((set) => ({
       return { messages: capSettled({ ...store.messages, [id]: {
         botId: bot_id, userId: user_id, turnId: turn_id, state: "queued",
         canEscalate: can_escalate === true, canCancel: can_cancel === true,
+        ...(origin === "bot" ? { spoken: true } : {}),
       } }) };
     }
     if (!prior || prior.botId !== bot_id || prior.userId !== user_id) return store;

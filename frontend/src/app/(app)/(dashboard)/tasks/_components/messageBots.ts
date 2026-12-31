@@ -9,10 +9,11 @@ import { onAppEvent } from "@/lib/appEvents";
 
 export const MESSAGE_BOTS_ENDPOINT ="/api/chat/proxy/v1/inter-bot-deliveries/batch";
 
-export type FanoutMode = "steer_or_idle" | "when_idle" | "steer_only";
+export type FanoutMode = "steer_or_idle" | "interrupt" | "when_idle" | "steer_only";
 
 export const FANOUT_MODES: ReadonlyArray<{ value: FanoutMode; label: string; detail: string }> = [
-  { value: "steer_or_idle", label: "Now", detail: "Steer a running turn, or start one if the bot is idle." },
+  { value: "steer_or_idle", label: "At next step", detail: "Busy bots read it after the step they're on. Idle bots start right away." },
+  { value: "interrupt", label: "Interrupt now", detail: "Tries to stop each busy bot's current step. Some bots read it later. Idle bots start now." },
   { value: "when_idle", label: "When idle", detail: "Queue it; each bot reads it after its current turn." },
   { value: "steer_only", label: "Running only", detail: "Only steer bots mid-turn; idle bots are skipped." },
 ];
@@ -155,7 +156,7 @@ export function parseFanoutResult(payload: unknown): FanoutResult {
 export const deliveryEndpoint = (id: string) =>
   `/api/chat/proxy/v1/inter-bot-deliveries/${encodeURIComponent(id)}`;
 
-export type OutcomeKind = "steered" | "started" | "waiting" | "skipped" | "unsteerable" | "notSent" | "failed" | "cancelled" | "pending";
+export type OutcomeKind = "interrupted" | "uninterruptible" | "steered" | "started" | "waiting" | "skipped" | "unsteerable" | "notSent" | "failed" | "cancelled" | "pending";
 
 export type DeliveryOutcome = { kind: OutcomeKind; label: string; settled: boolean };
 
@@ -167,12 +168,26 @@ export type DeliveryOutcome = { kind: OutcomeKind; label: string; settled: boole
  */
 export const NOT_SENT: DeliveryOutcome = { kind: "notSent", label: "not sent: not in a turn", settled: true };
 
+/** llm-bawt's `last_error` on a row its bot can't take until the running turn ends. */
+const WAITING_FOR_TURN_END = "Waiting for the target's running turn to end";
+
 /** A stored delivery row (GET /v1/inter-bot-deliveries/{id}), read as an outcome. */
 export function deliveryOutcome(row: unknown, mode: FanoutMode): DeliveryOutcome {
   const record = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
   const status = (str(record.status) ?? "").toUpperCase();
   const how = str(record.delivery_mode);
   const error = str(record.last_error) ?? "";
+  if (mode === "interrupt") {
+    const metadata = (record.metadata && typeof record.metadata === "object" ? record.metadata : {}) as Record<string, unknown>;
+    // A run that can't be interrupted (Codex) is told at its next step; that is already decided while it steers.
+    if (how === "steer" && metadata.steer_interrupts === false && (status === "DELIVERED" || status === "STEERING")) {
+      return { kind: "uninterruptible", label: "can't be interrupted: reads it at its next step", settled: true };
+    }
+    if (how === "steer" && status === "DELIVERED") return { kind: "interrupted", label: "interrupted", settled: true };
+    if (status === "QUEUED" && error === WAITING_FOR_TURN_END) {
+      return { kind: "uninterruptible", label: "can't be interrupted: reads it when it's idle", settled: true };
+    }
+  }
   if (status === "DELIVERED") {
     return how === "steer"
       ? { kind: "steered", label: "steered into running turn", settled: true }
@@ -190,8 +205,10 @@ export function deliveryOutcome(row: unknown, mode: FanoutMode): DeliveryOutcome
 }
 
 const HEADLINE: ReadonlyArray<[OutcomeKind, (n: number) => string]> = [
+  ["interrupted", (n) => `Interrupted ${n}`],
   ["steered", (n) => `Steered ${n}`],
   ["started", (n) => `Started ${n} turn${n === 1 ? "" : "s"}`],
+  ["uninterruptible", (n) => `${n} can't be interrupted`],
   ["waiting", (n) => `${n} waiting until idle`],
   ["skipped", (n) => `Skipped ${n} (not running)`],
   ["unsteerable", (n) => `Skipped ${n} (can't be steered)`],

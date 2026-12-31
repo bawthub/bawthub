@@ -71,3 +71,110 @@ export async function runToolGridRowBrowserTests(width = TOOL_CARD_GROUP_MIN_WID
   }
   return results;
 }
+
+const PICTURES = 'mcp__bawthub__attachment_get';
+/** Plain drawings of a wide and a phone-shaped capture, since the fixture backend has no uploads. */
+const drawing = (width: number, height: number) => {
+  const canvas = Object.assign(document.createElement('canvas'), { width, height });
+  const paint = canvas.getContext('2d')!;
+  paint.fillStyle = '#1e3a5f'; paint.fillRect(0, 0, width, height);
+  paint.fillStyle = '#7dd3fc';
+  for (let y = 16; y < height - 16; y += 28) paint.fillRect(16, y, (width - 32) * (y % 3 ? 0.9 : 0.5), 10);
+  return canvas.toDataURL();
+};
+const picture = (id: number) => call(`pic-${id}`, PICTURES, { arguments: { ref: `ma_sample${id}` },
+  result: JSON.stringify({ ref: `ma_sample${id}`, images: 1, items: [{ ref: `ma_sample${id}`, bytes: 15524 }] }) });
+const waiting = (done: ToolActivityCall): ToolActivityCall => ({ ...done, status: 'pending', result: null, createdAt: new Date().toISOString() });
+
+/** TASK-4809: picture cards share a row sooner than text cards, and a call that
+ *  arrives or finishes, in any order, moves none of the cards already placed. */
+export async function runPictureCardsBrowserTests() {
+  const results: { name: string; ok: boolean; detail: unknown }[] = [];
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  const drawings = [drawing(400, 250), drawing(200, 400), drawing(200, 400), drawing(400, 250)];
+  const [p1, p2, p3, p4] = [1, 2, 3, 4].map(picture);
+  const arrivals: [string, ToolActivityCall[]][] = [
+    ['first running', [waiting(p1)]],
+    ['second running', [waiting(p1), waiting(p2)]],
+    ['second done first', [waiting(p1), p2]],
+    ['first done', [p1, p2]],
+    ['two more running', [p1, p2, waiting(p3), waiting(p4)]],
+    ['fourth done', [p1, p2, waiting(p3), p4]],
+    ['all done', [p1, p2, p3, p4]],
+  ];
+  for (const density of ['preview', 'minimal'] as const) {
+    for (const width of [344, 689, 690, 900, 1000, 1389, 1390, 1400]) {
+      const host = document.createElement('div');
+      host.style.cssText = `position:fixed;top:0;left:0;width:${width}px;z-index:2147483647;background:#0f172a;color:white;`;
+      document.body.append(host);
+      const root = createRoot(host);
+      const record = (name: string, ok: boolean, detail: unknown = null) => results.push({ name: `${width}px ${density}: ${name}`, ok, detail });
+      const show = async (calls: ToolActivityCall[]) => {
+        flushSync(() => root.render(<QueryClientProvider client={client}>
+          <GroupedToolCards items={calls} getName={item => item.name} getKey={item => item.key}
+            renderCard={(item, followed) => <ClaudeToolCallCard call={item} defaultExpanded={false} groupViewLevel={density} followed={followed} />} />
+        </QueryClientProvider>));
+        host.querySelectorAll<HTMLImageElement>('img').forEach(img => {
+          const id = Number(/sample(\d)/.exec(img.src)?.[1]);
+          if (id) img.src = drawings[id - 1];
+        });
+        await frames(4);
+        return [...host.querySelectorAll<HTMLElement>('.tool-card')].map(card => {
+          const { left, top, width: cardWidth } = card.getBoundingClientRect();
+          return { left, top, width: cardWidth };
+        });
+      };
+      const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+      const columns = width >= 1390 ? 4 : width >= 690 ? 2 : 1;
+      const share = (count: number) => (width - (count - 1) * 10) / count;
+      try {
+        let before: Awaited<ReturnType<typeof show>> = [];
+        for (const [name, calls] of arrivals) {
+          let now = await show(calls);
+          if (name === 'first running' && density === 'minimal') {
+            // Measure with Min's preview of the running call open.
+            const previewed = () => !!host.querySelector('.tool-auto-preview');
+            for (const start = performance.now(); !previewed() && performance.now() - start < 5000;) await frames(1);
+            record('the running call shows its preview', previewed());
+            now = await show(calls);
+          }
+          record(`${name}: every card has its column`, now.length === calls.length && now.every((card, i) =>
+            near(card.width, share(columns)) && near(card.left, (i % columns) * (share(columns) + 10))), now);
+          // Cards in or above the first row that changed keep their place.
+          const changed = calls.findIndex((item, i) => i >= before.length || item !== arrivals[arrivals.findIndex(([n]) => n === name) - 1]?.[1][i]);
+          const settled = before.filter((_, i) => Math.floor(i / columns) <= Math.floor(changed / columns));
+          record(`${name}: nothing above moved`, settled.every((card, i) => near(card.top, now[i].top)), { before, now });
+          before = now;
+        }
+        if (density === 'preview') {
+          await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(`four-${width}`);
+          host.querySelectorAll<HTMLElement>('.tool-card-head')[1].click();
+          const opened = await show([p1, p2, p3, p4]);
+          record('an opened card takes the full row', near(opened[1].width, width) && near(opened[0].width, share(columns)), opened);
+          await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(`opened-${width}`);
+          host.querySelectorAll<HTMLElement>('.tool-card-head')[1].click();
+          await frames(4);
+        }
+
+        // Anything but pictures takes what a text card takes.
+        const textWidth = width >= 1000 ? share(2) : width;
+        const mixed = call('mixed', PICTURES, { arguments: { ref: 'TASK-1' }, result: JSON.stringify({ ref: 'TASK-1', images: 2,
+          items: [{ ref: 'ma_sample1', bytes: 1 }, { ref: 'ma_gone', error: 'not found' }] }) });
+        const withMixed = await show([p1, mixed, p2]);
+        record('a mixed card is as wide as a text card', near(withMixed[0].width, share(columns)) && near(withMixed[1].width, textWidth)
+          && near(withMixed[2].width, share(columns)), withMixed);
+        const withFailed = await show([p1, call('broken', PICTURES, failed), p2]);
+        record('a failed card takes the full row', near(withFailed[0].width, share(columns)) && near(withFailed[1].width, width), withFailed);
+        const text = [1, 2].map(id => call(`text-${id}`, 'mcp__bawthub__messages_context'));
+        const oneText = await show([text[0]]);
+        const twoText = await show(text);
+        record('text cards are unchanged', near(oneText[0].width, width) && twoText.every(card => near(card.width, textWidth)), { oneText, twoText });
+      } finally {
+        flushSync(() => root.unmount());
+        host.remove();
+      }
+    }
+  }
+  client.clear();
+  return results;
+}

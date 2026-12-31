@@ -1,7 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AWAY_PAGE } from "@/lib/awayAccess";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
 import { subjectHeaders } from "@/lib/preferences";
 import { REASONING_FOLD_AT_END_KEY } from "@/app/chat/reasoning/reasoningWindowMode";
+import { SPLIT_WIDE_QUERY, useSplitView } from "@/app/chat/useSplitView";
 import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
 
 /**
@@ -37,13 +39,24 @@ async function foldThinkingAtEnd(): Promise<void> {
 }
 
 /**
+ * TASK-4912: a new install's first bot is pinned, so its chat stays when they
+ * open another page. A pin they already have wins, and a window too narrow to
+ * show one beside a page gets none.
+ */
+function pinFirstBot(slug: string): void {
+  const { pinnedBot, setPinnedBot } = useSplitView.getState();
+  if (!pinnedBot && window.matchMedia(SPLIT_WIDE_QUERY).matches) setPinnedBot(slug);
+}
+
+/**
  * Hand off a saved Setup bot and its shared bot catalog: to the start page
- * after a new install's first setup, otherwise to the bot's chat.
+ * after a new install's first setup, to using BawtHub away from home when they
+ * asked for that next, otherwise to the bot's chat.
  */
 export function useOpenSetupChat(clearWizardStorage: () => void, leaveSetup: (to: string) => void) {
   const queryClient = useQueryClient();
 
-  return async (slug: string, options: { speak?: boolean; start?: boolean } = {}) => {
+  return async (slug: string, options: { speak?: boolean; start?: boolean; away?: boolean } = {}) => {
     if (options.speak) await speakResponsesFor(slug);
     if (options.start) await foldThinkingAtEnd();
     // Setup's integration panels can cache an empty catalog before creation.
@@ -51,6 +64,7 @@ export function useOpenSetupChat(clearWizardStorage: () => void, leaveSetup: (to
     // waits for the live roster instead of validating against the cached empty one.
     await queryClient.resetQueries({ queryKey: BOTS_QUERY_KEY, exact: true });
     clearWizardStorage();
-    leaveSetup(options.start ? "/start" : `/chat/${encodeURIComponent(slug)}`);
+    if (options.start) pinFirstBot(slug);
+    leaveSetup(options.away ? AWAY_PAGE : options.start ? "/start" : `/chat/${encodeURIComponent(slug)}`);
   };
 }

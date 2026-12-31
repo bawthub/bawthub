@@ -6,11 +6,10 @@ import { usePathname } from "@/lib/routing";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { activeGroupMember, groupTriggerLabel } from "@/lib/navigation/main";
 import type { ResolvedMainMenuGroup, ResolvedMainMenuItem } from "@/lib/navigation/types";
-import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, type NavPanelTab } from "./navPanel";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { flushAnchor, navPanelLeft, navPanelSize, VIEWPORT_GUTTER, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, type NavPanelTab } from "./navPanel";
+import { useNavMenuOpen } from "./useNavMenuOpen";
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
-/** Panels fit their content within these bounds; long labels ellipsize. */
-const VIEWPORT_GUTTER = 8;
 const PANEL_OFFSET = 6;
 
 export interface NavGroupTriggerState {
@@ -31,18 +30,23 @@ export interface NavGroupTriggerState {
  * one when the route is inside the group); ArrowUp/ArrowDown/Home/End move
  * between links; Escape closes and returns focus to the trigger; Tab out,
  * an outside press, or navigating closes it.
+ *
+ * With `hover` a mouse over the trigger opens it too, and leaving closes it.
  */
 export default function NavGroupMenu({
   group,
   triggerClassName,
   renderTrigger,
   triggerProps,
+  hover = false,
 }: {
   group: ResolvedMainMenuGroup;
   triggerClassName: (state: NavGroupTriggerState) => string;
   renderTrigger: (state: NavGroupTriggerState) => ReactNode;
   /** Extra attributes for the trigger (e.g. data-* for host styling). */
   triggerProps?: Record<`data-${string}`, string | undefined>;
+  /** Drop down when the mouse is over the trigger. */
+  hover?: boolean;
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
@@ -63,10 +67,14 @@ export default function NavGroupMenu({
   const activeMember = activeGroupMember(pathname, group);
   const state: NavGroupTriggerState = { open, activeMember, label: groupTriggerLabel(group, activeMember) };
 
-  const close = useCallback((restoreFocus: boolean) => {
-    setOpen(false);
-    if (restoreFocus) triggerRef.current?.focus();
-  }, [setOpen]);
+  // The pointer that produced the coming click.
+  const pointerType = useRef<string | null>(null);
+  const { show, hide, triggerHover, panelHover } = useNavMenuOpen({
+    open,
+    setOpen,
+    // A mouse click focuses the trigger as well; only keyboard focus counts there.
+    holdsFocus: () => Boolean(panelRef.current?.contains(document.activeElement) || triggerRef.current?.matches(":focus-visible")),
+  });
 
   const place = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
@@ -74,7 +82,9 @@ export default function NavGroupMenu({
     const floor = rect.width;
     if (panelRef.current) Object.assign(panelRef.current.style, navPanelSize(floor));
     const width = panelRef.current?.getBoundingClientRect().width ?? floor;
-    const left = Math.min(Math.max(VIEWPORT_GUTTER, rect.left), window.innerWidth - width - VIEWPORT_GUTTER);
+    // Downward panels hang flush off the bar, under a tab from the trigger.
+    const { top, tab } = flushAnchor(triggerRef.current!);
+    const left = navPanelLeft(tab, width);
     const below = window.innerHeight - rect.bottom - PANEL_OFFSET - VIEWPORT_GUTTER;
     const above = rect.top - PANEL_OFFSET - VIEWPORT_GUTTER;
     const panelHeight = panelRef.current?.scrollHeight ?? 0;
@@ -83,8 +93,6 @@ export default function NavGroupMenu({
       const maxHeight = Math.max(0, above);
       setPosition({ top: rect.top - PANEL_OFFSET - Math.min(panelHeight, maxHeight), left, maxHeight, floor });
     } else {
-      // Downward panels hang flush off the bar, under a tab from the trigger.
-      const { top, tab } = flushAnchor(triggerRef.current!);
       setPosition({ top, left, maxHeight: Math.max(0, window.innerHeight - top - VIEWPORT_GUTTER), floor, tab });
     }
   }, []);
@@ -127,11 +135,11 @@ export default function NavGroupMenu({
       document.removeEventListener("focusin", onFocusIn);
     };
   }, [open, place, setOpen]);
-  useOverlayEscape(open, () => close(true));
+  useOverlayEscape(open, () => { hide(); triggerRef.current?.focus(); });
 
   const openWithFocus = () => {
     focusOnOpen.current = true;
-    setOpen(true);
+    show();
   };
 
   const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -155,17 +163,30 @@ export default function NavGroupMenu({
     items[(next + items.length) % items.length]?.focus();
   };
 
+  const onTriggerClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    // Hovering just opened it, so a mouse click must not shut it again.
+    // A keyboard click has detail 0.
+    const mouse = event.detail > 0 && pointerType.current === "mouse";
+    if (open && !(hover && mouse)) { hide(); return; }
+    // A trigger tapped at the edge of a sideways row slides fully into view.
+    if (!mouse) triggerRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    show();
+  };
+
   return (
     <>
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        onPointerDown={(event) => { pointerType.current = event.pointerType; }}
+        onClick={onTriggerClick}
+        {...(hover ? triggerHover : null)}
         onKeyDown={onTriggerKeyDown}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={`${state.label}, ${group.children.length} pages`}
-        title={group.description || state.label}
+        // A tooltip would land on the panel hovering opens.
+        title={hover ? undefined : group.description || state.label}
         data-active={activeMember ? "true" : "false"}
         data-nav-group={group.id}
         className={triggerClassName(state)}
@@ -182,18 +203,16 @@ export default function NavGroupMenu({
             ref={panelRef}
             id={panelId}
             onKeyDown={onPanelKeyDown}
+            {...(hover ? panelHover : null)}
             className={position && !position.tab ? NAV_PANEL_FLOATING_CLASS : NAV_PANEL_FLUSH_CLASS}
             style={position
               ? { top: position.top, left: position.left, maxHeight: position.maxHeight, ...navPanelSize(position.floor) }
               : { top: 0, left: 0, visibility: "hidden", ...navPanelSize(0) }}
           >
-            <div className="px-2.5 pb-1 pt-1.5 text-caption font-semibold uppercase tracking-[0.12em]" style={headingStyle(group.tone)} aria-hidden="true">
-              {group.label}
-            </div>
             <ul aria-label={group.label} className="flex flex-col gap-px">
               {group.children.map((member) => (
                 <li key={member.id}>
-                  <NavPanelLink page={member} active={member.id === activeMember?.id} sectionTone={group.tone} onClick={() => setOpen(false)} />
+                  <NavPanelLink page={member} active={member.id === activeMember?.id} sectionTone={group.tone} onClick={hide} />
                 </li>
               ))}
             </ul>

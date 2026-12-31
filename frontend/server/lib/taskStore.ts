@@ -8,7 +8,8 @@ import { prisma } from "./prisma";
 import { STATUS_SINCE } from "./taskGridRows";
 import { taskWhere } from "./taskLookup";
 import { taskFullArgs, type TaskFull } from "./taskShapes";
-import { compareTaskSearchMatches } from "./taskTextSearch";
+import { normalizeLabel, parseLabelQuery, type LabelCount } from "@/lib/taskLabels";
+import { compareTaskSearchMatches, taskTextSearchOr } from "./taskTextSearch";
 
 export type { TaskFull } from "./taskShapes";
 
@@ -17,6 +18,29 @@ const stepsAscInclude = { steps: { orderBy: { orderIndex: "asc" as const } } };
 // ═══════════════════════════════════════════════════════════════════════
 // READS
 // ═══════════════════════════════════════════════════════════════════════
+
+/** Every label on a task that isn't deleted, most used first. */
+export function listLabels(): Promise<LabelCount[]> {
+  return prisma.$queryRaw<LabelCount[]>`
+    SELECT label, count(*)::int AS "count"
+    FROM "AgentTask" t CROSS JOIN LATERAL unnest(t."labels") AS label
+    WHERE t."status" <> 'DELETED'
+    GROUP BY label ORDER BY count(*) DESC, label`;
+}
+
+/** What a search box's text asks for: its `label:` terms, and the rest anywhere in a task's text or label names. */
+export async function taskSearchWhere(query: string): Promise<{ where: Prisma.AgentTaskWhereInput; text: string }> {
+  const { labels, text } = parseLabelQuery(query);
+  const word = normalizeLabel(text);
+  const named = word ? (await listLabels()).flatMap(({ label }) => (label.includes(word) ? [label] : [])) : [];
+  return {
+    text,
+    where: {
+      ...(labels.length > 0 && { labels: { hasEvery: labels } }),
+      ...(text && { OR: taskTextSearchOr(text, named) }),
+    },
+  };
+}
 
 /** List tasks + total count for a where/order/paging combo (GET /tasks). */
 export async function listTasksWithTotal(params: {

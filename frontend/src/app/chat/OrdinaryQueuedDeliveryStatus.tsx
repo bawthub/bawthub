@@ -3,19 +3,21 @@ import { toEpochMs } from "@/lib/dates";
 import { useBotBySlug } from "@/lib/useBots";
 import { cancelQueuedDelivery } from "./cancelQueuedDelivery";
 import { useOrdinaryQueuedDeliveries, type QueuedDelivery } from "./turns/ordinaryQueuedDeliveries";
-import { canSendNow, queuedLabel, queuedRunLabel, sendNowCopy, STEERING_LABEL } from "./turns/queuedWaitReason";
+import { queuedLabel, queuedRunLabel, sendNowCopy, STEERING_LABEL } from "./turns/queuedWaitReason";
 import { sendQueuedDeliveryNow } from "./sendQueuedDeliveryNow";
+import { useSendNowClick, type SendNowClick } from "./turns/sendNowClicks";
 import { useSideChats } from "./sideChat/sideChatStore";
+import { joinsSettled } from "./stream/sendJoin";
 import { retrySender } from "./stream/sendAnyway";
 import { useChatStore } from "./useChatStore";
 import type { Message } from "./messageTypes";
 import { useAppStore } from "@/lib/useAppStore";
-import { QueuedButton, QueuedButtons } from "./QueuedButtons";
+import { QueuedButton, QueuedButtons, QueuedButtonSpace } from "./QueuedButtons";
 import { canEditQueued, startQueuedEdit, useQueuedEdit } from "./queuedEdit";
 import { useCachedLiveOpsJobs } from "../system/useLiveOpsJobs";
 import { holdingJobForBot, operationLabel } from "../system/liveOpsJobs";
 
-type Props = { messageId: string; entry: QueuedDelivery; /** Its content; with it the row offers Edit. */ message?: Message; /** The bubble's side. */ align?: "start" | "end"; /** How many messages from others this label speaks for, once they wait for sure. */ run?: number };
+type Props = { messageId: string; entry: QueuedDelivery; /** Its content; with it the row offers Edit. */ message?: Message; /** The bubble's side. */ align?: "start" | "end"; /** How many messages this label speaks for, once they wait for sure. */ run?: number };
 
 /** Idle sends use ordinary admission, not QueuedSteerStatus. Suppress its whole
  * transient row for the same second, without delaying authoritative state.
@@ -26,7 +28,7 @@ export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, message,
   if (entry.state === "cancelled") return <CancelledDeliveryStatus messageId={messageId} entry={entry} />;
   // Behind a running turn there is no quick admission to wait out, and a label
   // that came a second late would move the queue under the reader.
-  if (run) return <OrdinaryQueuedDeliveryStatus messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} align={align} run={run} />;
+  if (run) return <OrdinaryQueuedDeliveryStatus messageId={messageId} entry={entry} message={message} botName={bot?.name} botBackend={bot?.agent_backend} align={align} run={run} />;
   return <DelayedOrdinaryQueuedDeliveryStatus key={JSON.stringify([messageId, entry.botId, entry.deliveryId])}
     messageId={messageId} entry={entry} message={message} botName={bot?.name} botBackend={bot?.agent_backend} align={align} />;
 }
@@ -117,43 +119,60 @@ export function OrdinaryQueuedDeliveryStatus(
   const holdingJob = entry.waitReason?.kind === "system_hold" && entry.waitReason.gate === "quiesce"
     ? holdingJobForBot(jobs, entry.botId, botBackend) : null;
 
-  async function cancel() {
-    const current = useOrdinaryQueuedDeliveries.getState().messages[messageId];
-    if (!current || current.state !== "queued") return;
-    useOrdinaryQueuedDeliveries.getState().cancelling(messageId, current.deliveryId);
-    if (!await cancelQueuedDelivery(current.deliveryId)) {
-      useOrdinaryQueuedDeliveries.getState().retryCancel(messageId, current.deliveryId);
-    }
+  /** This message and the ones drawn in it: a bot's are still separate deliveries (TASK-4901). */
+  async function each(act: (id: string, delivery: QueuedDelivery) => Promise<unknown>) {
+    await joinsSettled(messageId); // what the user just added goes with it
+    const { messages } = useOrdinaryQueuedDeliveries.getState();
+    const ids = [messageId, ...(message?.joinedIds ?? [])].filter((id) => messages[id]?.state === "queued");
+    await Promise.all(ids.map((id) => act(id, messages[id])));
+  }
+
+  const cancel = () => each(async (id, { deliveryId }) => {
+    useOrdinaryQueuedDeliveries.getState().cancelling(id, deliveryId);
+    if (!await cancelQueuedDelivery(deliveryId)) useOrdinaryQueuedDeliveries.getState().retryCancel(id, deliveryId);
     // A successful request is not a cancellation receipt. Wait for SSE.
-  }
+  });
 
-  // TASK-1749: force past a system hold; the lifecycle (SSE) retires the row.
-  const [sending, setSending] = useState<string | null>(null);
-  const sendNow = canSendNow(entry.waitReason, entry.state) ? sendNowCopy(entry.waitReason) : null;
-  async function forceSend() {
-    const current = useOrdinaryQueuedDeliveries.getState().messages[messageId];
-    if (!current || current.state !== "queued") return;
-    setSending(current.deliveryId);
-    if (!await sendQueuedDeliveryNow(current.deliveryId)) setSending(null);
-  }
-  const isSending = sending === entry.deliveryId;
+  const click = useSendNowClick(messageId);
+  const label = queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob) : undefined, steerRefusal);
 
-  const label = entry.steering ? STEERING_LABEL
-    : queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob) : undefined, steerRefusal);
+  // Inside the running reply already (TASK-4004): it only says where it is.
+  if (entry.steering) return click?.state === "sending" ? <SendNowOutcome click={click} />
+    : <div className={`mt-1 px-1 text-caption text-white/80 ${align === "start" ? "text-left" : "text-right"}`} role="status">{queuedRunLabel(STEERING_LABEL, run)}</div>;
 
-  // TASK-4004: a bot's or the system's message says where it is; it isn't the user's to cancel here.
-  if (entry.fromOther) return <div className={`mt-1 px-1 text-caption text-white/80 ${align === "start" ? "text-left" : "text-right"}`} role="status">{queuedRunLabel(label, run)}</div>;
-
+  // TASK-4824: every waiting message has the same row, whoever wrote it. Behind a
+  // running turn "Queued" says it all; a hold says what it waits for.
+  const isSending = click?.state === "sending";
+  const isQueued = entry.state === "queued";
+  const isHold = entry.waitReason?.kind === "system_hold";
+  const sendNow = sendNowCopy(entry.waitReason, entry.fromOther);
+  const says = entry.state === "cancelling" ? (edit?.messageId === messageId ? "Opening to edit…" : "Cancelling…") : isHold ? label : "Queued";
   return (
-    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/80" role="status">
-      <span>{entry.state === "cancelling" ? (edit?.messageId === messageId ? "Opening to edit…" : "Cancelling…") : isSending ? "Sending now…" : label}</span>
-      <QueuedButtons>
-        {entry.state === "queued" && !isSending && message && !edit && canEditQueued(message) && (
-          <QueuedButton label="Edit" onClick={() => void startQueuedEdit(message, entry.botId, user, { kind: "delivery", deliveryId: entry.deliveryId })} />
-        )}
-        <QueuedButton label="Cancel delivery" short="Cancel" onClick={() => void cancel()} disabled={entry.state === "cancelling"} />
-        {sendNow && <QueuedButton tone="strong" label={sendNow.label} short="Send now" hint={sendNow.cost} onClick={() => void forceSend()} disabled={isSending} />}
-      </QueuedButtons>
+    <div className="mt-1 text-right text-caption text-white/80" role="status" data-queued-row="">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {!isSending && <span className={isHold ? undefined : "text-[#e5debe]"} title={isQueued && !isHold ? label : undefined}>{says}</span>}
+        <QueuedButtons>
+          {isQueued && !isSending && !entry.fromOther && message && !edit && canEditQueued(message) && (
+            <QueuedButton label="Edit" onClick={() => void startQueuedEdit(message, entry.botId, user, { kind: "delivery", deliveryId: entry.deliveryId })} />
+          )}
+          {isQueued && !isSending && entry.fromOther && (
+            <QueuedButton label="Hide" hint="Hide until you refresh. It's still delivered."
+              onClick={() => useOrdinaryQueuedDeliveries.getState().hide([messageId, ...(message?.joinedIds ?? [])])} />
+          )}
+          {!isSending && <QueuedButton label="Cancel delivery" short="Cancel" onClick={() => void cancel()} disabled={!isQueued} />}
+          {isQueued && (isSending || sendNow) && <QueuedButton tone="strong" label={isSending ? "Sending…" : sendNow!.label} short={isSending ? undefined : "Send now"} hint={isSending ? undefined : sendNow!.cost}
+            onClick={() => void each((id, delivery) => sendQueuedDeliveryNow(id, delivery.botId, delivery.deliveryId))} disabled={isSending} />}
+          {isQueued && !isSending && !sendNow && <QueuedButtonSpace label="Send now" />}
+        </QueuedButtons>
+      </div>
+      {click?.state === "refused" && isQueued && <p className="mt-1">{click.text}</p>}
     </div>
   );
+}
+
+/** A message sent on with Send now, inside the reply it was sent to. */
+export function SendNowOutcome({ click }: { click: SendNowClick }) {
+  if (click.state === "refused") return null;
+  const sent = click.state === "sent";
+  return <div className={`mt-1 px-1 text-right text-caption ${sent ? "text-emerald-200" : "text-white/80"}`} role="status">{sent ? "Sent to the running reply" : "Sending…"}</div>;
 }

@@ -31,7 +31,7 @@ const settle = async () => { await act(async () => { await new Promise(resolve =
 const emit = (type: string, detail: object) => win.dispatchEvent(new win.CustomEvent(type, { detail }));
 type Body = { botId: string; user_message_id: string; assistant_message_id: string; messages: { content: string }[] };
 
-async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>) {
+async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>, answer?: () => Response) {
   const { createRoot } = await import("react-dom/client");
   const bot = `task2048-${randomUuid()}`;
   const host = document.createElement("div"); document.body.append(host);
@@ -45,6 +45,7 @@ async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>) {
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === "/api/chat" && init?.method === "POST") {
       requests.push(JSON.parse(String(init.body)));
+      if (answer) return answer();
       return new Response(new ReadableStream<Uint8Array>({ start(controller) { pipes.push(controller); } }), {
         headers: { "Content-Type": "text/event-stream" },
       });
@@ -221,4 +222,24 @@ test("safety timeout releases only its own lock, removes observers and never ret
   reset.onDelivery({ ok: true, kind: "complete" });
   assert.equal(isComposerSubmitPending("expiry-bot"), true, "late receipt cannot release a newer request");
   next();
+});
+
+const inStream = (warning: string) => () => new Response(
+  `data: ${JSON.stringify({ object: "service.warning", warnings: [`request_failed: ${warning}`] })}\n\n`,
+  { headers: { "Content-Type": "text/event-stream" } });
+for (const [name, answer, result] of [
+  ["the thread is gone", () => new Response('LLM Error: {"detail":"Session deleted"}', { status: 410 }), false],
+  ["a side chat is running", () => Response.json({ detail: "side_running" }, { status: 409 }), false],
+  ["a hold, by status", () => Response.json({ detail: "system_held: restart" }, { status: 409 }), false],
+  ["a hold, inside the reply", inStream("system_held: restart"), false],
+  ["a server error, which may have run it", () => new Response("", { status: 500 }), undefined],
+] as const) test(`a command's sender hears whether it was refused before running: ${name}`, async (t) => {
+  t.mock.method(console, "error", noop);
+  const f = await fixture(t, undefined, answer);
+  try {
+    let sent: unknown = "waiting";
+    await act(async () => { sent = await f.send()("/compact keep the plan", { confirm: true }); });
+    assert.equal(f.requests.length, 1);
+    assert.equal(sent, result);
+  } finally { await f.dispose(); }
 });

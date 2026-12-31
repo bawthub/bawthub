@@ -57,6 +57,10 @@ services:
       - --providers.file.watch=true
       - --ping=true
       - --log.level=WARN
+      # Traefik's version check is on unless turned off, and gives Traefik Labs
+      # this network's public address (docs/PRIVACY.md).
+      - --global.checkNewVersion=false
+      - --global.sendAnonymousUsage=false
       # Long-lived SSE and voice WebSockets: no idle cut-off on reads.
       - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
     ports:

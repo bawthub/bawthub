@@ -1,5 +1,6 @@
 "use client";
 
+import { SecretField } from "@/lib/ui/SecretField";
 import { confirmAction } from "@/lib/ui/confirmAction";
 import clsx from "clsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -184,9 +185,8 @@ export function ApiKeyFlow({
         </a>
       )}
       <div className="flex items-center gap-2">
-        <input
+        <SecretField
           id={`provider-key-${providerId}`}
-          type="password"
           value={key}
           onChange={(e) => setKey(e.target.value)}
           onKeyDown={(e) => {
@@ -194,8 +194,6 @@ export function ApiKeyFlow({
           }}
           placeholder={`paste ${credentialLabel.toLowerCase()}`}
           aria-label={credentialLabel}
-          autoComplete="off"
-          spellCheck={false}
           disabled={saving}
           className="min-h-11 min-w-0 flex-1 rounded-md border border-white/15 bg-white/5 px-2 font-mono text-reading text-white/90 placeholder:text-white/25 focus:border-cyan-400/40 focus:outline-none disabled:opacity-50"
         />
@@ -293,15 +291,12 @@ export function EndpointFlow({
       {takesKey && <label htmlFor={`provider-key-${providerId}`} className="block pt-1 text-body text-white/75">{credentialLabel}</label>}
       {takesKey && credentialHelp && <p className="text-body leading-6 text-white/60">{credentialHelp}</p>}
       <div className="flex items-center gap-2">
-        {takesKey && <input
+        {takesKey && <SecretField
           id={`provider-key-${providerId}`}
-          type="password"
           value={key}
           onChange={(e) => setKey(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
           placeholder="leave empty if not needed"
-          autoComplete="off"
-          spellCheck={false}
           disabled={saving}
           className={field}
         />}

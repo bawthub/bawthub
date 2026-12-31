@@ -2,7 +2,8 @@
 
 import { refreshSavingEntries } from "./chat/responseAudio/responseAudioStore";
 import { useEffect, useMemo } from "react";
-import { useBots } from "@/lib/useBots";
+import { useQueryClient } from "@tanstack/react-query";
+import { applyBotProfileChanged, useBots } from "@/lib/useBots";
 import { useChatStore } from "./chat/useChatStore";
 import { fetchRunningTurns } from "./chat/turnLogs";
 import { recoveryBotIds } from "./chat/history/longGapRecovery";
@@ -25,6 +26,7 @@ import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
  * chat, voice, and any future consumer just reads the store.
  */
 export default function AppEventStream() {
+  const client = useQueryClient();
   const { bots, isLoading: botsLoading, invalidateBots } = useBots();
   const colorMap = useBotColors();
   const botIds = useMemo(() => bots.map((b) => b.slug), [bots]);
@@ -51,10 +53,9 @@ export default function AppEventStream() {
   useSystemEventHistory(userId);
 
   useEffect(() => {
-    // Profiles are global, unlike turn events. One shared query invalidation
-    // updates every mounted model picker/nav without refetching on a timer.
-    const onProfileChanged = () => { void invalidateBots(); };
-    const offProfileChanged = onAppEvent("app:bot-profile-changed", onProfileChanged);
+    // Profiles are global, unlike turn events. One shared query update
+    // reaches every mounted model picker/nav without refetching on a timer.
+    const offProfileChanged = onAppEvent("app:bot-profile-changed", (detail) => applyBotProfileChanged(client, detail));
     // Reconcile after a disconnected tab missed a change (and at first connect,
     // closing the race between the initial bots fetch and SSE subscription).
     const offTalking = onAppResync(() => { void reconcileBotTalking(); });
@@ -64,7 +65,7 @@ export default function AppEventStream() {
       offTalking();
       offResync();
     };
-  }, [invalidateBots]);
+  }, [client, invalidateBots]);
 
   useEffect(() => {
     let disposed = false;

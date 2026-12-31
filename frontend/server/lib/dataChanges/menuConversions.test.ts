@@ -324,7 +324,7 @@ test("bot-specific pages: Tags and Defaults & tuning move to Bots in a laid-out 
   assert.deepEqual(applyLayoutMoves(after), after);
 });
 
-test("playground: a saved Chat › Playground row moves to Bots after Campus, keeping its label", () => {
+test("playground: a saved Chat › Playground row moves to Media, keeping its label", () => {
   const before = structuredClone(TASK_2174_MAIN_MENU);
   const bots = before.items.find((entry) => entry.id === "main-bots") as MainMenuItemConfig;
   bots.children = bots.children!.filter((entry) => entry.id !== "main-bots-playground");
@@ -333,10 +333,11 @@ test("playground: a saved Chat › Playground row moves to Bots after Campus, ke
   const after = migrateSavedMenu("main", before);
   const botsAfter = after.items.find((entry) => entry.id === "main-bots") as MainMenuItemConfig;
   assert.deepEqual(botsAfter.children!.map(keyOf), [
-    "bots", "bots.campus", "bots.playground", "bots.tags", "bots.tuning",
+    "bots", "bots.campus", "bots.tags", "bots.tuning",
     "bots.prompts", "bots.memory", "bots.skills",
   ]);
-  assert.equal((botsAfter.children![2] as MainMenuItemConfig).label, "Gifts");
+  const playground = find(after, "main-studio").children!.find((entry) => keyOf(entry) === "bots.playground") as MainMenuItemConfig;
+  assert.equal(playground.label, "Gifts");
   assert.ok(!JSON.stringify(after.items.find((entry) => entry.id === "main-chat")).includes("playground"));
   assert.deepEqual(migrateSavedMenu("main", after), after);
 });

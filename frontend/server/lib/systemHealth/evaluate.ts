@@ -5,7 +5,8 @@ import { coerceHealthStatus, worstStatus, type HealthCheckChild, type HealthChec
 import { formatDurationWords, formatOverdueWords } from "@/lib/dates";
 import { DEFAULT_HEALTH_CHECKS, defaultHealthChecks } from "./defaults";
 
-export type Verdict = { status: HealthStatus; reason: string | null; advisory?: boolean; children?: HealthCheckChild[]; containers?: HealthContainer[]; provider?: ProviderCheckDetail; lastActivityAt?: string | null };
+/** `unobserved`: this run learned nothing about the check, so it is neither a failure nor a recovery. */
+export type Verdict = { status: HealthStatus; reason: string | null; unobserved?: boolean; advisory?: boolean; children?: HealthCheckChild[]; containers?: HealthContainer[]; provider?: ProviderCheckDetail; lastActivityAt?: string | null };
 
 export function evaluateContainer(state: OpsContainerState | null): Verdict {
   if (!state) return { status: "down", reason: "container not found" };
@@ -190,10 +191,12 @@ export const PROVIDER_CHECK_SLUG_PREFIX = "provider.";
  * A provider's own report → a check verdict. `offline` (a self-hosted server
  * that's switched off) is not an action item, so it stays `ok` with an
  * "Offline" reason; `unconfigured` likewise. Broken credentials are `down`,
- * expiring ones `degraded` and `advisory` (a warning, not a failure).
+ * expiring ones `degraded` and `advisory` (a warning, not a failure). One the
+ * report leaves out is unobserved: a list read during a restart can be partial,
+ * and a provider that is really gone loses its row (removeGoneProviderChecks).
  */
 export function evaluateProvider(entry: ProviderCheckDetail | undefined): Verdict {
-  if (!entry) return { status: "degraded", reason: "provider not reported by llm-bawt" };
+  if (!entry) return { status: "ok", reason: "Not reported by llm-bawt", unobserved: true };
   const detail = entry.detail ? `: ${entry.detail}` : "";
   switch (entry.state) {
     case "ok": return { status: "ok", reason: null, provider: entry };

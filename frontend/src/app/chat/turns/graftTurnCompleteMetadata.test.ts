@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
 import { applyTurnCompleteMetadata } from "./graftTurnCompleteMetadata";
+import { normalizeMessageAuthor } from "../messageAuthor";
 import { useChatStore } from "../useChatStore";
 
 // TASK-661: the changed-file summary (and token usage) must graft onto the
@@ -107,3 +108,26 @@ test("live completion stamps display time even without token usage", () => {
   assert.equal(assistant?.timestamp, 100.001);
   assert.equal(assistant?.completedAt, 520);
 });
+
+const APP = { entity_type: "system", entity_id: "bawthub", status: "canonical", display_name: "BawtHub", color: "slate" };
+
+for (const committedFirst of [true, false]) {
+  test(`TASK-4791: a line the app wrote is shown as the app's (reply ${committedFirst ? "before" : "after"} the end event)`, () => {
+    const botId = `test-app-line-${committedFirst}`;
+    useChatStore.setState({ bots: {}, turnCompletions: {} });
+    const store = useChatStore.getState();
+    const bot = normalizeMessageAuthor({ entity_type: "bot", entity_id: botId, display_name: "Sample" });
+    const reply = { id: "a1", role: "assistant" as const, content: "⚠️ Turn failed", author: bot, timestamp: 101 };
+    store.setMessages(botId, [{ id: "u1", role: "user", content: "hi", timestamp: 100 }]);
+    store.setTurnMessageMapping(botId, "turn-1", "u1");
+    if (committedFirst) store.upsertMessage(botId, reply);
+    applyTurnCompleteMetadata({
+      _type: "turn_complete", turn_id: "turn-1", bot_id: botId, user_id: "operator", status: "error",
+      assistant_message_id: "a1", assistant_author: APP, ts: 102,
+    });
+    if (!committedFirst) store.upsertMessage(botId, reply);
+    const shown = useChatStore.getState().getBotState(botId).messages.find((message) => message.id === "a1");
+    assert.equal(shown?.author?.displayName, "BawtHub");
+    assert.equal(shown?.author?.entityType, "system");
+  });
+}

@@ -3,9 +3,8 @@
 import { create } from "zustand";
 import { capEntries } from "@/lib/capEntries";
 import { hasLockedReader } from "./viewport/lockedReaders";
-import type { ToolActivityCall, SubagentInfo } from "./activity/agentActivity";
 import { mergeSubagent } from "./activity/subagentUsage";
-import { upsertStreamingToolCall, mergeActivityCalls, mergeToolStatus, resolveToolStatus, interruptTerminalToolCalls } from "./activity/agentActivity";
+import { type ToolActivityCall, type SubagentInfo, upsertStreamingToolCall, mergeActivityCalls, mergeToolStatus, resolveToolStatus, interruptTerminalToolCalls } from "./activity/agentActivity";
 import { isUnresolvedTurnBucket } from "./activity/orphanActivity";
 import { mergeToolResultMeta } from "./activity/toolResultApi";
 import type { ChangedFilesSummary } from "./changedFiles/types";
@@ -25,6 +24,7 @@ export type { Message, MessageAttachment, TokenUsage } from "./messageTypes";
 export { imageAttachments } from "./messageTypes";
 import { deduplicateMessages, sortMessages } from "./history/messageMerge";
 import { toEpochSeconds } from "@/lib/dates";
+import { toolHostIds } from "./assistantFollowUps";
 export { deduplicateMessages, sortMessages } from "./history/messageMerge";
 
 export interface BotChatState {
@@ -459,7 +459,7 @@ function decayBot(bot: BotChatState, botId: string): BotChatState {
 
   // Keep the newest DECAY_KEEP_COUNT messages (tail of the sorted array).
   const trimmed = bot.messages.slice(-DECAY_KEEP_COUNT);
-  const retainedIds = new Set(trimmed.map((m) => m.id).filter(Boolean));
+  const retainedIds = toolHostIds(trimmed);
 
   // GC activityByMessageId — drop entries for evicted messages.
   let activity = bot.activityByMessageId;

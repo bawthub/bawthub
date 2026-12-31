@@ -14,6 +14,7 @@ import {
   normalizeCardBody,
   parseCardMessage,
   type CardAppStyles,
+  type EmojiFont,
   type HtmlCardMode,
 } from "./document";
 import { browserNormalizeDeps } from "./browserDeps";
@@ -32,6 +33,8 @@ export interface HtmlSandboxFrameProps {
   style?: React.CSSProperties;
   /** Trusted parent CSS for `styles="app"` cards (TASK-1981). */
   appStyles?: CardAppStyles | null;
+  /** The site's emoji font, when the card shows emoji (TASK-4764). */
+  emojiFont?: EmojiFont | null;
   onReady?: () => void;
   onResize?: (height: number) => void;
   onRuntimeError?: (code: "runtime-error" | "unhandled-rejection") => void;
@@ -39,7 +42,7 @@ export interface HtmlSandboxFrameProps {
 
 const RESIZE_MIN_INTERVAL_MS = 100; // <= 10 accepted resizes per second
 
-export function HtmlSandboxFrame({ source, mode, title, className, style, appStyles = null, onReady, onResize, onRuntimeError }: HtmlSandboxFrameProps) {
+export function HtmlSandboxFrame({ source, mode, title, className, style, appStyles = null, emojiFont = null, onReady, onResize, onRuntimeError }: HtmlSandboxFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   // A fresh instance per (source, mode) mount; stale frames' messages never match.
   const instance = useMemo(() => newInstanceId(), [source, mode]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -47,8 +50,8 @@ export function HtmlSandboxFrame({ source, mode, title, className, style, appSty
     // No DOM parser (SSR/tests): render no frame rather than an unsanitized one.
     if (typeof DOMParser === "undefined" || typeof window === "undefined") return null;
     const body = normalizeCardBody(source, mode, browserNormalizeDeps);
-    return buildCardDocument({ body, mode, instance, parentOrigin: window.location.origin, appStyles });
-  }, [source, mode, instance, appStyles]);
+    return buildCardDocument({ body, mode, instance, parentOrigin: window.location.origin, appStyles, emojiFont });
+  }, [source, mode, instance, appStyles, emojiFont]);
 
   const callbacks = useRef({ onReady, onResize, onRuntimeError });
   useLayoutEffect(() => {

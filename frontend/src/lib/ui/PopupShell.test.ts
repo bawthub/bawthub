@@ -61,6 +61,7 @@ const otherViewportSurfaces: Record<string, string> = {
   "chat/CallMenu.tsx": "Anchored call options menu; shared ViewportOverlay owns Escape, backdrop and focus return",
   "chat/ComposerMenuSections.tsx": "Anchored status actions (touch sheet moved from StatusActionsPopover)",
   "chat/QuestionPicker.tsx": "Full-screen question picker, not a content popup; shared ViewportOverlay portals to body",
+  "chat/PageHandoffCard.tsx": "A site's page, live and full screen to answer its human check, not a content popup; shared ViewportOverlay portals to body",
   "chat/FloatingReasoningOverlay.tsx": "Floating read-only reasoning layer",
   "chat/ImageLightbox.tsx": "Image lightbox, not a content popup",
   "diffs/DiffOverlay.tsx": "Shared specialized diff/full-file shell: full-height phone document with orientation-aware layout and focus trap",

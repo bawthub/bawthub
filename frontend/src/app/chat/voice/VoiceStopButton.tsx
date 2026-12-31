@@ -9,8 +9,11 @@
  * and so does a paused reply: play is what its own button offers (TASK-4196).
  */
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Play, Square, Volume2, VolumeX } from "lucide-react";
+import AnchoredPopover from "@/lib/ui/AnchoredPopover";
+import { VolumeSlider } from "./VolumeSlider";
+import { useSecondaryPress } from "./useSecondaryPress";
 import { isSettledStopPress } from "../turns/stopGuard";
 import { onAppResync } from "@/lib/appResync";
 import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voicePlaybackStore";
@@ -43,27 +46,73 @@ export function VoiceStopControl({ playing, onStop, layoutKey, muteBot, shortcut
   );
 }
 
-/** Idle slot for a bot with Speak on: grey speaker, tap to mute on this device (slashed). */
+/**
+ * Idle slot for a bot with Speak on: grey speaker, tap to mute on this device
+ * (slashed). Right-click or hold opens the volume, which is the account's.
+ */
 function SpeakerMuteToggle({ bot }: { bot: string }) {
-  const { enabled } = useChatVoicePrefs(bot);
+  const { enabled, volume, setVolume } = useChatVoicePrefs(bot);
   const muted = useSpeakerMuted(bot);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const sliderRef = useRef<HTMLInputElement>(null);
+  // Opened from the keyboard, the slider takes focus; a mouse or finger leaves
+  // it in the message box, so a phone's keyboard doesn't drop.
+  const [opened, setOpened] = useState<"pointer" | "keyboard" | null>(null);
+  const onOpenChange = useCallback((open: boolean) => {
+    setOpened(open ? (document.activeElement === buttonRef.current ? "keyboard" : "pointer") : null);
+  }, []);
+  // The popover sits over the draft, so the first edit in this composer closes
+  // it. The slider is portaled out of the composer, so its own input isn't one.
+  useEffect(() => {
+    const composer = opened ? buttonRef.current?.closest("[data-composer-root]") : null;
+    if (!composer) return;
+    const close = () => setOpened(null);
+    composer.addEventListener("input", close);
+    composer.addEventListener("paste", close);
+    return () => {
+      composer.removeEventListener("input", close);
+      composer.removeEventListener("paste", close);
+    };
+  }, [opened]);
+  const setMuted = (value: boolean) => useSpeakerMuteStore.getState().setMuted(bot, value);
+  const press = useSecondaryPress({ onPress: () => setMuted(!muted), open: opened !== null, onOpenChange });
   if (!enabled) return null;
   const label = muted ? "Unmute spoken replies on this device" : "Mute spoken replies on this device";
-  const mute = { muted };
   return (
-    <button
-      type="button"
-      onClick={() => useSpeakerMuteStore.getState().setMuted(bot, !muted)}
-      onMouseDown={(e) => e.preventDefault()}
-      title={label}
-      aria-label={label}
-      aria-pressed={mute.muted}
-      className={`touch-manipulation h-7 w-7 flex-shrink-0 rounded-lg flex items-center justify-center transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 ${mute.muted ? "text-rose-300/80 hover:bg-white/5" : "text-white/45 hover:text-white/75 hover:bg-white/5"}`}
-    >
-      {mute.muted
-        ? <VolumeX aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
-        : <Volume2 aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />}
-    </button>
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        {...press}
+        title={`${label}. Right-click or hold for volume`}
+        aria-label={label}
+        aria-pressed={muted}
+        className={`touch-manipulation select-none h-7 w-7 flex-shrink-0 rounded-lg flex items-center justify-center transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 ${muted ? "text-rose-300/80 hover:bg-white/5" : "text-white/45 hover:text-white/75 hover:bg-white/5"}`}
+      >
+        {muted
+          ? <VolumeX aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+          : <Volume2 aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />}
+      </button>
+      <AnchoredPopover
+        open={opened !== null}
+        onClose={() => setOpened(null)}
+        anchorRef={buttonRef}
+        direction="above"
+        align="center"
+        offset={8}
+        initialFocusRef={opened === "keyboard" ? sliderRef : undefined}
+        className="floating-glass-surface select-none w-64 rounded-xl border px-3"
+      >
+        <div role="dialog" aria-label="Volume">
+          <VolumeSlider
+            inputRef={sliderRef}
+            volume={volume}
+            muted={muted}
+            onChange={(value) => { if (muted) setMuted(false); setVolume(value); }}
+          />
+        </div>
+      </AnchoredPopover>
+    </>
   );
 }
 

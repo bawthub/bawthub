@@ -46,6 +46,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   // TASK-2942: bot secrets only; the shared auth-secrets route never gets the bearer.
   assert.equal(operatorRoute("GET", "/v1/internal/bot-secrets"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/internal/bot-secrets/api-key"), "admin");
+  assert.equal(operatorRoute("PATCH", "/v1/internal/bot-secrets/api-key"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/internal/bot-secrets/api-key"), "admin");
   // TASK-3871: the one route that returns a value has its own, stricter scope.
   assert.equal(operatorRoute("POST", "/v1/internal/bot-secrets/api-key/reveal"), "reveal");

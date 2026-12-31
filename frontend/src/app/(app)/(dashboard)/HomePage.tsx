@@ -1,8 +1,8 @@
 /**
  * Vite SPA wrapper for the dashboard home page.
  *
- * The SPA renders HomeClient directly; navigation and favorites come from
- * the shared database-backed navigation payload.
+ * The SPA renders HomeClient directly; navigation comes from the
+ * shared database-backed navigation payload.
  */
 
 import PageShell from "@/app/_components/PageShell";

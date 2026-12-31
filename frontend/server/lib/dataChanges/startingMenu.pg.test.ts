@@ -122,3 +122,21 @@ test("a menu saved before the default listed Phone app gets it, and pages an adm
   const { main } = await store.loadNavigationPayload("owner");
   assert.deepEqual(main, { items: without(DEFAULT_MAIN_MENU.items, ["settings.context", "settings.secrets"]) });
 });
+
+test("TASK-4968: a saved Playground row under Bots moves to Media once, name kept; one put elsewhere stays", { skip }, async () => {
+  const row = { id: "main-bots-playground", target: { kind: "DESTINATION" as const, destinationKey: "bots.playground" }, label: "Gifts" };
+  const placed = (parent: string): MainMenuEntryConfig[] => structuredClone(DEFAULT_MAIN_MENU.items).map((item) => {
+    const children = (item.children ?? []).filter((child) => child.id !== row.id);
+    return { ...item, children: item.id === parent ? [...children, row] : children } as MainMenuEntryConfig;
+  });
+  const { movePlaygroundToMedia } = await import("./mediaMenu");
+  for (const [before, after] of [["main-bots", "main-studio"], ["main-chat", "main-chat"], ["none", "none"]] as const) {
+    await prisma.navConfig.deleteMany();
+    await saveHome(DEFAULT_HOME_MENU, currentSeenKeys());
+    await prisma.navConfig.create({ data: { menuKey: "main", version: 5, seenKeys: currentSeenKeys() } });
+    for (const data of menuItemRows("main", { items: placed(before) } as typeof DEFAULT_MAIN_MENU)) await prisma.navMenuItem.create({ data });
+    await prisma.$transaction(movePlaygroundToMedia);
+    const rows = await prisma.navMenuItem.findMany({ where: { menuKey: "main", destinationKey: "bots.playground" } });
+    assert.deepEqual(rows.map(({ parentId, label }) => [parentId, label]), after === "none" ? [] : [[after, "Gifts"]], before);
+  }
+});

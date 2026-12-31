@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
-import { onAppEvent } from "@/lib/appEvents";
+import { useCallback, useState } from "react";
 
 export function useThreadSwitcherControl() {
   const [open, setOpen] = useState(false);
@@ -14,16 +13,6 @@ export function useThreadSwitcherControl() {
     setOpen(false);
     setInitialBot(null);
   }, []);
-
-  useEffect(() => {
-    return onAppEvent("app:open-thread-switcher", (detail, event) => {
-      // Acknowledge the request so openThreadSwitcher() reports it handled and
-      // external callers (bot rail on non-chat pages) skip their navigation
-      // fallback.
-      event.preventDefault();
-      show(detail?.botId);
-    });
-  }, [show]);
 
   return { open, initialBot, show, close };
 }

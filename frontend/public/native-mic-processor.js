@@ -1,10 +1,13 @@
-// TASK-3383: plays the phone app's native mic frames (posted as Float32Array at
-// the context's rate) into the audio graph, so the call's Opus recorder can
+// TASK-3383: plays the phone app's native mic frames (posted as { samples, early },
+// a Float32Array at the context's rate) into the audio graph, so the call's Opus recorder can
 // encode them like a getUserMedia stream. Silence while no frame is queued.
 //
 // Sound queues up while the page's audio is stopped or still being built. Played
 // as is, the whole call would stay that far behind (TASK-4536), so once more than
 // BEHIND_S is queued its quiet frames are skipped: the words are kept, the pauses not.
+//
+// `early`: said before the page's audio first ran. However much that is, it is the
+// start of the call and none of it is dropped (TASK-4805).
 const BEHIND_S = 0.25;
 /** Peak below this is a pause; talking is at least twice as loud (BARGE_IN_MIN_LEVEL). */
 const QUIET = 0.01;
@@ -14,7 +17,9 @@ class NativeMicProcessor extends AudioWorkletProcessor {
     super();
     this.queue = [];
     this.offset = 0;
-    this.port.onmessage = ({ data: samples }) => {
+    // The most that stays queued; a stalled page shouldn't replay old speech late.
+    this.limit = sampleRate;
+    this.port.onmessage = ({ data: { samples, early } }) => {
       this.queue.push({ samples, quiet: samples.every((s) => Math.abs(s) < QUIET) });
       let queued = -this.offset;
       for (const f of this.queue) queued += f.samples.length;
@@ -28,8 +33,10 @@ class NativeMicProcessor extends AudioWorkletProcessor {
         if (this.queue[i].quiet && this.queue[i + 1].quiet) drop(i);
         else i++;
       }
-      // Keep at most ~1 s queued; a stalled page shouldn't replay old speech late.
-      while (this.queue.length > 1 && queued > sampleRate) drop(0);
+      // Until the page has caught up with an early start, what is said now queues behind it.
+      if (early) this.limit = queued + sampleRate;
+      else if (queued <= BEHIND_S * sampleRate) this.limit = sampleRate;
+      while (this.queue.length > 1 && queued > this.limit) drop(0);
     };
   }
 

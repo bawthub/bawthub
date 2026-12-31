@@ -12,12 +12,12 @@ import { useBots } from "@/lib/useBots";
  * bot and switches which bot's data the page is viewing, grouped into Chatbots
  * / Agents. All dropdown look/behavior lives in BotSelect.
  */
-export default function BotSelectorChip({ value, onChange, includeInactive = false }: {
-  value?: string; onChange?: (botId: string) => void; includeInactive?: boolean;
+export default function BotSelectorChip({ value, onChange }: {
+  value?: string; onChange?: (botId: string) => void;
 } = {}) {
   const selectedBot = useAppStore((s) => s.selectedBot);
   const setSelectedBot = useSetSelectedBot();
-  const { bots } = useBots({ includeInactive });
+  const { bots } = useBots();
 
   return (
     <BotSelect

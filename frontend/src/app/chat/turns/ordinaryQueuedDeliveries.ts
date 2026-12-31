@@ -12,10 +12,12 @@ export interface QueuedDelivery {
   failedAt?: number;
   /** TASK-1676: why it waits; null = unknown (keeps the turn wording). */
   waitReason: WaitReason | null;
-  /** TASK-4004: from a bot or the system, not the user: label only, no controls. */
+  /** TASK-4004: from a bot or the system, not the user: never theirs to edit. */
   fromOther?: boolean;
   /** TASK-4004: going into the running turn at its next step, not after the turn. */
   steering?: boolean;
+  /** TASK-4901: waiting neighbours with the same key are drawn as one; null keeps its own bubble. */
+  joinKey?: string | null;
 }
 
 interface QueuedDeliveriesState {
@@ -23,7 +25,7 @@ interface QueuedDeliveriesState {
   /** `waitReason` undefined = this source has no reason; a known one stands. */
   queued: (messageId: string, botId: string, deliveryId: string, waitReason?: WaitReason | null) => void;
   /** TASK-4004: a message from a bot or the system that is still waiting. */
-  held: (messageId: string, botId: string, deliveryId: string, steering: boolean, waitReason?: WaitReason | null) => void;
+  held: (messageId: string, botId: string, deliveryId: string, steering: boolean, waitReason?: WaitReason | null, joinKey?: string | null) => void;
   cancelling: (messageId: string, deliveryId: string) => void;
   retryCancel: (messageId: string, deliveryId: string) => void;
   retire: (messageId: string, deliveryId: string) => void;
@@ -34,6 +36,9 @@ interface QueuedDeliveriesState {
   /** TASK-3406: why the composer couldn't steer this send (a steer refusal detail). */
   steerRefusals: Record<string, string>;
   noteSteerRefusal: (messageId: string, refusal: string) => void;
+  /** TASK-4967: waiting messages the reader hid, until reload. Their deliveries go on as they were. */
+  hidden: ReadonlySet<string>;
+  hide: (messageIds: string[]) => void;
 }
 
 /** HTTP receipt owns the inline queue affordance; lifecycle events retire it.
@@ -41,6 +46,8 @@ interface QueuedDeliveriesState {
 export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) => ({
   messages: {},
   steerRefusals: {},
+  hidden: new Set(),
+  hide: (messageIds) => set((store) => ({ hidden: new Set([...store.hidden, ...messageIds]) })),
   noteSteerRefusal: (messageId, refusal) => set((store) => (
     store.steerRefusals[messageId] === refusal ? store
       : { steerRefusals: { ...store.steerRefusals, [messageId]: refusal } })),
@@ -53,12 +60,12 @@ export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) =
     }
     return { messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "queued", waitReason: waitReason ?? null } } };
   }),
-  held: (messageId, botId, deliveryId, steering, waitReason) => set((store) => {
+  held: (messageId, botId, deliveryId, steering, waitReason, joinKey = null) => set((store) => {
     const prior = store.messages[messageId]?.deliveryId === deliveryId ? store.messages[messageId] : undefined;
     const reason = waitReason === undefined ? prior?.waitReason ?? null : waitReason;
-    if (prior?.fromOther && prior.steering === steering && sameWaitReason(prior.waitReason, reason)) return store;
+    if (prior?.fromOther && prior.steering === steering && prior.joinKey === joinKey && sameWaitReason(prior.waitReason, reason)) return store;
     return { messages: { ...store.messages,
-      [messageId]: { botId, deliveryId, state: "queued", fromOther: true, steering, waitReason: reason } } };
+      [messageId]: { botId, deliveryId, state: !steering && prior?.state === "cancelling" ? "cancelling" : "queued", fromOther: true, steering, waitReason: reason, joinKey } } };
   }),
   cancelling: (messageId, deliveryId) => set((store) => {
     const prior = store.messages[messageId];

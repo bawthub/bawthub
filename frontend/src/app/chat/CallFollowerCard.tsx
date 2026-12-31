@@ -5,7 +5,7 @@
  * (TASK-3046 capsule, TASK-3044 live message). Anywhere else the call shows in
  * the top bar, never floating over the page; popped out, this card is the
  * window's content. Mounted once by the app layout, it also owns the pop-out's
- * lifecycle and answers the bot's call_settings requests. Prop-free: it reads the call state itself.
+ * lifecycle. Prop-free: it reads the call state itself.
  */
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -22,7 +22,6 @@ import { chatAuthorPresentation } from "./messageAuthor";
 import { useViewerAuthor } from "./useViewerAuthor";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { useCallVolumeSync } from "./callSettings";
-import CallSettingRequests from "./CallSettingRequests";
 import { getPalette } from "@/lib/botColorUtils";
 import { DroppedUtterance } from "./CallDroppedUtterance";
 
@@ -68,12 +67,7 @@ export function CallFollowerCard() {
   useLayoutEffect(() => () => dockCall(), []);
   // TASK-3048: while the call is live, the browser may lift it into its own window when the tab is hidden.
   useAutoPopOut(live);
-  return (
-    <>
-      <CallSettingRequests />
-      {bot && controls && popWin && createPortal(<FollowerCardBody bot={bot} />, popWin.document.body)}
-    </>
-  );
+  return bot && controls && popWin ? createPortal(<FollowerCardBody bot={bot} />, popWin.document.body) : null;
 }
 
 /** The viewer's own author and bubble colours, so live words look as they will in the chat. */

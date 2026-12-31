@@ -71,11 +71,10 @@ export function TaskRoles({ task, worker, editable, onChoose }: {
     {
       value: AUTOMATIC,
       label: "Automatic",
-      description: task.status === "REVIEW" ? "Choose a replacement during review." : "Clear the name. A coordinator still checks.",
-      disabled: task.status === "REVIEW",
+      description: "Whoever has the fewest open cards.",
     },
   ];
-  const sentence = coordinatorStatus(task.status, current ? nameOf(current) : null);
+  const sentence = coordinatorStatus(task.status, current ? nameOf(current) : null, Boolean(task.agentBotId));
 
   return (
     <section className="@container">

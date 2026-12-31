@@ -1,7 +1,7 @@
 import type { OpsJob } from "@/lib/opsApi";
 import { cardOf, isAnnouncedRestartJob } from "./announcedRestart";
 import { heldMessagesDetail } from "./heldMessages";
-import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal, waitingForCall } from "./liveOpsJobs";
+import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, locksMessaging, operationTerminal, waitingForCall } from "./liveOpsJobs";
 import { isRestartOperation, restartPhrase, restartTarget } from "./restartNames";
 import { formatClock } from "@/lib/format";
 
@@ -24,6 +24,8 @@ export type OpsStripRow = {
   /** Why a "waiting" row isn't running: it is queued for a free slot, or
    * holds until a live call ends (never dispatched yet). */
   waitingFor: "slot" | "call" | null;
+  /** Stops messages to bots in general, so it shows in yellow (TASK-4971). */
+  locks: boolean;
   requester: string;
   card: string | null;
   /** Repo plus the job's own args (suite, short commit, target, version). */
@@ -77,6 +79,7 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
     error: terminal && error ? error : null,
     tone: waitingFor ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
     waitingFor,
+    locks: locksMessaging(job),
     requester: requesterOf(job),
     card: cardOf(job),
     detail: opsJobDetail(job),

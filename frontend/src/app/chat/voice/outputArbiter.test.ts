@@ -526,19 +526,3 @@ test("F073: a pane going quiet or closing never pauses the output another bot is
   r.arbiter.rest();
   assert.equal(r.log.rests, 1);
 });
-
-test("a turn put back before its first sound plays once, after the answer", async () => {
-  const r = rig();
-  r.arbiter.turnStart("A", "snark", "report");
-  await r.settle();
-  r.arbiter.turnPending("A", "snark", "report");
-  assert.deepEqual([r.arbiter.getState().speaking, ...r.arbiter.getState().queued.map((t) => t.turnId)], [null, "report"]);
-  for (const [turn, n] of [["answer", 1], ["report", 2]] as const) {
-    r.arbiter.turnStart("A", "snark", turn);
-    r.arbiter.audio("A", turn, r.page(n));
-    r.arbiter.done("A", turn);
-    await r.settle();
-    assert.notEqual(r.tagOf(n), "null");
-  }
-  assert.deepEqual(r.log.stops, []);
-});

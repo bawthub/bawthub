@@ -15,7 +15,7 @@ const MODELS = [
 ];
 const models = () => MODELS;
 
-function fakeDb(opts: { pref?: string; active?: string } = {}) {
+function fakeDb(opts: { pref?: string; active?: string; pins?: Record<string, string> } = {}) {
   const upsert = mock.fn(async (_args: unknown) => ({}));
   const savePref = mock.fn(async (_args: { update: { value: string } }) => ({}));
   const db = {
@@ -24,26 +24,30 @@ function fakeDb(opts: { pref?: string; active?: string } = {}) {
       upsert,
     },
     avatarSettingsPreset: { findMany: async (q: { where: { modelPath: string } }) => PRESETS.filter((p) => p.modelPath === q.where.modelPath) },
-    userPreference: { findUnique: async () => (opts.pref === undefined ? null : { value: opts.pref }), upsert: savePref },
+    userPreference: {
+      findUnique: async (q: { where: { entityId_key: { key: string } } }) => {
+        const value = q.where.entityId_key.key === "avatar-bot-pins" ? opts.pins && JSON.stringify(opts.pins) : opts.pref;
+        return value === undefined ? null : { value };
+      }, upsert: savePref },
   };
   const tx = { ...db, $executeRaw: async () => 0 };
   return { db: { ...db, $transaction: (run: (t: typeof tx) => unknown) => run(tx) } as never, upsert, savePref };
 }
 const SHOWN = { pref: '"/models/sample.vrm"' };
 function publisher() {
-  return { model: mock.fn(async (_user: string, _path: string) => {}), preset: mock.fn(async (_evt: Record<string, unknown>) => {}) };
+  return { model: mock.fn(async (_user: string, _path: string | null, _only?: object) => {}), preset: mock.fn(async (_evt: Record<string, unknown>) => {}) };
 }
 
 describe("bot avatar presets (TASK-3460)", () => {
   it("lists the avatars, the one shown, its presets with descriptions and the active one", async () => {
-    assert.deepEqual(await listBotPresets("u", fakeDb({ ...SHOWN, active: "p2" }).db, models), {
+    assert.deepEqual(await listBotPresets("u", "b", fakeDb({ ...SHOWN, active: "p2" }).db, models), {
       avatar: "MossFox", avatars: MODELS.map((m) => m.name),
       presets: [{ name: "Sweater", description: "grey sweater, jeans" }, { name: "Dress" }], active: "Dress",
     });
   });
 
   it("still lists the avatars when none is chosen yet", async () => {
-    const out = await listBotPresets("u", fakeDb().db, models);
+    const out = await listBotPresets("u", "b", fakeDb().db, models);
     assert.equal(out.avatar, null);
     assert.equal(out.avatars.length, MODELS.length);
   });
@@ -111,5 +115,31 @@ describe("changing the avatar by name (TASK-4510)", () => {
       await assert.rejects(changeBotAvatar("u", "b", change, db, publish, models), error);
       assert.equal(savePref.mock.callCount() + publish.model.mock.callCount(), 0);
     }
+  });
+});
+
+describe("a bot with its own avatar pinned (TASK-4741)", () => {
+  const pinned = { pref: '"/models/owl/owl.vrm"', pins: { b: "/models/sample.vrm" } };
+
+  it("lists and dresses the pinned avatar; other bots stay on the default", async () => {
+    assert.equal((await listBotPresets("u", "b", fakeDb(pinned).db, models)).avatar, "MossFox");
+    assert.equal((await listBotPresets("u", "a", fakeDb(pinned).db, models)).avatar, "Night Owl (VRM)");
+    const publish = publisher();
+    await changeBotAvatar("u", "b", { preset: "Dress" }, fakeDb(pinned).db, publish, models);
+    assert.equal(publish.preset.mock.calls[0].arguments[0].modelPath, "/models/sample.vrm");
+  });
+
+  it("wears another avatar just for now: viewers are told, nothing is saved", async () => {
+    const { db, savePref } = fakeDb(pinned);
+    const publish = publisher();
+    const out = await changeBotAvatar("u", "b", { avatar: "Robot (VRM)" }, db, publish, models);
+    assert.equal(out.just_for_now, true);
+    assert.equal(savePref.mock.callCount(), 0);
+    assert.deepEqual(publish.model.mock.calls[0].arguments, ["u", "/models/robot/robot.vrm", { scope: "now", bot: "b" }]);
+  });
+
+  it("falls back to the default when the pinned avatar is gone", async () => {
+    const { db } = fakeDb({ ...pinned, pins: { b: "/models/gone.vrm" } });
+    assert.equal((await listBotPresets("u", "b", db, models)).avatar, "Night Owl (VRM)");
   });
 });

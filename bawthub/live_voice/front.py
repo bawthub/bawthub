@@ -22,6 +22,8 @@ import httpx
 import numpy as np
 
 import bawthub.openai_realtime_api_events as ora
+from bawthub.call_hold import CONVERSATION_QUIET_S
+from bawthub.call_lines import line_scope, save_call_line
 from bawthub.carried_attachments import CarriedAttachments
 from bawthub.connections import service_headers
 from bawthub.constants import SAMPLE_RATE
@@ -49,8 +51,8 @@ from bawthub.llm.llm_utils import (
 from bawthub.llm.spoken_answer import answer_spoken, answer_stream
 from bawthub.llm_client import FAILURES, request_json
 from bawthub.reply import Reply
-from bawthub.tts.call_turns import note_chat_moved_on, release_from_call
-from bawthub.tts.held_turns import held_turn
+from bawthub.tts.call_turns import note_chat_moved_on, release_from_call, turn_of
+from bawthub.tts.held_turns import cut_held, held_turn, position_at
 from bawthub.tts.registry import get_registry
 from bawthub.voice_sessions import voice_sessions
 
@@ -96,6 +98,9 @@ ANSWER_STARTS_SEC = 2.0
 NEWS_WAITS_SEC = 6.0
 # A bot that stops writing this long is working; tell what it has so far.
 REPLY_IDLE_SEC = 0.7
+# A reply is told once it is whole, or it is retold sentence by sentence and never
+# gets short (TASK-4917). One still being written is told so far after this much quiet.
+REPLY_WAITS_SEC = 4.0
 # More of a reply is given once the voice has been quiet this long: the pause
 # between two sentences of one telling.
 NEXT_PART_SEC = 0.35
@@ -105,8 +110,8 @@ TOLD_STARTS_SEC = 1.6
 # long it has been. Then again after each further silence, or the call seems dropped.
 PROGRESS_SEC = 20.0
 MORE_PROGRESS_SEC = 25.0
-# A line that couldn't be saved is tried once more after this.
-SAVE_AGAIN_SEC = 1.0
+# What the bot's steps came to is noted for the voice no oftener than this.
+STEPS_NOTE_SEC = 3.0
 # A session that ends sooner than this isn't opened again.
 MIN_SESSION_SEC = 60.0
 
@@ -118,6 +123,7 @@ REPLACED_NOTE = (
     "wasn't answered."
 )
 WHOLE_NOTE = "That was the whole reply."
+STILL_WRITING_NOTE = "That is the reply so far. The bot is still working on the rest."
 TAKES_OVER_NOTE = (
     "Until now the bot talked to the user in its own voice on this call. From here on "
     "you talk instead. Say nothing until the user speaks. What was said last is "
@@ -145,6 +151,11 @@ _WHOLE = re.compile(r"(?:(?<!\d)\.|[!?])[*_\"'”’)\]]*(?=\s)|[。！？।؟]
 closing: set[asyncio.Task[None]] = set()
 
 
+def bots_pronoun(voice: str | None) -> str:
+    """What a narrator calls a bot that speaks with ``voice``."""
+    return PRONOUNS.get(get_registry().voice_gender(voice) or "", "they")
+
+
 @dataclass
 class Line:
     role: Literal["user", "assistant"]
@@ -155,6 +166,8 @@ class Line:
     after: str = ""
     # The chat message whose reply it tells; "" for words of its own.
     tells: str = ""
+    # The call's own words, not the bot's: said, never kept as its message.
+    from_call: bool = False
     # Its message in the chat, and the live line's words it accounts for.
     id: str = field(default_factory=lambda: f"lv-{uuid.uuid4().hex}")
     items: list[str] = field(default_factory=list)
@@ -232,11 +245,20 @@ class Work:
     # The bot stopped writing, for now or for good.
     paused: bool = False
     ended: bool = False
-    # What the bot is doing, until something is said about it.
+    # What the bot is doing now, the same until something is said about it, and its
+    # steps so far, until the voice knows them.
+    now: str = ""
     doing: str = ""
+    steps: list[str] = field(default_factory=list)
     # The caller cut in: what is left of this stretch isn't said, only noted.
     hushed: bool = False
     unsaid: str = ""
+    # News the caller didn't ask for, until the call has gone quiet.
+    waits: bool = False
+    # Words from before now still to be told: the caller's next message ends it.
+    older: bool = False
+    # Handed over, and not yet accepted or refused: nothing else is told meanwhile.
+    undecided: bool = False
     task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def whole(self) -> int:
@@ -295,6 +317,7 @@ class LiveFront:
         self._space = ""  # came alone, before the words it parts
         self._spoken: Line | None = None
         self._answered_at = 0.0  # when the voice's latest line began
+        self._handed_at = 0.0  # when the last words the bot has came in
         self._last_heard = 0.0
         self._last_words = 0.0  # not counting hums
         # They talked through the longest wait: nothing waits again until a gap.
@@ -317,13 +340,17 @@ class LiveFront:
         self._told_at = 0.0
         self._telling = ""
         self._tells = ""  # the message whose reply that was
+        self._from_call = False  # the call's own line, not the bot's
         self._cut: Cut | None = None
         self._resuming: Cut | None = None
         self._opened = asyncio.Event()
         self._work: set[Work] = set()
+        # The turn whose news was told last, and when.
+        self._news: tuple[str, float] = ("", 0.0)
         # When the latest request began, and its message in the chat.
         self._asked = (0.0, "")
         self._question_id: str | None = None
+        self._began = time.time()
 
     # -- the call's side ---------------------------------------------------
 
@@ -339,26 +366,61 @@ class LiveFront:
 
     async def typed(self, text: str, attachments: bool = True) -> None:
         """The caller typed to the bot; the voice tells the answer."""
+        if self._speaking(GAP_SEC) and not self._stopped and not self._silenced_at:
+            await self._cut_off()
         await self._note(
             f"The user typed this in the chat: {text}\nThe bot has it and is working on it."
         )
         self._begin_work([], text, None, attachments=attachments)
 
-    def opening(self) -> None:
-        """The call was just moved to this bot, which speaks first."""
-        self._begin_work([], "", None, opening=True)
+    def pick_up(self, line: str) -> None:
+        """The call was just moved to this bot: the call says so (TASK-4754)."""
+        self._start(Work(began=time.time()), self._tell_pickup(line))
 
-    def news(self, text: str, started_at: float, turn_id: str) -> None:
-        """Another turn of the bot ended during the call (TASK-3473)."""
+    @property
+    def _working(self) -> bool:
+        """Whether anything is under way, besides news waiting for a quiet call."""
+        return any(not work.waits for work in self._work)
+
+    def in_conversation(self) -> bool:
+        """See :meth:`BawtHubHandler.in_conversation` (TASK-4807)."""
+        return (
+            self._working
+            or self._gate.caller_talking
+            or self._silent_for(self._began) < CONVERSATION_QUIET_S
+        )
+
+    def news(
+        self, text: str, started_at: float, turn_id: str, *, unasked: bool = False
+    ) -> None:
+        """Another turn of the bot finished a bubble, or ended, during the call
+        (TASK-3473, TASK-4963).
+
+        ``unasked``: the caller didn't ask for it, so it waits for a quiet call.
+        """
         user_id, bot_id = self._call.user_id or "", self._call.bot_id or ""
-        held = held_turn(user_id, bot_id, turn_id)
+        turn = turn_of(turn_id)
+        held = held_turn(user_id, bot_id, turn)
         prompt = held.start.get("trigger_message_id") if held is not None else None
-        work = Work(began=started_at, ref=turn_id, prompt=prompt or "")
-        self._start(work, self._tell_news(work, text))
+        work = Work(
+            began=started_at,
+            ref=turn_id,
+            prompt=prompt or "",
+            position=started_at,
+            waits=unasked,
+            older=True,
+        )
+        earlier = [
+            other.task
+            for other in self._work
+            if turn and turn_of(other.ref) == turn and other.task is not None
+        ]
+        self._start(work, self._tell_news(work, text, earlier))
 
     def carry_on(self, cut: Cut, heard: str) -> None:
         """Say the rest of a line the last connection dropped in."""
-        self._start(Work(began=time.time()), self._tell_rest(cut, heard))
+        work = Work(began=time.time(), older=True)
+        self._start(work, self._tell_rest(work, cut, heard))
 
     async def takes_over(self, said: list[dict[str, str]]) -> None:
         """The bot spoke for itself so far; ``said`` is the end of that (TASK-4742)."""
@@ -369,21 +431,57 @@ class LiveFront:
         ]
         await self._note("\n".join([TAKES_OVER_NOTE, *lines]))
 
-    def done_from(self) -> float | None:
-        """Where the bot's own voice can listen from, once there is nothing to finish.
+    def _own_voice_tells(self, work: Work) -> bool:
+        """Whether the bot's own voice, about to take over, says the rest of this.
 
+        Only once the bot has the request: until then its words are still in here.
+        """
+        return (
+            bool(self._call.who_speaks.leaving_since)
+            and bool(work.ref and work.position)
+            and not (work.lines or work.unsent)
+        )
+
+    def _cut_in(self, since: float) -> float | None:
+        """When the caller began the words that end this voice's time on the call.
+
+        It asked to go at ``since``. What they say over it or after it from then on is
+        for the bot's own voice; waiting for an answer here could go on for ever.
+        """
+        after = max(self._answered_at + LATE_WORDS_SEC, since)
+        for line in self._heard:
+            at = line.start if line.start > after else line.last
+            if (
+                at > after
+                and _WORD.search(line.text)
+                and not _HUM.fullmatch(line.text)
+                and (self._silenced_at or not self._speaking(GAP_SEC))
+            ):
+                return min(at, self._silenced_at or at)
+        return self._silenced_at or None
+
+    def done_from(self) -> float | None:
+        """Where the bot's own voice can listen from, once this one can stop.
+
+        Work the bot already has goes along: its own voice says what comes of it.
         From the end of the last line on, what the caller says is for that voice, even
         words that came already.
         """
+        if not self._opened.is_set() or any(
+            not (work.waits or self._own_voice_tells(work)) for work in self._work
+        ):
+            return None
         now = time.time()
+        cut_in = self._cut_in(self._call.who_speaks.leaving_since)
+        if cut_in is not None:
+            start = max(
+                self._answered_at, self._handed_at, cut_in - FIRST_WORDS_BEHIND_SEC
+            )
+            return self._call.audio_received_sec() - max(0.0, now - start)
         quiet_at = max(self._last_loud, self._told_at)
         ends_at = max(self._last_loud + LINE_ENDS_SEC, self._told_at + TOLD_STARTS_SEC)
-        if (
-            self._work
-            or self._silenced_at
-            or not self._opened.is_set()
-            or now < ends_at + CUT_GAP_SEC
-            or (self._heard and self._heard[0].start < quiet_at + LINE_ENDS_SEC)
+        if now < ends_at + CUT_GAP_SEC or (
+            self._heard and self._heard[0].start < quiet_at + LINE_ENDS_SEC
         ):
             return None
         dealt_with = quiet_at + ECHO_SEC
@@ -395,12 +493,20 @@ class LiveFront:
 
     def let_go_of_words(self) -> bool:
         """Forget what the caller just said: the bot's own voice hears it again."""
+        self._save_heard(before=self._answered_at)
         heard, self._heard = self._heard, []
         return bool(heard)
 
     async def stop(self) -> None:
         """The caller pressed Stop talking."""
         self._stopped = True
+        turn, told_at = self._news
+        if turn and told_at == self._told_at:
+            # The other bubbles of what they stopped stay text too.
+            self._call.stop_turn(turn)
+            for work in self._work:
+                if turn_of(work.ref) == turn and work.task is not None:
+                    work.task.cancel()
         self._silenced_at, self._next = 0.0, None
         self._cleared()
         self._hush()
@@ -432,11 +538,15 @@ class LiveFront:
                 self._save(line)
             work.lines, work.unsent = [], ""
             if work.ref:
-                # Chat voice reads what this call never got to say.
+                # Chat voice reads what this call never got to say. What they cut
+                # into counts as said.
+                heard = work.told
+                if work.hushed:
+                    heard += work.unsaid + work.written
                 release_from_call(
                     work.ref,
                     work.position or work.began,
-                    heard_text=work.told or None,
+                    heard_text=heard or None,
                 )
                 voice_sessions.reply_released(self.key[1] or "")
         self._save_heard(before=float("inf"))
@@ -454,12 +564,7 @@ class LiveFront:
     # -- the session -------------------------------------------------------
 
     def _scope(self) -> dict[str, Any]:
-        bot_id, user_id, session_id = self.key
-        return {
-            "bot_id": bot_id,
-            "user_id": user_id or "default",
-            **({"session_id": session_id} if session_id else {}),
-        }
+        return line_scope(*self.key)
 
     async def _post(self, route: str, body: dict[str, Any]) -> Any:
         return await request_json(
@@ -497,8 +602,7 @@ class LiveFront:
 
     def _bots_pronoun(self) -> str:
         """By the voice the bot itself speaks with, never by Narrator's."""
-        gender = get_registry().voice_gender(self._call.tts_voice)
-        return PRONOUNS.get(gender or "", "they")
+        return bots_pronoun(self._call.tts_voice)
 
     async def bot_voice_changed(self) -> None:
         pronoun = self._bots_pronoun()
@@ -551,7 +655,7 @@ class LiveFront:
             return
         if not call.stt_link.started:
             await call.stt_link.start_up()
-        call.narrator, call.front = False, None
+        call.speaker, call.front = "bot", None
         call.who_speaks.cancel()
         await call.who_speaks.tell(changed=True)
         call.waiting_for_user_start_time = call.audio_received_sec()
@@ -658,9 +762,10 @@ class LiveFront:
         telling: str = "",
         goes_on: bool = False,
         prompt: str = "",
+        from_call: bool = False,
     ) -> None:
         """Have it say something: ``telling`` is the reply it is about, so far, and
-        ``prompt`` the chat message that answers."""
+        ``prompt`` the chat message that answers. ``from_call``: the call's own words."""
         if self._voice is None:
             return
         if self._spoken is None or not goes_on or self._spoken.tells != prompt:
@@ -671,7 +776,7 @@ class LiveFront:
         elif self._cut is not None:
             self._cut.told = telling
         self._told, self._told_at, self._telling = True, time.time(), telling
-        self._tells = prompt
+        self._tells, self._from_call = prompt, from_call
         if kind == "reply":
             await self._voice.tell_reply(text, work_id)
         elif kind == "progress":
@@ -748,7 +853,7 @@ class LiveFront:
         self._cleared()
         self._moved_on()
         self._finish_spoken()
-        await self._call.set_phase("waiting_llm" if self._work else "listening")
+        await self._call.set_phase("waiting_llm" if self._working else "listening")
 
     async def _talked_over(self) -> None:
         """The caller was recognized talking over the voice: silence it now."""
@@ -763,6 +868,9 @@ class LiveFront:
         ):
             return  # it may be answering the words they are just finishing
         logger.info("Live voice: talked over, silenced")
+        await self._cut_off()
+
+    async def _cut_off(self) -> None:
         self._hush()
         await self._out(ora.BawtHubInterruptedByVAD())
         await self._silence()
@@ -771,6 +879,18 @@ class LiveFront:
         """The caller cut in: a reply being told isn't taken up again."""
         for work in self._work:
             work.hushed = work.hushed or bool(work.told)
+
+    @staticmethod
+    def _drop_older(older: dict[Work, str]) -> None:
+        """The caller's request was accepted: what the bot had written when it went
+        out (``older``) is noted, not said. What came after is told (TASK-4930)."""
+        for work, written in older.items():
+            if work.older:
+                if work.task is not None:
+                    work.task.cancel()
+            elif work.written.startswith(written):  # else it was told meanwhile
+                work.unsaid += written
+                work.written = work.written[len(written) :]
 
     def _cleared(self) -> None:
         """The page dropped what it had left to play."""
@@ -942,7 +1062,11 @@ class LiveFront:
         now = time.time()
         if self._spoken is None:
             self._spoken = Line(
-                "assistant", now, last=now, tells=self._tells if self._told else ""
+                "assistant",
+                now,
+                last=now,
+                tells=self._tells if self._told else "",
+                from_call=self._told and self._from_call,
             )
             # With a question of the caller's still open, it answers that too.
             told = self._told and not self._heard
@@ -1057,7 +1181,7 @@ class LiveFront:
                 if ended:
                     self._finish_spoken()
                     await self._call.set_phase(
-                        "waiting_llm" if self._work else "listening"
+                        "waiting_llm" if self._working else "listening"
                     )
             elif self._heard and now - self._last_heard >= UNANSWERED_SEC:
                 self._save_heard(before=now)
@@ -1085,7 +1209,9 @@ class LiveFront:
         """Write the lines in order, each before the page hears of it."""
         while (line := await self._saves.get()) is not None:
             content = tidy(line.text)
-            saved = not content or await self._save_line(line, content)
+            saved = (
+                not content or line.from_call or await self._save_line(line, content)
+            )
             await self._out(
                 ora.ResponseAudioDone()
                 if line.role == "assistant"
@@ -1096,24 +1222,17 @@ class LiveFront:
             self._saves.task_done()
 
     async def _save_line(self, line: Line, content: str) -> bool:
-        body = {
-            **self._scope(),
-            "id": line.id,  # the same both times, so it is kept once
-            "role": line.role,
-            "content": content,
-            "timestamp": line.start,
-            **({"after": line.after} if line.after else {}),
-            **({"tells": line.tells} if line.tells else {}),
-        }
-        for wait in (SAVE_AGAIN_SEC, None):
-            try:
-                await self._post("lines", body)
-                return True
-            except FAILURES as exc:
-                logger.warning("Call line not saved: %s", type(exc).__name__)
-            if wait is not None:
-                await asyncio.sleep(wait)
-        return False
+        return await save_call_line(
+            {
+                **self._scope(),
+                "id": line.id,
+                "role": line.role,
+                "content": content,
+                "timestamp": line.start,
+                **({"after": line.after} if line.after else {}),
+                **({"tells": line.tells} if line.tells else {}),
+            }
+        )
 
     # -- what the bot does -------------------------------------------------
 
@@ -1132,13 +1251,12 @@ class LiveFront:
         lines: list[Line],
         text: str,
         work_id: str | None,
-        opening: bool = False,
         attachments: bool = True,
     ) -> None:
         # What the voice says from their first word on follows the request.
         began = lines[0].start if lines else time.time()
-        work = Work(began=began, lines=lines, unsent=text)
-        self._start(work, self._do_work(work, work_id, opening, attachments))
+        work = Work(began=began, lines=lines, unsent=text, undecided=True)
+        self._start(work, self._do_work(work, work_id, attachments))
 
     def _start(self, work: Work, doing: Any) -> None:
         self._work.add(work)
@@ -1151,9 +1269,9 @@ class LiveFront:
 
         work.task.add_done_callback(done)
 
-    async def _tell_rest(self, cut: Cut, heard: str) -> None:
+    async def _tell_rest(self, work: Work, cut: Cut, heard: str) -> None:
         await self._opened.wait()
-        await self._quiet()
+        await self._turn_to_tell(work)
         if self._heard:
             return  # they went on to something else
         logger.info("Carrying on a line cut off by a dropped connection")
@@ -1172,15 +1290,68 @@ class LiveFront:
             kind="own words",
             telling=cut.told,
             prompt=cut.line.tells,
+            from_call=cut.line.from_call,
         )
         self._resuming = cut
 
-    async def _tell_news(self, work: Work, text: str) -> None:
+    async def _tell_pickup(self, line: str) -> None:
         await self._opened.wait()
-        await self._quiet()
+        if not self._heard:  # else they are talking already
+            self._call.switch.pickup_said = line
+            await self._tell(line, from_call=True)
+
+    def _news_goes_on(self, work: Work) -> bool:
+        """Whether this is the next bubble of the news told last, with nobody having
+        spoken since: it needs no new quiet (TASK-4963)."""
+        turn, told_at = self._news
+        return (
+            bool(turn)
+            and turn == turn_of(work.ref)
+            and told_at == self._told_at
+            and self._last_heard <= told_at
+            and not self._stopped
+            and not self._gate.caller_talking
+            and not self._working
+        )
+
+    async def _tell_news(
+        self, work: Work, text: str, earlier: list[asyncio.Task[None]]
+    ) -> None:
+        await self._opened.wait()
+        if earlier:
+            await asyncio.wait(earlier)  # the turn's bubbles stay in order
+
+        def waits() -> bool:
+            return self.in_conversation() and not self._news_goes_on(work)
+
+        while work.waits:
+            while waits():
+                await asyncio.sleep(0.2)
+            await self._quiet()
+            work.waits = waits()  # someone spoke meanwhile
+        await self._turn_to_tell(work)
         note_chat_moved_on(self._call.user_id, self._call.bot_id, work.began)
         await self._tell_reply(work, text, None)
-        await self._note(WHOLE_NOTE)
+        turn = turn_of(work.ref)
+        self._news = (turn, self._told_at)
+        held = held_turn(self._call.user_id or "", self._call.bot_id or "", turn)
+        working = held is not None and held.complete is None
+        await self._note(STILL_WRITING_NOTE if working else WHOLE_NOTE)
+
+    async def _turn_to_tell(self, work: Work, gap: float | None = None) -> None:
+        """:meth:`_quiet`, and held while the bot's own voice is about to take over or
+        another request is on its way: once accepted, that one ends what is older."""
+
+        def held() -> bool:
+            return self._own_voice_tells(work) or any(
+                other.undecided for other in self._work if other is not work
+            )
+
+        await self._quiet(gap)
+        while held():
+            await asyncio.sleep(0.05)
+            if not held():  # nothing took over, or this is still to be told
+                await self._quiet(gap)
 
     async def _quiet(self, gap: float | None = None) -> None:
         """Wait until nobody is talking and the caller's last question is answered.
@@ -1211,10 +1382,17 @@ class LiveFront:
             await asyncio.sleep(0.05)
 
     async def _tell_as_written(self, work: Work, work_id: str | None) -> None:
-        """Pass the bot's reply on while it is being written, a part at a time."""
-        wait, since = PROGRESS_SEC, time.time()
+        """Pass the bot's reply on: whole, or in parts when it works or writes long."""
+        wait, since, noted = PROGRESS_SEC, time.time(), 0.0
+        written_since = since
         while not work.ended or work.unsaid or work.written.strip():
             await asyncio.sleep(0.05)
+            if not work.written.strip():
+                written_since = time.time()
+            if work.steps and time.time() - noted >= STEPS_NOTE_SEC:
+                # So it can say what the bot is doing when asked (TASK-4747).
+                steps, work.steps, noted = work.steps, [], time.time()
+                await self._note("Steps so far:\n" + "\n".join(steps), work_id)
             if work.hushed and (end := work.whole()):
                 work.unsaid += work.written[:end]
                 work.written = work.written[end:]
@@ -1226,7 +1404,13 @@ class LiveFront:
                     work_id,
                 )
             elif work.whole():
-                await self._quiet(NEXT_PART_SEC if work.told else None)
+                if not (
+                    work.ended
+                    or work.paused
+                    or self._silent_for(written_since) >= REPLY_WAITS_SEC
+                ):
+                    continue
+                await self._turn_to_tell(work, NEXT_PART_SEC if work.told else None)
                 if self._reply.handed_off.is_set():
                     return  # the call goes on with another bot; the rest is in the chat
                 if work.hushed or not (end := work.whole()):
@@ -1235,7 +1419,7 @@ class LiveFront:
                 work.doing = ""
                 await self._tell_reply(work, part, work_id)
             elif not work.hushed and self._silent_for(since) >= wait:
-                await self._quiet()
+                await self._turn_to_tell(work)
                 if not (work.hushed or work.ended or work.written.strip()):
                     doing, work.doing, wait = work.doing, "", MORE_PROGRESS_SEC
                     await self._tell(
@@ -1259,21 +1443,20 @@ class LiveFront:
         while time.time() - self._last_heard < SETTLE_SEC and time.time() < until:
             await asyncio.sleep(0.05)
         work.lines += self._heard
-        self._heard = []
+        self._heard, self._handed_at = [], self._last_heard
         return tidy("".join(line.text for line in work.lines))
 
     async def _do_work(
         self,
         work: Work,
         work_id: str | None,
-        opening: bool,
         attachments: bool,
     ) -> None:
         call = self._call
-        request = "" if opening else work.unsent or await self._settled(work)
+        request = work.unsent or await self._settled(work)
         work.items = [item for line in work.lines for item in line.items]
         work.lines, work.unsent = [], request
-        if not opening and not _WORD.search(request):
+        if not _WORD.search(request):
             await self._note("Nothing new was asked, so nothing was started.", work_id)
             return
         await call.switch.settled()
@@ -1300,14 +1483,30 @@ class LiveFront:
             call.attachments, llm, request, lambda e: call.output_queue.put_nowait(e)
         )
 
+        # When the words went out, and what the bot had written by then.
+        older: dict[Work, str] = {}
+        sent_at = 0.0
+
+        def drop_older() -> None:
+            work.undecided = False
+            self._drop_older(older)
+            older.clear()
+            at = position_at(sent_at)
+            cut_held(call.user_id or "", call.bot_id or "", llm.user_message_id, at)
+
         def accepted() -> None:
             carried.settle()
+            drop_older()
             work.position = time.time()
             note_chat_moved_on(call.user_id, call.bot_id, work.position)
 
         def sent() -> None:
             """The words are out of this call's hands, so the page lets go of them too."""
+            nonlocal sent_at
             work.unsent = ""
+            sent_at = time.time()
+            older.clear()
+            older.update({w: w.written for w in self._work - {work}})
             if work.items:
                 call.output_queue.put_nowait(
                     ora.ConversationItemInputAudioTranscriptionCompleted(
@@ -1316,8 +1515,10 @@ class LiveFront:
                 )
                 work.items = []
 
-        def stepped(doing: str) -> None:
-            work.doing = doing
+        def stepped(doing: str, steps: list[str]) -> None:
+            if doing != work.now:  # another step that ends is no news of this one
+                work.now = work.doing = doing
+            work.steps = steps
             if work.hushed:  # what it writes from here on isn't what they cut into
                 work.unsaid, work.written = work.unsaid + work.written, ""
                 work.hushed = False
@@ -1326,8 +1527,9 @@ class LiveFront:
         llm.on_accepted = accepted
         llm.on_sent = sent
         ticket = llm.call_handover_ticket = call.switch.ticket
+        llm.call_pickup_said = call.switch.pickup_said
         messages = [{"role": "user", "content": request}]
-        if attachments and not opening:
+        if attachments:
             await carried.take()
         question, self._question_id = self._question_id, None
         # As with a typed message, one that carries attachments answers no form.
@@ -1350,12 +1552,12 @@ class LiveFront:
             def open_stream() -> AsyncIterator[str]:
                 return llm.chat_completion(messages)
         else:
+            drop_older()
             open_stream, new_turn = answer_stream(spoken, llm, messages)
         if new_turn:
             work.ref = work.prompt = llm.user_message_id
-            if not opening:
-                self._asked = (work.began, llm.user_message_id)
-                call.switch.words_sent(llm.user_message_id)
+            self._asked = (work.began, llm.user_message_id)
+            call.switch.words_sent(llm.user_message_id)
         else:
             carried.settle()  # The words answered a form; no message goes.
         stream = call.switch.until_handed_off(
@@ -1367,6 +1569,7 @@ class LiveFront:
                 work.written += delta or ""
                 work.paused = delta is None
                 self._question_id = llm.spoken_question_id or self._question_id
+            carried.settle()  # a stream that just ended refused nothing
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Live voice work got no reply: %r", exc)
             carried.settle(exc)
@@ -1396,6 +1599,7 @@ class LiveFront:
             telling.cancel()
             raise
         finally:
+            work.undecided = False
             if ticket is not None and llm.request_sent:
                 call.switch.ticket_used(ticket)
         if llm.replaced:

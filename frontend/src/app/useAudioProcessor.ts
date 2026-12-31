@@ -7,10 +7,10 @@ import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 import { openCallMic, type CallMic } from "./callMic";
-import { getAudioWorkletNode } from "./audioWorklet";
+import { getAudioWorkletNode, type ProcessorNode } from "./audioWorklet";
 import { followSpeaker } from "./audioDevices";
 import { CallWordClock } from "./chat/voice/callWordClock";
-import { startNativeMicSource, type NativeMicSource } from "./nativeShell/handsFree";
+import { PageAudioStopped, startNativeMicSource, type NativeMicSource } from "./nativeShell/handsFree";
 import type { PlacedCall } from "./nativeShell/phoneCall";
 import { connectNativeSpeech, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "./nativeShell/nativeSpeech";
 
@@ -18,9 +18,11 @@ export interface AudioProcessor {
   audioContext: AudioContext;
   opusRecorder: OpusRecorder;
   decoder: DecoderWorker;
-  outputWorklet: AudioWorkletNode;
+  outputWorklet: ProcessorNode;
   inputAnalyser: AnalyserNode;
   outputAnalyser: AnalyserNode;
+  /** TASK-4808: what the avatar's mouth follows; its own only when the iPhone app plays the voice. */
+  mouthAnalyser: AnalyserNode;
   /** TASK-2785: taps the caller's mic for the bar's level meter; null if unavailable. */
   micAnalyser: AnalyserNode | null;
   inputBuffer: ReturnType<typeof createOpusStartupBuffer>;
@@ -133,7 +135,7 @@ export const useAudioProcessor = (
         const outputGain = resources.outputGain = audioContext.createGain();
         outputGain.gain.value = useVoiceCallControls.getState().volume;
         outputWorklet.connect(outputGain);
-        const nativeSpeech = resources.nativeSpeech = appPlays ? await connectNativeSpeech(audioContext, "live") : undefined;
+        const nativeSpeech = resources.nativeSpeech = appPlays ? await connectNativeSpeech(audioContext, "live", undefined, (fields) => resources.diagnostics?.note(fields)) : undefined;
         outputGain.connect(nativeSpeech?.input ?? audioContext.destination);
         resources.stopVolume = useVoiceCallControls.subscribe((s) => {
           outputGain.gain.setValueAtTime(s.volume, audioContext.currentTime);
@@ -142,13 +144,14 @@ export const useAudioProcessor = (
         // Hands-free compares both levels once per 80 ms mic page, so it needs the whole page.
         outputAnalyser.fftSize = handsFree ? 4096 : mobileOptimized ? 256 : 1024;
         if (nativeSpeech) {
-          // The echo gate and the mouth go by what is heard, which is this much later.
+          // The echo gate goes by what is heard, which is about this much later.
           const delay = audioContext.createDelay(1);
           delay.delayTime.value = NATIVE_LEAD_SECONDS;
           outputWorklet.connect(delay).connect(outputAnalyser);
         } else {
           outputWorklet.connect(outputAnalyser);
         }
+        const mouthAnalyser = nativeSpeech?.mouth(outputWorklet) ?? outputAnalyser;
         resources.inputAnalyser = outputAnalyser;
         const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
           audioContext, outputGain, outputAnalyser, mobileOptimized,
@@ -222,7 +225,7 @@ export const useAudioProcessor = (
           micNode.connect(micAnalyser);
           const processor: AudioProcessor = {
             audioContext, opusRecorder, decoder, outputWorklet,
-            inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
+            inputAnalyser: outputAnalyser, outputAnalyser, mouthAnalyser, micAnalyser, inputBuffer,
             outputGain, stopVolume: resources.stopVolume, diagnostics,
             stopKeepAlive: resources.stopKeepAlive, words, cutReply, replyStarted, nativeMic, nativeSpeech, stopSpeaker: resources.stopSpeaker,
           };
@@ -264,13 +267,14 @@ export const useAudioProcessor = (
 
         const processor: AudioProcessor = {
           audioContext, opusRecorder, decoder, outputWorklet,
-          inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
+          inputAnalyser: outputAnalyser, outputAnalyser, mouthAnalyser, micAnalyser, inputBuffer,
           outputGain, stopVolume: resources.stopVolume, diagnostics,
           stopKeepAlive: resources.stopKeepAlive, words, cutReply, replyStarted, mic, stopSpeaker: resources.stopSpeaker,
         };
         audioProcessorRef.current = processor;
         return processor;
       } catch (error) {
+        if (error instanceof PageAudioStopped) resources.diagnostics?.note({ pageAudioStopped: error.details });
         await disposeAudio(resources);
         throw error;
       } finally {

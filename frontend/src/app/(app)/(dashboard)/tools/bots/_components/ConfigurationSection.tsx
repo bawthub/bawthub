@@ -13,6 +13,7 @@ import { missingModel } from "../_lib/modelRule";
 import type { BotEditorForm } from "../_lib/types";
 import { useBotRuntime } from "../_lib/useBotRuntime";
 import { useCompactSize } from "../_lib/compactSize";
+import { JobModelField } from "./JobModelField";
 import { useInheritedTimeout } from "../_lib/useInheritedTimeout";
 import {
   PROMPT_CACHE_TTLS,
@@ -26,6 +27,7 @@ import {
 } from "../_lib/promptCacheTtl";
 
 export function ConfigurationSection({
+  slug,
   form,
   setForm,
   onVisibleEndpointsChange,
@@ -35,6 +37,7 @@ export function ConfigurationSection({
   saved = null,
   lastUsed,
 }: {
+  slug: string;
   form: BotEditorForm;
   setForm: Dispatch<SetStateAction<BotEditorForm | null>>;
   /** Endpoints on the selected endpoint's route (subagent model choices). */
@@ -115,7 +118,7 @@ export function ConfigurationSection({
             </Notice>
           ) : null}
         </div>
-        {fallback.capable && (
+        {fallback.shown && (
           <div className="block">
             <span className="text-caption text-white/50">Fallback Model</span>
             <ModelSelect
@@ -130,11 +133,22 @@ export function ConfigurationSection({
               size="sm"
               className="mt-0.5"
             />
-            <p className="mt-1 text-caption text-white/35">
-              Claude Code model used for the rest of a turn when the main model hits a usage or quota limit. None = no fallback.
-            </p>
+            {fallback.problem ? (
+              <Notice tone="warning" size="sm" live className="mt-1">{fallback.problem}</Notice>
+            ) : (
+              <p className="mt-1 text-caption text-white/35">
+                Claude Code model used for the rest of a turn when the main model hits a usage or quota limit. None = no fallback.
+              </p>
+            )}
           </div>
         )}
+        <JobModelField
+          slug={slug}
+          value={form.job_model_source}
+          onChange={(job_model_source) => setForm((prev) => prev && { ...prev, job_model_source })}
+          model={endpointsLoading ? undefined : selected}
+          savedEndpointId={saved?.endpoint_id}
+        />
         {form.agent_backend !== "default" && (
           <>
             {form.agent_backend === "claude-code" && (
@@ -200,7 +214,7 @@ export function ConfigurationSection({
                   </p>
                 </label>
                 <label className="block">
-                  <span className="text-caption text-white/50">Subagent / Background Model</span>
+                  <span className="text-caption text-white/50">Subagent Model</span>
                   <ModelSelect
                     value={form.agent_subagent_model}
                     onChange={(v) => setForm({ ...form, agent_subagent_model: v })}
@@ -213,7 +227,7 @@ export function ConfigurationSection({
                     className="mt-0.5"
                   />
                   <p className="mt-1 text-caption text-white/35">
-                    Model for subagents &amp; background tasks (title gen, summaries) on proxy-routed bots. None = inherit main model.
+                    Claude Code&apos;s model for subagents and its own small tasks, on proxy-routed bots. None = the main model.
                   </p>
                 </label>
               </>

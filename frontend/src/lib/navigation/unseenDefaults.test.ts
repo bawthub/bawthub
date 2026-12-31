@@ -95,7 +95,7 @@ function savedWithoutStudio(): MainMenuConfig {
 }
 
 test("an unseen parent arrives with its unseen children", () => {
-  const seen = currentSeenKeys().filter((key) => !key.startsWith("studio"));
+  const seen = currentSeenKeys().filter((key) => !key.startsWith("studio") && key !== "bots.playground");
   const merged = withUnseenDefaults("main", savedWithoutStudio(), DEFAULT_MAIN_MENU, seen);
   assert.deepEqual(mainKeys(merged.items), mainKeys(DEFAULT_MAIN_MENU.items));
 });

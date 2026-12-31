@@ -123,6 +123,15 @@ test("styles=\"app\" opt-in parsing (TASK-1981)", () => {
   assert.equal(parseCardStyles(undefined), null);
 });
 
+test("emoji font: allowed and embedded only for a card that needs it, before the author's styles", () => {
+  const options = { body: "AUTHOR", mode: "inert", instance: "i", parentOrigin: "https://dev.example" } as const;
+  assert.doesNotMatch(buildCardDocument(options), /data-emoji-font|font-src data:/);
+  const doc = buildCardDocument({ ...options, emojiFont: { css: "a{}</style>", fontFamily: 'system-ui, "BawtHub Emoji"' } });
+  assert.match(doc, /font-src data:/);
+  assert.ok(doc.indexOf("data-emoji-font") > 0 && doc.indexOf("data-emoji-font") < doc.indexOf("AUTHOR"));
+  assert.ok(!doc.includes("a{}</style>"), "the CSS can't close its own <style>");
+});
+
 test("app styles: data fonts only when opted in; layer order; author last (TASK-1981)", () => {
   const appStyles = {
     css: ".tool-card{border:1px solid red}\n.x::after{content:\"</style><script>bad()</script>\"}",
@@ -173,7 +182,7 @@ test("hash links scroll inside the frame instead of navigating it (TASK-3603)", 
   const scrolled: string[] = [];
   const target = { scrollIntoView: () => scrolled.push("sec") };
   const doc = {
-    baseURI: "https://app.example.test/bots/playground?open=pg_x",
+    baseURI: "https://app.example.test/media/playground?open=pg_x",
     addEventListener: (t: string, h: (e: unknown) => void) => { if (t === "click") handler = h; },
     removeEventListener: () => {},
     getElementById: (id: string) => (id === "sec" ? target : null),
@@ -187,7 +196,7 @@ test("hash links scroll inside the frame instead of navigating it (TASK-3603)", 
     return prevented;
   };
   assert.equal(click("#sec"), true);
-  assert.equal(click("https://app.example.test/bots/playground?open=pg_x#sec"), true);
+  assert.equal(click("https://app.example.test/media/playground?open=pg_x#sec"), true);
   assert.equal(click("https://other.example.test/page#sec"), false);
   assert.equal(click("/elsewhere"), false);
   assert.deepEqual(scrolled, ["sec", "sec"]);

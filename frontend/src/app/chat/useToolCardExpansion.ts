@@ -143,7 +143,9 @@ export function useToolCardExpansion({
     // Grid placement (GroupedToolCards); `expanded` keeps its anchor meaning.
     ownsRow: toolCardOwnsRow(current.density, smallDraft ? resolved : expansion),
     // Touching a card that opened for its draft keeps it open after the call.
-    pinPreview,
+    // Once folded it stays so: a press that opened its preview would slide the
+    // header out from under the click (TASK-4483).
+    pinPreview: pending && !followed ? pinPreview : undefined,
     setExpanded,
     /** Opened by the reader at Min or Med: nothing is cut. */
     fullView,

@@ -14,7 +14,7 @@
  * pages whenever one was tweaked. Keyboard math lives in exactly one place now.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { ChatScrollSnapshot } from "./useChatScrollLock";
+import type { ChatScrollSnapshot } from "./scrollSnapshot";
 import { installSubmitViewportTrace } from "./submitViewportTrace";
 import { readVisibleViewport, type VisibleViewport } from "@/lib/ui/visibleViewport";
 

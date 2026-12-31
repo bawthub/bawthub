@@ -20,6 +20,19 @@ final wording (TASK-3800); a field outside a chat leaves it out:
                                              the name-aware re-read (TASK-3252)
     server → {"type": "error", "message": …} fatal; the socket then closes
 
+With `?auto=1` (TASK-4823, `dictation_auto`) a pause ends the message too:
+
+    server → {"type": "checking"}            a pause; the final wording is read
+    server → {"type": "review", "text": …, "seconds": 3}
+                                             the final wording, sent when the
+                                             seconds run out; the mic stays open
+    server → {"type": "listening"}           they talked on, or there is nothing
+                                             to send
+    server → {"type": "done", "text": …, "send": true}
+                                             send this text now
+
+A `stop` ends it as without `auto`, with no `send`.
+
 Moshi STT lags the audio, so on `stop` the server pushes silence, a marker and
 `delay_sec` more silence, and only reports `done` once the marker echoes back.
 That way the last words spoken before the tap aren't dropped.
@@ -42,6 +55,7 @@ from bawthub.constants import (
 )
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
 from bawthub.stt import dictation_context
+from bawthub.stt.dictation_auto import AutoSend
 from bawthub.stt.dictation_context import ChatContext
 from bawthub.stt.opus_input import OpusInput, pcm16_to_float32
 from bawthub.stt.speech_to_text import (
@@ -50,7 +64,7 @@ from bawthub.stt.speech_to_text import (
     STTPartialMessage,
     connect_stt,
 )
-from bawthub.transcript_cleanup import clean_transcript
+from bawthub.transcript_cleanup import Cleanup, clean_transcript
 from bawthub.voice_sessions import AdmissionDenied, voice_sessions
 
 logger = getLogger(__name__)
@@ -59,6 +73,8 @@ router = APIRouter()
 
 _FLUSH_MARKER_ID = 1
 _NO_CHAT = ChatContext()
+# How often to look whether the re-read of an earlier stretch has finished.
+_READ_CHECK_SEC = 0.05
 # Safety net if the marker never echoes (STT stalled) after a stop.
 _FLUSH_TIMEOUT_SEC = 5.0
 
@@ -102,6 +118,7 @@ async def _forward_words(
     flushed: asyncio.Event,
     heard: list[str],
     clip: DictationClip,
+    auto: AutoSend | None = None,
 ) -> None:
     async for message in stt:
         if isinstance(message, STTMarkerMessage):
@@ -117,8 +134,13 @@ async def _forward_words(
             continue
         # Moshi emits an empty first word; it carries no text.
         if message.text:
+            if auto is not None and not await auto.hear_word(
+                message.text, message.start_time
+            ):
+                continue
             heard.append(message.text.strip())
-            clip.word_secs.append(message.start_time)
+            # One message can carry several words; each needs a time.
+            clip.word_secs.extend([message.start_time] * len(message.text.split()))
             await websocket.send_text(
                 json.dumps({"type": "word", "text": message.text})
             )
@@ -136,33 +158,69 @@ async def _flush(stt: SpeechToText) -> None:
         await stt.send_audio(silence)
 
 
-async def final_text(
-    raw: str, clip: DictationClip, context: ChatContext = _NO_CHAT
-) -> str | None:
-    """The wording for ``done``: re-read (TASK-3252), then cleaned (TASK-3031).
+async def _final_wording(
+    raw: str,
+    clip: DictationClip,
+    context: ChatContext,
+    ahead: stt_final_pass.ReadAhead,
+    **confirm: stt_final_pass.ConfirmSpoken,
+) -> Cleanup:
+    """Re-read (TASK-3252), then cleaned (TASK-3031). ``drop`` says it isn't a
+    message at all; the text is then the re-read wording.
 
     TASK-3800: both know the chat being written to, as they do in a call.
     """
-    clip.ahead.last_reply = context.last_reply
+    ahead.last_reply = context.last_reply
     text = (
         await stt_final_pass.reread(
-            clip.ahead,
+            ahead,
             raw,
             source="dictation",
             end_sec=clip.seconds,
             word_secs=clip.word_secs,
             timeout_sec=stt_final_pass.DICTATION_TIMEOUT_SEC,
+            **confirm,
         )
         or raw
     )
-    # The words stay in the composer for the caller to check, so a "drop"
-    # verdict never removes them here. Cleanup fixes wording, so it may not
-    # lose a vocabulary name ("I'll Scout" isn't "I'll see").
+    # Cleanup fixes wording, so it may not lose a vocabulary name ("I'll Scout"
+    # isn't "I'll see").
     cleaned = await clean_transcript(text, context.recent, context.bot_id)
     names = (await stt_final_pass.settings()).words
     if not cleaned.drop and not stt_final_pass.drops_name(text, cleaned.text, names):
         text = cleaned.text
+    return Cleanup(text, drop=cleaned.drop)
+
+
+async def final_text(
+    raw: str, clip: DictationClip, context: ChatContext = _NO_CHAT
+) -> str | None:
+    """The wording for ``done`` after a stop; None keeps the live words."""
+    # The words stay in the composer for the caller to check, so a "drop"
+    # verdict never removes them here.
+    text = (await _final_wording(raw, clip, context, clip.ahead)).text
     return text if text != raw else None
+
+
+async def text_so_far(
+    heard: list[str], clip: DictationClip, context: ChatContext, auto: AutoSend
+) -> str:
+    """The wording to send by itself after a pause; "" sends nothing.
+
+    Read on a copy, so talking on goes on from where the clip was.
+    """
+    raw = " ".join(w for w in heard if w)
+    if not raw:
+        return ""
+    while (ahead := clip.ahead.fork()) is None:
+        await asyncio.sleep(_READ_CHECK_SEC)
+    try:
+        final = await _final_wording(
+            raw, clip, context, ahead, confirm_spoken=auto.in_callers_voice
+        )
+    finally:
+        ahead.close()
+    return "" if final.drop else final.text.strip()
 
 
 async def _receive_audio(
@@ -171,6 +229,7 @@ async def _receive_audio(
     *,
     pcm16: bool = False,
     clip: DictationClip | None = None,
+    auto: AutoSend | None = None,
 ) -> None:
     """Pump mic audio into STT until the client asks to stop."""
     opus_input = None if pcm16 else OpusInput()
@@ -189,9 +248,13 @@ async def _receive_audio(
                 await stt.send_audio(pcm)
                 if clip is not None:
                     clip.add(pcm)
+                if auto is not None:
+                    await auto.hear_audio(pcm)
             continue
         text = message.get("text")
         if text and json.loads(text).get("type") == "stop":
+            if auto is not None:
+                auto.close()
             await _flush(stt)
             return
 
@@ -225,9 +288,6 @@ async def dictate(websocket: WebSocket) -> None:
         flushed = asyncio.Event()
         heard: list[str] = []
         clip = DictationClip()
-        words = asyncio.create_task(
-            _forward_words(websocket, stt, flushed, heard, clip)
-        )
         # TASK-3800: read the chat while the caller talks, so stopping never waits.
         query = websocket.query_params
         context = asyncio.create_task(
@@ -235,10 +295,35 @@ async def dictate(websocket: WebSocket) -> None:
                 query.get("bot"), query.get("user"), query.get("session")
             )
         )
+        auto = None
+        if query.get("auto") == "1":
+
+            async def read() -> str:
+                assert auto is not None
+                return await text_so_far(
+                    heard, clip, await asyncio.shield(context), auto
+                )
+
+            async def send_frame(frame: dict[str, object]) -> None:
+                await websocket.send_text(json.dumps(frame))
+
+            auto = AutoSend(stt, read, send_frame)
+        words = asyncio.create_task(
+            _forward_words(websocket, stt, flushed, heard, clip, auto)
+        )
+        # TASK-3255: native apps send raw PCM16 instead of Ogg/opus.
+        pcm16 = query.get("format") == "pcm16"
+        receive = asyncio.create_task(
+            _receive_audio(websocket, stt, pcm16=pcm16, clip=clip, auto=auto)
+        )
         try:
-            # TASK-3255: native apps send raw PCM16 instead of Ogg/opus.
-            pcm16 = websocket.query_params.get("format") == "pcm16"
-            await _receive_audio(websocket, stt, pcm16=pcm16, clip=clip)
+            message = await _receive_until_sent(receive, auto)
+            if message is not None:
+                await websocket.send_text(
+                    json.dumps({"type": "done", "text": message, "send": True})
+                )
+                await websocket.close()
+                return
             await asyncio.wait_for(flushed.wait(), _FLUSH_TIMEOUT_SEC)
             done: dict[str, str] = {"type": "done"}
             raw = " ".join(w for w in heard if w)
@@ -251,10 +336,13 @@ async def dictate(websocket: WebSocket) -> None:
         except asyncio.TimeoutError:
             await _send_error(websocket, "Speech-to-text did not finish in time")
         finally:
+            if auto is not None:
+                auto.close()
+            receive.cancel()
             words.cancel()
             clip.ahead.close()
             context.cancel()
-            await asyncio.gather(words, context, return_exceptions=True)
+            await asyncio.gather(receive, words, context, return_exceptions=True)
     except WebSocketDisconnect:
         logger.info("Dictation session %s: client disconnected", connection_id)
     except Exception:
@@ -267,6 +355,20 @@ async def dictate(websocket: WebSocket) -> None:
                 await stt.shutdown()
             except Exception:
                 logger.warning("Dictation STT shutdown failed", exc_info=True)
+
+
+async def _receive_until_sent(
+    receive: asyncio.Task[None], auto: AutoSend | None
+) -> str | None:
+    """The message a pause ended, or None when the client stopped it."""
+    if auto is None:
+        await receive
+        return None
+    await asyncio.wait({receive, auto.message}, return_when=asyncio.FIRST_COMPLETED)
+    if auto.message.done() and not auto.message.cancelled():
+        return auto.message.result()
+    await receive
+    return None
 
 
 async def _send_error(websocket: WebSocket, message: str) -> None:

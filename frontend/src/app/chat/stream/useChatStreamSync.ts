@@ -15,6 +15,7 @@
  * Extracted from ChatUI.tsx (TASK-193 phase 6).
  */
 import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { wasAbsorbed } from "../turns/joinedMessages";
 import {
   useChatStore,
   type Message,
@@ -37,6 +38,7 @@ import { liveTurnMessages, trackRunningTurn } from "../turns/liveTurns";
 import { settleStreamTurns } from "../turns/recoverMissedTurnCompletions";
 import { fetchRecoveredTurnMetadata } from "./recoverTurnUsage";
 import { streamGateRefusal, upsertGateNotice } from "./gateNotice";
+import { BAWTHUB_AUTHOR } from "../messageAuthor";
 import { SELECTED_SESSION_UNAVAILABLE } from "./streamFailure";
 import { getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
 import { recordProviderQuotaNotice } from "./providerQuotaNotice";
@@ -230,7 +232,7 @@ export function useChatStreamSync({
       // would flash and vanish until refresh.  Build the patch
       // conditionally so we only touch attachment-related fields when we
       // actually have new values for them.
-      if (isNew) {
+      if (isNew && !wasAbsorbed(stream.userMessage.id)) {
         const userPatch: Message = {
           id: stream.userMessage.id,
           role: stream.userMessage.role,
@@ -440,6 +442,7 @@ export function useChatStreamSync({
             id: `error-${stream.userMessageId}`,
             role: "assistant" as const,
             content: `❌ ${stream.error}`,
+            author: BAWTHUB_AUTHOR,
             localNotice: true,
             timestamp: new Date().toISOString(),
           });
@@ -527,6 +530,7 @@ export function useChatStreamSync({
                     id: `error-${droppedStream.userMessageId}`,
                     role: "assistant" as const,
                     content: `❌ ${droppedStream.error}`,
+                    author: BAWTHUB_AUTHOR,
                     timestamp: new Date().toISOString(),
                   });
                 }

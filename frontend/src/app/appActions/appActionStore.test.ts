@@ -1,42 +1,69 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { afterEach } from "node:test";
+import { Window } from "happy-dom";
 import { runAppAction, useAppActionStore } from "./appActionStore";
+import { registerChatPane } from "./chatPanes";
+import { testChat } from "./testChat";
 
-test("message-bots opens with a trimmed prefill and reopens with a fresh id", () => {
-  useAppActionStore.setState({ messageBots: null });
-  runAppAction("message-bots");
-  const first = useAppActionStore.getState().messageBots;
-  assert.deepEqual(first && { prefill: first.prefill }, { prefill: "" });
+const surfaces = () => useAppActionStore.getState().surfaces;
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+const window = new Window({ url: "http://localhost/chat/scout" });
+Object.defineProperty(globalThis, "window", { configurable: true, value: window });
+afterEach(() => useAppActionStore.setState({ surfaces: {} }));
 
+test("a popup opens with a trimmed prefill, and open ids never repeat after a close", () => {
   runAppAction("message-bots", { text: "  fix your tree  " });
-  const second = useAppActionStore.getState().messageBots;
-  assert.equal(second?.prefill, "fix your tree");
-  assert.notEqual(second?.openId, first?.openId);
-
-  useAppActionStore.getState().closeMessageBots();
-  assert.equal(useAppActionStore.getState().messageBots, null);
-});
-
-test("feedback opens with a trimmed prefill, and run ids never repeat after a close", () => {
-  useAppActionStore.setState({ feedback: null });
-  runAppAction("feedback", { text: "  broken  " });
-  const first = useAppActionStore.getState().feedback;
-  assert.equal(first?.prefill, "broken");
-  useAppActionStore.getState().closeFeedback();
-  assert.equal(useAppActionStore.getState().feedback, null);
-  runAppAction("feedback");
-  const second = useAppActionStore.getState().feedback;
-  assert.equal(second?.prefill, "");
-  assert.ok(second && first && second.openId > first.openId);
+  const first = surfaces()["message-bots"];
+  assert.equal(first?.prefill, "fix your tree");
+  useAppActionStore.getState().close("message-bots");
+  assert.equal(surfaces()["message-bots"], undefined);
+  runAppAction("message-bots");
+  assert.equal(surfaces()["message-bots"]?.prefill, "");
+  assert.ok(surfaces()["message-bots"]!.openId > first!.openId);
 });
 
 test("limits opens, and running it again closes it", () => {
-  const open = () => useAppActionStore.getState().limitsOpen;
   runAppAction("limits");
-  assert.equal(open(), true);
+  assert.ok(surfaces().limits);
   runAppAction("limits");
-  assert.equal(open(), false);
-  runAppAction("limits");
-  useAppActionStore.getState().closeLimits();
-  assert.equal(open(), false);
+  assert.equal(surfaces().limits, undefined);
+});
+
+test("a chat action needs a chat, and one named bot's chat only", () => {
+  assert.equal(runAppAction("private-chat"), false);
+  const chat = testChat();
+  const close = registerChatPane({ element: () => ({ isConnected: true }) as HTMLElement, context: () => chat });
+  assert.equal(runAppAction("private-chat"), true);
+  assert.equal(runAppAction("conversations", { botId: "nobody" }), false);
+  assert.deepEqual(chat.calls, ["private"]);
+  close();
+});
+
+test("an unavailable action does nothing", () => {
+  const chat = testChat({ callUnavailable: "End the side chat before starting a call." });
+  assert.equal(runAppAction("call", { chat }), false);
+  assert.deepEqual(chat.calls, []);
+});
+
+test("a command that needs a value is written into the box, and runs once it has one", async () => {
+  const chat = testChat();
+  runAppAction("model", { chat });
+  runAppAction("direct-message", { chat });
+  runAppAction("model", { chat, choice: "2" });
+  await settled();
+  assert.deepEqual(chat.calls, ["write model", "write direct-message", "model 2"]);
+});
+
+test("words come back when it didn't happen", async () => {
+  let back = 0;
+  const onFailed = () => { back += 1; };
+  runAppAction("side-chat", { chat: testChat(), text: "why", onFailed });
+  await settled();
+  assert.equal(back, 0);
+  runAppAction("side-chat", { chat: testChat({ startSide: async () => false }), text: "why", onFailed });
+  await settled();
+  assert.equal(back, 1);
+  runAppAction("model", { chat: testChat({ setModel: async () => { throw new Error("offline"); } }), choice: "2", onFailed });
+  await settled();
+  assert.equal(back, 2);
 });

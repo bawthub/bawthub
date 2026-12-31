@@ -55,7 +55,7 @@ async function generate(down: "providers" | "models", photo?: File) {
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/studio/image"]}><StudioPage /></MemoryRouter></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/media/image"]}><StudioPage /></MemoryRouter></QueryClientProvider>));
     await settle(); await settle();
     if (photo) {
       const input = document.querySelector<HTMLInputElement>('input[type="file"]');
@@ -114,7 +114,7 @@ async function open(t: TestContext, saved: Saved, answers: { library?: unknown; 
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   t.after(async () => { await act(async () => root.unmount()); host.remove(); client.clear(); });
-  await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/studio/image"]}><StudioPage /></MemoryRouter></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/media/image"]}><StudioPage /></MemoryRouter></QueryClientProvider>));
   await settle(); await settle();
   return {
     text: () => document.body.textContent ?? "",
@@ -132,7 +132,7 @@ const off = { provider: "grok", label: "Grok", media_types: ["image"], configure
 
 test("a removed pick is named with what runs instead, until it is dismissed", async (t) => {
   const ui = await open(t, GONE);
-  assert.match(ui.text(), /Sample Gone was removed\. Studio now uses sample-default, the default\./);
+  assert.match(ui.text(), /Sample Gone was removed\. This page now uses sample-default, the default\./);
   assert.equal(document.querySelector('[data-notice="warning"]')?.getAttribute("role"), "status", "announced");
   await ui.press("Pick another");
   assert.ok(document.querySelector('[role="dialog"][aria-label="Select model"]'), "opens the picker");
@@ -145,7 +145,7 @@ test("a removed pick is named with what runs instead, until it is dismissed", as
 
 test("a pick saved without its name is still reported", async (t) => {
   const ui = await open(t, { id: 9, display_name: undefined as unknown as string });
-  assert.match(ui.text(), /The model you picked was removed\. Studio now uses sample-default, the default\./);
+  assert.match(ui.text(), /The model you picked was removed\. This page now uses sample-default, the default\./);
 });
 
 test("a pick that is still there says nothing, and its current name is kept", async (t) => {

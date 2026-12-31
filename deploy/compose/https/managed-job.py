@@ -53,6 +53,8 @@ def linux(enable, label, argv):
         run("systemctl", "--user", "enable", "--now", timer.name)
     elif timer.exists() or service.exists():
         run("systemctl", "--user", "disable", "--now", timer.name, required=False)
+        # One already running too; managed-name.sh copes if this can't stop it.
+        run("systemctl", "--user", "stop", service.name, required=False)
         timer.unlink(missing_ok=True)
         service.unlink(missing_ok=True)
         run("systemctl", "--user", "daemon-reload", required=False)

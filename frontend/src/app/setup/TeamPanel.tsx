@@ -6,6 +6,7 @@ import {
   LOCKED_COORDINATOR_NOTE,
   ONLY_COORDINATOR_NOTE,
   ROLE_COPY,
+  assistantJob,
   lockedCoordinator,
   mainContact,
   proposeTeam,
@@ -127,6 +128,8 @@ export function TeamPanel(props: TeamPanelProps) {
   const openRouterNoteOn = props.models.length > 1 && props.models.some((model) => model.vendor === "openrouter")
     ? [...proposed, ...more].find((m) => checked.has(m.ref))?.ref : undefined;
 
+  const planned = (ref: string) => ({ name: nameOf(ref), action: rows.get(ref)?.action });
+
   const memberRow = (m: TeamMember) => {
     const preset = byRef.get(m.ref);
     if (!preset) return null;
@@ -134,7 +137,9 @@ export function TeamPanel(props: TeamPanelProps) {
     const id = `team-${m.ref.replace(/[^a-z0-9_-]/gi, "-")}`;
     const custom = props.identities[m.ref];
     const boss = on ? reportsTo(m, members, checked) : null;
-    const copy = solo && m.role === "coordinator" ? { ...ROLE_COPY.coordinator, job: SOLO_JOB } : ROLE_COPY[m.role];
+    const job = solo && m.role === "coordinator" ? SOLO_JOB
+      : m.role === "assistant" ? assistantJob(planned(m.ref), contact?.role === "coordinator" ? planned(contact.ref) : null)
+      : ROLE_COPY[m.role].job;
     const needsModel = on && rows.get(m.ref)?.code === "no_chat_model" && !!props.onAddModel;
     const note = on && !needsModel ? presetRowNote(rows.get(m.ref)) : null;
     const isContact = on && contact?.ref === m.ref;
@@ -147,10 +152,10 @@ export function TeamPanel(props: TeamPanelProps) {
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {(custom?.avatar || preset.icon) && <span aria-hidden="true">{custom?.avatar || preset.icon}</span>}
               <span className="font-medium text-white/90">{nameOf(m.ref)}</span>
-              <span className="rounded-full border border-white/15 px-2 py-0.5 text-caption text-white/60">{copy.label}</span>
+              <span className="rounded-full border border-white/15 px-2 py-0.5 text-caption text-white/60">{ROLE_COPY[m.role].label}</span>
               {isContact && <span className="rounded-full border border-emerald-300/30 px-2 py-0.5 text-caption text-emerald-100/80">You talk to this bot</span>}
             </span>
-            <span className="block leading-6 text-white/65">{isContact && m.role !== "coordinator" ? `Your main contact. ${copy.job}` : copy.job}</span>
+            <span className="block leading-6 text-white/65">{isContact && m.role !== "coordinator" ? `Your main contact. ${job}` : job}</span>
             {on && <span className="block leading-6 text-white/50">Answers to {boss ? nameOf(boss) : "you"}</span>}
             {locked === m.ref && <span className="block leading-6 text-white/50">{coordinators > 1 ? LOCKED_COORDINATOR_NOTE : ONLY_COORDINATOR_NOTE}</span>}
             {note && <span className="block leading-6 text-amber-100/80">{note}</span>}

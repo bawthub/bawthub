@@ -15,7 +15,6 @@ import { HangingHands } from "./hangingHands";
 import { HAND_ROOM_MAX } from "./idleAdapter";
 import { IdleReview } from "./idleReview";
 import { Spring } from "./spring";
-import { lookUp } from "../glance";
 import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
 import { MixinPlayer, mixinCandidates, type MixinOffsets } from "./mixins";
 import type { ClipSlot, ClipTuning, MotionDecision, NowPlaying } from "../../../lib/avatarClipTuning";
@@ -353,6 +352,8 @@ export class CreatureMotion {
     const room: unknown = fit?.handRoom, spread: unknown = fit?.spread;
     this.sharedHandRoom = typeof room === 'number' && room >= 0 && room <= HAND_ROOM_MAX ? room : 0;
     this.sharedSpread = typeof spread === 'number' && spread >= 0 && spread <= 5 ? spread : 0;
+    const elbow: unknown = fit?.elbowOut;
+    if (typeof elbow === 'number' && elbow >= 0 && elbow <= HAND_ROOM_MAX) this.arms.elbowOut = elbow;
     this.arms.handRoom = this.sharedHandRoom;
     this.gaze = new Gaze(vrm, this.bones, this.forward, this.relaxed);
     this.boneRest.push(...this.arms.fingerRest);
@@ -782,8 +783,7 @@ export class CreatureMotion {
     // A body turn in the idle clip is a good moment for a look-away, the same way round.
     const turning = this.gaze.bodyTurn;
     if (this.state === "idle" && Math.abs(turning) > TURN_CUE_SPEED) this.mixins.cueTurn(now, Math.sign(turning));
-    const mixin = this.mixins.update(now);
-    this.mixin = lookUp.pitch ? { ...mixin, pitch: mixin.pitch + lookUp.pitch } : mixin;
+    this.mixin = this.mixins.update(now);
     // After playback state settled, gesture expiry included.
     this.review.note();
 

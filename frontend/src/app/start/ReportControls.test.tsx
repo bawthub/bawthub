@@ -63,10 +63,13 @@ test("the controls save each change and show what the server kept", async (t) =>
     await act(async () => button("Stop").click());
     assert.match(host.textContent ?? "", /Past reports and tasks are still here/);
     assert.ok(!button("Pause"), "nothing to pause once stopped");
-    await act(async () => button("Start again").click());
+    await act(async () => button("Change").click());
     await act(async () => button("Save").click());
+    assert.match(host.textContent ?? "", /Stopped\./, "saving a stopped report's time doesn't start it");
+    await act(async () => button("Start again").click());
+    assert.match(host.textContent ?? "", /Next report: /);
     assert.deepEqual(changes, [{ state: "paused" }, { state: "on" }, { local_time: "07:00" }, { state: "stopped" },
-      { local_time: "07:00", state: "on" }], "a topic nobody changed isn't sent");
+      { local_time: "07:00" }, { state: "on" }], "a topic nobody changed isn't sent");
     refuse = true;
     await act(async () => button("Pause").click());
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "That time isn’t on the clock.");
@@ -173,6 +176,47 @@ test("the chat's form keeps a typed topic when only the time changes", async (t)
   }
 });
 
+for (const [state, label] of [["stopped", "Start again"], ["paused", "Resume"]] as const) {
+  test(`${label} with the form open keeps its edits, and a refusal says so`, async (t) => {
+    const { useReportStore, useReportWatch } = await setup();
+    const { default: ReportControls } = await import("./ReportControls");
+    const { createRoot } = await import("react-dom/client");
+    useReportStore.setState({ user: "casey", watches: { jo: { ...base, state } } });
+    const changes: unknown[] = [];
+    let refuse = true;
+    t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+      assert.equal(new Headers(init!.headers).get("X-BawtHub-Background"), "shown", "no second, general error pops up");
+      if (refuse) return Response.json({ detail: "Not just now." }, { status: 503 });
+      changes.push(JSON.parse(String(init!.body)));
+      return Response.json({ report: { ...base, topic: "tech", label: "Tech", local_time: "08:00" } });
+    });
+    const Fixture = () => <ReportControls watch={useReportWatch("jo")!} pickOnly />;
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const button = (name: string) => [...host.querySelectorAll("button")].find((el) => el.textContent === name)!;
+    try {
+      await act(async () => root.render(<Fixture />));
+      await act(async () => button("Change").click());
+      for (const [index, value] of ["Tech", "08:00"].entries()) await act(async () => {
+        const select = host.querySelectorAll("select")[index];
+        select.value = value;
+        select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+      });
+      await act(async () => button(label).click());
+      assert.equal(host.querySelector('[role="alert"]')?.textContent, "Not just now.");
+      assert.equal(host.querySelectorAll("select")[1].value, "08:00", "the edits are still there to try again");
+      refuse = false;
+      await act(async () => button(label).click());
+      assert.deepEqual(changes, [{ topic: "tech", local_time: "08:00", state: "on" }]);
+      assert.ok(!host.querySelector("select"), "the form closes once saved");
+      assert.match(host.textContent ?? "", /Next report: /);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+}
+
 test("a typed topic says what it finds before it is used, and only for what is in the box now", async (t) => {
   await setup();
   const { default: TopicField } = await import("./TopicField");
@@ -209,7 +253,7 @@ test("a typed topic says what it finds before it is used, and only for what is i
     assert.equal(refused, null, "a topic with no stories can still be used");
     await show("badgers");
     await settle();
-    assert.match(says(), /^Couldn’t find stories/, "a search that failed isn't an empty one");
+    assert.match(says(), /^The news search didn’t answer/, "a search that failed isn't an empty one");
     assert.equal(warns, true);
     assert.equal(refused, null, "nor does it stop the topic being used");
     await show("something far too long");

@@ -79,7 +79,7 @@ test("the lot stands in front of the café, left of the street, and bots stand o
 test("the lot navigates in-app to the Playground with the same press-and-glow, never a new tab", () => {
   const destination = surfaceDestination(EMPTY_CAMPUS, PLAYGROUND, null);
   assert.equal(destination.url, PLAYGROUND_ROUTE);
-  assert.equal(PLAYGROUND_ROUTE, "/bots/playground");
+  assert.equal(PLAYGROUND_ROUTE, "/media/playground");
   assert.equal(surfaceTooltip(EMPTY_CAMPUS, PLAYGROUND, destination), "Open Playground");
   const calls: string[] = [];
   activateSurface(destination, {
@@ -88,7 +88,7 @@ test("the lot navigates in-app to the Playground with the same press-and-glow, n
     navigate: (path) => calls.push(`navigate ${path}`),
     notice: () => calls.push("notice"),
   });
-  assert.deepEqual(calls, ["effect", "navigate /bots/playground"]);
+  assert.deepEqual(calls, ["effect", "navigate /media/playground"]);
 });
 
 test("the viewer covers only the route pane when a chat is pinned beside it", () => {

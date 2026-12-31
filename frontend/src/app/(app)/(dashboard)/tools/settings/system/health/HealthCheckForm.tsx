@@ -173,7 +173,7 @@ export default function HealthCheckForm({ initial, groups, saving, serverError, 
         ) : <div className="hidden sm:block" />}
         {kind === "heartbeat" ? (
           <>
-            <Field label="Expected every (s) *" hint="60–86400; a ping must arrive this often"><Input type="number" inputMode="numeric" value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="3600" /></Field>
+            <Field label="Expected every (s) *" hint="60–604800 (7 days); a ping must arrive this often"><Input type="number" inputMode="numeric" value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="3600" /></Field>
             <Field label="Grace (s)" hint="Blank = 10% of the period, at least 60"><Input type="number" inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} placeholder="360" /></Field>
           </>
         ) : null}

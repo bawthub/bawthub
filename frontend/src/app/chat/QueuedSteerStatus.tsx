@@ -4,6 +4,7 @@ import { cancelQueuedSteer } from "./cancelQueuedSteer";
 import type { Message } from "./messageTypes";
 import { QueuedButton, QueuedButtons, QueuedText } from "./QueuedButtons";
 import { canEditQueued, startQueuedEdit, useQueuedEdit } from "./queuedEdit";
+import { joinsSettled } from "./stream/sendJoin";
 import { useQueuedSteers, type QueuedSteer } from "./turns/queuedSteers";
 import { STEERING_LABEL } from "./turns/queuedWaitReason";
 import { classifyEscalationFailure, type EscalationFailure } from "./turns/steerRefusal";
@@ -48,10 +49,12 @@ export function QueuedSteerStatus({ messageId, message, onDelete, placement }: {
       return;
     }
     setConfirmCancel(false);
-    if (await cancelQueuedSteer({ ...current, messageId }) === "cancelled") onDelete?.(messageId);
+    await joinsSettled(messageId); // what was just added goes with it
+    if ((await cancelQueuedSteer({ ...current, messageId })).outcome === "cancelled") onDelete?.(messageId);
   }
 
   async function interruptNow() {
+    await joinsSettled(messageId);
     const current = useQueuedSteers.getState().messages[messageId];
     if (!current || current.state !== "queued" || !current.canEscalate) return;
     useQueuedSteers.getState().interrupting(messageId);

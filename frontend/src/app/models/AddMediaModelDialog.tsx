@@ -171,7 +171,7 @@ function ModelList({ kind, provider, picked, onPick, disabled }: {
   return <>
     <p className={HEADING}>2 · Model</p>
     <p className="mt-1 text-caption text-white/45">
-      {isLocalMedia(id) ? "Install or remove these in Studio → Video."
+      {isLocalMedia(id) ? "Install or remove these in Media → Video."
         : provider.list_names_kinds ? `The ${one} models your ${company} key can use${priced ? `, with ${company}'s own prices` : ""}.`
           : `Everything your ${company} key can use.`}
     </p>

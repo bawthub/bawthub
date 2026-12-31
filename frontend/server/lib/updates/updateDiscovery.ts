@@ -80,16 +80,21 @@ export type DiscoveryDeps = {
 
 const settingWhere = (key: string) => ({ entityId_key: { entityId: UPDATE_SETTINGS_ENTITY, key } });
 
-async function readSetting(key: string): Promise<string | null> {
+/** One install-wide setting (Settings › Updates and Away from home). */
+export async function readSetting(key: string): Promise<string | null> {
   return (await prisma.userPreference.findUnique({ where: settingWhere(key) }))?.value ?? null;
 }
 
-async function writeSetting(key: string, value: string): Promise<void> {
+export async function writeSetting(key: string, value: string): Promise<void> {
   await prisma.userPreference.upsert({
     where: settingWhere(key),
     create: { entityId: UPDATE_SETTINGS_ENTITY, key, value },
     update: { value },
   });
+}
+
+export async function deleteSetting(key: string): Promise<void> {
+  await prisma.userPreference.deleteMany({ where: { entityId: UPDATE_SETTINGS_ENTITY, key } });
 }
 
 export async function readUpdateChannel(): Promise<UpdateChannel> {

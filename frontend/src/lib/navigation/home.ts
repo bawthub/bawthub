@@ -72,9 +72,10 @@ function animationKeyFor(destinationKey: string): string {
     : "default";
 }
 
-/** Columns a launcher row actually uses: a row with fewer tiles than its
- * configured columns stretches them across the width (wide tiles count two). */
-export function launcherColumns(columns: number, tiles: ReadonlyArray<{ wide: boolean }>): number {
-  const span = tiles.reduce((n, tile) => n + (tile.wide ? 2 : 1), 0);
-  return Math.max(1, Math.min(columns, span));
+/** How a launcher row is laid out: a row with fewer tiles than its configured
+ * columns stretches them across the width (wide tiles count two), and the CSS
+ * balances a row of plain tiles by their number. */
+export function launcherLayout(columns: number, tiles: ReadonlyArray<{ wide: boolean }>) {
+  const wide = tiles.filter((tile) => tile.wide).length;
+  return { "data-columns": Math.max(1, Math.min(columns, tiles.length + wide)), "data-tiles": wide ? "wide" : tiles.length };
 }

@@ -38,13 +38,14 @@ import { createHash, randomInt } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { isWellFormedUserId } from "../identity/userDirectory";
 import { BROWSER_CHECK_ENTITY_ID } from "./browserCheck";
+import { loopbackOrigins } from "./instance";
 
 export const OWNER_ROW = "owner";
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"; // no I/L/O/U/0/1
 const CODE_GROUPS = 5;
 const CODE_GROUP_LEN = 4;
-const MIN_PASSWORD = 8;
-const MAX_PASSWORD = 128;
+export const MIN_PASSWORD = 8;
+export const MAX_PASSWORD = 128;
 
 export type BootstrapState = "pending" | "claimed" | "done";
 
@@ -56,8 +57,9 @@ export class SetupError extends Error {
 }
 
 /**
- * Sign-in accepts only the configured address, so an owner claimed from any
- * other one is created and then can't sign in (TASK-2602). Refuse first,
+ * Sign-in accepts only the configured address and this computer's own
+ * localhost one, so an owner claimed from any other is created and then can't
+ * sign in (TASK-2602). Refuse first,
  * naming the address to use. A request without Origin (not a browser form)
  * is left to the claim itself.
  */
@@ -71,7 +73,7 @@ export function checkOwnerOrigin(origin: string | undefined, signInOrigin: strin
   }
   const expectedUrl = new URL(signInOrigin);
   const expected = expectedUrl.origin;
-  if (actual === expected) return;
+  if (actual === expected || loopbackOrigins().includes(actual)) return;
   let actualUrl: URL | null;
   try {
     actualUrl = new URL(actual);

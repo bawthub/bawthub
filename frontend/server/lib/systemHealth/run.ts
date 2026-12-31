@@ -1,13 +1,15 @@
 /** One run of every enabled check, combined into the verdict GET /api/system/health serves. */
 import { OpsHealthClient } from "../opsHealth";
 import { sweepFeedbackNotices } from "../feedbackNotice";
+import { sendMonitorPushes } from "../monitorPush";
 import { sendMonitorWakes } from "../monitorWakes";
 import { openEpisodes, monitorSince, monitorsRecentlyWritten, monitorsWriterEnabled, noteProbed, probeDue, recordMonitorRun } from "../monitors";
-import type { HealthCheckDefinition, HealthCheckResult, HealthStatus, ProviderCheckDetail, SystemHealthPayload } from "@/lib/systemHealth";
+import { monitorSilenced, type HealthCheckDefinition, type HealthCheckResult, type HealthStatus, type SystemHealthPayload } from "@/lib/systemHealth";
 import { DEFAULT_HEALTH_CHECKS, defaultHealthChecks, defaultDefinitions } from "./defaults";
 import { listHealthChecks } from "./checks";
+import { BACKUP_CHECK, evaluateBackup, readBackupStatus } from "./backup";
 import { type Verdict, aggregateStatus, partOfService, applySleepReports } from "./evaluate";
-import { fetchProviderHealth, runOne, pingDatabase } from "./probe";
+import { fetchProviderHealth, type ProviderReport, runOne, pingDatabase } from "./probe";
 
 /**
  * slug → when it entered its current status. Process-local, so a status this
@@ -24,7 +26,7 @@ export function trackSince(slug: string, status: HealthStatus, now: string): { s
   return { since: now, sinceAtLeast: atLeast };
 }
 
-async function timed(check: Pick<HealthCheckResult, "id" | "slug" | "name" | "group" | "kind" | "critical">, run: () => Promise<Verdict>): Promise<HealthCheckResult> {
+async function timed(check: Pick<HealthCheckResult, "id" | "slug" | "name" | "group" | "kind" | "critical">, run: () => Promise<Verdict>): Promise<HealthCheckResult & Pick<Verdict, "unobserved">> {
   const started = performance.now();
   let verdict: Verdict;
   try {
@@ -85,7 +87,7 @@ export async function dropUndeployed(
   return definitions.filter((_, i) => kept[i]);
 }
 
-/** Last result per slug, reused for rows whose interval isn't due yet. */
+/** Last result per slug, reused for rows whose interval isn't due yet or that a run couldn't observe. */
 const lastResults = new Map<string, { signature: string; result: HealthCheckResult }>();
 
 /** Everything a reused result depends on. */
@@ -102,6 +104,15 @@ function startWakeSweep(definitions: HealthCheckDefinition[]): void {
     .then(() => sweepFeedbackNotices())
     .catch((error: unknown) => console.warn("[feedback] notice sweep failed:", error instanceof Error ? error.message : error))
     .finally(() => { wakeSweep = null; });
+}
+
+/** Apart from the wakes, so an llm-bawt that can't take one never holds back a phone notification. */
+let pushSweep: Promise<void> | null = null;
+function startPushSweep(checks: HealthCheckResult[]): void {
+  if (pushSweep) return;
+  pushSweep = sendMonitorPushes(checks)
+    .catch((error: unknown) => console.warn("[monitors] push sweep failed:", error instanceof Error ? error.message : error))
+    .finally(() => { pushSweep = null; });
 }
 
 /** Test seam. */
@@ -126,6 +137,7 @@ async function withMonitorState(
       const fresh = checks.filter((c) => c.kind === "builtin" || probed.has(c.slug));
       await recordMonitorRun(fresh.map((c) => ({ slug: c.slug, status: c.status, reason: c.reason, config: configs.get(c.slug) ?? {} })), new Date(now));
       startWakeSweep(definitions);
+      startPushSweep(checks);
     } else if (!(await monitorsRecentlyWritten(new Date(now)))) {
       // Nobody keeps the state current, so an episode left open means nothing.
       return checks;
@@ -167,7 +179,7 @@ export async function runSystemHealth({ probe }: { probe?: string } = {}): Promi
   definitions = await dropUndeployed(definitions, ops);
   // At most one provider-health call per run, shared by every provider row,
   // and none when no provider row is enabled.
-  let providerFetch: Promise<Map<string, ProviderCheckDetail>> | null = null;
+  let providerFetch: Promise<ProviderReport> | null = null;
   const providers = () => (providerFetch ??= fetchProviderHealth());
   // Collector readiness is a built-in dependency of enabled service/Docker
   // checks, not sixteen invented outages when the observation path is down.
@@ -178,21 +190,26 @@ export async function runSystemHealth({ probe }: { probe?: string } = {}): Promi
   const opsChecks = paths.services || paths.containers
     ? [timed({ id: null, slug: "ops.health", name: "Ops health service", group: "Core", kind: "builtin", critical: true },
       () => ops.health(paths))] : [];
+  const backup = await readBackupStatus();
+  const backupChecks = backup ? [timed(BACKUP_CHECK, async () => evaluateBackup(backup))] : [];
   // TASK-1712: a row with intervalSeconds reuses its last result until due.
   const nowMs = Date.parse(now);
   const probed = new Set<string>();
   const signatures = new Map(definitions.map((check) => [check.slug, definitionSignature(check)]));
-  const results = await Promise.all([...opsChecks, ...definitions.map((check) => {
+  const results: HealthCheckResult[] = await Promise.all([...opsChecks, ...backupChecks, ...definitions.map(async (check) => {
     // Reuse only the result of this exact definition: an edit, or a row
     // recreated under the same slug, probes again at once.
     const previous = lastResults.get(check.slug);
-    if (previous && previous.signature === signatures.get(check.slug) && check.slug !== probe && !probeDue(check.slug, check.config, nowMs)) {
-      return Promise.resolve(previous.result);
-    }
-    probed.add(check.slug);
+    const held = previous && previous.signature === signatures.get(check.slug) ? previous.result : null;
+    if (held && check.slug !== probe && !probeDue(check.slug, check.config, nowMs)) return held;
     noteProbed(check.slug, nowMs);
-    return timed({ id: check.id || null, slug: check.slug, name: check.name, group: check.group, kind: check.kind, critical: check.critical },
+    const { unobserved, ...result } = await timed({ id: check.id || null, slug: check.slug, name: check.name, group: check.group, kind: check.kind, critical: check.critical },
       () => runOne(check, ops, providers));
+    // Nothing learned: keep showing the last result and record nothing, so a
+    // restart neither ends an open outage nor starts one.
+    if (unobserved) return held ?? result;
+    probed.add(check.slug);
+    return result;
   })]);
   for (const result of results) {
     const signature = signatures.get(result.slug);
@@ -202,6 +219,9 @@ export async function runSystemHealth({ probe }: { probe?: string } = {}): Promi
   const parents = new Map(definitions.map((d) => [d.slug, partOfService(d, services)]));
   let checks = [db, ...applySleepReports(results, definitions)]
     .map((check) => withSince(parents.get(check.slug) ? { ...check, partOf: parents.get(check.slug) } : check, now));
+  // Read from the clock each run, not kept with a reused result: a mute ends by itself.
+  const muted = new Set(definitions.filter((d) => monitorSilenced(d.config, new Date(now))).map((d) => d.slug));
+  checks = checks.map((check) => (muted.has(check.slug) ? { ...check, muted: true } : check));
   checks = await withMonitorState(checks, definitions, probed, now);
   const summary: Record<HealthStatus, number> = { ok: 0, degraded: 0, down: 0 };
   for (const c of checks) summary[c.status] += 1;

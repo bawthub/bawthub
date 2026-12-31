@@ -1,7 +1,7 @@
 // TASK-3960: turns the weekly retro's groups into sortable table rows.
 // Null stays "not reported" throughout: it shows a dash, has no bar, and sorts last.
 import { addAmounts, largerOf, type PricedKind, type Spend } from "@/lib/usageSpend";
-import { RETRO_METRICS, type RetroMetric, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
+import { RETRO_METRICS, tokenTotal, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
 
 export type SortMetric = "cost" | "tokens" | "turns" | "requests";
 export const SORT_METRICS: { key: SortMetric; label: string }[] = [
@@ -15,12 +15,6 @@ export type Sort = { metric: SortMetric; descending: boolean };
 export const nextSort = (sort: Sort, metric: SortMetric): Sort =>
   ({ metric, descending: metric === sort.metric ? !sort.descending : true });
 
-/** Fresh input already includes cache writes, so writes are never added again. */
-export const TOKEN_METRICS: RetroMetric[] = ["cache_read_tokens", "fresh_input_tokens", "output_tokens"];
-export function tokenTotal(totals: RetroTotals): number | null {
-  const known = TOKEN_METRICS.map((key) => totals.metrics[key].value).filter((v): v is number => v !== null);
-  return known.length ? known.reduce((a, b) => a + b, 0) : null;
-}
 export function metricOf(totals: RetroTotals, metric: SortMetric): number | null {
   if (metric === "turns") return totals.turns;
   if (metric === "tokens") return tokenTotal(totals);
@@ -132,7 +126,7 @@ export function percentText(value: number, whole = value === 100): string {
 }
 
 const DAY_FORMAT = { month: "short", day: "numeric", timeZone: "UTC" } as const;
-/** "Dec 21–27, 2026", spelling out the month and year only where the ends differ. */
+/** Calendar days as "Dec 21–27, 2026", spelling out the month and year only where the ends differ. */
 export function dateRange(from: string, to: string): string {
   const a = new Date(from); const b = new Date(to);
   const text = (d: Date) => d.toLocaleDateString("en-US", DAY_FORMAT);
@@ -142,6 +136,12 @@ export function dateRange(from: string, to: string): string {
   const end = a.getUTCMonth() === b.getUTCMonth() ? String(b.getUTCDate()) : ` ${text(b)}`;
   return `${text(a)}${end.startsWith(" ") ? " –" : "–"}${end}, ${b.getUTCFullYear()}`;
 }
-export const utcMoment = (iso: string) => `${new Date(iso).toLocaleString("en-US", {
-  ...DAY_FORMAT, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-})} UTC`;
+/** "Dec 28, 6:50 PM – Dec 29, 6:50 PM EST": exact times, on the reader's own clock. */
+export function timeRange(from: string, to: string, timeZone?: string): string {
+  const format = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone } as const;
+  return `${new Date(from).toLocaleString("en-US", format)} – ${new Date(to).toLocaleString("en-US", { ...format, timeZoneName: "short" })}`;
+}
+/** "EST": what the reader's own clock is called on that day. */
+export const zoneName = (day: string, timeZone?: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(new Date(`${day}T12:00:00Z`))
+    .find((part) => part.type === "timeZoneName")?.value ?? "";

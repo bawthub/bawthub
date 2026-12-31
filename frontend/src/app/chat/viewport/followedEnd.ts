@@ -1,39 +1,55 @@
-import type { ChatScrollGeometry } from "./useChatScrollLock";
+import type { ChatScrollGeometry } from "./scrollSnapshot";
+import { anchorRowPresent, type ScrollAnchor } from "./scrollAnchor";
+import { showsContentEnd } from "./contentFloor";
 
 /**
- * TASK-4269: messages queued for the next turn sit below the running reply.
- * Following the very bottom put a tall queue on screen and the reply above it,
- * out of view. The followed end is the reply plus at most this much queue.
+ * TASK-4824: messages queued for the next turn sit below the running reply and
+ * never take its place. The followed end is the reply plus the short strip of
+ * queue under it: the first messages, folded, and "Show N more". The messages
+ * that button opens (`data-queue-extra`) are always past the end. A strip made
+ * tall by an attachment or an opened message is shown up to `stripLimit`.
  */
-const QUEUE_PEEK_VIEWPORT_FRACTION = 1 / 3;
+const STRIP_MIN_PX = 320;
+const REPLY_MIN_PX = 96;
 
 /** Past the followed end by more than this is reading the queue, not rounding. */
-const PAST_END_PX = 2;
+export const PAST_END_PX = 2;
 
-/** Queue left below the followed end. */
-export function queueBelowFollowedEnd(queueHeight: number, scrollHeight: number, clientHeight: number): number {
-  const below = queueHeight - clientHeight * QUEUE_PEEK_VIEWPORT_FRACTION;
+/** The most of the pane the strip may take while following. */
+export function stripLimit(clientHeight: number): number {
+  return Math.max(clientHeight / 2, Math.min(clientHeight - REPLY_MIN_PX, STRIP_MIN_PX));
+}
+
+/** Queue left below the followed end: the strip's overflow and all that is opened under it. */
+export function queueBelowFollowedEnd(strip: number, extra: number, scrollHeight: number, clientHeight: number): number {
+  const below = Math.max(0, strip - stripLimit(clientHeight)) + extra;
   return Math.max(0, Math.min(below, scrollHeight - clientHeight));
 }
 
-/** From the end of the reply to the end of the queue. A message whose turn has
- *  begun (`data-queue-starting`) still waits until its reply shows something.
- *  TASK-4423: one that failed waits for the reader, not the bot, so only what is
- *  queued below it counts, and following shows its Retry whole. */
-function queueHeight(el: HTMLElement): number {
+/** From the end of the reply to the end of the strip, and what is opened below it.
+ *  A message whose turn has begun (`data-queue-starting`) still waits until its
+ *  reply shows something. TASK-4423: one that failed waits for the reader, not the
+ *  bot, so only what is queued below it counts, and following shows its Retry whole. */
+function queueHeights(el: HTMLElement): { strip: number; extra: number } {
   const held = el.querySelector<HTMLElement>("[data-queue-below-reply]");
-  const failed = held && [...held.children].findLast((row) => row.querySelector("[data-send-failed]"));
-  if (failed) return held.getBoundingClientRect().bottom - failed.getBoundingClientRect().bottom;
   const starting = el.querySelector<HTMLElement>("[data-queue-starting]");
-  const end = held ?? starting?.parentElement;
-  if (!end) return 0;
+  const list = held ?? starting?.parentElement;
+  if (!list) return { strip: 0, extra: 0 };
+  const end = list.getBoundingClientRect().bottom;
+  const rows = held ? [...held.children] : [];
+  const firstExtra = rows.findIndex((row) => row.hasAttribute("data-queue-extra"));
+  const strip = firstExtra < 0 ? rows : rows.slice(0, firstExtra);
+  const stripEnd = firstExtra > 0 ? strip.at(-1)!.getBoundingClientRect().bottom : end;
+  const extra = end - stripEnd;
+  const failed = strip.findLast((row) => row.querySelector("[data-send-failed]"));
+  if (failed) return { strip: stripEnd - failed.getBoundingClientRect().bottom, extra };
   let reply = starting?.nextElementSibling;
   while (reply && !reply.querySelector("[data-scroll-anchor]")) reply = reply.nextElementSibling;
   const waitsFrom = starting && !reply
     // The row's own box ends with the gap to the next one.
     ? starting.previousElementSibling?.lastElementChild?.getBoundingClientRect().bottom ?? starting.getBoundingClientRect().top
     : held && (held.previousElementSibling?.getBoundingClientRect().bottom ?? held.getBoundingClientRect().top);
-  return waitsFrom == null ? 0 : end.getBoundingClientRect().bottom - waitsFrom;
+  return { strip: waitsFrom == null ? 0 : stripEnd - waitsFrom, extra };
 }
 
 /** Room under the last message for the row docked there, while following. */
@@ -54,8 +70,9 @@ function navigatorClearance(el: HTMLElement): number {
 }
 
 export function readScrollGeometry(el: HTMLElement): ChatScrollGeometry {
+  const { strip, extra } = queueHeights(el);
   const { scrollTop, scrollHeight, clientHeight } = el;
-  const queueBelow = queueBelowFollowedEnd(queueHeight(el), scrollHeight, clientHeight);
+  const queueBelow = queueBelowFollowedEnd(strip, extra, scrollHeight, clientHeight);
   // Read on every pass, queue or not: this is also what records a follower's own
   // room, before the bar takes its place (TASK-4483).
   const clearance = navigatorClearance(el);
@@ -73,13 +90,28 @@ export function followedEndDistance({ scrollHeight, scrollTop, clientHeight, que
   return scrollHeight - clientHeight - queueBelow - scrollTop;
 }
 
+/** Where a following pane rests: the true bottom, or above a tall queue's
+ *  overflow. TASK-3775: that includes the dock's clearance, so the dock never
+ *  covers the last footer. */
+export function followScrollTop(el: HTMLElement): number {
+  return followedEndDistance({ ...readScrollGeometry(el), scrollTop: 0 });
+}
+
 export function isPastFollowedEnd(geometry: ChatScrollGeometry): boolean {
   return !!geometry.queueBelow && followedEndDistance(geometry) < -PAST_END_PX;
 }
 
-/** Scrolled past the followed end, all the way down. */
-export function isAtQueueFoot(geometry: ChatScrollGeometry, threshold: number): boolean {
-  return isPastFollowedEnd(geometry) && followedEndDistance({ ...geometry, queueBelow: 0 }) < threshold;
+/** A queue that goes can end the page around a reader who was still in it, short
+ *  of its foot: flicking down to it, or on a message that went with it. They are
+ *  at the end now, with no scroll of theirs left to say so. Ask as it goes: the
+ *  running reply grows past them within a frame or two (TASK-4800).
+ *  Right at its foot they were at the end already, however tall the reply that took
+ *  its place first shows: a few lines can arrive in one paint (TASK-4929). Any
+ *  higher, they may be reading a message that stays. */
+export function queueWentAround(el: HTMLElement, last: ChatScrollGeometry | null, anchor: ScrollAnchor | null, flickingDown: boolean, threshold: number): boolean {
+  if (!last || !isPastFollowedEnd(last) || readScrollGeometry(el).queueBelow) return false;
+  if (last.scrollHeight - last.clientHeight - last.scrollTop <= PAST_END_PX) return true;
+  return (flickingDown || !anchor || !anchorRowPresent(el, anchor)) && showsContentEnd(el, threshold);
 }
 
 /** At the followed end, within `threshold` above it. The bottom of a queue that
@@ -88,13 +120,29 @@ export function isAtFollowedEnd(geometry: ChatScrollGeometry, threshold: number)
   return followedEndDistance(geometry) < threshold && !isPastFollowedEnd(geometry);
 }
 
-/** TASK-4283: a waiting message the reader opened and scrolled to. It shows more
- *  than following ever would, so it is what they are reading, not the end of the
- *  reply still in view above it: that reply grows and would push it away. */
-export function openedMessageInView(el: HTMLElement): HTMLElement | undefined {
+/** TASK-4283: a waiting message the reader opened and scrolled to. It is what they
+ *  are reading, not the end of the reply still in view above it: that reply grows
+ *  and would push it away. `share` is how far down the pane its arrow may be. */
+export function openedMessageInView(el: HTMLElement, share = 2 / 3): HTMLElement | undefined {
   const { top } = el.getBoundingClientRect();
   return [...el.querySelectorAll<HTMLElement>('[data-held-sends] [data-queued-fold-button][aria-expanded="true"]')].find((arrow) => {
     const offset = arrow.getBoundingClientRect().top - top;
-    return offset >= 0 && offset < el.clientHeight * (1 - QUEUE_PEEK_VIEWPORT_FRACTION);
+    return offset >= 0 && offset < el.clientHeight * share;
+  });
+}
+
+/** Reading the queue, not history: past the followed end, or at an opened message. */
+export function readsQueue(el: HTMLElement): boolean {
+  return isPastFollowedEnd(readScrollGeometry(el)) || !!openedMessageInView(el);
+}
+
+/** The queued message a reader past the followed end holds still by, so the reply
+ *  growing above it never moves the queue. */
+export function queuedRowInView(el: HTMLElement): HTMLElement | undefined {
+  if (!isPastFollowedEnd(readScrollGeometry(el))) return undefined;
+  const { top } = el.getBoundingClientRect();
+  return [...el.querySelectorAll<HTMLElement>("[data-held-sends] > [data-msg-id]")].find((row) => {
+    const offset = row.getBoundingClientRect().top - top;
+    return offset >= 0 && offset < el.clientHeight;
   });
 }

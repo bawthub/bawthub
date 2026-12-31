@@ -67,6 +67,15 @@ function shadowed(eq) { eq(alias, null); }
 `), []);
 });
 
+test("a value rebuilt from itself many times is checked in no time (TASK-4918)", () => {
+  const writes = Array.from({ length: 40 }, (_, n) => `state = { ...state, n${n}: ${n} };`).join("\n");
+  const verify = (last) => new Linter().verify(
+    `import assert from "node:assert/strict";\nlet state = {};\n${writes}\n${last}\nassert.deepEqual(state, {});`,
+    [domAssertConfig], { filename: "src/fixture.test.tsx" });
+  assert.deepEqual(verify(""), []);
+  assert.equal(verify("state = { ...state, at: document.body };").length, 1);
+});
+
 test("frontend and server tests keep DOM graphs out of Node assertion diffs", async () => {
   // Rule-only config: ignore unrelated inline directives without permitting safety-rule opt-outs.
   // Do not introduce unrelated legacy lint failures or a TS type graph.

@@ -1,6 +1,10 @@
 import { useEffect } from "react";
+import { create } from "zustand";
 import { createCrossBotApprovalsSync } from "./crossBotApprovalsSync";
 import { installApprovalHydrationTriggers } from "./approvalHydrationTriggers";
+
+/** Whose approvals have been read (or failed to), so an empty list means none. */
+export const useApprovalsReadFor = create<{ userId: string | null }>(() => ({ userId: null }));
 
 /**
  * App-level cold-start/recovery hydration of pending approvals for every agent
@@ -23,9 +27,11 @@ export function useCrossBotApprovalsHydration(botIdsKey: string, userId: string)
     if (!botIds.length || !userId) return;
     const sync = createCrossBotApprovalsSync(botIds);
 
-    void sync.load("initial");
+    let current = true;
+    void sync.load("initial").then(() => { if (current) useApprovalsReadFor.setState({ userId }); });
     const uninstall = installApprovalHydrationTriggers((trigger) => void sync.load(trigger));
     return () => {
+      current = false;
       sync.dispose();
       uninstall();
     };

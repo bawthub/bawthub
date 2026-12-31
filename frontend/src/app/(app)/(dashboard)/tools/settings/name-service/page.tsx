@@ -1,5 +1,6 @@
 "use client";
 
+import { SecretField } from "@/lib/ui/SecretField";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import type { IssuedName, NamePolicy } from "@/lib/wire/settings";
 import { Fragment, useState, type ReactNode } from "react";
@@ -82,8 +83,8 @@ function ConnectForm({ url: initialUrl, onDone, onCancel }: { url: string; onDon
       </label>
       <label className="flex flex-col gap-1 text-caption text-white/60">
         Admin token
-        <input className={field} type="password" value={token} onChange={(e) => setToken(e.target.value)}
-          autoComplete="off" spellCheck={false} placeholder="The service's ADMIN_TOKEN" />
+        <SecretField className={field} value={token} onChange={(e) => setToken(e.target.value)}
+          placeholder="The service's ADMIN_TOKEN" />
       </label>
       <p className="text-caption text-white/45">Stored encrypted on this server and never shown again.</p>
       {error ? <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{error}</p> : null}
@@ -202,7 +203,9 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
           <label className="flex flex-col gap-1 text-caption text-white/60">
             {asking === "suspend"
               ? "Why suspend it? It stops resolving and can't renew its certificate until you restore it."
-              : "Why delete it? The name stops working and isn't issued again unless you release it."}
+              : row.status === "suspended"
+                ? "Why delete it? Nobody can claim the name again unless you release it."
+                : "Why delete it? The name stops working. Only the same computer can claim it again; suspend it first to stop that too."}
             <input className={field} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoFocus
               placeholder="Reason" />
           </label>

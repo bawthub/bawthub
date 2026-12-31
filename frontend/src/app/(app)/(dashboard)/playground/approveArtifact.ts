@@ -11,7 +11,7 @@ import { RequestError } from "@/lib/requestError";
 import { revisionOf, type PlaygroundArtifact } from "./api";
 import { approvalMessage } from "./artifactReply";
 
-type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "task_id" | "approved_revisions">;
+type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "task_id" | "approved_revisions" | "approvals">;
 
 /** `sent`: delivered, but recording it failed; the next tap only records. */
 export type ApprovalStep = "busy" | "sent" | "approved";
@@ -34,6 +34,17 @@ export const setComment = (key: string, comment: string | undefined) =>
 /** This revision's state: what the server recorded, else what this window is doing. */
 export function approvalOf(artifact: Artifact, steps: Record<string, ApprovalStep | undefined>): ApprovalStep | undefined {
   return artifact.approved_revisions?.includes(revisionOf(artifact)) ? "approved" : steps[keyOf(artifact)];
+}
+
+/**
+ * Who approved this revision, in words: "you", a bot's name, or null when it
+ * isn't known (approved before names were kept). One just approved here is yours.
+ */
+export function approverName(artifact: Artifact, nameOf: (slug: string) => string): string | null {
+  const by = artifact.approvals?.find((entry) => entry.revision === revisionOf(artifact))?.by;
+  if (by) return by === "user" ? "you" : nameOf(by);
+  if (artifact.approved_revisions?.includes(revisionOf(artifact))) return null;
+  return useApprovals.getState().steps[keyOf(artifact)] === "approved" ? "you" : null;
 }
 
 export type ApproveDeps = {

@@ -39,6 +39,11 @@ without a new app build. The shell adds what a browser tab can't do:
   and let it resume afterwards.
 - **Downloads.** A tapped download goes to the phone's Downloads, with Android's
   own notice to open it.
+- **Permissions (Android).** Nothing is asked when the app opens. The first call
+  or dictation asks for the microphone, and once for nearby devices (cars and
+  headsets). Turning on notifications asks for those, and so does the first
+  hands-free call, whose Mute and Hang up notice Android hides without them
+  (`MicPermission.kt`, `pushEnable`).
 - **Updates (Android).** "Update app" (long-press the icon, or Settings › Phone
   app) opens the server's download page in the browser, which installs the new
   version. The app has no install permission of its own: it is the suspected
@@ -84,6 +89,7 @@ only: add methods, events and capabilities; never change an existing meaning.
 |---|---|
 | `info()` | `{ shellApi, appVersion, platform, capabilities[], callSupported }` |
 | `startCall({ label, handsFree?, route? })` / `endCall()` | registers or ends the phone call; `route` (`"speaker"` or `"earpiece"`, capability `startRoute`) is where it starts when no headset or car is connected |
+| `callHandover()` | `{ from_page?, unsent_text?, last_response?, heard_words? }`, asked once the page's call has its mic: what the server needs to go on from the call screen's call, sent as `resumed` in the first `session.update`. Empty when this call goes on from none. After "Open app" the call screen keeps listening until `startCall`, which then keeps its phone call, sound and open mic (capability `callHandover`, iPhone) |
 | `selectRoute({ id })` | `{ ok }`: asks the phone (Telecom on Android) for another audio route |
 | `audioFocus({ mode: "pause" \| "duck" \| "release" })` | other apps' music around a reply |
 | `takePendingAction()` | `{ action: "assist" \| "share" \| "open" \| null, bot?, muted?, url? }` that arrived before the page listened (`bot`, `muted`: of the native call or sheet it goes on from; `url`: the app path a tapped notification opens) |

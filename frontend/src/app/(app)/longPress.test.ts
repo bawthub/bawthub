@@ -96,3 +96,16 @@ test("the latest handler is the one called", () => {
   assert.ok(fired.length === 0);
   assert.ok(later.length === 1 && later[0] === el);
 });
+
+test("a touch hold's contextmenu fires the pending hold once; a right-click is not a hold", () => {
+  assert.equal(gesture.contextMenu(), false);
+  gesture.down(touch());
+  assert.equal(gesture.contextMenu(), true);
+  mock.timers.tick(LONG_PRESS_DELAY_MS);
+  assert.equal(fired.length, 1);
+  gesture.up(touch());
+  assert.equal(gesture.contextMenu(), true); // some browsers raise it on release
+  assert.equal(fired.length, 1);
+  gesture.down(touch({ pointerType: "mouse", button: 2 }));
+  assert.equal(gesture.contextMenu(), false);
+});

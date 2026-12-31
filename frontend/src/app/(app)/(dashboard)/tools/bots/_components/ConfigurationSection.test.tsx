@@ -73,6 +73,11 @@ async function mount(
   query.setQueryData(["model-catalog", "harnesses"], { harnesses });
   query.setQueryData(runtimeSettingsKey(GLOBAL_SETTINGS), { settings: [] });
   query.setQueryData(["config-schema"], { settings: { timeout_seconds: { default: 600 }, agent_compact_threshold: { default: 200_000 } } });
+  // TASK-4776: what does its background jobs, and what could.
+  query.setQueryData(["model-catalog", "endpoints", "scope", "jobs"], [oldEndpoint]);
+  query.setQueryData(["bot-job-model", "fixture-bot", options.start?.endpoint_id ?? oldEndpoint.id], {
+    choice: "shared", shared: { ref: "s@x", name: "Shared fixture", problem: null }, own: { ref: null, name: null, problem: null },
+  });
   // TASK-2836: the fallback picker's own (harness-scoped) list.
   query.setQueryData(["model-catalog", "endpoints", "harness", "claude-code"], []);
   if (options.start?.agent_backend) {
@@ -94,7 +99,7 @@ async function mount(
     discard = () => setForm(saved);
     edit = (changes) => setForm((prev) => prev && { ...prev, ...changes });
     current = form;
-    return <ConfigurationSection form={form} setForm={setForm}
+    return <ConfigurationSection slug="fixture-bot" form={form} setForm={setForm}
       onVisibleEndpointsChange={ignoreVisibleEndpoints} subagentModels={[]} routeEndpoints={[]}
       globalPromptCacheTtl={null} saved={saved} lastUsed={options.lastUsed} />;
   }
@@ -341,6 +346,28 @@ test("TASK-4152: returning to an agent brings back its settings and fallback, ne
   } finally { await ui.cleanup(); }
 });
 
+test("TASK-4797: a fallback is offered only where it can take over, and a saved one that can't says so", async (t) => {
+  const claude = endpoint(40, { harness: "claude-code" });
+  const start = { agent_backend: "claude-code", harness: "claude-proxy", endpoint_id: 22 };
+  const ui = await mount(t, listFor([oldEndpoint], [proxyEndpoint, claude]), { start: { ...start, secondary_endpoint_id: 77 }, startEndpoints: [proxyEndpoint, claude] });
+  const row = () => [...ui.host.querySelectorAll("div.block")].find((node) => node.firstElementChild?.textContent === "Fallback Model");
+  try {
+    await act(async () => {
+      ui.query.setQueryData(["model-catalog", "endpoints", "harness", "claude-code"],
+        [endpoint(77, { display_name: "Saved fallback" }), endpoint(78, { display_name: "Other fallback" })]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.match(row()?.textContent ?? "", /Saved fallback.*Can't take over/s);
+    await act(async () => row()!.querySelector("button")!.click());
+    assert.doesNotMatch(document.body.textContent ?? "", /Other fallback/);
+    await ui.edit({ harness: "claude-code", endpoint_id: 40 });
+    assert.doesNotMatch(row()?.textContent ?? "", /Can't take over/);
+    assert.match(document.body.textContent ?? "", /Other fallback/);
+    await ui.edit({ ...start, secondary_endpoint_id: null });
+    assert.ok(!row(), "nothing could take over and nothing is saved, so no fallback row");
+  } finally { await ui.cleanup(); }
+});
+
 test("TASK-3996: an empty Timeout shows what the bot inherits: the default, or the global setting over it", async (t) => {
   const ui = await mount(t, listFor([proxyEndpoint], [proxyEndpoint]), {
     start: { ...agentStart, endpoint_id: 22, default_model: "fixture-model", agent_timeout: "" }, startEndpoints: [proxyEndpoint],
@@ -402,5 +429,40 @@ test("TASK-3471: switching an agent that was never on Chat turns its tools on", 
     assert.equal(ui.form.agent_backend, "default");
     assert.equal(ui.form.uses_tools, true, "A former agent on Chat needs llm-bawt's tools");
     assert.equal(profilePayload(ui.form, null, null, null).uses_tools, true);
+  } finally { await ui.cleanup(); }
+});
+
+const jobsTrigger = (host: HTMLElement) => host.querySelector<HTMLButtonElement>('button[aria-label="Background jobs"]');
+
+test("TASK-4776: background jobs run on the shared model or the bot's own, each named", async (t) => {
+  const ui = await mount(t, async () => ({ endpoints: [oldEndpoint] }));
+  try {
+    assert.match(jobsTrigger(ui.host)?.textContent ?? "", /Shared job model \(Shared fixture\)/);
+    await act(async () => jobsTrigger(ui.host)?.click());
+    const own = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => /own model/.test(node.textContent ?? ""));
+    assert.equal(own?.textContent, "This bot's own model (Fixture model)");
+    await act(async () => own?.click());
+    assert.equal(ui.form.job_model_source, "own");
+    assert.match(ui.host.textContent ?? "", /There's no backup model\. Pictures won't get captions\./);
+    await ui.discard();
+    assert.equal(ui.form.job_model_source, "shared");
+  } finally { await ui.cleanup(); }
+});
+
+test("TASK-4776: a subscription model can't be picked for background jobs, and says so when it already was", async (t) => {
+  const claude = endpoint(41, { harness: "claude-code", auth_mechanism: "oauth", display_name: "Fixture Claude" });
+  const start = { agent_backend: "claude-code", harness: "claude-code" as const, endpoint_id: claude.id };
+  const ui = await mount(t, async () => ({ endpoints: [claude] }), { start, startEndpoints: [claude] });
+  try {
+    await act(async () => jobsTrigger(ui.host)?.click());
+    const own = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => /own model/.test(node.textContent ?? ""));
+    assert.equal(own?.getAttribute("aria-disabled"), "true");
+    // The reason stands outside the dimmed choice, whether or not the menu is open.
+    assert.match(ui.host.textContent ?? "", /This bot uses a subscription sign-in, so it can't run background jobs\./);
+    await act(async () => own?.click());
+    assert.equal(ui.form.job_model_source, "shared");
+    await ui.edit({ job_model_source: "own" });
+    assert.match(ui.host.textContent ?? "", /are skipped until you change its model or choose the shared one/);
+    assert.doesNotMatch(ui.host.textContent ?? "", /This model writes summaries/);
   } finally { await ui.cleanup(); }
 });

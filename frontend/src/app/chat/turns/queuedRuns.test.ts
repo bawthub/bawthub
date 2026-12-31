@@ -12,18 +12,22 @@ const waits = (extra: Partial<QueuedDelivery> = {}): QueuedDelivery =>
 const runs = (timeline: Message[], tail: Message[], held: Record<string, QueuedDelivery>) =>
   Object.fromEntries(queuedRuns(timeline, tail, held, "bot-a"));
 
-test("neighbours waiting for the same thing share the last one's label", () => {
-  const tail = [msg("b1"), msg("b2"), msg("b3")];
-  assert.deepEqual(runs([msg("u1"), ...tail], tail, { b1: waits(), b2: waits(), b3: waits() }), { b1: 0, b2: 0, b3: 3 });
+test("each message in the queue has its own row, whoever wrote it, attachments included", () => {
+  const tail = [msg("b1"), msg("mine"), msg("b2"), msg("pic", { imageDataUrls: ["data:,"] })];
+  assert.deepEqual(
+    runs([msg("u1"), ...tail], tail, { b1: waits(), mine: waits({ fromOther: undefined }), b2: waits({ state: "cancelling" }), pic: waits() }),
+    { b1: 1, mine: 1, b2: 1, pic: 1 },
+  );
 });
 
-test("the user's own queued message, another reason and an attachment each end a run", () => {
-  const tail = [msg("b1"), msg("mine"), msg("b2"), msg("b3"), msg("pic", { imageDataUrls: ["data:,"] }), msg("b4")];
-  const hold = waits({ waitReason: { kind: "system_hold", gate: "freeze" } });
-  assert.deepEqual(
-    runs(tail, tail, { b1: waits(), mine: waits({ fromOther: undefined }), b2: waits(), b3: hold, pic: hold, b4: hold }),
-    { b1: 1, b2: 1, b3: 1, b4: 1 },
-  );
+test("a failed or cancelled one isn't waiting", () => {
+  const tail = [msg("a"), msg("b")];
+  assert.deepEqual(runs(tail, tail, { a: waits({ state: "failed" }), b: waits({ state: "cancelled" }) }), {});
+});
+
+test("one sent on with Send now says so itself, so it leaves its neighbours' label", () => {
+  const held = { s1: waits({ steering: true }), s2: waits({ steering: true }), s3: waits({ steering: true }) };
+  assert.deepEqual(Object.fromEntries(queuedRuns([msg("s1"), msg("s2"), msg("s3")], [], held, "bot-a", { s2: {} })), { s1: 1, s3: 1 });
 });
 
 test("one starting now isn't waiting; one going into the running turn is, inside its reply too", () => {

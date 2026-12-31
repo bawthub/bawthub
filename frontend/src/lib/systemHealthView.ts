@@ -46,10 +46,11 @@ export type SystemHealthAlert = {
  * Live health alerts — the single derivation behind the notification bell (every
  * failing check, the global signal) and Home → Needs you (the `critical` subset).
  * Only a critical check that is down is CRITICAL; any other failure, and
- * unconfirmable health, is WARNING. Alerts clear themselves on recovery.
+ * unconfirmable health, is WARNING. Alerts clear themselves on recovery. A muted
+ * check raises nothing until its mute ends.
  */
 export function systemHealthAlerts(view: ReturnType<typeof systemHealthView>): SystemHealthAlert[] {
-  const alerts: SystemHealthAlert[] = view.problems.map((check) => ({
+  const alerts: SystemHealthAlert[] = view.problems.filter((check) => !check.muted).map((check) => ({
     key: check.slug,
     // TASK-1712: a recorded monitor episode is the incident; otherwise derive one.
     incidentId: check.episode ? `${MONITOR_INCIDENT_PREFIX}${check.slug}:${check.episode}` : JSON.stringify([check.since, check.status, check.children

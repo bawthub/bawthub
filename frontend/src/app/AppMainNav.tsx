@@ -619,8 +619,10 @@ export default function AppMainNav() {
           // WorkspaceSplitLayout publishes the route pane's live left edge.
           // ResizeObserver updates it while the divider is dragged, keeping
           // this global nav attached to that pane rather than the viewport.
+          // Folded, it leaves the screen, not just the pane: a chat pinned on
+          // the left is right beside that edge.
           left: leftHidden
-            ? `calc(var(--workspace-route-pane-left, 0px) - ${Math.max(leftPanelWidth, 1)}px)`
+            ? `${-Math.max(leftPanelWidth, 1)}px`
             : "var(--workspace-route-pane-left, 0px)",
           "--app-right-panel-width": `${rightHidden ? 0 : rightPanelWidth}px`,
           transition: "left var(--workspace-nav-dock-duration, 0s) cubic-bezier(0.4, 0, 0.2, 1), var(--typing-fold-transition)",
@@ -714,6 +716,7 @@ export default function AppMainNav() {
         <button
           type="button"
           onClick={() => setLeftHidden(false)}
+          data-nav-reopen-tab=""
           data-typing-fold=""
           className="fixed top-0 z-[96] flex w-10 sm:w-5 min-h-[44px] sm:min-h-[28px] flex-shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-br-md bg-slate-900/70 backdrop-blur-sm border-r border-b border-cyan-200/20 text-white/60 hover:text-white/95 hover:bg-slate-800/80 transition-colors"
           style={{ left: "var(--workspace-route-pane-left, 0px)" }}

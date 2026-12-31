@@ -9,6 +9,7 @@
 import { create } from "zustand";
 import type { Column, GridApi } from "ag-grid-community";
 import { OPEN_STATUSES, CLOSED_STATUSES } from "@/app/tasks/taskStatus";
+import { hasLabel, parseLabelQuery } from "@/lib/taskLabels";
 import { matchesTaskRowFilters, projectFilterOptions } from "@/lib/taskRowFilters";
 import type { AllTasksRow } from "../_components/useTasksGrid";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
@@ -39,6 +40,8 @@ export interface AllTasksFilters {
   bot: string;
   priority: string;
   query: string;
+  /** TASK-4931: from the URL alone (useLabelFilter), so never in the store or saved; empty/absent = any. */
+  label?: string;
 }
 
 export const DEFAULT_FILTERS: AllTasksFilters = {
@@ -51,14 +54,14 @@ export const DEFAULT_FILTERS: AllTasksFilters = {
 };
 
 /** The filters that are saved per user: all but the search (TASK-1386, like the board). */
-export type SavedAllTasksFilters = Partial<Omit<AllTasksFilters, "query">>;
+export type SavedAllTasksFilters = Partial<Omit<AllTasksFilters, "query" | "label">>;
 const SAVED_KEYS = ["status", "project", "time", "bot", "priority"] as const;
 
 /** The server preference key. */
 export const ALL_TASKS_PREFS_KEY = ACCOUNT_PREF_KEYS.allTasksView;
 
 /** The global localStorage keys used before TASK-1386; imported once, then removed. */
-const LEGACY_KEYS: Record<keyof AllTasksFilters, string> = {
+const LEGACY_KEYS: Record<Exclude<keyof AllTasksFilters, "label">, string> = {
   status: "tasks-grid-status",
   project: "tasks-grid-project",
   time: "tasks-grid-time",
@@ -174,7 +177,8 @@ export const useAllTasksView = create<AllTasksViewState>((set, get) => ({
 
 /** Filters other than status and search that differ from the defaults. */
 export function advancedFilterCount(f: AllTasksFilters): number {
-  return Number(f.project !== "all") + Number(f.time !== "all") + Number(f.bot !== "all") + Number(f.priority !== "all");
+  return Number(f.project !== "all") + Number(f.time !== "all") + Number(f.bot !== "all") + Number(f.priority !== "all")
+    + Number(!!f.label);
 }
 
 export function filtersActive(f: AllTasksFilters): boolean {
@@ -193,6 +197,7 @@ export function taskSearchText(task: AllTasksRow): string {
     task.agentBotId,
     task.project?.name,
     task.modelId,
+    ...task.labels,
   ].filter(Boolean).join(" ").toLowerCase();
 }
 
@@ -221,7 +226,9 @@ export function filterAllTasks(
   textMatches?: ReadonlySet<string>,
 ): AllTasksRow[] {
   let out = statusAndTimeRows(rows, f, now).filter((r) => matchesTaskRowFilters(r, f));
-  const query = f.query.trim().toLowerCase();
+  const { labels, text } = parseLabelQuery(f.query);
+  if (labels.length) out = out.filter((r) => labels.every((label) => hasLabel(r, label)));
+  const query = text.trim().toLowerCase();
   if (query) out = out.filter((r) => textMatches?.has(r.id) || taskSearchText(r).includes(query));
   return out;
 }

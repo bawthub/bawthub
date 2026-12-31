@@ -15,6 +15,6 @@ test("a failed app-style collection is not cached (TASK-1981)", async () => {
   const ok = { styleSheets: [], location: { origin: "https://dev.example" }, body: null, baseURI: "https://dev.example/" } as unknown as Document;
   resetAppStylesCache();
   const good = getAppStyles(ok);
-  assert.deepEqual(await good, { css: "", background: "", color: "", fontFamily: "" });
+  assert.deepEqual(await good, { rules: [], background: "", color: "", fontFamily: "" });
   assert.equal(getAppStyles(ok), good, "a successful collection is reused while sheets are unchanged");
 });

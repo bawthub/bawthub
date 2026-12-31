@@ -24,6 +24,22 @@ test("cache reuse never divides independently measured partial sums", () => {
   const result = retroTotals([turn(), turn({ fresh_input_tokens: null, cache_read_tokens: 1000 })]);
   assert.equal(result.cacheReadPct, 80);
 });
+test("a turn that switched accounts is one turn with both accounts' usage", () => {
+  const first = turn({ cost_usd: "3", fresh_input_tokens: 100, cache_read_tokens: 0 });
+  const switched = turn({ cost_usd: "2", billing_mode: "metered", model: "m@anthropic-api", earlier: first });
+  const totals = retroTotals([switched, turn()]);
+  assert.deepEqual([totals.turns, totals.metrics.model_requests.value, totals.metrics.output_tokens.value], [2, 6, 15]);
+  assert.deepEqual([totals.spend.api, totals.spend.subscription], [2, 3.1]);
+  assert.equal(totals.cacheReadPct, 53.3); // 160 of 300
+  assert.equal(totals.metrics.cost_usd.coverage, 100);
+  // One unpriced part leaves the turn unpriced, and keeps the part that is known.
+  const partly = retroTotals([turn({ cost_usd: null, earlier: first })]).metrics.cost_usd;
+  assert.deepEqual([partly.value, partly.measured], [3, 0]);
+  // Only the part on the limited subscription counts towards its limit.
+  const quota = { start: 1793491200, end: 1794096000, fetched_at: 1793750400, utilization_pct: 60,
+    truncated: false, access_path: "anthropic-oauth", fleet: { turns: 1, priced_turns: 1, cost_usd: "30" } };
+  assert.equal(summarizeRetro([switched], 1, 0, new Map(), quota).quota.estimatedPct, 6);
+});
 test("CUIDs and normalized TASK aliases identify one canonical task", () => {
   assert.equal(canonicalRef("cmabc", new Map([["cmabc", "TASK-1"]])), "TASK-1");
   assert.equal(canonicalRef("task-001", new Map()), "TASK-1");

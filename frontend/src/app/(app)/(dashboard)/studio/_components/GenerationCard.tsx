@@ -18,9 +18,9 @@ export function providerLabel(provider: string): string {
   return "Grok";
 }
 
-/** What deleting does: a picture made in chat only leaves Studio. */
+/** What deleting does: a picture made in chat only leaves this page. */
 export function deleteLabel(gen: Pick<MediaGeneration, "made_in_chat">): string {
-  return gen.made_in_chat ? "Remove from Studio" : "Delete";
+  return gen.made_in_chat ? "Remove from this page" : "Delete";
 }
 
 interface Props {

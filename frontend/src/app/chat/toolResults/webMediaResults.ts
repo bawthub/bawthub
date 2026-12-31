@@ -313,6 +313,15 @@ export function parseAttachment(raw: unknown): AttachmentView | null {
   return unwrapToolResult(raw, attachmentOf);
 }
 
+/** The card holds pictures and nothing else. Until its result is here a call
+ *  counts as one unless it is reading on in a text, so the result lands in place. */
+export function attachmentPictures(call: { arguments: unknown; result?: unknown; status?: string; error?: boolean }): boolean {
+  if (call.error === true) return false;
+  if (call.status === "pending" || call.result == null) return !num(toolArgs(call.arguments).text_from);
+  const view = finishedResult(call, parseAttachment);
+  return !!view?.items.length && !view.omitted && view.items.every((item) => item.kind === "image");
+}
+
 export function attachmentSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
   const view = finishedResult(call, parseAttachment);
   if (!view) return null;

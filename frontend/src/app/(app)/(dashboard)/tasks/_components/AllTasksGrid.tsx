@@ -9,6 +9,7 @@ import { useBots } from "@/lib/useBots";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
+import { useLabelFilter } from "@/app/tasks/TaskLabels";
 import { Notice } from "@/lib/ui/Notice";
 import AllTasksMobileList from "./AllTasksMobileList";
 import RetryButton from "./RetryButton";
@@ -28,7 +29,9 @@ export default function AllTasksGrid() {
   const openTask = useTaskModalStore((s) => s.openTask);
   // Filters live in the section bar (all/AllTasksControls.tsx, TASK-1382);
   // this component only shows the rows they match.
-  const filters = useAllTasksView((s) => s.filters);
+  const stored = useAllTasksView((s) => s.filters);
+  const { label } = useLabelFilter();
+  const filters = useMemo(() => ({ ...stored, label }), [stored, label]);
   const anchor = useAllTasksView((s) => s.anchor);
   const resetAnchor = useAllTasksView((s) => s.resetAnchor);
 

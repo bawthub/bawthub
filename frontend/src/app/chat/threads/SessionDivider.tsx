@@ -20,6 +20,7 @@ const refreshedFor = new Set<string>();
 export function SessionDivider({ botId, userId, sessionId }: {
   botId: string;
   userId: string | null;
+  /** "" while a new conversation has no id yet. */
   sessionId: string;
 }) {
   const scope = threadScopeKey(botId, userId);
@@ -32,7 +33,7 @@ export function SessionDivider({ botId, userId, sessionId }: {
     [threads, thread],
   );
   useEffect(() => {
-    if (!botId) return;
+    if (!botId || !sessionId) return;
     if (!loaded) { void hydrateThreads(botId, userId); return; }
     const once = `${scope}\u0000${sessionId}`;
     if (!thread && !refreshedFor.has(once)) {
@@ -76,7 +77,7 @@ export function SessionDivider({ botId, userId, sessionId }: {
     <div data-session-divider={sessionId} role="separator" aria-label={`Conversation: ${label}`}
       className="mb-2 flex w-full min-w-0 items-center gap-3 text-caption text-slate-300">
       <span aria-hidden="true" className="h-px min-w-4 flex-1 bg-cyan-300/25" />
-      <SessionBackLink botId={botId} sessionId={thread?.status === "active" ? null : sessionId}
+      <SessionBackLink botId={botId} sessionId={thread?.status === "active" ? null : sessionId || null}
         title="Open this conversation"
         className="inline-flex min-h-8 min-w-0 max-w-[80%] items-center gap-1.5 rounded px-1 hover:text-cyan-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
         <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

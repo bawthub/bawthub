@@ -48,7 +48,7 @@ class SpeechTapProcessor extends AudioWorkletProcessor {
     this.sound = false;
     if (this.quiet > TRAILING_BATCHES) return;
     this.pcm = new Int16Array(BATCH);
-    this.port.postMessage({ pcm, sound, epoch }, [pcm.buffer]);
+    this.port.postMessage({ pcm, sound, epoch, at: currentTime }, [pcm.buffer]);
   }
 }
 

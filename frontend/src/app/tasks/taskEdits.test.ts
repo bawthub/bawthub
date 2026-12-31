@@ -210,3 +210,15 @@ test("a refetch this edit cancelled runs again once it settles", async () => {
     stop();
   } finally { t.done(); }
 });
+
+test("a label shows at once, keeps the card's others, and goes again if it is refused", async () => {
+  const t = setup({ labels: ["phone"] });
+  try {
+    const settled = t.edit({ labelsAdd: ["Bot Idea"] });
+    await tick();
+    assert.deepEqual(t.views().map((v) => v.labels), Array(2).fill(["phone", "bot idea"]));
+    t.answers[0](refused());
+    await settled;
+    assert.deepEqual(t.views().map((v) => v.labels), Array(2).fill(["phone"]));
+  } finally { t.done(); }
+});

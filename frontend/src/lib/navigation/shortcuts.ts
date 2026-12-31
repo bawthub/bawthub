@@ -1,4 +1,4 @@
-import { findAppAction, isAppActionId } from "@/lib/appActions";
+import { actionIconRef, findAppAction, isAppActionId } from "@/lib/appActions";
 import { isRecord } from "./types";
 import { parseNavigationTarget, resolveNavigationTarget } from "./targets";
 import type { NavigationPayload, NavigationShortcut, ShortcutTarget } from "./types";
@@ -274,7 +274,7 @@ export function resolveNavigationShortcut(
 ): ResolvedNavigationShortcut | null {
   if (shortcut.target.kind === "ACTION") {
     const action = findAppAction(shortcut.target.actionId);
-    return action ? { ...shortcut, label: action.label, href: "", detail: action.description, icon: action.icon, external: false } : null;
+    return action ? { ...shortcut, label: action.label, href: "", detail: action.description, icon: actionIconRef(action), external: false } : null;
   }
   const resolved = resolveNavigationTarget(shortcut.target, payload);
   return resolved ? { ...shortcut, label: resolved.label, href: resolved.href, detail: resolved.href, icon: resolved.icon, external: resolved.external } : null;

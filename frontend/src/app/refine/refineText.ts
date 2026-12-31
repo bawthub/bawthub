@@ -14,6 +14,8 @@ export interface RefineOptions {
   instruction?: string;
   /** Explicit model choice; otherwise the global maintenance_model is used. */
   model?: string;
+  /** The bot whose text this is, so an automatic model stays one that may see it. */
+  botId?: string;
   /** Sampling temperature. Low by default to preserve substance. */
   temperature?: number;
   /** Cancel prompt lookup and completion together. */
@@ -72,11 +74,12 @@ function stripCodeFence(text: string): string {
   return withoutOpen.replace(/\n?```$/, "").trim();
 }
 
-/** Refine without history, tools, bot identity or a provider-specific fallback. */
+/** Refine without history, tools or a provider-specific fallback. */
 export async function refineText({
   text,
   instruction,
   model,
+  botId,
   temperature = 0.2,
   signal,
 }: RefineOptions): Promise<string> {
@@ -106,6 +109,7 @@ export async function refineText({
       // Scale the output allowance with the source instead of truncating long drafts.
       max_tokens: Math.max(512, Math.min(8192, Math.ceil(source.length / 2))),
       ...(model === undefined ? {} : { model }),
+      ...(botId ? { usage_bot_id: botId } : {}),
     }),
   });
   const payload = (await response.json().catch(() => ({}))) as CompletionResponse;

@@ -232,7 +232,7 @@ export function addressProblem(messages: string[]): Problem {
 }
 
 /** Why a check connected nothing. `inUse` names the model the bots keep meanwhile, when they have one. */
-export function checkProblem({ status, provider_id, detail, model_id, minutes, can_continue, small }: FailedConnection, inUse?: string): Problem {
+export function checkProblem({ status, provider_id, detail, model_id, minutes, can_continue, small, starter }: FailedConnection, inUse?: string): Problem {
   const name = connectionName(provider_id);
   const plan = isPlan(provider_id);
   const local = provider_id === "ollama" || provider_id === "llama-server";
@@ -244,7 +244,13 @@ export function checkProblem({ status, provider_id, detail, model_id, minutes, c
     return plan ? { title: `${name} didn’t accept the sign-in.`, help: "Sign in once more." } : REFUSED_KEY;
   }
   if (status === "no_models") {
-    return local ? { title: `${name} is running, but it has no model your bots can use.`, help: detail ?? "Download one, then try again." }
+    const title = `${name} is running, but it has no model your bots can use.`;
+    if (provider_id === "ollama") {
+      return starter
+        ? { title, help: `On the computer running Ollama, run this to download one (about ${starter.download}), then press Connect again:`, command: `ollama pull ${starter.model_id}` }
+        : { title, help: "There isn’t enough memory available for the model we recommend. Press Change answer to connect something else." };
+    }
+    return local ? { title, help: "Start llama-server with a model, then press Connect again." }
       : { title: `${name} is connected, but it offers no model your bots can use.`, help: "Change your answer to use something else." };
   }
   const kept = `Your bots still use ${inUse}.`;

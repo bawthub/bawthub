@@ -25,11 +25,13 @@ const ready = (model_id: string, endpoint_id: number): ReadyConnection => ({
   model_count: 489, billing: "openrouter", small_jobs: true,
 });
 
+const JOB_ENDPOINTS = [{ id: 9, model_id: 9, access_path_id: 9, model_key: "small", display_name: "Small Model", access_path_key: "openrouter", access_vendor: "openrouter", auth_mechanism: "api-key", engine_kind: null }];
+
 /** Tests that opened the page before: a module can be mocked once per test. */
 const opened = new WeakSet<test.TestContext>();
 
 /** An install with these users, whose connection checks answer from `checks` in turn. */
-async function open(t: test.TestContext, { users = ["owner"], chosen = null as ReadyConnection | null } = {}) {
+async function open(t: test.TestContext, { users = ["owner"], chosen = null as ReadyConnection | null, jobs = { ref: "" } } = {}) {
   const { createRoot } = await import("react-dom/client");
   if (!opened.has(t)) t.mock.module("../AppEventStream", { defaultExport: () => null });
   opened.add(t);
@@ -46,7 +48,8 @@ async function open(t: test.TestContext, { users = ["owner"], chosen = null as R
       case "/api/chat/proxy/v1/profiles": return Response.json({ profiles: users.map((entity_id) => ({ entity_id })) });
       case "/api/chat/proxy/v1/setup/seed": return Response.json({});
       case "/api/chat/proxy/v1/models/catalog/access-paths": return Response.json({ access_paths: [] });
-      case "/api/chat/proxy/v1/models/catalog/endpoints": return Response.json({ endpoints: [] });
+      case "/api/chat/proxy/v1/models/catalog/endpoints": return Response.json({ endpoints: url.searchParams.get("harness") === "background" ? JOB_ENDPOINTS : [] });
+      case "/api/chat/proxy/v1/settings": return Response.json({ settings: jobs.ref ? [{ key: "maintenance_model", value: jobs.ref }] : [] });
       case "/api/chat/proxy/v1/setup/connection":
         if (init?.method !== "POST") return Response.json({ chosen });
         return new Promise<Response>((resolve) => {
@@ -302,4 +305,25 @@ test("a slow model is a warning with a way on; one that can't fit is not offered
   assert.match(ui.text(), /Waiting for the first reply\. This can take about 6 minutes on this computer\./);
   await ui.checks[2].answer({ ...ready("sample:3b-48k", 7), provider_id: "ollama", billing: "local" });
   assert.equal(ui.button("Continue")?.disabled, false);
+});
+
+test("a key added for background jobs says which model does them, and Change opens the picker", async (t) => {
+  const jobs = { ref: "" };
+  const plan: ReadyConnection = { ...ready("model-a", 41), provider_id: "claude", access_key: "claude-code", billing: "claude-plan", small_jobs: false };
+  const ui = await open(t, { chosen: plan, jobs });
+  t.mock.method(providersApi, "setApiKey", async () => { jobs.ref = "small@openrouter"; return { background_model: jobs.ref }; });
+  await ui.click("Add one now");
+  await ui.type("#setup-small-key", "sk-or-sample");
+  await ui.click("Add key");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  assert.match(ui.text(), /On\. Small Model does these jobs, through your OpenRouter key\./);
+  assert.ok(!ui.button("Add one now"));
+  const change = Array.from(ui.host.querySelectorAll("button")).filter((node) => node.textContent === "Change").at(-1)!;
+  await act(async () => change.click());
+  assert.match(document.body.textContent ?? "", /Default for background jobs/);
+});
+
+test("a connection that also does background jobs says so without being asked", async (t) => {
+  const ui = await open(t, { chosen: ready("model-a", 41), jobs: { ref: "small@openrouter" } });
+  assert.match(ui.text(), /Background jobs: chat titles.*On\. Small Model does these jobs/);
 });

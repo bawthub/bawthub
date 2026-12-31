@@ -14,7 +14,8 @@
  */
 
 export type DeliveryOutcome =
-  | { ok: true; kind: "queued" | "admitted" | "complete" }
+  /** `joined`: queued as part of the message already waiting (TASK-4901). */
+  | { ok: true; kind: "queued" | "admitted" | "complete"; joined?: true }
   | { ok: false; error: string };
 
 export type DeliverySettler = (outcome: DeliveryOutcome) => void;

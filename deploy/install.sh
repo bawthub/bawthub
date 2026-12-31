@@ -43,11 +43,14 @@ REPO="${BAWTHUB_REPO:-https://github.com/bawthub/bawthub.git}"
 # The free HTTPS name service. Set BAWTHUB_LAN_NAME_API to another broker, or
 # to an empty value to never offer a managed name.
 LAN_NAME_API="${BAWTHUB_LAN_NAME_API-https://names.bawthub.net}"
-# 1 when this first install took a free name by default (not --managed-https):
+# 1 when this first install took a free name by asking or --name (not --managed-https):
 # then a name or certificate failure turns HTTPS off instead of stopping.
 MANAGED_DEFAULT=0
 NO_MANAGED_HTTPS=0
+NAME_NOTICE_SHOWN=0
 MANAGED_NOTE=""
+# configure: ask again for the address an earlier try could not set up.
+RETRY_ADDRESS=0
 # A short name to claim with the free HTTPS name (--name), e.g. hub for
 # hub.bawthub.net. A first install picks one when this is empty.
 LAN_LABEL=""
@@ -61,6 +64,8 @@ WIPE=0
 CONFIRM=""
 # 1: install only the bh command, for a BawtHub on another computer (TASK-3367).
 CLI_ONLY=0
+# open: empty for people, or facts / link for install.ps1.
+OPEN_PRINT=""
 SETTINGS=()
 PASSKEY_HOST_CHANGED=0
 CORE_ONLY=0
@@ -299,12 +304,16 @@ run_release_from_github() {
 
 log() { printf 'install: %s\n' "$*" >&2; }
 detail() { printf '%s\n' "$*" >> "$LOG_FILE"; }
+# install.ps1 names a file here, and repeats why this stopped in its own window.
+stop_reason() { [[ -z "${BAWTHUB_STOP_FILE:-}" ]] || printf '%s\n' "$@" 2>/dev/null > "$BAWTHUB_STOP_FILE" || true; }
 die() {
   printf '\nCould not finish: %s\n' "$*" >&2
   if [[ -n "$LOG_FILE" ]]; then
     printf 'Details: %s\n' "$LOG_FILE" >&2
     tail -n 12 "$LOG_FILE" >&2
+    detail "Could not finish: $*"
   fi
+  stop_reason "$*"
   printf 'Fix the issue above, then run the same command again.\n' >&2
   exit 1
 }
@@ -325,6 +334,8 @@ die_start() { # $1 = what could not be done, $2 = anything to add to the next st
   printf '\nCould not finish: %s\n%s\n' "$1" "$reason" >&2
   [[ -z "${2:-}" ]] || printf '%s\n' "$2" >&2
   printf 'Details: %s\n' "$LOG_FILE" >&2
+  detail "Could not finish: $1"$'\n'"$reason${2:+$'\n'$2}"
+  stop_reason "$1" "$reason" ${2:+"$2"}
   exit 1
 }
 cleanup() {
@@ -400,7 +411,7 @@ ask_fresh() {
 }
 
 usage() {
-  printf '%s\n' 'Usage: install.sh [install|update|configure|uninstall] [options]'
+  printf '%s\n' 'Usage: install.sh [install|update|configure|uninstall|open] [options]'
   printf '%s\n' '  install --core-only: first install with chat and bots only (no voice or agent tools)'
   printf '%s\n' '  install --bot-pack FILE: add the bots in a pack exported from another install'
   printf '%s\n' '  update: install, applying newer published image pins without asking'
@@ -413,13 +424,19 @@ usage() {
   printf '%s\n' '             --bot-inspection on|off (owner-authorized Tasks screenshots; needs signin)'
   printf '%s\n' '             --host-access on|off (bots get a shell and Docker on this computer; default on)'
   printf '%s\n' '  install/configure: --managed-https [--https-port PORT] (free BawtHub name; a first install'
-  printf '%s\n' '             with no domain of its own gets one by default, --no-managed-https skips it)'
+  printf '%s\n' '             in a terminal asks, --no-managed-https skips the question; with no terminal'
+  printf '%s\n' '             there is no name unless --managed-https or --name asks for one).'
+  printf '%s\n' '             The name comes from a BawtHub service on Cloudflare; what it sees and publishes:'
+  printf '%s\n' '             https://github.com/bawthub/bawthub/blob/main/docs/INSTALL.md#the-free-https-address'
   printf '%s\n' '  install/configure: --name NAME (the free name to use, e.g. hub for hub.bawthub.net;'
   printf '%s\n' '             on configure this renames it, and the old address redirects to the new one)'
+  printf '%s\n' '  configure: --retry-address (ask again for an address that could not be set up)'
   printf '%s\n' '  configure HTTPS: --https-domain NAME|off --https-dns cloudflare|porkbun|route53|dns_<acme.sh hook>'
   printf '%s\n' '             --https-credentials FILE (the DNS host API keys as KEY=VALUE lines)'
   printf '%s\n' '             --https-port NUMBER (default 443; 8443 when Docker Desktop cannot publish 443)'
   printf '%s\n' '  uninstall: --wipe --confirm TENANT (otherwise keeps all data)'
+  printf '%s\n' '  open: show the address and open it in the browser; until the owner account exists,'
+  printf '%s\n' '             with the setup link and code'
   printf '%s\n' '  install|update|uninstall --cli-only: only the bh command, for a BawtHub on another'
   printf '%s\n' '             computer (no Docker needed; asks for its address and a connection token,'
   printf '%s\n' '             or set BAWTHUB_URL and BAWTHUB_TOKEN)'
@@ -549,7 +566,9 @@ gpu_voice_check() {
 
 # What the report read, kept for the first bot so it never has to look: written
 # next to the manifest on a first install, handed to the app by bootstrap once
-# it answers, then removed. It stays on this computer.
+# it answers, then removed. For its first week the first bot's instructions include
+# the specs (not the account), so an online model's provider gets them; the
+# hardware report says so.
 INSTALL_FACTS=""
 fact() { # KEY TEXT, quoted for JSON; nothing when empty
   local text
@@ -607,6 +626,7 @@ hardware_report() {
   printf '\n'
   docker_line="Docker: ${memory:+$(gib "$memory") memory}${memory:+, }${cpus:-?} CPUs${engine:+ ($engine)}"
   printf '    %s; %s free for the installation\n' "$docker_line" "$(gib $((disk * 1024)))"
+  (( ! FIRST_INSTALL )) || printf '    Your first bot is told these specs for its first week. If it uses an online\n    model, that model'"'"'s provider gets them too.\n'
   # Images: core about 12 GB; voice replies and agent tools about 18 GB more.
   if [[ -z "$DOCKER_FREE" ]]; then
     printf '    Image storage: not visible from here; check %s.\n' \
@@ -1369,11 +1389,16 @@ prepare_manifest() {
     # A resumed install's own leftover containers may hold its ports.
     (( RESUME_FIRST )) || check_fresh_ports
     check_fresh_project
-    if (( ! MANAGED_HTTPS )) && managed_https_by_default; then
-      REPLY=""
-      # --name already says yes.
-      if (( INTERACTIVE )) && [[ -z "$LAN_LABEL" ]]; then
+    if (( ! MANAGED_HTTPS )) && managed_https_offered; then
+      # Only a person's yes takes a name: here, or already given with --name.
+      REPLY=n
+      if [[ -n "$LAN_LABEL" ]]; then
+        REPLY=y
+      elif (( INTERACTIVE )); then
+        name_service_notice
         ask 'Set up a free BawtHub HTTPS name so phones and computers on your Wi-Fi get the microphone and passkeys? [Y/n]: '
+      else
+        MANAGED_NOTE="No free HTTPS address was set up, because it uses a BawtHub service on Cloudflare and nobody was here to agree to that. To add one, run: $(configure_command --managed-https)"
       fi
       case "$REPLY" in ''|y|Y|yes) try_managed_https ;; esac
     elif (( MANAGED_HTTPS )); then
@@ -1513,6 +1538,8 @@ apply_update() {
       log "Database changes the new version made stay in place. Pin backup: $(dirname "$env_file")/.update/"
       reason="$(failure_reason)" || reason=""
       finish
+      detail "Update failed; the previous version is running.${reason:+$'\n'$reason}"
+      stop_reason "The update failed; your previous version is running." ${reason:+"$reason"}
       printf '\nUpdate failed; your previous version is running.%s\nDetails: %s\n' "${reason:+$'\n'$reason}" "$LOG_FILE" >&2
       exit 3 ;;
     4)
@@ -1578,12 +1605,12 @@ first_up() {
   try_up && return 0
   (( FIRST_INSTALL )) || die_start "BawtHub did not start."
   cp -p "$env_file" "$TEMP_DIR/settings-before"
-  note="The free HTTPS name could not start (its certificate or HTTPS images did not arrive), so HTTPS is off for now. To try again later, run: $(configure_command --managed-https)"
+  note="Its certificate or HTTPS images did not arrive."
   if (( MANAGED_DEFAULT )); then
     detail "First start failed with the free HTTPS name on; retrying without HTTPS."
     step_note "Something did not start; trying again without the free HTTPS name"
     put_setting HTTPS_DOMAIN ""
-    try_up && { MANAGED_NOTE="$note"; return 0; }
+    try_up && { save_refused "${managed_domain%%.*}" "$note"; return 0; }
     cp -p "$TEMP_DIR/settings-before" "$env_file"
   fi
   if [[ "$(manifest_value GPU)" == 1 ]]; then
@@ -1608,7 +1635,7 @@ first_up() {
     if (( MANAGED_DEFAULT )); then
       detail "Retrying with chat and bots only and without the free HTTPS name."
       put_setting HTTPS_DOMAIN ""
-      try_up && { MANAGED_NOTE="$note"; return 0; }
+      try_up && { save_refused "${managed_domain%%.*}" "$note"; return 0; }
     fi
   fi
   # The core failed too: keep the chosen parts for the rerun.
@@ -1929,8 +1956,24 @@ remove_local_model_relays() {
   done
 }
 
+# The Tailscale container bh away started (deploy/away.sh). Keeping the data
+# keeps its sign-in; erasing signs it out, so the device leaves the network too.
+remove_away() { # $1 = tenant, $2 = 1 to erase
+  local id
+  id="$(docker ps -aq --filter "label=com.bawthub.away-network=$1" 2>/dev/null | head -n 1)"
+  if [[ -n "$id" ]]; then
+    if (( $2 )) && ! docker exec "$id" tailscale logout >> "$LOG_FILE" 2>&1; then
+      log "Could not sign Tailscale out. If Tailscale › Machines still lists a device named bawthub, remove it."
+    fi
+    docker rm -f "$id" >> "$LOG_FILE" 2>&1 || log "Could not remove the Tailscale container $1-away."
+  fi
+  (( $2 )) || return 0
+  id="$(docker volume ls -q --filter "label=com.bawthub.away-network=$1" 2>/dev/null | head -n 1)"
+  [[ -z "$id" ]] || docker volume rm "$id" >> "$LOG_FILE" 2>&1 || log "Could not remove the Tailscale volume $id."
+}
+
 # What BawtHub set up on this computer outside its folder and containers: the
-# bots' SSH key, the update service, the local model relays, on a Mac the port 443 forward and on
+# bots' SSH key, the update service, the nightly backup, the local model relays, on a Mac the port 443 forward and on
 # Windows the memory timer. The next install or repair sets them up again. Done
 # here, not by the installation's own scripts, which may be older; bootstrap.sh
 # names the same files (revoke_host_access, update_runner_files). Runs while the
@@ -1953,11 +1996,19 @@ remove_host_setup() {
   if [[ "$(uname -s)" == Darwin ]]; then
     launchctl bootout "gui/$(id -u)/com.bawthub.update-runner.$tenant" >/dev/null 2>&1 || true
     rm -f -- "$HOME/Library/LaunchAgents/com.bawthub.update-runner.$tenant.plist"
+    launchctl bootout "gui/$(id -u)/com.bawthub.backup.$tenant" >/dev/null 2>&1 || true
+    rm -f -- "$HOME/Library/LaunchAgents/com.bawthub.backup.$tenant.plist"
   else
     file="$HOME/.config/systemd/user/bawthub-update-runner-$tenant"
     if [[ -f "$file.path" || -f "$file.service" ]]; then
       systemctl --user disable --now "${file##*/}.path" >/dev/null 2>&1 || true
       rm -f -- "$file.path" "$file.service"
+      systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+    file="$HOME/.config/systemd/user/bawthub-backup-$tenant"
+    if [[ -f "$file.timer" || -f "$file.service" ]]; then
+      systemctl --user disable --now "${file##*/}.timer" >/dev/null 2>&1 || true
+      rm -f -- "$file.timer" "$file.service"
       systemctl --user daemon-reload >/dev/null 2>&1 || true
     fi
     remove_local_model_relays
@@ -1975,7 +2026,7 @@ remove_host_setup() {
 }
 
 uninstall() {
-  local paths key value target secret_target deploy_target refs ref state_dir left
+  local paths key value target secret_target deploy_target refs ref state_dir left backups=""
   local TENANT_NAME="" PROJECT="" SECRETS_DIR="" MANIFEST="" DEPLOY_DIR=""
   choose_install || return 0
   env_file="$DIR/deploy/tenant.env" recover_source stopped
@@ -1996,8 +2047,10 @@ uninstall() {
   fi
   if (( ! WIPE )); then
     remove_host_setup "$TENANT_NAME"
+    remove_away "$TENANT_NAME" 0
     run_bootstrap down
     remove_managed_https_job "$TENANT_NAME"
+    hide_managed_name "$SECRETS_DIR/.lan-name" "bash \"$DIR/deploy/install.sh\" uninstall"
     remove_native_stt remove "$TENANT_NAME"
     log "BawtHub stopped. Your database, files and settings are kept. Run Install/repair to start it again."
     return 0
@@ -2031,18 +2084,21 @@ uninstall() {
   [[ "$CONFIRM" == "$TENANT_NAME" ]] || die "Confirmation did not match. No data was removed."
   remove_managed_https_job "$TENANT_NAME"
   # The free HTTPS name's credential is in the secrets erased below: give the
-  # name back first, or it stays taken with nobody able to retire it.
+  # name back first, or its DNS records stay up with nobody able to remove them.
   # Done here, not by the installation's own scripts, which may be older.
   if [[ -f "$secret_target/.lan-name" ]] && ! retire_managed_name "$secret_target/.lan-name"; then
     if (( INTERACTIVE )); then
-      ask_fresh 'The free HTTPS name could not be given back. Erase anyway? The name then stays taken for good. [y/N]: '
+      ask_fresh "The free HTTPS name could not be given back. If you erase now, the name and this computer's network address may stay in public DNS. Erase anyway? [y/N]: "
       [[ "$REPLY" =~ ^[Yy] ]] || die "Nothing was erased. Run Uninstall again later to give the name back and erase."
     else
       die "The free HTTPS name could not be given back (see $LOG_FILE); nothing was erased. Try again later."
     fi
   fi
+  backups="$(sed -n 's/^FOLDER=//p' "$target/deploy/.backup/config" 2>/dev/null || true)"
+  [[ -n "$backups" ]] || backups="$HOME/bawthub-backups/$TENANT_NAME"
   remove_native_stt purge "$TENANT_NAME"
   remove_host_setup "$TENANT_NAME"
+  remove_away "$TENANT_NAME" 1
   # Label inventory also covers houses and works after a partially finished
   # wipe, when bootstrap's normal secret/database preconditions no longer hold.
   project_resources container
@@ -2062,6 +2118,277 @@ uninstall() {
   value="$(cli_launcher_root "$HOME/.local/bin/bh" || true)"
   [[ -z "$value" || ( "$value" != "$target" && "$value" != "$DIR" ) ]] || rm -f -- "$HOME/.local/bin/bh"
   log "Removed $TENANT_NAME completely: containers, data, folder, secrets and its images. Other installations were left alone."
+  [[ ! -d "$backups" ]] || log "Left where they are: your backups in $backups. They can open your saved logins; delete them yourself if you don't need them."
+}
+
+# ── Open an installed BawtHub (TASK-4900) ──────────────────────────────────
+# What is installed in $DIR, read without changing anything. Sets
+#   INSTALL_STATE  none | unfinished | removed (data kept) | no-docker | stopped | running
+#   OPEN_URL       the address people open, checked from this computer
+#   OPEN_LINK      that address, or the setup link while there is no owner account
+#   SETUP_CODE     the one-time code in that link, empty once the owner exists
+# Everything is read from the web container, so it also works on an installation
+# older than this script, and a new address or code needs nothing kept in step.
+look_at_install() {
+  local env_file="${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" project ids facts state port
+  INSTALL_STATE=none; OPEN_URL=""; OPEN_LINK=""; SETUP_CODE=""; OPEN_PORT=""; REFUSED=""; SILENT_URL=""
+  [[ -f "$env_file" ]] || return 0
+  if [[ -z "${TENANT_ENV:-}" && -f "${DIR%/}/deploy/.first-install-pending" ]]; then INSTALL_STATE=unfinished; return 0; fi
+  project="$(manifest_value TENANT_NAME)"; project="${project:-bawthub}"
+  INSTALL_STATE=no-docker
+  command -v docker >/dev/null 2>&1 || return 0
+  ids="$(docker ps -a --no-trunc --quiet --filter "label=com.docker.compose.project=$project" \
+    --filter label=com.docker.compose.service=frontend --filter label=com.docker.compose.oneoff=False 2>/dev/null)" || return 0
+  INSTALL_STATE=removed
+  [[ -n "$ids" ]] || return 0
+  facts="$(docker inspect --format '{{.State.Status}}|{{with index .HostConfig.PortBindings "3000/tcp"}}{{(index . 0).HostPort}}{{end}}{{range .Config.Env}}{{println}}{{.}}{{end}}' "${ids%%$'\n'*}" 2>/dev/null)" || return 0
+  fact() { sed -n "s/^$1=//p" <<< "$facts" | tail -n 1; }
+  IFS='|' read -r state port <<< "${facts%%$'\n'*}"
+  if [[ "$state" == running ]]; then INSTALL_STATE=running; else INSTALL_STATE=stopped; fi
+  [[ "$port" =~ ^[0-9]+$ ]] || port="$(manifest_value FRONTEND_PORT)"
+  OPEN_PORT="${port:-3000}"
+  # The same choice as bootstrap's @ready marker and bh-status.cjs.
+  OPEN_URL="$(fact BAWTHUB_AUTH_URL)"
+  case "$(fact BAWTHUB_AUTH_SESSIONS)" in ''|off) OPEN_URL="" ;; esac
+  if [[ -z "$OPEN_URL" ]]; then
+    OPEN_URL="$(fact AGENT_ORIGIN)"
+    [[ "$OPEN_URL" == https://* ]] || OPEN_URL=""
+  fi
+  OPEN_URL="${OPEN_URL%/}"
+  [[ "$OPEN_URL" =~ $ORIGIN_RE ]] || OPEN_URL="http://localhost:$OPEN_PORT"
+  OPEN_LINK="$OPEN_URL"
+  refused_address || true
+  [[ "$INSTALL_STATE" == running ]] || return 0
+  settle_address "$OPEN_URL" "$OPEN_PORT" 1
+  OPEN_LINK="$OPEN_URL"
+  state="$(curl --noproxy '*' -fsS --max-time 5 "http://localhost:$OPEN_PORT/api/setup/owner" 2>/dev/null \
+    | sed -n -E 's/.*"state":"([a-z]+)".*/\1/p')" || state=""
+  case "$state" in ''|done) return 0 ;; esac
+  SETUP_CODE="$(fact BAWTHUB_OWNER_SETUP_CODE)"
+  if setup_code_valid "$SETUP_CODE"; then OPEN_LINK="$OPEN_URL/setup#code=$SETUP_CODE"; else SETUP_CODE=""; fi
+}
+ORIGIN_RE='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[0-9]{1,5})?/?$'
+setup_code_valid() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ && ${#1} -le 512 ]]; }
+
+# ── The address itself (TASK-4900) ──────────────────────────────────────────
+# Whether BawtHub answers at $1 for a browser on this computer. In Linux inside
+# Windows that is a Windows browser, with its own DNS and network path, so
+# Windows' own curl asks (through /init, as in device_id). --ssl-no-revoke: like
+# a browser, don't fail when only the certificate's revocation list is missing.
+address_answers() {
+  local exe code
+  if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+    for exe in /mnt/*/Windows/System32/curl.exe; do
+      code="$(WSL_INTEROP=/run/WSL/1_interop timeout 15 /init "$exe" "$exe" -q --silent --ssl-no-revoke --output NUL \
+        --write-out '%{http_code}' --connect-timeout 4 --max-time 8 "$1/api/health" </dev/null 2>/dev/null | tr -d '\r')" || true
+      # Anything but a status means Windows didn't run it: ask from here instead.
+      [[ "$code" =~ ^[0-9]{3}$ ]] || continue
+      [[ "$code" == 2?? ]]; return
+    done
+  fi
+  curl -q --noproxy '*' --silent --fail --output /dev/null --connect-timeout 4 --max-time 8 "$1/api/health" 2>/dev/null
+}
+
+# Sets OPEN_URL to $1, or to this computer's own localhost address (port $2)
+# when $1 doesn't answer here in $3 tries and localhost does. SILENT_URL is then
+# the address that didn't answer; the two are the same when nothing answered.
+settle_address() {
+  local try own="http://localhost:$2"
+  OPEN_URL="$1"; SILENT_URL=""
+  for (( try = 1; try <= $3; try++ )); do
+    ! address_answers "$1" || return 0
+    (( try == $3 )) || sleep 5
+  done
+  SILENT_URL="$1"
+  [[ "$1" == "$own" ]] || ! address_answers "$own" || OPEN_URL="$own"
+}
+nothing_answered() { [[ -n "$SILENT_URL" && "$OPEN_URL" == "$SILENT_URL" ]]; }
+nothing_answered_note() { # $1 = how to check again
+  local who="neither address answered"
+  [[ "$OPEN_URL" != "http://localhost:$OPEN_PORT" ]] || who="it didn't answer"
+  printf '\n  BawtHub is installed, but %s from this computer.\n' "$who"
+  printf '  Wait a minute, then %s to check again.\n  Address: %s\n' "$1" "$OPEN_URL"
+}
+silent_note() {
+  [[ -n "$SILENT_URL" ]] || return 0
+  printf '  That one works only on this computer. Your BawtHub address,\n  %s, did not answer from here.\n' "$SILENT_URL"
+  [[ "$SILENT_URL" != https://* ]] || printf '  A new address can take a while to work, and some routers block names for\n  home addresses. Try it from your phone on the same Wi-Fi.\n'
+}
+
+# An address that was asked for and not set up, kept so that every later
+# summary can say so and offer it again: its short name (may be empty), why,
+# and the HTTPS address in use instead. Once that changes, by any route, this
+# is over.
+refused_file() { printf '%s' "$DIR/deploy/.lan-name.refused"; }
+save_refused() { # $1 = short name, $2 = why, $3 = the address in use
+  REFUSED="${1:-?}"; REFUSED_WHY="$(printf '%s' "$2" | tr -d '[:cntrl:]')"
+  (umask 077; printf '%s\n%s\n%s\n' "$REFUSED" "$REFUSED_WHY" "${3:-}" > "$(refused_file)") 2>> "${LOG_FILE:-/dev/null}" || true
+}
+# Sets REFUSED (? when no name was picked) and REFUSED_WHY; false when there is none.
+refused_address() {
+  local file domain=""
+  file="$(refused_file)"; REFUSED=""; REFUSED_WHY=""
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  { IFS= read -r REFUSED; IFS= read -r REFUSED_WHY; IFS= read -r domain; } < "$file" || true
+  if [[ "$(manifest_value HTTPS_DOMAIN)" != "$domain" ]] || { [[ "$REFUSED" != '?' ]] && ! lan_label_valid "$REFUSED"; }; then
+    rm -f -- "$file"; REFUSED=""; REFUSED_WHY=""
+    return 1
+  fi
+}
+refused_note() {
+  [[ -n "$REFUSED" ]] || return 0
+  if [[ "$REFUSED" == '?' ]]; then printf '\n  The free HTTPS address was not set up.\n'
+  else printf '\n  The address you asked for, "%s", was not set up.\n' "$REFUSED"; fi
+  printf '  %s\n' "$REFUSED_WHY"
+  if (( TTY_AVAILABLE )); then printf '  To try again, run the install line again and choose:\n  %s\n' "$(retry_choice)"
+  else printf '  To try again, run: %s\n' "$(configure_command --retry-address)"; fi
+  [[ -n "$(manifest_value HTTPS_DOMAIN)" ]] || printf "  Until then, you can't use the microphone or passkeys in BawtHub on other devices.\n"
+}
+retry_choice() { printf 'Try the %s again' "$( [[ "$REFUSED" == '?' ]] && printf 'free HTTPS address' || printf 'address "%s"' "$REFUSED")"; }
+# configure --retry-address: the same name again, or another one.
+ask_refused() {
+  local domain
+  refused_address || die "There is no address to try again. To set one up, run: $(configure_command --managed-https)"
+  [[ "$REFUSED" != '?' ]] || return 0
+  LAN_LABEL="$REFUSED"
+  (( TTY_AVAILABLE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]] || return 0
+  printf '\n  Press Enter to try "%s" again, or type another name.\n' "$REFUSED" >&3
+  while :; do
+    ask "Name [$REFUSED]: "
+    LAN_LABEL="$(printf '%s' "${REPLY:-$REFUSED}" | tr '[:upper:]' '[:lower:]')"; LAN_LABEL="${LAN_LABEL%%.*}"
+    ! lan_label_valid "$LAN_LABEL" || break
+    printf '  Use 3 to 30 letters, digits or single hyphens, starting with a letter.\n' >&3
+  done
+  domain="$(manifest_value HTTPS_DOMAIN)"
+  save_refused "$LAN_LABEL" "$REFUSED_WHY" "$domain"
+}
+
+# The setup link signs in the first owner: show it on the terminal only, never
+# in output that may be saved.
+show_setup_link() { # $1 = link, $2 = code
+  printf '\n  Finish owner setup: %s\n  One-time setup code: %s\n' "$1" "$2" >&3
+}
+
+# Open a link in the browser of whoever is at this computer. False when there
+# is no screen, nobody to ask, or no browser; that is never an error.
+open_in_browser() {
+  local system32=/mnt/c/Windows/System32
+  (( TTY_AVAILABLE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 && "${BAWTHUB_NO_BROWSER:-0}" != 1 ]] || return 1
+  if [[ "$(uname -s)" == Darwin ]]; then
+    open "$1" >/dev/null 2>&1
+  elif [[ -n "${WSL_INTEROP:-}" && -x "$system32/rundll32.exe" ]]; then
+    # Linux inside Windows: the Windows browser. From an administrator window it
+    # would run as administrator (high integrity, S-1-16-12288), so leave it.
+    # Through WSL's /init, for the reason given in device_id.
+    case "$(/init "$system32/whoami.exe" "$system32/whoami.exe" /groups 2>/dev/null </dev/null)" in ''|*S-1-16-12288*|*S-1-16-16384*) return 1 ;; esac
+    (cd "$system32" && timeout 20 /init "$system32/rundll32.exe" "$system32/rundll32.exe" url.dll,FileProtocolHandler "$1") </dev/null >/dev/null 2>&1
+  elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
+    # It can stay until the browser closes, so don't wait for it. The terminal
+    # may close as soon as this script ends; the hang-up must not reach it.
+    trap '' HUP
+    xdg-open "$1" </dev/null >/dev/null 2>&1 3>&- &
+    trap - HUP
+  else
+    return 1
+  fi
+}
+
+# install.sh open: the address, the setup link while there is no owner account,
+# and the browser. --facts prints what install.ps1 needs, without the code;
+# --link prints only the link.
+open_bawthub() {
+  local again="run the install line again" see="" try
+  [[ "$DIR" == /* ]] || DIR="$PWD/$DIR"
+  look_at_install
+  if [[ "$OPEN_PRINT" == facts ]]; then
+    printf 'STATE=%s\nADDRESS=%s\nSETUP=%s\nRETRY=%s\n' "$INSTALL_STATE" "$OPEN_URL" \
+      "$( [[ -z "$SETUP_CODE" ]] || printf needed)" "$( [[ -z "$REFUSED" ]] || retry_choice)"
+    return 0
+  fi
+  if [[ "$INSTALL_STATE" == stopped && -z "$OPEN_PRINT" ]]; then
+    printf '\n  BawtHub is stopped. Starting it...\n'
+    BAWTHUB_DIR="$DIR" bash "$DIR/deploy/bh" start || die "BawtHub could not start. See what stopped it with: bh status"
+    for (( try = 0; try < 60; try++ )); do
+      ! curl --noproxy '*' -fsS --max-time 2 "http://localhost:$OPEN_PORT/api/health" >/dev/null 2>&1 || break
+      sleep 2
+    done
+    look_at_install
+  fi
+  case "$INSTALL_STATE" in
+    none) die "BawtHub is not installed in $DIR. To install it, $again." ;;
+    unfinished) die "The BawtHub install in $DIR did not finish. To finish it, $again." ;;
+    removed) die "BawtHub was removed from this computer; its data and settings are still in $DIR. To install it again, $again." ;;
+    no-docker) die "Docker is not running, so BawtHub is not either. Start Docker, then try again." ;;
+    stopped) die "BawtHub is stopped. Start it with: bh start" ;;
+  esac
+  # Nothing to open while nothing answers.
+  if [[ "$OPEN_PRINT" == link ]]; then nothing_answered || printf '%s\n' "$OPEN_LINK"; return 0; fi
+  # An install from before `bh open` existed still has the older bh.
+  ! grep -qE '^[[:space:]]*open\)' "$DIR/deploy/bh" 2>/dev/null || see='bh open'
+  if nothing_answered; then
+    if [[ "$see" == 'bh open' ]]; then nothing_answered_note 'run bh open'; else nothing_answered_note "$again"; fi
+    refused_note
+    printf '\n'
+    return 0
+  fi
+  refused_note
+  printf '\n  Open: %s\n' "$OPEN_URL"
+  silent_note
+  if [[ -n "$SETUP_CODE" ]]; then
+    printf "  Owner setup isn't finished.\n"
+    if (( TTY_AVAILABLE )); then show_setup_link "$OPEN_LINK" "$SETUP_CODE"
+    elif [[ "$see" == 'bh open' ]]; then printf '  To finish it, run this in a terminal: bh open\n'
+    else printf '  To finish it, run the install line again in a terminal.\n'; fi
+  fi
+  ! open_in_browser "$OPEN_LINK" || printf '\n  Opening it in your browser.\n'
+  if [[ "$see" == 'bh open' ]]; then printf '  To see this again: bh open\n\n'
+  else printf '  To see this again, run the install line again.\n\n'; fi
+}
+
+# The menu for a computer that already has BawtHub in $DIR. Sets ACTION, or
+# returns 1 to quit.
+existing_menu() {
+  local repair="Update or repair" choice i
+  local -a names=() actions=()
+  look_at_install
+  case "$INSTALL_STATE" in
+    running)
+      actions=(open)
+      if [[ -n "$SETUP_CODE" ]]; then
+        names=("Finish setup")
+        printf "  BawtHub is installed and running, but owner setup isn't finished.\n" >&3
+      else
+        names=("Open BawtHub")
+        printf '  BawtHub is already installed on this computer, and running.\n' >&3
+      fi ;;
+    stopped)
+      names=("Start BawtHub and open it"); actions=(open)
+      printf '  BawtHub is already installed on this computer, but it is stopped.\n' >&3 ;;
+    unfinished)
+      repair="Finish the install"
+      printf '  An earlier BawtHub install on this computer did not finish.\n' >&3 ;;
+    removed)
+      repair="Install it again"
+      printf '  BawtHub was removed from this computer. Its data and settings are still here.\n' >&3 ;;
+    *) printf '  BawtHub is already installed on this computer, but Docker is not running.\n' >&3 ;;
+  esac
+  [[ -z "$OPEN_URL" ]] || printf '  Address: %s\n' "$OPEN_URL" >&3
+  if [[ -n "$REFUSED" && ( "$INSTALL_STATE" == running || "$INSTALL_STATE" == stopped ) ]]; then
+    names+=("$(retry_choice)"); actions+=(retry)
+  fi
+  names+=("$repair" "Change settings" Uninstall Quit); actions+=(install configure uninstall quit)
+  printf '\n' >&3
+  for i in "${!names[@]}"; do printf '  %s) %s\n' $((i + 1)) "${names[i]}" >&3; done
+  printf '\n' >&3
+  ask 'Choose [1]: '
+  choice="${REPLY:-1}"
+  [[ "$choice" != [qQ] ]] || return 1
+  [[ "$choice" =~ ^[1-9]$ ]] && (( choice <= ${#names[@]} )) || die "Choose 1 to ${#names[@]}."
+  ACTION="${actions[choice - 1]}"
+  case "$ACTION" in
+    quit) return 1 ;;
+    retry) ACTION=configure; RETRY_ADDRESS=1; MANAGED_HTTPS=1 ;;
+  esac
 }
 
 # Parse the whole program before running it: prompts never consume curl|bash.
@@ -2072,7 +2399,7 @@ main() {
   TTY_AVAILABLE=0
   if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; return 0; fi
   if (( $# )); then ACTION="$1"; explicit=1; shift; fi
-  case "$ACTION" in install|update|configure|uninstall) ;; *) usage >&2; die "Unknown action: $ACTION" ;; esac
+  case "$ACTION" in install|update|configure|uninstall|open) ;; *) usage >&2; die "Unknown action: $ACTION" ;; esac
   while (( $# )); do
     option="$1"; shift
     case "$option" in
@@ -2081,7 +2408,13 @@ main() {
       --core-only) CORE_ONLY=1; continue ;;
       --allow-older) ALLOW_OLDER=1; continue ;;
       --cli-only) CLI_ONLY=1; continue ;;
+      --facts|--link)
+        [[ "$ACTION" == open ]] || die "$option is only for open."
+        OPEN_PRINT="${option#--}"; continue ;;
       --managed-https) MANAGED_HTTPS=1; continue ;;
+      --retry-address)
+        [[ "$ACTION" == configure ]] || die "$option is only for configure."
+        RETRY_ADDRESS=1; MANAGED_HTTPS=1; continue ;;
       --no-managed-https) NO_MANAGED_HTTPS=1; continue ;;
       --confirm|--voice|--microphone|--gpu|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials|--name)
         (( $# )) || die "$option needs a value."
@@ -2130,6 +2463,7 @@ main() {
   done
   # Opening a controlling terminal works even with a piped launcher stdin.
   if { exec 3<>/dev/tty; } 2>/dev/null; then TTY_AVAILABLE=1; fi
+  if [[ "$ACTION" == open ]]; then open_bawthub; return 0; fi
   # The downloading copy already showed the banner and menu; keep its choice.
   handoff="${BAWTHUB_MENU_ACTION:-}"
   unset BAWTHUB_MENU_ACTION
@@ -2144,12 +2478,17 @@ main() {
     [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]]; then
     INTERACTIVE=1
   fi
+  # "configure" with nothing to change asks, like Change settings in the menu.
+  if (( ${#original[@]} == 1 && TTY_AVAILABLE )) && [[ "$ACTION" == configure && "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
+    INTERACTIVE=1
+  fi
   [[ -n "$handoff" ]] || header
   if (( ! explicit && TTY_AVAILABLE && ! INTERACTIVE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
     INTERACTIVE=1
-    option="Install"
-    [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || option="Update / repair"
-    if [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] && { cli_connected || cli_recorded; }; then
+    if [[ -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]]; then
+      existing_menu || return 0
+      if [[ "$ACTION" == open ]]; then open_bawthub; return 0; fi
+    elif cli_connected || cli_recorded; then
       # A CLI-only install: there are no services here to set up or change.
       printf '  1) Update the bh command\n  2) Connect bh to another BawtHub\n  3) Uninstall the bh command\n  4) Install BawtHub on this computer\n  5) Quit\n\n' >&3
       ask 'Choose [1]: '
@@ -2162,16 +2501,13 @@ main() {
         *) die "Choose 1, 2, 3, 4 or 5." ;;
       esac
     else
-      printf '  1) %s\n  2) Change settings\n  3) Uninstall\n  4) Quit\n' "$option" >&3
-      [[ -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || \
-        printf '  5) Only the bh command, for a BawtHub running on another computer\n' >&3
-      printf '\n' >&3
+      printf '  1) Install\n  2) Change settings\n  3) Uninstall\n  4) Quit\n' >&3
+      printf '  5) Only the bh command, for a BawtHub running on another computer\n\n' >&3
       ask 'Choose [1]: '
       case "${REPLY:-1}" in
         1) ACTION=install ;; 2) ACTION=configure ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;;
-        5) [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || die "Choose 1, 2, 3 or 4."
-           ACTION=install; CLI_ONLY=1 ;;
-        *) die "Choose 1, 2, 3 or 4." ;;
+        5) ACTION=install; CLI_ONLY=1 ;;
+        *) die "Choose 1, 2, 3, 4 or 5." ;;
       esac
     fi
   fi
@@ -2363,6 +2699,32 @@ request_managed_name() {
   return "$status"
 }
 
+# Who gives out the free name and what they get, shown once, before anything is
+# sent. Keep it true to services/lan-names and docs/INSTALL.md.
+name_service_notice() {
+  local host out=2
+  (( ! NAME_NOTICE_SHOWN )) || return 0
+  NAME_NOTICE_SHOWN=1
+  (( ! INTERACTIVE )) || out=3
+  host="${LAN_NAME_API#*://}"; host="${host%%/*}"
+  {
+    printf '\n  The free HTTPS address uses a service outside this computer\n\n'
+    if [[ "$host" == names.bawthub.net ]]; then
+      printf '  BawtHub runs it on Cloudflare, at %s. It gives this computer\n  a name such as hub.bawthub.net.\n' "$host"
+    else
+      printf '  This install is set to use the name service at %s.\n' "$host"
+    fi
+    printf '  Your chats, files and calls do not go through it.\n\n'
+    printf '  It sees: the name, this computer'"'"'s address on your network, your\n  internet address, and a code made from this computer'"'"'s ID. BawtHub checks\n  in with it every 5 minutes.\n'
+    if [[ "$host" == names.bawthub.net ]]; then
+      printf '  It keeps: the name, the network address, your country, when it was last\n  in touch, and hashes of the code and your internet address.\n'
+    fi
+    printf '  Anyone can look up: the name and this computer'"'"'s network address. The\n  name also stays in public certificate records for good.\n\n'
+    printf '  Without HTTPS, other devices can still open BawtHub in a browser, but\n  can'"'"'t use the microphone, passkeys or notifications. The Android app\n  won'"'"'t connect. You can use your own domain instead.\n'
+    printf '\n'
+  } >&"$out"
+}
+
 # Validate local settings before making a remote enrollment. The name returned
 # by the service is then used in the normal configure/passkey preflight.
 resolve_managed_https() {
@@ -2393,7 +2755,10 @@ resolve_managed_https() {
   label="$LAN_LABEL"
   # A first enrollment picks a short name; an existing one keeps its name
   # unless --name asks for another.
-  [[ -n "$label" || -s "$dir/.lan-name" && -n "$(sed -n '3p' "$dir/.lan-name" 2>/dev/null)" ]] || label="$(choose_lan_label)"
+  if [[ ! -s "$dir/.lan-name" || -z "$(sed -n '3p' "$dir/.lan-name" 2>/dev/null)" ]]; then
+    name_service_notice
+    [[ -n "$label" ]] || label="$(choose_lan_label)"
+  fi
   request_managed_name "$dir/.lan-name" "$LAN_NAME_API" "" "$label" || status=$?
   (( status )) || return 0
   # Turned away for now (75): asking again without the name gets the same answer.
@@ -2402,15 +2767,30 @@ resolve_managed_https() {
   # the install's own id name, which can be renamed later.
   [[ -n "$label" && -z "$LAN_LABEL" ]] || die "$managed_why"
   request_managed_name "$dir/.lan-name" "$LAN_NAME_API" || die "$managed_why"
-  MANAGED_NOTE="$label wasn't available, so this computer got a longer address. Rename it in Settings > Updates, under Address."
+  save_refused "$label" "It was not available, so this computer got a longer address." "$managed_domain"
 }
 
 # TASK-3220 (same as deploy/compose/https/device-id.sh; install.sh runs standalone): a hash of the OS machine id, so a reinstall on this computer can
 # take its name back. Never the raw id, a serial, MAC address or hostname.
 device_id() {
-  local raw=''
+  local raw='' reg
   case "$(uname -s)" in
-    Linux) raw="$(cat /etc/machine-id 2>/dev/null || cat /var/lib/dbus/machine-id 2>/dev/null)" || raw= ;;
+    Linux)
+      if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        # TASK-4890: erasing BawtHub erases its WSL system and that system's id,
+        # so ask Windows for its own. If Windows doesn't answer, send none: the
+        # name service then keeps the one it has. Windows programs go through
+        # WSL's own /init, on the channel every process here can use: running
+        # one directly needs a kernel handler that some PCs don't have.
+        for reg in /mnt/*/Windows/System32/reg.exe; do
+          raw="$(WSL_INTEROP=/run/WSL/1_interop timeout 10 /init "$reg" "$reg" query 'HKLM\SOFTWARE\Microsoft\Cryptography' /v MachineGuid /reg:64 < /dev/null 2>/dev/null |
+            tr -d '\r' | awk '$1 == "MachineGuid" { print tolower($3); exit }')" || raw=
+          [[ ! "$raw" =~ ^[0-9a-f-]{36}$ ]] || break
+          raw=
+        done
+      else
+        raw="$(cat /etc/machine-id 2>/dev/null || cat /var/lib/dbus/machine-id 2>/dev/null)" || raw=
+      fi ;;
     Darwin) raw="$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/ { print $4; exit }')" || raw= ;;
   esac
   [[ -n "$raw" ]] || return 0
@@ -2421,16 +2801,17 @@ lan_label_valid() {
   [[ "$1" =~ ^[a-z][a-z0-9-]{1,28}[a-z0-9]$ && "$1" != *--* && "$1" != i-* && "$1" != xn-* ]]
 }
 
-# The full name LABEL would get when it is free; nothing (status 1) when it is
-# taken, refused or the name service can't say.
+# The full name LABEL would get when it is free; nothing when it is taken
+# (status 1), the name service can't say (status 2) or it isn't allowed (status 3).
 lan_label_free() {
   local reply name
-  lan_label_valid "$1" && [[ -n "$LAN_NAME_API" ]] || return 1
+  lan_label_valid "$1" && [[ -n "$LAN_NAME_API" ]] || return 3
   local device; device="$(device_id)"
   # The same computer's earlier install answers "yours" (TASK-3220).
   reply="$(curl -q --proto '=https' --silent --fail --connect-timeout 5 --max-time 10 \
-    ${device:+--header "X-BawtHub-Device: $device"} "$LAN_NAME_API/v1/names/$1" 2>> "$LOG_FILE")" || return 1
-  [[ "$reply" == *'"available":true'* ]] || return 1
+    ${device:+--header "X-BawtHub-Device: $device"} "$LAN_NAME_API/v1/names/$1" 2>> "$LOG_FILE")" || return 2
+  [[ "$reply" != *'"reason":"taken"'* ]] || return 1
+  [[ "$reply" == *'"available":true'* ]] || return 3
   name="$(printf '%s' "$reply" | sed -n 's/.*"name":"\([a-z0-9.-]*\)".*/\1/p')"
   [[ "$name" == "$1".* ]] || return 1
   printf '%s\n' "$name"
@@ -2444,14 +2825,11 @@ random_lan_label() {
 }
 
 # The label a first enrollment claims (empty keeps the long id name). Asked
-# interactively, suggesting the login name; otherwise two words and a number,
-# so an unattended install never publishes a person's login name in DNS.
+# interactively, where the suggestion is sent to the name service only once the
+# person accepts it. The name is public for good, so never suggest a personal one.
 choose_lan_label() {
-  local suggestion="" name tries port=""
-  if (( INTERACTIVE )); then
-    suggestion="$(id -un 2>/dev/null | tr 'A-Z_. ' 'a-z---' | tr -cd 'a-z0-9-' | sed 's/--*/-/g; s/^[^a-z]*//; s/-*$//')"
-    name="$(lan_label_free "$suggestion")" || suggestion=""
-  fi
+  local suggestion="" name="" tries port="" status
+  (( ! INTERACTIVE )) || suggestion="$(random_lan_label)"
   for tries in 1 2 3 4 5; do
     [[ -z "$suggestion" ]] || break
     suggestion="$(random_lan_label)"
@@ -2460,28 +2838,34 @@ choose_lan_label() {
   # The name service is unreachable or has no friendly names: keep the id name.
   [[ -n "$suggestion" ]] || return 0
   (( INTERACTIVE )) || { printf '%s\n' "$suggestion"; return 0; }
-  printf '\n  Choose the address for this computer. Phones and other computers on\n  your Wi-Fi open BawtHub there, so pick something short to type.\n' >&3
+  printf '\n  Choose the address for this computer. Phones and other computers on\n  your Wi-Fi open BawtHub there, so pick something short to type.\n  The name becomes public, so leave out anything private.\n' >&3
   # The caller (resolve_managed_https) has already settled the port.
   [[ "${managed_port:-443}" == 443 ]] || port=":$managed_port"
-  printf '  Press Enter for https://%s%s, or type another name.\n' "$name" "$port" >&3
+  printf '  Press Enter to use %s, or type another name.\n' "$suggestion" >&3
   while :; do
     ask "Name [$suggestion]: "
     REPLY="$(printf '%s' "${REPLY:-$suggestion}" | tr '[:upper:]' '[:lower:]')"; REPLY="${REPLY%%.*}"
     if ! lan_label_valid "$REPLY"; then
       printf '  Use 3 to 30 letters, digits or single hyphens, starting with a letter.\n' >&3
-    elif name="$(lan_label_free "$REPLY")"; then
-      printf '  Setting up https://%s%s\n' "$name" "$port" >&3
-      printf '%s\n' "$REPLY"
-      return 0
-    else
-      printf '  %s is taken or not allowed; try another.\n' "$REPLY" >&3
+      continue
     fi
+    status=0
+    name="$(lan_label_free "$REPLY")" || status=$?
+    case "$status" in
+      1) printf '  %s is taken; try another name.\n' "$REPLY" >&3 ;;
+      3) printf '  %s isn'"'"'t allowed as a name; try another.\n' "$REPLY" >&3 ;;
+      *)
+        # 2: it can't check names now; the enrollment itself decides.
+        [[ -z "$name" ]] || printf '  Setting up https://%s%s\n' "$name" "$port" >&3
+        printf '%s\n' "$REPLY"
+        return 0 ;;
+    esac
   done
 }
 
-# A first install with no domain of its own takes a free name by default, so
+# Whether a first install with no domain of its own should offer a free name, so
 # phones and computers on the Wi-Fi get the microphone and passkeys.
-managed_https_by_default() {
+managed_https_offered() {
   # Install takes no --https-domain; an own domain is set later with configure.
   (( ! NO_MANAGED_HTTPS )) && [[ -n "$LAN_NAME_API" ]] || return 1
   [[ -z "$(manifest_value HTTPS_DOMAIN)" ]] || return 1
@@ -2504,22 +2888,23 @@ managed_https_by_default() {
   return 1
 }
 
-# The default name is best effort: a refusal (the service is full, closed or
+# The offered name is best effort: a refusal (the service is full, closed or
 # unreachable, or the HTTPS port is taken) leaves HTTPS off and says why.
 try_managed_https() {
-  local result="$TEMP_DIR/managed-https" pid status=0 reason
+  local result="$TEMP_DIR/managed-https" pid status=0 reason="" wanted=""
   rm -f "$result" "$result.why"
   # Run apart (not in an if/|| list, which would turn off errexit inside).
   (
     trap - ERR
-    die() { printf '%s\n' "$*" > "$result.why"; exit 1; }
+    # The name is resolve_managed_https's: the one asked for, or empty.
+    die() { printf '%s\n%s\n' "${label:-}" "$*" > "$result.why"; exit 1; }
     resolve_managed_https
-    printf '%s\n%s\n%s\n' "$managed_domain" "$managed_port" "$MANAGED_NOTE" > "$result"
+    printf '%s\n%s\n' "$managed_domain" "$managed_port" > "$result"
   ) &
   pid=$!
   wait "$pid" || status=$?
   if (( status == 0 )) && [[ -s "$result" ]]; then
-    { IFS= read -r managed_domain; IFS= read -r managed_port; IFS= read -r MANAGED_NOTE || true; } < "$result"
+    { IFS= read -r managed_domain; IFS= read -r managed_port; } < "$result"
     MANAGED_HTTPS=1
     MANAGED_DEFAULT=1
     put_setting HTTPS_DOMAIN "$managed_domain"
@@ -2527,17 +2912,16 @@ try_managed_https() {
     put_setting HTTPS_PORT "$managed_port"
     return 0
   fi
-  reason="$(head -n 1 "$result.why" 2>/dev/null || true)"
+  { IFS= read -r wanted; IFS= read -r reason; } < "$result.why" || true
   detail "Free HTTPS name skipped: ${reason:-status $status}"
-  # The full reason and the command are printed once, with the final summary.
-  MANAGED_NOTE="No free HTTPS name this time.${reason:+ $reason} To add one later, run: $(configure_command --managed-https)"
+  # The full reason is printed with the final summary, now and on every open.
+  save_refused "$wanted" "${reason:-The name service did not answer.} (Tried $(date '+%b %-d at %-I:%M %p').)"
   step_note "No free HTTPS name this time; continuing without it"
 }
 
-# Gives the free HTTPS name back on a full erase: the name service's scoped
-# DELETE /v1/installs/:id removes its records (only a reinstall on this
-# computer can take it back). 404 means it is already gone.
-retire_managed_name() {
+# One scoped DELETE to the name service, with the credential in identity file $1:
+# /v1/installs/:id$2. 404 means the service no longer has the install.
+managed_name_delete() {
   local api bearer id status
   [[ -f "$1" && ! -L "$1" ]] || return 0
   { IFS= read -r api && IFS= read -r bearer; } < "$1" || return 0
@@ -2547,10 +2931,37 @@ retire_managed_name() {
   # The bearer goes to curl on stdin, never in an argument list.
   status="$(printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -q --config - --proto '=https' \
     --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 5 --max-time 30 \
-    --request DELETE "$api/v1/installs/$id" 2>> "$LOG_FILE")" || status=000
-  [[ "$status" == 200 || "$status" == 404 ]] && { detail "Free HTTPS name given back"; return 0; }
-  detail "Free HTTPS name not given back: HTTP $status"
-  return 1
+    --request DELETE "$api/v1/installs/$id${2:-}" 2>> "$LOG_FILE")" || status=000
+  detail "Free HTTPS name: DELETE${2:+ $2} answered HTTP $status"
+  [[ "$status" == 200 || "$status" == 404 ]]
+}
+
+# Gives the free HTTPS name back for good, on a full erase.
+retire_managed_name() { managed_name_delete "$1"; }
+
+# Takes a free name that isn't in use out of public DNS, with this computer's
+# network address. The name stays this install's: turning it on publishes it
+# again. The .off marker stops the refresher; it is written first so a refresh
+# already on its way sees it (managed-name.sh), and says "done" only once the
+# service confirmed. $2 is the command that tries again; with $3=once, a
+# confirmed removal isn't asked for again. An install that never got its name
+# still asks (the service may have saved the address before its answer was lost),
+# but only a failure is worth a line.
+hide_managed_name() {
+  local name
+  [[ -f "$1" && ! -L "$1" ]] || return 0
+  [[ "${3:-}" != once || "$(cat "$1.off" 2>/dev/null)" != "done" ]] || return 0
+  name="$(sed -n '3p' "$1")"
+  (umask 077; : > "$1.off") 2>> "$LOG_FILE" || true
+  if managed_name_delete "$1" /address; then
+    printf 'done\n' 2>> "$LOG_FILE" > "$1.off" || true
+    [[ -z "$name" ]] ||
+      log "$name is off, and this computer's network address is being removed from public DNS. The name is still yours if you turn it on again."
+  elif [[ -z "$name" ]]; then
+    log "Could not check that this computer's network address is out of public DNS; see $LOG_FILE. To try again, run: $2"
+  else
+    log "Could not take $name and this computer's network address out of public DNS; see $LOG_FILE. To try again, run: $2"
+  fi
 }
 
 remove_managed_https_job() {
@@ -2560,14 +2971,26 @@ remove_managed_https_job() {
 }
 
 refresh_managed_https() {
-  local paths dir tenant
+  local paths dir tenant domain once=once
+  # The provider stays in the settings when HTTPS is turned off, so an install
+  # without one never had a free name.
+  [[ -n "${1:-}$(manifest_value HTTPS_DNS_PROVIDER)" ]] || return 0
   tenant="$(manifest_value TENANT_NAME)"; tenant="${tenant:-bawthub}"
-  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" != dns_bawthub || -z "$(manifest_value HTTPS_DOMAIN)" ]]; then
-    [[ "${1:-}" != dns_bawthub ]] || remove_managed_https_job "$tenant"
-    return 0
-  fi
   paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || paths=""
   dir="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
+  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" != dns_bawthub || -z "$(manifest_value HTTPS_DOMAIN)" ]]; then
+    [[ "${1:-}" != dns_bawthub ]] || remove_managed_https_job "$tenant"
+    # Trying again keeps the setting there is now: off, or your own domain.
+    domain="$(manifest_value HTTPS_DOMAIN)"
+    [[ " ${SETTINGS[*]-} " != *" HTTPS_DOMAIN="* ]] || once=""
+    [[ "$dir" != /* ]] || hide_managed_name "$dir/.lan-name" "$(configure_command --https-domain "${domain:-off}")" "$once"
+    return 0
+  fi
+  # Back on after an uninstall that kept the data: publish now, not at the next refresh.
+  if [[ "$dir" == /* && -e "$dir/.lan-name.off" ]]; then
+    rm -f "$dir/.lan-name.off"
+    bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "" "$env_file" >> "$LOG_FILE" 2>&1 || true
+  fi
   if [[ "$dir" == /* ]] && python3 "$DIR/deploy/compose/https/managed-job.py" enable "$tenant" \
     "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$env_file" >> "$LOG_FILE" 2>&1; then
     return 0
@@ -2583,11 +3006,15 @@ refresh_managed_https() {
 # base64 on stdin. Changing the task needs an administrator; WSL's own channel
 # (1_interop) acts as whoever started this Linux system, normally that task,
 # which is one. That channel can refuse a call made from a Linux folder ("Invalid
-# argument"), so it is made from a Windows one. A task you removed or turned off
-# is left alone.
+# argument"), so it is made from a Windows one, and through WSL's /init, for the
+# reason given in device_id. A task you removed or turned off is left alone. The
+# firewall rule, open to every network up to v0.1.230, is limited to private
+# ones, unless Windows calls the current network public: then phones at home would
+# lose BawtHub without a word. Then the closing note says so.
 # On a PC still busy from the update, Windows can miss WSL's 10-second limit for
 # answering a call (UtilAcceptVsock ... 110), so a failed one is tried again;
 # doing this twice is harmless. One that ran out its own 90 seconds is not.
+PORTS_PUBLIC=0
 refresh_windows_side() {
   local marker=/etc/bawthub-wsl channel=/run/WSL/1_interop source="$DIR/deploy/install.ps1"
   local powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe block script size try rc
@@ -2607,6 +3034,13 @@ if (Test-Path \$saved) {
   if (\$bytes.Length -ne $size) { throw 'The new uninstaller arrived incomplete.' }
   [IO.File]::WriteAllBytes(\"\$saved.new\", \$bytes)
   Move-Item \"\$saved.new\" \$saved -Force }
+try {
+  if ((Test-Admin) -and (Get-Command Set-NetFirewallHyperVRule -ErrorAction SilentlyContinue)) {
+    \$rule = Get-NetFirewallHyperVRule -Name \$RuleName -ErrorAction SilentlyContinue
+    if (\$rule -and -not (Test-FirewallRule \$rule)) {
+      if (Test-PublicNetwork) { 'Firewall rule left as it was: Windows treats this network as public.' }
+      else { Set-NetFirewallHyperVRule -Name \$RuleName -Profiles \$RuleProfiles; 'Firewall rule limited to private networks.' } } }
+} catch { \"Firewall rule left as it was: \$_\" }
 \$task = Get-ScheduledTask -TaskName \$TaskName -ErrorAction SilentlyContinue
 if (-not \$task -or \$task.State -eq 'Disabled' -or (Test-StartupTask \$task)) { exit 0 }
 Set-StartupTask
@@ -2616,9 +3050,12 @@ Start-ScheduledTask -TaskName \$TaskName"
     for try in 1 2 3 4 5; do
       rc=0
       (cd "${powershell%/*}" && WSL_INTEROP="$channel" timeout --kill-after=10 90 \
-        "$powershell" -NoProfile -NonInteractive -EncodedCommand "$script") \
+        /init "$powershell" "$powershell" -NoProfile -NonInteractive -EncodedCommand "$script") \
         < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1 || rc=$?
-      (( rc != 0 )) || return 0
+      if (( rc == 0 )); then
+        ! grep -q '^Firewall rule left as it was: Windows treats' "$LOG_FILE" || PORTS_PUBLIC=1
+        return 0
+      fi
       printf 'Windows refresh: try %s ended with %s\n' "$try" "$rc" >> "$LOG_FILE"
       (( rc != 124 && rc != 137 && try < 5 )) || break
       sleep 5
@@ -2667,18 +3104,6 @@ remove_wsl_cache_timer() {
   { sudo -n systemctl disable --now "${WSL_CACHE_UNIT##*/}.timer" || true
     sudo -n rm -f -- "$WSL_CACHE_UNIT.timer" "$WSL_CACHE_UNIT.service" && sudo -n systemctl daemon-reload; } >> "$LOG_FILE" 2>&1 || \
     log "Could not remove the memory timer; delete $WSL_CACHE_UNIT.timer and $WSL_CACHE_UNIT.service yourself."
-}
-
-check_managed_resolution() {
-  local url="$1" hostport host port
-  hostport="${url#https://}"; host="${hostport%%:*}"; port=443
-  [[ "$hostport" != *:* ]] || port="${hostport##*:}"
-  local -a probe=(-q --noproxy '*' --proto '=https' --silent --output /dev/null --connect-timeout 3 --max-time 5)
-  if ! curl "${probe[@]}" "$url/" && curl "${probe[@]}" --resolve "$host:$port:127.0.0.1" "$url/"; then
-    printf '  HTTPS works on this computer, but its usual network lookup/path could not reach the name yet.\n'
-    printf '  Try again from a device on the same Wi-Fi after DNS updates. Some routers block names that point to private addresses.\n'
-    printf '  A .local or plain HTTP link is not a substitute for trusted microphone and passkey access.\n'
-  fi
 }
 
 # A credentials file is KEY=VALUE lines (blank lines and # comments allowed).
@@ -2748,7 +3173,7 @@ ask_secret() {
 }
 
 ask_https() {
-  local current provider hook keys key file keep=0
+  local current provider hook keys key file keep=0 status
   current="$(manifest_value HTTPS_DOMAIN)"
   printf '\n  Secure access (HTTPS): open BawtHub at https://<name> with a free\n  certificate, so passkeys work from other computers. You need a domain\n  whose DNS host has an API (Cloudflare, Porkbun, Route 53, ...) and a DNS\n  record pointing the name at this computer. The certificate needs no\n  inbound connection, but the HTTPS port opens on every network this\n  computer is on; your firewall and router decide who can reach it.\n  Enter managed for a BawtHub name (when the service is available),\n  or off to turn HTTPS off.\n' >&3
   while :; do
@@ -2768,8 +3193,13 @@ ask_https() {
       ask "Name for this computer [${current%%.*}] (Enter keeps it): "
       REPLY="$(printf '%s' "$REPLY" | tr '[:upper:]' '[:lower:]')"; REPLY="${REPLY%%.*}"
       [[ -n "$REPLY" && "$REPLY" != "${current%%.*}" ]] || break
-      if lan_label_free "$REPLY" > /dev/null; then LAN_LABEL="$REPLY"; break; fi
-      printf '  %s is taken or not allowed; use 3 to 30 letters, digits or hyphens.\n' "$REPLY" >&3
+      status=0; lan_label_free "$REPLY" > /dev/null || status=$?
+      case "$status" in
+        0) LAN_LABEL="$REPLY"; break ;;
+        1) printf '  %s is taken; try another name.\n' "$REPLY" >&3 ;;
+        2) printf '  Could not check %s: the name service did not answer. Try again, or press Enter to keep the name.\n' "$REPLY" >&3 ;;
+        *) printf '  %s isn'"'"'t allowed; use 3 to 30 letters, digits or single hyphens.\n' "$REPLY" >&3 ;;
+      esac
     done
   fi
   current="$(manifest_value HTTPS_PORT)"
@@ -3062,7 +3492,8 @@ configure() {
   local key current label value item origin previous_dns previous_access why
   [[ -f "$env_file" ]] || die "Install BawtHub first, then choose Change settings."
   previous_dns="$(manifest_value HTTPS_DNS_PROVIDER)"
-  if (( INTERACTIVE )); then
+  if (( RETRY_ADDRESS )); then ask_refused
+  elif (( INTERACTIVE )); then
     for key in VOICE MICROPHONE AGENT_TOOLS FRONTEND_PORT FRONTEND_HOST ACCESS BOT_INSPECTION HOST_ACCESS; do
       case "$key" in
         VOICE) current="$(manifest_value VOICE)"; current="${current:-pocket}"; label="Voice replies (pocket/off; existing external kept on Enter)" ;;
@@ -3155,6 +3586,8 @@ configure() {
     [[ -n "$(manifest_value ACCESS)" || -z "$previous_access" ]] || put_setting ACCESS "$previous_access"
     item="Your previous settings are back and running."
     bootstrap_call up || item="Your previous settings are back, but BawtHub did not start with those either; check Docker."
+    # A free name published for the settings that failed comes down again.
+    (( ! MANAGED_HTTPS )) || refresh_managed_https dns_bawthub
     printf '%s\n' "$why" >> "$LOG_FILE"
     kept_failure
     die_start "BawtHub could not start with the new settings. $item"
@@ -3425,14 +3858,44 @@ cli_only() {
   [[ -z "$CLI_NOTE" ]] || printf '%s\n' "$CLI_NOTE"
 }
 
+# finish()'s part for an address that answered; url, link, code, code_file and
+# signin are finish()'s.
+ready_summary() {
+  printf '\n  +-- BawtHub is ready ----------------------------+\n'
+  [[ -z "$REFUSED" ]] || { refused_note; printf '\n'; }
+  printf '  Open: %s\n' "$url"
+  silent_note
+  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
+    printf '  Bookmark it on your phone and other computers on this Wi-Fi.\n'
+    printf '  To change this address later: Settings > Updates, under Address.\n'
+  fi
+  if [[ -n "$code" ]]; then
+    if (( TTY_AVAILABLE )); then
+      show_setup_link "$link" "$code"
+      printf '  To see this again: bh open\n'
+    else
+      printf '  Owner setup: %s/setup\n  Setup code is in: %s\n' "$url" "$code_file"
+    fi
+  else
+    printf '  Sign in, or continue setup: %s/setup\n' "$url"
+  fi
+  sign_in_summary "$signin"
+}
+
 finish() {
-  local url code_file code="" link mode
-  local origin_pattern='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[0-9]{1,5})?/?$'
+  local url code_file code="" link mode signin port
   url="$(cat "$TEMP_DIR/ready" 2>/dev/null || true)"
   [[ -n "$url" ]] || url="http://localhost:$(manifest_value FRONTEND_PORT)"
   [[ "$url" != 'http://localhost:' ]] || url=http://localhost:3000
-  [[ "$url" =~ $origin_pattern ]] || die "The ready address is invalid. Check FRONTEND_HOST and FRONTEND_PORT."
-  url="${url%/}"; link="$url"
+  [[ "$url" =~ $ORIGIN_RE ]] || die "The ready address is invalid. Check FRONTEND_HOST and FRONTEND_PORT."
+  signin="${url%/}"
+  refused_address || true
+  step_note "Checking that $signin answers from this computer"
+  port="$(manifest_value FRONTEND_PORT)"; OPEN_PORT="${port:-3000}"
+  # A new name can take a moment to reach DNS.
+  settle_address "$signin" "$OPEN_PORT" 6
+  [[ -z "$SILENT_URL" ]] || detail "Address check: $SILENT_URL did not answer from this computer; showing $OPEN_URL."
+  url="$OPEN_URL"; link="$url"
   code_file="$(cat "$TEMP_DIR/code-file" 2>/dev/null || true)"
   if [[ -n "$code_file" ]]; then
     [[ "$code_file" == /* && -f "$code_file" && ! -L "$code_file" && -O "$code_file" ]] || die "The setup-code file must be a regular file owned by you."
@@ -3440,34 +3903,25 @@ finish() {
     else mode="$(stat -c '%a' "$code_file")"; fi
     [[ "$mode" == 600 ]] || die "Protect the setup-code file with chmod 600 '$code_file'."
     code="$(< "$code_file")"
-    [[ "$code" =~ ^[A-Za-z0-9_-]+$ && ${#code} -le 512 ]] || die "The setup-code file is invalid. Run the installer again to check owner setup."
+    setup_code_valid "$code" || die "The setup-code file is invalid. Run the installer again to check owner setup."
     link="$url/setup#code=$code"
   fi
-  printf '\n  +-- BawtHub is ready ----------------------------+\n'
-  printf '  Open: %s\n' "$url"
-  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
-    printf '  Bookmark it on your phone and other computers on this Wi-Fi.\n'
-    printf '  To change this address later: Settings > Updates, under Address.\n'
-  fi
-  if [[ -n "$code" ]]; then
-    if (( TTY_AVAILABLE )); then
-      printf '\n  Finish owner setup: %s\n  One-time setup code: %s\n' "$link" "$code" >&3
-    else
-      printf '  Owner setup: %s/setup\n  Setup code is in: %s\n' "$url" "$code_file"
-    fi
-  else
-    printf '  Sign in, or continue setup: %s/setup\n' "$url"
-  fi
-  sign_in_summary "$url"
-  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
-    check_managed_resolution "$url"
-  fi
+  if nothing_answered; then
+    nothing_answered_note 'run bh open'
+    refused_note
+    if [[ -n "$code" ]] && (( ! TTY_AVAILABLE )); then printf '  Setup code is in: %s\n' "$code_file"; fi
+    printf '\n'
+  else ready_summary; fi
   printf '  Terminal: bh status, bh chat "hello" (bh --help)\n'
   if [[ "$(manifest_value HOST_ACCESS)" != 0 ]]; then
     # No report (an older bootstrap) reads as unknown: claim neither.
     case "$(cat "$TEMP_DIR/computer-access" 2>/dev/null || true)" in
       on)
-        printf '  Your bots can run commands and Docker on this computer as you.\n'
+        if [[ -e /etc/bawthub-wsl ]]; then
+          printf '  Your bots can run commands and Docker on this computer, with full administrator rights on Windows.\n'
+        else
+          printf '  Your bots can run commands and Docker on this computer as you.\n'
+        fi
         printf '  To stop that, run this installer with: configure --host-access off\n' ;;
       off)
         printf "  Your bots can't use this computer until you allow it in BawtHub.\n"
@@ -3481,13 +3935,9 @@ finish() {
   [[ -z "$CLI_NOTE" ]] || printf '\n  Note: %s\n' "$CLI_NOTE"
   (( ! GPU_FALLBACK )) || printf '\n  Note: Moshi could not start on the GPU, so voice runs on the CPU for now.\n  What went wrong is in the log named above; retry with the configure action and --gpu on.\n'
   [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: BawtHub did not start with everything on, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
+  (( ! PORTS_PUBLIC )) || printf "\n  Note: BawtHub's ports are still open on public networks, such as cafe Wi-Fi. Nothing was changed, because\n  Windows treats this network as public and your phones might have lost BawtHub.\n  To close them: if this is your home or work network, set it to Private in Windows (Settings > Network & internet).\n  Then run the Windows install line again and choose Update or repair.\n"
   [[ -z "$MANAGED_NOTE" ]] || printf '\n  Note: %s\n  Phones and other computers need HTTPS for the microphone and passkeys.\n' "$MANAGED_NOTE"
-  if (( INTERACTIVE )); then
-    if [[ "$(uname -s)" == Darwin ]]; then open "$link" >/dev/null 2>&1 || true
-    elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
-      xdg-open "$link" >/dev/null 2>&1 || true
-    fi
-  fi
+  if (( INTERACTIVE )) && ! nothing_answered && open_in_browser "$link"; then printf '\n  Opening it in your browser.\n'; fi
 }
 
 main "$@"

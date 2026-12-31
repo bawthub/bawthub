@@ -4,7 +4,7 @@
  * HomeAttention — "Needs you" panel on the home screen.
  * ─────────────────────────────────────────────────────
  * Surfaces the things that otherwise sit buried inside a chat thread and
- * require the user's decision: tool APPROVALS, AskUserQuestions and requests to use this computer,
+ * require the user's decision: tool APPROVALS, AskUserQuestions and computer access,
  * across every agent bot — and lets them resolve them IN PLACE without opening
  * a chat.
  *
@@ -22,7 +22,8 @@
  * at all on narrower ones.
  */
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import clsx from "clsx";
 import Link from "@/lib/AppLink";
 import { BellRing, ChevronRight, ShieldAlert } from "lucide-react";
 import { isAgentBot, useBots } from "@/lib/useBots";
@@ -30,6 +31,7 @@ import { useAppStore } from "@/lib/useAppStore";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { HomeIdleLine } from "./HomeIdleLine";
 import { useHomeAttentionHydration } from "./useHomeAttentionHydration";
+import { useSettled } from "./useFirstHome";
 import { ApprovalCard } from "@/app/chat/ApprovalCard";
 import DockedQuestion from "@/app/chat/DockedQuestion";
 import {
@@ -41,10 +43,13 @@ import {
   type ProviderHealthEntry,
 } from "@/app/providers/useProviders";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
-import ComputerAccessAttention, { useWaitingForComputer } from "./ComputerAccessAttention";
+import { useAccessState } from "@/app/computerAccess/useAccessState";
+import ComputerAccessAttention from "./ComputerAccessAttention";
 import { useSystemHealth } from "@/app/system/useSystemHealth";
 import SystemHealthAttention from "@/app/system/SystemHealthAttention";
 import { emitAppEvent } from "@/lib/appEvents";
+import { useHeldPlace } from "@/lib/lastKnown";
+import { useApprovalsReadFor } from "@/app/notifications/useCrossBotApprovalsHydration";
 
 /** One agent bot's slice of the attention queue, hydrated by its parent. */
 function BotAttention({ botId }: { botId: string }) {
@@ -129,20 +134,21 @@ function CredentialProblem({ problem }: { problem: ProviderHealthEntry }) {
   );
 }
 
-export default function HomeAttention({ wide = false }: { wide?: boolean }) {
+export default function HomeAttention({ idle = false, onReady }: { /** Says "Nothing pending" when empty, instead of taking no room. */ idle?: boolean; /** Everything here has been read. */ onReady?: () => void }) {
   const { bots, isLoading } = useBots();
   const selectedUser = useAppStore((s) => s.selectedUser);
   const userId = selectedUser.trim();
 
   const agentBots = useMemo(() => bots.filter(isAgentBot), [bots]);
   const botIdsKey = agentBots.map((b) => b.slug).join("\0");
-  useHomeAttentionHydration(botIdsKey, userId);
+  const questionsRead = useHomeAttentionHydration(botIdsKey, userId);
+  const approvalsRead = useApprovalsReadFor((s) => s.userId === userId);
   const agentSlugs = useMemo(() => new Set(agentBots.map((b) => b.slug)), [agentBots]);
 
   // Provider credential health — expired/broken creds show as action items.
   const { problems: credentialProblems } = useProviderHealth();
   // Needs you = critical health only; noncritical failures surface in the bell.
-  const { alerts: allHealthAlerts } = useSystemHealth();
+  const { alerts: allHealthAlerts, isPending: healthPending } = useSystemHealth();
   // Provider rows show as their own action card above (with the reconnect
   // flow), so they aren't listed twice (TASK-2104).
   const systemHealthAlerts = allHealthAlerts.filter((a) => a.critical && a.kind !== "provider");
@@ -162,41 +168,49 @@ export default function HomeAttention({ wide = false }: { wide?: boolean }) {
     ),
   );
   // One decision however many bots wait on it.
-  const computerRequests = useWaitingForComputer();
-  const total = (computerRequests.length > 0 ? 1 : 0) + approvalCount + questionCount + credentialProblems.length + systemHealthAlerts.length;
+  const { waiting: computerRequests, needsPerson: computerNeeds, read: computerRead } = useAccessState();
+  const total = (computerNeeds ? 1 : 0) + approvalCount + questionCount + credentialProblems.length + systemHealthAlerts.length;
 
   // The <BotAttention> list is rendered in ONE place always (so the bot cards
   // never remount when the queue flips empty↔non-empty). Only
   // the surrounding chrome toggles: a styled panel when something's pending, or
   // display:contents (zero layout, no empty gap in the home flex column) when
   // the queue is clear.
-  const empty = total === 0;
+  // Until everything is read, it keeps the room it had last time (TASK-4753).
+  const ready = !isLoading && !healthPending && computerRead && (agentBots.length === 0 || (questionsRead && approvalsRead));
+  const [placeRef, held] = useHeldPlace<HTMLDivElement>("needs-you", { ready, present: total > 0 });
+  useEffect(() => { if (ready) onReady?.(); }, [ready, onReady]);
+  // Its cards take their room but stay out of sight until then: one read later
+  // would push an Approve button down from under a finger.
+  const settled = useSettled(ready);
+  const empty = total === 0 && !held;
   return (
     <section className={empty ? "contents" : "home-content-grid__needs w-full max-w-2xl px-2"}>
       <div
+        ref={placeRef}
         className={
           empty
             ? "contents"
             : "rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-3 shadow-[0_0_30px_-12px_rgba(245,158,11,0.5)] backdrop-blur-sm sm:p-4"
         }
       >
-        {empty ? wide && <HomeIdleLine icon={BellRing} title="Needs you" text={isLoading ? null : "Nothing pending"} /> : (
+        {empty ? idle && <HomeIdleLine icon={BellRing} title="Needs you" text={ready ? "Nothing pending" : null} /> : (
           <div className="mb-3 flex items-center gap-2">
             <BellRing className="h-4 w-4 text-amber-300" aria-hidden />
             <h2 className="text-label font-semibold uppercase tracking-[0.16em] text-amber-100/90">
               Needs you
             </h2>
-            <span className="ml-auto rounded-full bg-amber-500/20 px-2 py-0.5 text-caption font-semibold text-amber-200">
+            {total > 0 && <span className={clsx("ml-auto rounded-full bg-amber-500/20 px-2 py-0.5 text-caption font-semibold text-amber-200", !settled && "invisible")}>
               {total}
-            </span>
+            </span>}
           </div>
         )}
-        <div className={empty ? "contents" : "space-y-2"}>
+        <div className={empty ? "contents" : clsx("space-y-2", !settled && "invisible")}>
           <SystemHealthAttention alerts={systemHealthAlerts} />
           {credentialProblems.map((p) => (
             <CredentialProblem key={p.id} problem={p} />
           ))}
-          {computerRequests.length > 0 && <ComputerAccessAttention requests={computerRequests} />}
+          {computerNeeds && <ComputerAccessAttention requests={computerRequests} />}
           {agentBots.map((b) => (
             <BotAttention key={b.slug} botId={b.slug} />
           ))}

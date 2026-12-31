@@ -289,7 +289,7 @@ export function applyFinalLayout(menu: MainMenuConfig): MainMenuConfig {
  * A menu without the row (the admin removed it) or without the destination is
  * left alone.
  */
-function moveRow(
+export function moveRow(
   menu: MainMenuConfig,
   key: string,
   to: { section: string; group?: string; after?: string },

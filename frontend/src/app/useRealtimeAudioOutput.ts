@@ -3,9 +3,9 @@
 import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
 import { followSpeaker } from "./audioDevices";
-import { getAudioWorkletNode } from "./audioWorklet";
+import { getAudioWorkletNode, type ProcessorNode } from "./audioWorklet";
 import { inNativeShell, shellInfo } from "@/lib/nativeShell";
-import { connectNativeSpeech, contextStopped, nativeSpeechAvailable, newSpeechContext, NATIVE_LEAD_SECONDS, type NativeSpeech } from "./nativeShell/nativeSpeech";
+import { connectNativeSpeech, contextStopped, nativeSpeechAvailable, newSpeechContext, type NativeSpeech } from "./nativeShell/nativeSpeech";
 
 /**
  * Speex resampler quality for decoding 24 kHz TTS opus up to the device rate.
@@ -32,7 +32,7 @@ const NATIVE_START_BUFFER_MS = 400;
 // Tap, then the worklet: where every decoded frame goes.
 // Returns true when the frame was posted to the worklet (which answers every
 // posted frame with one buffer report, in order).
-function writeFrame(tap: FrameTap | null, worklet: AudioWorkletNode, sampleRate: number, frame: Float32Array): boolean {
+function writeFrame(tap: FrameTap | null, worklet: ProcessorNode, sampleRate: number, frame: Float32Array): boolean {
   if (tap && !tap(frame, sampleRate)) return false;
   worklet.port.postMessage({ frame, type: "audio", micDuration: 0 });
   return true;
@@ -41,7 +41,7 @@ function writeFrame(tap: FrameTap | null, worklet: AudioWorkletNode, sampleRate:
 export interface RealtimeAudioOutput {
   audioContext: AudioContext;
   decoder: Worker;
-  outputWorklet: AudioWorkletNode;
+  outputWorklet: ProcessorNode;
   outputAnalyser: AnalyserNode;
   outputGain: GainNode;
   /** iOS Silent-switch bypass: <audio> element the output plays through. */
@@ -292,17 +292,9 @@ export const useRealtimeAudioOutput = () => {
       outputGain.connect(audioContext.destination);
     }
 
-    const outputAnalyser = audioContext.createAnalyser();
+    const outputAnalyser = native?.mouth(outputWorklet) ?? audioContext.createAnalyser();
     outputAnalyser.fftSize = 1024;
-    outputAnalyser.smoothingTimeConstant = 0.72;
-    if (native) {
-      // The mouth moves with what is heard, which is this much later.
-      const delay = audioContext.createDelay(1);
-      delay.delayTime.value = NATIVE_LEAD_SECONDS;
-      outputWorklet.connect(delay).connect(outputAnalyser);
-    } else {
-      outputWorklet.connect(outputAnalyser);
-    }
+    if (!native) outputWorklet.connect(outputAnalyser);
     outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
       const data =
         event.data && typeof event.data === "object"
@@ -474,8 +466,9 @@ export const useRealtimeAudioOutput = () => {
   const setOutputGain = useCallback((value: number) => {
     const gain = outputRef.current?.outputGain;
     if (!gain) return;
-    // Clamp to the same bounds as the backend chat_output_gain setting.
-    gain.gain.setValueAtTime(Math.max(0.5, Math.min(4, value)), gain.context.currentTime);
+    // Capped like the backend's chat_output_gain, with no floor: this value has the
+    // person's own volume in it, and the bottom of that slider must stay quieter.
+    gain.gain.setValueAtTime(Math.max(0, Math.min(4, value)), gain.context.currentTime);
   }, []);
 
   const setFrameTap = useCallback((tap: FrameTap | null) => {

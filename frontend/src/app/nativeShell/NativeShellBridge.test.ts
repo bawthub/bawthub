@@ -368,7 +368,7 @@ test("picking the earpiece in a hands-free call calls again as a phone call, the
   await moved;
   const s = store.getState();
   assert.deepEqual([s.startRequested, s.requestedBot, s.callThread], [true, "helper", "private-1"]);
-  assert.deepEqual(s.resume, { seconds: 42, muted: true, paused: false, narrator: null });
+  assert.deepEqual(s.resume, { seconds: 42, muted: true, paused: false, speaker: null });
   assert.equal(phoneMicOn({ platform: "android" }), false);
   assert.equal(loadRoutePref(), "earpiece");
   s.setControls(controls({ inCall: false })); // the new call's engine mounts

@@ -1,7 +1,7 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { clearOfBars, computeAutoPresets, poseBodyView } from "./constants";
+import { clearOfBars, computeAutoPresets, coveredShare, poseBodyView } from "./constants";
 import { ownView } from "./rememberedView";
 import type { Preset } from "./types";
 
@@ -93,6 +93,28 @@ for (const [name, size] of [["a person", [0.8, 2.6, 0.5]], ["a wide, deep creatu
       // The camera stays level, and closing the keyboard gives the usual view back.
       assert.equal(view.pos[1], view.tgt[1]);
       assert.equal(clearOfBars(upper, covered), upper);
+    });
+  }
+}
+
+// TASK-4212: the clip bar turned on over the model, on a phone.
+for (const [name, size] of [["a person", [0.8, 2.6, 0.5]], ["a wide, deep creature", [2.4, 2.6, 2.2]]] as [string, [number, number, number]][]) {
+  for (const [width, height] of [[390, 844], [360, 780]]) {
+    it(`Upper keeps ${name}'s head below the clip bar at ${width}, and only while it is there`, () => {
+      const upper = presetsFor(size, width / height)[1];
+      const { head } = upper;
+      assert.ok(head);
+      const px = { height, toolbar: 134, box: 95, typing: false };
+      const withBar = coveredShare({ ...px, clipBar: 249 });
+      const view = clearOfBars(upper, withBar, withBar.hint);
+      const camera = new THREE.PerspectiveCamera(FOV, width / height, 0.01, 100);
+      camera.position.set(...view.pos);
+      camera.updateMatrixWorld();
+      const at = (y: number) => ((1 - new THREE.Vector3(0, y, head.frontZ).project(camera).y) / 2) * height;
+      assert.ok(at(head.crown) > 249, `crown at ${at(head.crown)}`);
+      assert.ok(at(head.chin) < height - 95, `chin at ${at(head.chin)}`);
+      const without = coveredShare({ ...px, clipBar: 0 });
+      assert.equal(clearOfBars(upper, without, without.hint), upper);
     });
   }
 }

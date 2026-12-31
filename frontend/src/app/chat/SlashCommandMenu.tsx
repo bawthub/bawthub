@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { Pencil, Plus } from "lucide-react";
+import type { ActionChoice } from "@/lib/appActionTypes";
 import {
   type SlashCommand,
   highlightTrigger,
@@ -7,10 +8,18 @@ import {
   remainingArgHint,
 } from "@/lib/slashCommands";
 
+/** A command, or one value of the command being typed ("/model "). */
+export interface SlashRow {
+  cmd: SlashCommand;
+  choice?: ActionChoice;
+  /** Why it can't be picked; shown in place of the second line. */
+  reason?: string | null;
+}
+
 export interface SlashCommandMenuProps {
-  /** Filtered commands to show (already narrowed by the parser). */
-  matches: SlashCommand[];
-  /** The trigger fragment typed so far, for highlighting. */
+  /** What to show, already filtered. */
+  rows: SlashRow[];
+  /** The name typed so far, for highlighting. */
   query: string;
   /** Raw argument text typed after the trigger, for the arg hint. */
   argsText: string;
@@ -19,7 +28,7 @@ export interface SlashCommandMenuProps {
   /** Hover a row (mouse) → make it active. */
   onHover: (idx: number) => void;
   /** Pick a row (click / Enter) → execute or inline-complete. */
-  onSelect: (cmd: SlashCommand) => void;
+  onSelect: (row: SlashRow) => void;
   /** Edit a row inline (pencil). */
   onEdit: (cmd: SlashCommand) => void;
   /** Create a new command inline (+ footer). */
@@ -36,7 +45,7 @@ export interface SlashCommandMenuProps {
  * preventDefault` so a click never blurs the textarea before `onClick` fires.
  */
 function SlashCommandMenu({
-  matches,
+  rows,
   query,
   argsText,
   activeIdx,
@@ -59,18 +68,21 @@ function SlashCommandMenu({
       role="listbox"
       aria-label="Slash commands"
     >
-      {matches.map((cmd, idx) => {
+      {rows.map((row, idx) => {
+        const { cmd, choice, reason } = row;
         const active = idx === activeIdx;
         const Icon = cmd.icon;
         // Show the arg hint on the row the user is actually acting on.
         const hint =
-          active || matches.length === 1 ? remainingArgHint(cmd, argsText) : "";
+          !choice && (active || rows.length === 1) ? remainingArgHint(cmd, argsText) : "";
+        const title = choice ? (choice.current ? "Current" : "") : cmd.title;
         return (
           <div
-            key={cmd.id}
+            key={choice ? `${cmd.id}:${choice.value}` : cmd.id}
             ref={active ? activeRef : undefined}
             role="option"
             aria-selected={active}
+            aria-disabled={!!reason || undefined}
             onMouseEnter={() => onHover(idx)}
             className={`group flex items-stretch rounded-lg transition-colors ${
               active ? "bg-white/10" : "hover:bg-white/5"
@@ -79,19 +91,19 @@ function SlashCommandMenu({
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onSelect(cmd)}
+              onClick={() => onSelect(row)}
               className="min-w-0 flex-1 flex items-start gap-2 px-2.5 py-1.5 text-left"
             >
               <span
-                className={`mt-0.5 flex-shrink-0 flex items-center justify-center w-5 h-5 rounded-md bg-current/10 ${cmd.color}`}
+                className={`mt-0.5 flex-shrink-0 flex items-center justify-center w-5 h-5 rounded-md bg-current/10 ${cmd.color} ${reason ? "opacity-50" : ""}`}
               >
                 <Icon className="w-3 h-3" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-baseline gap-1.5">
-                  <span className="font-mono text-label text-white/40 shrink-0">/</span>
-                  <span className="font-mono text-label shrink-0">
-                    {highlightTrigger(cmd.trigger, query).map((seg, i) => (
+                <span className={`flex items-baseline gap-1.5 ${reason ? "opacity-50" : ""}`}>
+                  {!choice && <span className="font-mono text-label text-white/40 shrink-0">/</span>}
+                  <span className={`font-mono text-label ${choice ? "min-w-0 truncate" : "shrink-0"}`}>
+                    {highlightTrigger(choice ? choice.label : cmd.trigger, query).map((seg, i) => (
                       <span
                         key={i}
                         className={
@@ -107,18 +119,20 @@ function SlashCommandMenu({
                   {hint && (
                     <span className="font-mono text-caption text-white/35 shrink-0">{hint}</span>
                   )}
-                  {cmd.title && (
-                    <span className="text-caption text-white/50 truncate min-w-0">
-                      {cmd.title}
+                  {title && (
+                    <span className={`text-caption text-white/50 ${choice ? "shrink-0" : "truncate min-w-0"}`}>
+                      {title}
                     </span>
                   )}
                 </span>
-                <span className="block font-mono text-caption text-white/45 mt-0.5 truncate">
-                  {promptLabel(cmd)}
-                </span>
+                {(!choice || reason || choice.detail) && (
+                  <span className={`block font-mono text-caption mt-0.5 truncate ${reason ? "text-white/75" : "text-white/45"}`} title={reason ?? undefined}>
+                    {reason ?? choice?.detail ?? promptLabel(cmd)}
+                  </span>
+                )}
               </span>
             </button>
-            <button
+            {!choice && <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onEdit(cmd)}
@@ -129,12 +143,12 @@ function SlashCommandMenu({
               title={`Edit /${cmd.trigger}`}
             >
               <Pencil className="w-3 h-3" />
-            </button>
+            </button>}
           </div>
         );
       })}
 
-      <button
+      {!rows.some((row) => row.choice) && <button
         type="button"
         onMouseDown={(e) => e.preventDefault()}
         onClick={onCreate}
@@ -144,7 +158,7 @@ function SlashCommandMenu({
           <Plus className="w-3 h-3" />
         </span>
         <span className="text-label">New command…</span>
-      </button>
+      </button>}
     </div>
   );
 }

@@ -35,9 +35,9 @@ export interface ToolsPageControls {
   detailControlsKey?: string;
   search?: { label: string; value: string; onChange: (value: string) => void };
   /** Bot picker control (TASK-2168), first in the header row. Without
-   *  value/onChange it reads and sets the app-wide selected bot.
-   *  `includeInactive` lists inactive bots too (the Bots editor can reactivate them). */
-  bot?: { value?: string; onChange?: (botId: string) => void; includeInactive?: boolean };
+   *  value/onChange it reads and sets the app-wide selected bot. Pages under
+   *  Bots lead with `BotRosterStrip` instead. */
+  bot?: { value?: string; onChange?: (botId: string) => void };
   choices?: ToolsChoice[];
   actions?: ToolsAction[];
   count?: string;

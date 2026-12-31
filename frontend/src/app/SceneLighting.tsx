@@ -58,7 +58,7 @@ export const TONE_CURVES = {
 
 /** One warm key from the side, a cooler and weaker fill, a rim from behind.
  *  Changing a value here changes every avatar whose owner never set it. */
-export const DEFAULT_SCENE_SETTINGS: SceneSettings = {
+const DEFAULT_SCENE_SETTINGS: SceneSettings = {
   environmentPreset: "city",
   toneMapping: "neutral",
   fov: 44,
@@ -82,6 +82,20 @@ export const DEFAULT_SCENE_SETTINGS: SceneSettings = {
   rimLightColor: "#bfe0ff",
   rimLightDistance: 8,
 };
+
+/** Loose fur catches the back light as a hard white edge, so it gets a weaker one from further out. */
+const FUR_LIGHTS: Partial<SceneSettings> = { rimLightIntensity: 9.7, rimLightPosition: [-3.5, 1.6, -1.8] };
+
+/** Shipped avatars whose own defaults differ (TASK-4979). */
+const AVATAR_DEFAULTS: Record<string, Partial<SceneSettings>> = {
+  "/models/BawtHubFemale.vrm": FUR_LIGHTS,
+  "/models/BawtHubMale.vrm": FUR_LIGHTS,
+};
+
+/** What an avatar's settings are until its owner changes them, and what Reset goes back to. */
+export function defaultSceneSettings(modelPath: string): SceneSettings {
+  return { ...DEFAULT_SCENE_SETTINGS, ...(Object.hasOwn(AVATAR_DEFAULTS, modelPath) && AVATAR_DEFAULTS[modelPath]) };
+}
 
 // ─── FOV controller (must be inside Canvas) ──────────────────────────────────
 
@@ -120,6 +134,8 @@ export default function SceneLighting({ settings }: { settings: SceneSettings })
         shadow-mapSize={[s.keyLightShadowMapSize, s.keyLightShadowMapSize]}
         shadow-bias={-0.0005}
         shadow-normalBias={0.02}
+        // A soft edge: a sharp one makes a hand's shadow on the clothes look like a stain.
+        shadow-radius={5}
       />
       <directionalLight
         position={s.fillLightPosition}

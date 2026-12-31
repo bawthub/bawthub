@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { SecretField } from "./SecretField";
 import {
   forwardRef,
   useCallback,
@@ -27,17 +28,15 @@ const ERROR_CLASSES = "border-red-400/40 focus:border-red-400/60 focus:ring-red-
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   error?: boolean;
+  /** A key, token or client secret: see SecretField. Never an account password. */
+  secret?: boolean;
   /** React 19 passes ref as a prop; it reaches the <input> through the spread. */
   ref?: Ref<HTMLInputElement>;
 }
 
-export function Input({ error, className, ...props }: InputProps) {
-  return (
-    <input
-      className={clsx(BASE_CLASSES, error && ERROR_CLASSES, className)}
-      {...props}
-    />
-  );
+export function Input({ error, secret, className, ...props }: InputProps) {
+  const classes = clsx(BASE_CLASSES, error && ERROR_CLASSES, className);
+  return secret ? <SecretField className={classes} {...props} /> : <input className={classes} {...props} />;
 }
 
 /* ── Textarea ─────────────────────────────────── */

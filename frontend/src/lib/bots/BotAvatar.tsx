@@ -3,23 +3,23 @@
 import { Bot, CircleHelp, Cog, ShieldCheck, User } from "lucide-react";
 import { avatarStyle, type BotColorPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
+import { EMOJI_FONT, emojiForm } from "@/lib/ui/emojiFont";
 
 const LEGACY_SIZES = {
-  // `emoji` font-sizes are tuned so the native-glyph fallback visually fills
-  // the bubble like the Twemoji image does (emoji glyphs carry ~0.8em of
-  // internal padding, so font-size runs a touch larger than the img box).
+  // `emoji` is `img` / 1.172: the emoji font draws 1.172em wide, so an emoji
+  // not saved yet is the size its saved picture will be (TASK-4764).
   /** 16px — for nav/dropdown trigger buttons */
-  xs: { outer: "w-4 h-4", icon: "w-2.5 h-2.5", img: "w-3 h-3", letter: "text-[10px]", emoji: "text-[14px]" },
+  xs: { outer: "w-4 h-4", icon: "w-2.5 h-2.5", img: "w-3 h-3", letter: "text-[10px]", emoji: "text-[10.2px]" },
   /** 20px — for bot list items */
-  sm: { outer: "w-5 h-5", icon: "w-3 h-3", img: "w-3.5 h-3.5", letter: "text-[11px]", emoji: "text-[16px]" },
+  sm: { outer: "w-5 h-5", icon: "w-3 h-3", img: "w-3.5 h-3.5", letter: "text-[11px]", emoji: "text-[11.9px]" },
   /** 32px — general use */
-  md: { outer: "w-8 h-8", icon: "w-4 h-4", img: "w-5 h-5", letter: "text-sm", emoji: "text-[22px]" },
+  md: { outer: "w-8 h-8", icon: "w-4 h-4", img: "w-5 h-5", letter: "text-sm", emoji: "text-[17.1px]" },
   /** 36/40px — chat message bubbles */
-  lg: { outer: "w-9 h-9 sm:w-10 sm:h-10", icon: "w-4 h-4 sm:w-5 sm:h-5", img: "w-6 h-6 sm:w-7 sm:h-7", letter: "text-base sm:text-lg", emoji: "text-[26px] sm:text-[30px]" },
+  lg: { outer: "w-9 h-9 sm:w-10 sm:h-10", icon: "w-4 h-4 sm:w-5 sm:h-5", img: "w-6 h-6 sm:w-7 sm:h-7", letter: "text-base sm:text-lg", emoji: "text-[20.5px] sm:text-[23.9px]" },
   /** 40px — dashboard / header displays */
-  xl: { outer: "w-10 h-10", icon: "w-5 h-5", img: "w-7 h-7", letter: "text-lg", emoji: "text-[30px]" },
+  xl: { outer: "w-10 h-10", icon: "w-5 h-5", img: "w-7 h-7", letter: "text-lg", emoji: "text-[23.9px]" },
   /** 56px — roster / picker tiles (large avatar, no badge) */
-  "2xl": { outer: "w-14 h-14", icon: "w-7 h-7", img: "w-9 h-9", letter: "text-2xl", emoji: "text-[38px]" },
+  "2xl": { outer: "w-14 h-14", icon: "w-7 h-7", img: "w-9 h-9", letter: "text-2xl", emoji: "text-[30.7px]" },
 } as const;
 
 /** Bot-focused surfaces use semantic sizes; legacy xs–2xl remain for existing UI. */
@@ -28,7 +28,7 @@ export type BotIdentitySize = keyof typeof BOT_IDENTITY_SIZES;
 
 const SIZES = {
   ...LEGACY_SIZES,
-  hero: { outer: "w-16 h-16", icon: "w-8 h-8", img: "w-11 h-11", letter: "text-[28px]", emoji: "text-[46px]" },
+  hero: { outer: "w-16 h-16", icon: "w-8 h-8", img: "w-11 h-11", letter: "text-[28px]", emoji: "text-[37.5px]" },
   card: LEGACY_SIZES["2xl"],
   row: LEGACY_SIZES.xl,
   inline: LEGACY_SIZES.md,
@@ -283,7 +283,7 @@ export function BotAvatar({
 
   if (trimmed) {
     // Priority: self-hosted render (data URL) → same-origin image path →
-    // native emoji glyph → letter. Never an external http(s) fetch.
+    // emoji font → letter. Never an external http(s) fetch.
     const src = resolvedRender || (isSelfHostedSrc(trimmed) ? trimmed : null);
     const content = src ? (
       // NEVER lazy-load this. `src` is always a `data:` URL or a same-origin
@@ -305,8 +305,14 @@ export function BotAvatar({
       />
     ) : isEmoji(trimmed) ? (
       // No render yet (e.g. live editor preview before save, or offline at
-      // assignment time) — draw the native emoji glyph. Still zero network.
-      <span className={`${emoji} select-none leading-none`}>{trimmed}</span>
+      // assignment time) — the emoji font has the same drawings (TASK-4764),
+      // which sit a touch above the middle of a line.
+      <span
+        className={`${emoji} relative top-[0.018em] select-none leading-none`}
+        style={{ fontFamily: EMOJI_FONT }}
+      >
+        {emojiForm(trimmed)}
+      </span>
     ) : (
       <span className={`${letter} font-bold text-white/80 select-none leading-none`}>{trimmed}</span>
     );

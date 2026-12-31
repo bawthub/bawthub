@@ -9,6 +9,8 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Check, Gauge, Loader2, Pencil, Play, Square, Star, Trash2 } from "lucide-react";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { defaultSpeedLabel } from "@/lib/ui/SpeedRange";
+import { useDefaultSpeed } from "@/app/(app)/(dashboard)/tools/tts/defaultSpeed";
 import type { VoicePreview, VoicePreviewState } from "@/app/voiceCatalog/VoicePreviewButton";
 import { DeleteVoicePanel, RenameVoiceForm, VoiceSpeedPanel } from "./VoiceRowForms";
 
@@ -42,16 +44,14 @@ export function useVoicePanels() {
   };
 }
 
-const speedLabel = (speed = 1) => `${speed}×`;
-
 /** Rename and Delete come with the saved voice they act on: the one the row had when the panel opened. */
 export interface ManagedVoice {
   savedId: string;
   onRename: (name: string, savedId: string) => Promise<void>;
   onDelete: (savedId: string) => Promise<void>;
-  /** Playback speed, on engines that have it (1 is normal). */
-  speed?: number;
-  onSpeed?: (speed: number, savedId: string) => Promise<void>;
+  /** The voice's own playback speed, on engines that have it; none follows the site's. */
+  speed?: number | null;
+  onSpeed?: (speed: number | null, savedId: string) => Promise<void>;
 }
 
 interface VoiceRowProps extends Omit<HTMLAttributes<HTMLElement>, "onSelect"> {
@@ -107,10 +107,10 @@ export default function VoiceRow({
   }, [panel]);
 
   // A speed save outlives its panel: Close or another panel must not hide that it failed.
-  const [savingSpeed, setSavingSpeed] = useState<number | null>(null);
+  const [savingSpeed, setSavingSpeed] = useState<{ speed: number | null } | null>(null);
   const [speedError, setSpeedError] = useState<string | null>(null);
-  const saveSpeed = async (speed: number, savedId: string) => {
-    setSavingSpeed(speed);
+  const saveSpeed = async (speed: number | null, savedId: string) => {
+    setSavingSpeed({ speed });
     setSpeedError(null);
     try {
       await managed?.onSpeed?.(speed, savedId);
@@ -121,6 +121,8 @@ export default function VoiceRow({
     }
   };
 
+  const site = useDefaultSpeed();
+  const ownSpeed = managed?.speed ?? null;
   const icon = voiceIconButton(compact);
   const playing = !!play && play.state !== "idle";
   const text = (
@@ -168,10 +170,10 @@ export default function VoiceRow({
             {managed?.onSpeed && (
               <button type="button" data-voice-action="speed" aria-expanded={panel === "speed"}
                 onClick={() => onPanel(panel === "speed" ? null : "speed")}
-                aria-label={`Speed of ${spokenName}, ${speedLabel(managed.speed)}`} title="Speed"
-                className={`${icon} ${compact ? "gap-1" : "flex-col"} ${(managed.speed ?? 1) === 1 ? "text-white/70" : `text-cyan-200 ${compact ? "px-1.5" : ""}`} hover:text-cyan-200`}>
+                aria-label={`Speed of ${spokenName}, ${ownSpeed === null ? defaultSpeedLabel(site) : `${ownSpeed}×`}`} title="Speed"
+                className={`${icon} ${compact ? "gap-1" : "flex-col"} ${ownSpeed === null ? "text-white/70" : `text-cyan-200 ${compact ? "px-1.5" : ""}`} hover:text-cyan-200`}>
                 <Gauge aria-hidden="true" className="h-4 w-4" />
-                {(managed.speed ?? 1) !== 1 && <span aria-hidden="true" className="text-caption leading-none tabular-nums">{speedLabel(managed.speed)}</span>}
+                {ownSpeed !== null && <span aria-hidden="true" className="text-caption leading-none tabular-nums">{ownSpeed}×</span>}
               </button>
             )}
             {managed && (
@@ -194,7 +196,7 @@ export default function VoiceRow({
       {play?.error && <p role="alert" className="px-2 pb-1.5 text-caption text-rose-200">Couldn&apos;t play: {play.error}</p>}
       {speedError && <p role="alert" className="px-2 pb-1.5 text-caption text-rose-200">Couldn&apos;t change the speed: {speedError}</p>}
       {panel === "speed" && managed?.onSpeed && (
-        <VoiceSpeedPanel name={name} savedId={managed.savedId} speed={managed.speed ?? 1} pending={savingSpeed} onPick={(speed, id) => void saveSpeed(speed, id)} onClose={() => onPanel(null)} />
+        <VoiceSpeedPanel name={name} savedId={managed.savedId} speed={ownSpeed} pending={savingSpeed} onPick={(speed, id) => void saveSpeed(speed, id)} onClose={() => onPanel(null)} />
       )}
       {panel === "delete" && managed && (
         <DeleteVoicePanel name={name} savedId={managed.savedId} provider={provider} blocked={deleteBlocked} onDelete={managed.onDelete} onClose={() => onPanel(null)} />

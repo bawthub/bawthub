@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
+import { SCREEN_SCRIPT } from "@/app/mockupTags/innerScroll";
 import { BARS_MESSAGE, LINK_MESSAGE, REACH_MESSAGE, SCROLL_MESSAGE, withScrollBridge, type FrameScroll } from "./api";
 
 type Message = { type: string; href?: string; what?: string; picked?: string[] };
@@ -123,6 +124,45 @@ test("the page never sees the mark on its steps, and its own back button leading
     history.jump(); nowhere(); history.browserBack();
   }
   assert.equal(backs(), before + 4);
+});
+
+/** A mockup's screen: runs its script, and passes what it says to `hear`. */
+function screen(hear: (data: unknown) => void) {
+  const window = new Window();
+  new Function("document", "parent", "addEventListener", SCREEN_SCRIPT.replace(/<\/?script>/g, ""))(
+    window.document, { postMessage: hear }, window.addEventListener.bind(window));
+  const key = async (name: string) => {
+    window.document.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    await new Promise((done) => setTimeout(done, 5));
+  };
+  return { window, key };
+}
+
+test("Escape pressed inside a mockup's screen reaches the viewer, also after another state is picked (TASK-4813)", async () => {
+  const { window, backs } = page(`<div id="screen"></div>`);
+  const place = window.document.querySelector("#screen")!;
+  /** Draws a new frame, as picking a state does. */
+  const draw = () => {
+    const source = {};
+    const frame = window.document.createElement("iframe");
+    Object.defineProperty(frame, "contentWindow", { value: source });
+    place.replaceChildren(frame);
+    return screen((data) => window.dispatchEvent(Object.assign(new window.Event("message"), { source, data })));
+  };
+  const first = draw();
+  await first.key("a");
+  assert.equal(backs(), 0, "only Escape");
+  await first.key("Escape");
+  assert.equal(backs(), 1);
+  const second = draw();
+  await second.key("Escape");
+  assert.equal(backs(), 2);
+  await first.key("Escape");
+  assert.equal(backs(), 2, "a frame that isn't in the page has no say");
+  // The mockup's own menu closes on it, wherever it listens.
+  second.window.addEventListener("keydown", (event) => event.preventDefault());
+  await second.key("Escape");
+  assert.equal(backs(), 2, "an Escape the mockup handles is its own");
 });
 
 test("a page's own fixed menu keeps right below the viewer's bars as they scroll off (TASK-4145)", () => {

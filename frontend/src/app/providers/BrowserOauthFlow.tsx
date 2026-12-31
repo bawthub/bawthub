@@ -1,5 +1,6 @@
 "use client";
 
+import { SecretField } from "@/lib/ui/SecretField";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -144,7 +145,7 @@ function BrowserOauthAttempt({ providerId, providerLabel, onDone, onCancel }: Pr
       {storageWarning && <p role="status">This browser cannot retain the pending form across a reload. Keep this page open until sign-in finishes.</p>}
       <label className="grid min-w-0 gap-2" htmlFor="chatgpt-app-callback">
         <span>Full callback address</span>
-        <input id="chatgpt-app-callback" type="password" autoComplete="off" spellCheck={false} value={callback} disabled={busy}
+        <SecretField id="chatgpt-app-callback" value={callback} disabled={busy}
           onChange={(event) => setCallback(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void complete(); }}
           placeholder="http://127.0.0.1:1455/auth/callback?…"
           className="min-h-11 min-w-0 w-full rounded-lg border border-white/20 bg-black/20 px-3 text-reading text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40" />

@@ -66,6 +66,7 @@ class ToolCardPane {
   private textTimer: ReturnType<typeof setTimeout> | null = null;
   private passQueued = false;
   private fillTimer: ReturnType<typeof setTimeout> | null = null;
+  private fillFrame = 0;
   private lastInput = 0;
   private lastActivity = 0;
 
@@ -115,6 +116,7 @@ class ToolCardPane {
       window.removeEventListener("pointerdown", active, true);
       if (this.fillTimer) clearTimeout(this.fillTimer);
       this.fillTimer = null;
+      cancelAnimationFrame(this.fillFrame);
       if (this.textTimer) clearTimeout(this.textTimer);
       this.textTimer = null;
     };
@@ -147,7 +149,10 @@ class ToolCardPane {
 
   private scheduleFill(delay: number) {
     if (this.fillTimer) return;
-    this.fillTimer = setTimeout(() => {
+    // In a frame, whose scroll events come first. Drawn between the browser's Find
+    // jumping and its scroll event, a card made the jump look like layout, and the
+    // pane went back to its bottom (TASK-4767).
+    this.fillTimer = setTimeout(() => { this.fillFrame = requestAnimationFrame(() => {
       this.fillTimer = null;
       const wait = this.lastActivity + IDLE_MS - Date.now();
       if (wait > 0) { this.scheduleFill(wait); return; }
@@ -155,7 +160,7 @@ class ToolCardPane {
       // Newest first: the reader scrolls up from the end.
       while (this.boxes.size && performance.now() - began < FILL_BUDGET_MS) this.draw([[...this.boxes.keys()].at(-1)!]);
       if (this.boxes.size) this.scheduleFill(FILL_GAP_MS);
-    }, delay);
+    }); }, delay);
   }
 }
 
@@ -181,8 +186,9 @@ export function findableText(...values: unknown[]): string {
 }
 
 /** The box to render instead of the card, or null once the card is drawn. A
- * running card always draws, and a drawn card stays drawn while mounted. */
-export function useDeferredToolCard(key: string, running: boolean, text: () => string): ReactNode {
+ * running card always draws, and a drawn card stays drawn while mounted.
+ * `pictures` gives the box the card's own columns (`toolGroupColumns`). */
+export function useDeferredToolCard(key: string, running: boolean, text: () => string, pictures = false): ReactNode {
   const pane = useContext(PaneContext);
   const boxRef = useRef<HTMLDivElement>(null);
   const textRef = useRef(text);
@@ -196,7 +202,7 @@ export function useDeferredToolCard(key: string, running: boolean, text: () => s
   if (drawn || running) return null;
   const shape = shapes.get(key);
   return (
-    <div ref={boxRef} data-tool-card-box aria-hidden="true"
+    <div ref={boxRef} data-tool-card-box data-tool-pictures={pictures || undefined} aria-hidden="true"
       style={{ height: shape?.height ?? UNKNOWN_HEIGHT_PX, minWidth: 0, contain: "strict", overflow: "hidden", whiteSpace: "nowrap", color: "transparent", gridColumn: shape?.ownsRow ? "1 / -1" : undefined }} />
   );
 }

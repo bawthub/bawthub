@@ -23,7 +23,7 @@ from bawthub.constants import (
     STT_PROVIDER,
     STT_SERVER,
 )
-from bawthub.exceptions import MissingServiceAtCapacity
+from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceUnavailable
 from bawthub.service_discovery import ServiceWithStartup, find_instance
 from bawthub.stream_types import audio_to_float32
 from bawthub.stt.exponential_moving_average import ExponentialMovingAverage
@@ -90,6 +90,8 @@ STTMessageAdapter = TypeAdapter(STTMessage)
 
 
 async def connect_stt() -> "SpeechToText":
+    if not STT_SERVER:
+        raise MissingServiceUnavailable("stt")
     if STT_FALLBACK_SERVER is None:
         return await find_instance("stt", SpeechToText)
     try:

@@ -5,6 +5,8 @@ import { Window } from "happy-dom";
 import { useChatHistory, type ChatHistoryApi, type UseChatHistoryArgs } from "./useChatHistory";
 import { useChatStore } from "../useChatStore";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
+import { beginSend } from "../stream/optimisticReply";
+import { useQueuedSteers } from "../turns/queuedSteers";
 import { emitAppEvent } from "@/lib/appEvents";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
 
@@ -26,12 +28,15 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
   const requests: URL[] = [];
   const failing = new Set<string>();
   let aroundStatus = 404;
+  let heldRead: Promise<void> | null = null;
+  let streamed: string[] = [];
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/chat/history") {
       requests.push(url);
+      if (heldRead) await heldRead;
       if (failing.has(url.searchParams.get("botId")!)) return new Response("{}", { status: 503 });
       return Response.json({
         messages: [{ id: `${url.searchParams.get("botId")}-row`, role: "user", content: "fixture", timestamp: 1700000000 }],
@@ -47,7 +52,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     selectedBot: "warm-fixture-a", selectedUser: "viewer", sessionId: null, anchorMessageId: null,
     anyBotStreamActive: false,
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
-    chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
+    chatStreamRef: { current: { getStreamsForBot: () => streamed.map((userMessageId) => ({ userMessageId })) } as unknown as ChatStreamContextValue },
     lastBackgroundSyncRef: { current: {} },
     setPendingActivityByMessageId: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
@@ -107,6 +112,29 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     });
     await settle();
     assert.equal(requests.length, beforeReconcile + 1, "Long-gap authoritative repair bypasses freshness");
+
+    // TASK-4870: that read only answers for the moment it was asked. Before it:
+    // a stale row, and sends still uploading, steering and starting a turn.
+    // During it: a message (typed here or on another page) and a reply.
+    const store = useChatStore.getState();
+    const put = (id: string, role: "user" | "assistant" = "user") => store.upsertMessage(a, { id, role, content: id, timestamp: 1700000100 });
+    const ids = () => useChatStore.getState().getBotState(a).messages.map((m) => m.id).sort();
+    for (const id of ["stale", "uploading", "steering", "starting"]) put(id);
+    const sent = beginSend(a, "uploading", false);
+    useQueuedSteers.getState().begin("steering", { botId: a, userId: "viewer", turnId: "turn" });
+    streamed = ["starting"];
+    let answer = noop;
+    heldRead = new Promise((resolve) => { answer = resolve; });
+    await act(async () => { emitAppEvent("app:active-history-reconcile", { userId: "viewer", botIds: [a] } as never); });
+    put("typed"); put("reply", "assistant");
+    sent(); useQueuedSteers.getState().accepted("steering", false); streamed = []; // all saved after the read was asked for
+    heldRead = null; answer();
+    await settle();
+    assert.deepEqual(ids(), ["reply", "starting", "steering", "typed", "uploading", `${a}-row`]);
+    // The next read was asked for after all of them were saved, so it decides.
+    await act(async () => { emitAppEvent("app:active-history-reconcile", { userId: "viewer", botIds: [a] } as never); });
+    await settle();
+    assert.deepEqual(ids(), [`${a}-row`]);
 
     await show(b, { selectedUser: "other-viewer" });
     assert.equal(requests.at(-1)?.searchParams.get("user_id"), "other-viewer", "Different owner never borrows freshness");

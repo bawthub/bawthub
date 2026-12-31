@@ -10,6 +10,7 @@ import { imageAttachments } from "./messageTypes";
 import { QueuedButton, QueuedButtons } from "./QueuedButtons";
 import { finishQueuedEdit, keepOriginalQueued, queuedEditKey, setQueuedEditText, useCallEditsQueued, type QueuedEdit } from "./queuedEdit";
 import { UserBubbleFrame } from "./UserMessage";
+import { useTextareaFallbackResize } from "./useTextareaFallbackResize";
 
 /**
  * TASK-4093: the user's queued message, open in its own bubble at the end of
@@ -23,6 +24,7 @@ export function QueuedMessageEditor({ edit, author, palette, isOutgoing }: {
   const isTouchDevice = useTouchDevice();
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const resize = useTextareaFallbackResize(box);
   const shown = useRef(0);
   const inCall = useVoiceCallControls((s) => !!s.controls?.inCall && s.controls.callBot === edit.botId);
   const listening = useCallEditsQueued(edit.botId) && inCall;
@@ -46,13 +48,12 @@ export function QueuedMessageEditor({ edit, author, palette, isOutgoing }: {
     const el = box.current;
     if (!el) return;
     const before = shown.current;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    resize();
     if (listening || document.activeElement !== el) el.scrollTop = el.scrollHeight;
     shown.current = el.offsetHeight;
     // A taller box must not push Send behind the composer.
     if (before && shown.current > before) root.current?.scrollIntoView({ block: "nearest" });
-  }, [edit.text, listening]);
+  }, [edit.text, listening, resize]);
 
   const status = sending ? "Sending…"
     : edit.unsure ? "It may already have been sent. Check the chat before sending it again."
@@ -87,7 +88,7 @@ export function QueuedMessageEditor({ edit, author, palette, isOutgoing }: {
             if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); keepOriginalQueued(key); }
             else if (e.key === "Enter" && !e.shiftKey && !isTouchDevice) { e.preventDefault(); void finishQueuedEdit(key); }
           }}
-          className={`block max-h-28 sm:max-h-48 w-[34rem] max-w-full resize-none overflow-y-auto rounded-lg bg-black/25 px-2.5 py-2 font-medium text-white ring-1 ring-white/35 outline-none focus-visible:ring-2 focus-visible:ring-white/80 [font-family:var(--font-ui)] ${size.userBody}`}
+          className={`block [field-sizing:content] min-h-[calc(2lh+1rem)] max-h-28 sm:max-h-48 w-[34rem] max-w-full resize-none overflow-y-auto rounded-lg bg-black/25 px-2.5 py-2 font-medium text-white ring-1 ring-white/35 outline-none focus-visible:ring-2 focus-visible:ring-white/80 [font-family:var(--font-ui)] ${size.userBody}`}
         />
         <p role="status" className="mt-1.5 text-caption text-white/85">{status}</p>
       </UserBubbleFrame>

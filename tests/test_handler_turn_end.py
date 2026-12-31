@@ -10,9 +10,11 @@ import pytest
 import bawthub.handler as handler_mod
 import bawthub.openai_realtime_api_events as ora
 from bawthub.handler import BawtHubHandler
+from bawthub.heard_cut import HeardTracker
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER
 from bawthub.reply import Reply
 from bawthub.tts.call_turns import take_release
+from bawthub.tts.held_turns import HeldTurn, hold
 from bawthub.tts.realtime_queue import DEFAULT_LEAD_S
 from tests.call_reply import start_reply
 
@@ -463,7 +465,7 @@ async def test_delivered_replies_wait_for_the_call_and_keep_order(
     checks = iter([False, False, True, True])
     monkeypatch.setattr(handler, "_free_to_speak", lambda: next(checks, True))
 
-    async def generate(scripted: str | None = None) -> bool:
+    async def generate(scripted: str | None = None, *, retold: bool) -> bool:
         spoken.append(scripted)
         return True
 
@@ -508,7 +510,7 @@ async def _spoken_when_free(
 ) -> list[str | None]:
     spoken: list[str | None] = []
 
-    async def generate(scripted: str | None = None) -> bool:
+    async def generate(scripted: str | None = None, *, retold: bool) -> bool:
         spoken.append(scripted)
         return True
 
@@ -631,6 +633,167 @@ async def test_text_from_before_the_callers_words_joined_leads_into_the_answer(
     assert not handler._delivered  # pyright: ignore[reportPrivateUsage]
 
 
+class _WorkingLLM:
+    """An agent that works until told, then answers."""
+
+    user_message_id = "second"
+    settled = False
+
+    def __init__(self, **_: Any) -> None:
+        self.done = asyncio.Event()
+        _WorkingLLM.latest = self
+
+    latest: Any = None
+    on_sent: Any = None
+    on_accepted: Any = None
+    admission: Any = None
+
+    async def chat_completion(self, _messages: Any):
+        self.on_sent()
+        if self.admission is not None:
+            await self.admission()
+        self.on_accepted()
+        await self.done.wait()
+        yield "The answer."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("talked_over", ["this turn", "an older reply"])
+async def test_what_is_owed_is_said_while_the_answer_is_worked_on(
+    monkeypatch: pytest.MonkeyPatch, talked_over: str
+):
+    # TASK-4807: 40 seconds of silence with the text on screen.
+    class PausingTTS(FakeTTS):
+        async def end_segment(self) -> bool:
+            return True
+
+    tts = PausingTTS()
+    handler = _call_with_deliveries(monkeypatch, tts, [], "working")
+    monkeypatch.setattr(handler_mod, "StatelessLLMStream", _WorkingLLM)
+    monkeypatch.setattr(handler_mod, "LEAD_IN_WAIT_S", 0.01)
+    turn = asyncio.create_task(handler._generate_response_task(start_reply(handler)))  # pyright: ignore[reportPrivateUsage]
+    await _real_sleep(0.02)
+    if talked_over == "this turn":
+        handler.speak_delivered("It shipped. ", 1.0, "t:before", before="second")
+    else:
+        handler.speak_delivered("It shipped.", 1.0, "t1")
+    async with asyncio.timeout(3):
+        while "shipped." not in "".join(tts.sent):
+            await _real_sleep(0.01)
+    assert not handler.reply.answering
+    _WorkingLLM.latest.done.set()
+    await turn
+    assert "".join(tts.sent).split() == "It shipped. The answer.".split()
+
+
+@pytest.mark.asyncio
+async def test_what_waited_while_they_talked_stays_text_once_they_send(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-4930: nothing from before their message is read, all after it is."""
+    tts = FakeTTS()
+    handler = _call_with_deliveries(monkeypatch, tts, [], "sends")
+    monkeypatch.setattr(handler_mod, "StatelessLLMStream", _WorkingLLM)
+    handler.speak_delivered("Old reply.", 1.0, "t1")
+    handler.speak_delivered("Old news.", 2.0, "t2", unasked=True)
+    reply = start_reply(handler)
+    reply.lead_in = ("Older still.", 0.5, "t0")
+    turn = asyncio.create_task(handler._generate_response_task(reply))  # pyright: ignore[reportPrivateUsage]
+    await _real_sleep(0.02)
+    assert not handler._unasked  # pyright: ignore[reportPrivateUsage]
+    handler.speak_delivered("New reply.", time.time(), "t3")
+    _WorkingLLM.latest.done.set()
+    await turn
+    assert "".join(tts.sent).split() == "The answer.".split()
+    assert await _spoken_when_free(handler, monkeypatch) == ["New reply."]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused", [True, False])
+async def test_only_an_accepted_message_drops_what_waited(
+    monkeypatch: pytest.MonkeyPatch, refused: bool
+):
+    """TASK-4930: a hold can still refuse words that went out."""
+    handler = _call_with_deliveries(monkeypatch, FakeTTS(), [], f"hold-{refused}")
+    held = HeldTurn({"turn_id": "h1"}, 1.0)
+    hold(handler.user_id or "", handler.bot_id or "", held)
+    held.note({"_type": "tts_delta", "delta": "Old text.", "tts_offset": 0})
+
+    async def admission() -> None:
+        handler.speak_delivered("New reply.", 3.0, "t3")
+        assert not await handler._lead_in_now(handler.reply)  # pyright: ignore[reportPrivateUsage]
+        if refused:
+            request = httpx.Request("POST", "http://app")
+            raise httpx.HTTPStatusError(
+                "held", request=request, response=httpx.Response(409, request=request)
+            )
+        _WorkingLLM.latest.done.set()
+
+    monkeypatch.setattr(_WorkingLLM, "admission", staticmethod(admission))
+    monkeypatch.setattr(_WorkingLLM, "user_message_id", f"m-hold-{refused}")
+    monkeypatch.setattr(handler_mod, "StatelessLLMStream", _WorkingLLM)
+    handler.speak_delivered("Old reply.", 1.0, "t1")
+    await handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
+    old = ["Old reply."] if refused else []
+    assert [t for t, *_ in handler._delivered] == [*old, "New reply."]  # pyright: ignore[reportPrivateUsage]
+    assert held.unspoken_text() == ("Old text." if refused else "")
+
+
+@pytest.mark.asyncio
+async def test_talking_over_what_leads_in_still_owes_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    handler = _call_with_deliveries(monkeypatch, FakeTTS(), [], "leads")
+    handler.agent_bot = True
+    reply = start_reply(handler)
+    reply.chat_ref = ("asked-with-lead", 5.0)
+    reply.lead_in = ("It shipped.", 1.0, "t1")
+    reply.say_lead_in()
+    now = handler.playback_clock()
+    reply.audio_start, reply.audio_end = now - 2, now + 1
+    reply.heard = HeardTracker("", None, None)
+    reply.heard.add_audio(3)
+    handler._keep_unheard(reply)  # pyright: ignore[reportPrivateUsage]
+    release = take_release("asked-with-lead")
+    assert release is not None and release.heard_until is not None
+    # What came between the two is still in order.
+    handler.speak_delivered("More of it.", 2.0, "t2")
+    assert await handler._next_delivered() == ("More of it.", 2.0, "t2")  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.asyncio
+async def test_other_bots_news_waits_for_a_quiet_call(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # TASK-4807: never between the caller's words and their answer.
+    handler = _call_with_deliveries(monkeypatch, FakeTTS(), [], "news")
+    spoken: list[str | None] = []
+
+    async def generate(scripted: str | None = None, *, retold: bool) -> bool:
+        spoken.append(scripted)
+        return True
+
+    monkeypatch.setattr(handler, "generate_response", generate)
+    handler.chatbot.chat_history.append({"role": "assistant", "content": ""})
+    await handler.chatbot.add_chat_message_delta("", "user")
+    handler.reply.over = True
+    handler.speak_delivered("Loopy is done.", 2.0, "news", unasked=True)
+    await _real_sleep(0.05)
+    assert spoken == []
+    handler.speak_delivered("Your answer.", 1.0, "asked")
+    await _real_sleep(0.05)
+    assert spoken == ["Your answer."]
+    handler._heard_up_to = 5.0  # pyright: ignore[reportPrivateUsage]  # the answer came later
+    handler._last_talk -= 60  # pyright: ignore[reportPrivateUsage]
+    handler._owed_at = handler.playback_clock()  # pyright: ignore[reportPrivateUsage]
+    await _real_sleep(0.05)
+    assert spoken == ["Your answer."]  # another turn still owes them an answer
+    handler._owed_at = None  # pyright: ignore[reportPrivateUsage]
+    await _real_sleep(0.05)
+    assert spoken == ["Your answer.", "Loopy is done."]
+    assert handler.reply.unasked
+
+
 @pytest.mark.asyncio
 async def test_answering_a_held_question_keeps_that_turns_reply(
     monkeypatch: pytest.MonkeyPatch,
@@ -684,3 +847,107 @@ async def test_hanging_up_releases_only_a_reply_not_yet_speaking(
     assert (take_release(ids[0]) is None) is audio_started
     assert take_release("waiting-turn") is not None
     assert take_release("late-turn") is not None
+
+
+def _news(
+    monkeypatch: pytest.MonkeyPatch, bot: str
+) -> tuple[BawtHubHandler, list[str]]:
+    """A quiet call, and what it says of the news it is given."""
+    handler = _call_with_deliveries(monkeypatch, FakeTTS(), [], bot)
+    spoken: list[str] = []
+
+    async def generate(scripted: str | None = None, *, retold: bool) -> bool:
+        spoken.append(scripted or "")
+        now = handler._last_talk = handler.playback_clock()  # pyright: ignore[reportPrivateUsage]
+        handler.reply = Reply(
+            handler.output_queue, scripted=scripted, over=True, over_at=now
+        )
+        return True
+
+    monkeypatch.setattr(handler, "generate_response", generate)
+    handler.reply.over = True
+    handler._last_talk -= 60  # pyright: ignore[reportPrivateUsage]
+    return handler, spoken
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caller_spoke", [False, True])
+async def test_the_next_bubble_of_news_needs_no_new_quiet(
+    monkeypatch: pytest.MonkeyPatch, caller_spoke: bool
+):
+    """TASK-4963."""
+    handler, spoken = _news(monkeypatch, "bubbles")
+    handler.chatbot.chat_history.append({"role": "assistant", "content": ""})
+    await handler.chatbot.add_chat_message_delta("", "user")
+    handler.speak_delivered("One.", 1.0, "t1", unasked=True)
+    await _real_sleep(0.05)
+    assert spoken == ["One."]
+    if caller_spoke:
+        handler._last_talk = handler.playback_clock()  # pyright: ignore[reportPrivateUsage]
+    handler.speak_delivered("Other news.", 9.0, "t2", unasked=True)
+    handler.speak_delivered("Two.", 1.1, "t1#1", unasked=True)
+    await _real_sleep(0.05)
+    assert spoken == (["One."] if caller_spoke else ["One.", "Two."])
+    handler._last_talk -= 60  # pyright: ignore[reportPrivateUsage]
+    await _real_sleep(0.05)
+    assert spoken == ["One.", "Two.", "Other news."][: len(spoken)]
+    assert "Two." in spoken
+
+
+@pytest.mark.asyncio
+async def test_a_reply_of_many_bubbles_counts_as_one_waiting_reply(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    handler, _spoken = _news(monkeypatch, "many")
+    handler.ended = False
+    waiting = handler._unasked  # pyright: ignore[reportPrivateUsage]
+    waiting.extend((f"B{n}.", 5.0 + n / 1000, f"t5#{n}") for n in range(1, 6))
+    waiting.extend((f"R{n}.", float(n), f"t{n}") for n in range(1, 4))
+    said = []
+    while item := await handler._next_delivered(waiting):  # pyright: ignore[reportPrivateUsage]
+        said.append(item[0])
+    assert said == ["R2.", "R3.", "B1.", "B2.", "B3.", "B4.", "B5."]
+    assert _notices(handler) == ["An older reply wasn't read aloud. It's in the chat."]
+
+
+@pytest.mark.asyncio
+async def test_stop_talking_silences_the_other_bubbles_too(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    handler, _spoken = _news(monkeypatch, "stopped")
+    waiting = handler._unasked  # pyright: ignore[reportPrivateUsage]
+    waiting.extend([("Two.", 1.1, "t1#1"), ("Other.", 2.0, "t2")])
+    handler.stop_turn("t1")
+    handler.speak_delivered("Three.", 1.2, "t1#2", unasked=True)
+    assert [item[0] for item in waiting] == ["Other."]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hangs_up", [False, True])
+async def test_narrator_tells_bubbles_in_order_and_loses_none(
+    monkeypatch: pytest.MonkeyPatch, hangs_up: bool
+):
+    handler, _spoken = _news(monkeypatch, "retold")
+    first = asyncio.Event()
+
+    async def line(_scope: Any, text: str, _pronoun: str) -> str:
+        if text == "One.":
+            await first.wait()
+        return f"Told: {text}"
+
+    monkeypatch.setattr(handler_mod, "narrators_line", line)
+    monkeypatch.setattr(type(handler), "chosen_speaker", "narrator")
+    monkeypatch.setattr(handler, "_speak_when_free", lambda: None)
+    handler.tell_delivered("One.", 1.0, "n1", unasked=True)
+    handler.tell_delivered("Two.", 1.1, "n1#1", unasked=True)
+    await _real_sleep(0.02)
+    waiting = handler._unasked  # pyright: ignore[reportPrivateUsage]
+    assert not waiting
+    if hangs_up:
+        handler._release_unspoken()  # pyright: ignore[reportPrivateUsage]
+        assert take_release("n1") and take_release("n1#1")
+    first.set()
+    await _real_sleep(0.02)
+    queued = [item[0] for item in waiting]
+    assert queued == ([] if hangs_up else ["Told: One.", "Told: Two."])
+    assert take_release("n1") is None

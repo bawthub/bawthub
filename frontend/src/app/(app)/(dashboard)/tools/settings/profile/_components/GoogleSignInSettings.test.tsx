@@ -74,7 +74,9 @@ test("admin sees exact setup guide and a single portaled editor with blank secre
   assert.ok(dialog);
   await act(async () => (dialog.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
   assert.equal((document.querySelector("#google-client-secret") as HTMLInputElement).value, "");
-  assert.equal((document.querySelector("#google-client-secret") as HTMLInputElement).type, "password");
+  const clientSecret = document.querySelector("#google-client-secret")!;
+  assert.ok(clientSecret.hasAttribute("data-secret-field"));
+  assert.notEqual((clientSecret as HTMLInputElement).type, "password");
   assert.equal(button("Save Google settings").disabled, true);
   assert.equal(document.querySelectorAll("#google-client-secret").length, 1);
   await act(async () => button("Cancel").click());

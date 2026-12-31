@@ -19,6 +19,7 @@ export type TaskFieldChange =
   | { field: ValueField; from: string | boolean | null; to: string | boolean | null }
   | { field: TextField; cleared?: true }
   | { field: "dependsOn"; added: string[]; removed: string[] }
+  | { field: "labels"; added: string[]; removed: string[] }
   | { field: "imageUrls"; added: number; removed: number }
   | { field: "imageLabels"; changed: number }
   | { field: "position"; from: number; to: number };
@@ -27,6 +28,7 @@ export type ChangeSnapshot = Partial<Record<ValueField | TextField, unknown>> & 
   imageUrls?: string[];
   /** Stored label JSON (TASK-2494); the event records only how many images' labels changed. */
   imageLabels?: unknown;
+  labels?: string[];
   position?: number;
 };
 
@@ -82,6 +84,13 @@ export function taskFieldChanges(
     const changed = new Set([...Object.keys(old), ...Object.keys(next)]);
     const count = [...changed].filter((u) => old[u]?.role !== next[u]?.role || old[u]?.caption !== next[u]?.caption).length;
     if (count) changes.push({ field: "imageLabels", changed: count });
+  }
+  if (after.labels !== undefined) {
+    const old = before.labels ?? [];
+    const next = after.labels;
+    const added = next.filter((label) => !old.includes(label));
+    const removed = old.filter((label) => !next.includes(label));
+    if (added.length || removed.length) changes.push({ field: "labels", added, removed });
   }
   if (deps && (deps.added.length || deps.removed.length)) {
     changes.push({ field: "dependsOn", added: deps.added, removed: deps.removed });

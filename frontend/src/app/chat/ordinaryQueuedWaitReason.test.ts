@@ -91,6 +91,18 @@ test("TASK-1676: a busy bot with no gate keeps the turn wording", () => {
   assert.match(markup, /Queued · sends when Snark(&#x27;|')s turn ends/);
 });
 
+test("TASK-4824: a message a live call holds says so and offers Send now, whoever wrote it", () => {
+  reset();
+  handleInterBotDelivery({ ...event("QUEUED"), ordinary_chat: true, user_message_id: "user-1",
+    wait_reason: { kind: "live_call", gate: null } });
+  const entry = useOrdinaryQueuedDeliveries.getState().messages["user-1"];
+  for (const fromOther of [false, true]) {
+    const markup = render({ messageId: "user-1", entry: { ...entry, fromOther }, botName: "Snark" });
+    assert.match(markup, /title="Queued · sends when your call goes quiet"[^>]*>Queued</);
+    assert.match(markup, /Send now/);
+  }
+});
+
 test("TASK-1696: a quiesce hold names the restart holding this bot, from the shared live-ops cache", () => {
   reset();
   handleInterBotDelivery({ ...event("QUEUED"), ordinary_chat: true, user_message_id: "user-1",
@@ -162,18 +174,19 @@ test("TASK-1749/3718: Send now shows on the user's own queued row and states its
   handleInterBotDelivery({ ...queued, wait_reason: { kind: "system_hold", gate: "freeze" } });
   assert.match(markup(), /Send now · runs during hold/);
   handleInterBotDelivery({ ...queued, wait_reason: { kind: "turn_running", gate: null } });
-  // TASK-3718: behind the bot's own turn, Send now adds it to that turn.
-  assert.match(markup(), /aria-label="Send now: add this to the running turn"/);
+  // TASK-4824: it joins the bot's turn or starts one, so it promises neither.
+  assert.match(markup(), /aria-label="Send now"/);
   handleInterBotDelivery({ ...queued, wait_reason: { kind: "system_hold", gate: "quiesce" } });
   useOrdinaryQueuedDeliveries.getState().cancelling("user-1", "delivery-710");
   assert.doesNotMatch(markup(), /Send now/);
 
-  // TASK-4004: a bot's message shows its label, never the user's controls.
+  // TASK-4824: a bot's message is offered no Send now under a hold: only the user's own words pass one.
   reset();
   handleInterBotDelivery({ ...event("QUEUED"), user_message_id: "user-2",
     held_message: { message_id: "user-2", user_id: "operator", session_id: null, text: "hi", author: null },
     wait_reason: { kind: "system_hold", gate: "quiesce" } });
   const held = render({ messageId: "user-2", entry: useOrdinaryQueuedDeliveries.getState().messages["user-2"], botName: "Snark" });
   assert.match(held, /Held for a system restart/);
-  assert.doesNotMatch(held, /<button/);
+  assert.match(held, /Cancel delivery/);
+  assert.doesNotMatch(held, /aria-label="Send now/);
 });

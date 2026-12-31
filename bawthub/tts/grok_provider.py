@@ -717,9 +717,11 @@ class GrokTTSProvider(BaseTTSProvider):
                     break
                 else:
                     logger.debug("Grok TTS: unknown event type %r", etype)
-        except websockets.ConnectionClosedOK:
-            pass
-        except websockets.ConnectionClosedError as exc:
+            else:
+                # A clean close ends the loop too. Without audio.done the rest
+                # of the text was never spoken, so it isn't a finished read.
+                self._fail("Grok speech connection closed unexpectedly.")
+        except websockets.ConnectionClosed as exc:
             if not self._closed:
                 logger.warning("Grok TTS websocket closed unexpectedly: %r", exc)
                 self._fail("Grok speech connection closed unexpectedly.")

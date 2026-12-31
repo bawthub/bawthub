@@ -160,6 +160,14 @@ def test_health_reflects_model_readiness(fail: bool):
         assert body["model_ready"] is not fail
 
 
+def test_health_fails_once_the_graphics_card_is_gone():
+    """TASK-4894: the model stays loaded, so only the driver knows."""
+    with TestClient(create_app(FakeRuntime(), card_lost=lambda: True)) as client:
+        response = client.get("/health")
+        assert response.status_code == 503
+        assert response.json()["error"] == "The graphics card is gone"
+
+
 def test_websocket_protocol_and_session_limit():
     with TestClient(create_app(FakeRuntime(), max_sessions=1)) as client:
         with client.websocket_connect("/api/asr-streaming") as ws:

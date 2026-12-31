@@ -1,5 +1,6 @@
 import { type ProjectTask, type ProjectWithTasks, type StatusFilter } from "./projectsView";
 import { CLOSED_STATUSES, OPEN_STATUSES } from "@/app/tasks/taskStatus";
+import { hasLabel } from "@/lib/taskLabels";
 
 /** Which projects and tasks the page's status filter and search box show. */
 export function taskMatchesQuery(task: ProjectTask, query: string): boolean {
@@ -9,8 +10,22 @@ export function taskMatchesQuery(task: ProjectTask, query: string): boolean {
     task.title.toLowerCase().includes(q) ||
     task.shortId.toLowerCase().includes(q) ||
     task.description?.toLowerCase().includes(q) ||
+    task.outcome?.toLowerCase().includes(q) ||
+    task.labels.some((label) => label.includes(q)) ||
     task.status.toLowerCase().includes(q)
   );
+}
+
+/** Only the tasks with every one of `labels`; a project left with none goes too. */
+export function withLabels(projects: ProjectWithTasks[], labels: readonly string[]): ProjectWithTasks[] {
+  if (labels.length === 0) return projects;
+  return projects
+    .map((project) => ({ ...project, tasks: tasksWithLabels(project.tasks, labels) }))
+    .filter((project) => project.tasks.length > 0);
+}
+
+export function tasksWithLabels(tasks: ProjectTask[], labels: readonly string[]): ProjectTask[] {
+  return labels.length === 0 ? tasks : tasks.filter((task) => labels.every((label) => hasLabel(task, label)));
 }
 
 export function filterTasksByStatus(tasks: ProjectTask[], filter: StatusFilter, exemptTaskId?: string | null): ProjectTask[] {

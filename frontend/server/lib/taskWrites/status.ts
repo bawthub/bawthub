@@ -8,7 +8,9 @@ import { clearsFocus } from "@/lib/taskFocus";
 import { isArchivable } from "@/lib/taskArchive";
 import { archiveMeta } from "./archive";
 import { finishedFocusMeta } from "./focus";
-import { updateTaskRow, type TaskRowData } from "./rows";
+import { rankCoordinators, resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
+import { taskFieldChanges } from "./changes";
+import { updateTaskRow, writeCoordinator, type TaskRowData } from "./rows";
 import type { ScopedActivity, WriteScope } from "./scope";
 import { keepReplacedText, replacedText } from "./textRevisions";
 
@@ -20,6 +22,8 @@ export interface TaskStatusWrite {
   guard?: Prisma.AgentTaskWhereInput;
   /** Why the status moved, for its history entry. */
   reason?: string;
+  /** For a write that gives the card to a bot: who can coordinate it (requestedCoordinator). */
+  coordinator?: CoordinatorRequest;
 }
 
 /** What a status write's lock read: the columns the status invariants may clear. */
@@ -59,13 +63,16 @@ export function statusExitAudits(taskId: string, locked: StatusLockedRow, status
  */
 export async function writeStatus(s: WriteScope, write: TaskStatusWrite): Promise<boolean> {
   const { taskId, data, guard, reason } = write;
+  // The pick lock comes before the row lock.
+  const ranked = write.coordinator && await rankCoordinators(s.tx, write.coordinator, taskId);
   const [locked] = await s.tx.$queryRaw<Array<StatusLockedRow & {
-    status: string; agentBotId: string | null; response: string | null; description: string | null;
+    status: string; agentBotId: string | null; coordinatorBotId: string | null; response: string | null; description: string | null;
   }>>`
-    SELECT "status"::text AS "status", "agentBotId", "focusRank", "archivedAt", "projectId", "response", "description"
+    SELECT "status"::text AS "status", "agentBotId", "coordinatorBotId", "focusRank", "archivedAt", "projectId", "response", "description"
     FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
   if (!locked) return false;
   if (guard && !(await s.tx.agentTask.findFirst({ where: { ...guard, id: taskId }, select: { id: true } }))) return false;
+  const botId = data.agentBotId === undefined ? locked.agentBotId : data.agentBotId as string | null;
   await updateTaskRow(s, taskId, data);
   const audits = statusExitAudits(taskId, locked, data.status);
   if (data.status !== locked.status && data.status !== "DELETED") {
@@ -74,11 +81,19 @@ export async function writeStatus(s: WriteScope, write: TaskStatusWrite): Promis
       meta: { from: locked.status, to: data.status, ...(reason ? { reason } : {}) },
     });
   }
+  const coordinator = ranked && resolveCoordinator(locked.coordinatorBotId, { agentBotId: botId, status: data.status }, undefined, ranked);
+  if (coordinator?.ok && coordinator.coordinatorBotId !== undefined) {
+    const { coordinatorBotId } = coordinator;
+    await writeCoordinator(s, taskId, coordinatorBotId);
+    audits.push({
+      type: "task.updated", taskId, projectId: locked.projectId, meta: { changes: taskFieldChanges(locked, { coordinatorBotId }) },
+    });
+  }
   await s.record(...audits);
   await keepReplacedText(s.tx, taskId, s.actor, replacedText(locked, data));
   s.moved({
     taskId, before: { status: locked.status, botId: locked.agentBotId },
-    after: { status: data.status, botId: data.agentBotId === undefined ? locked.agentBotId : data.agentBotId as string | null },
+    after: { status: data.status, botId },
   });
   return true;
 }

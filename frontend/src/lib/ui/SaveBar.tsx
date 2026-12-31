@@ -25,8 +25,8 @@ export type SaveSection = {
   discard: () => void;
   /** What to do before this section can be saved. The bar says it and turns Save off. */
   blocked?: string | false;
-  /** True when these search params open another record on the same page. */
-  leavesOn?: (params: URLSearchParams) => boolean;
+  /** True when these search params (or this hash) open another record on the same page. */
+  leavesOn?: (params: URLSearchParams, hash: string) => boolean;
 };
 
 /** `inBar`: whether the bar saves it. */
@@ -154,7 +154,7 @@ function PageSaveBar({ children }: { children: ReactNode }) {
     const unload = (event: BeforeUnloadEvent) => event.preventDefault();
     const release = guardNavigation((next, current) => {
       const leaves = next.pathname !== current.pathname
-        || [...sections.current.values()].some((section) => section.current.leavesOn?.(next.searchParams));
+        || [...sections.current.values()].some((section) => section.current.leavesOn?.(next.searchParams, next.hash));
       return !leaves || confirmLeave();
     });
     window.addEventListener("beforeunload", unload);

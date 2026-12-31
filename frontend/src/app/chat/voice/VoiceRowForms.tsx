@@ -1,7 +1,9 @@
 "use client";
 
 /** The shared voice row's Rename form, Delete confirmation and Speed (TASK-2138, TASK-3829, TASK-3838). */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { DefaultSpeedButton, defaultSpeedLabel } from "@/lib/ui/SpeedRange";
+import { useDefaultSpeed } from "@/app/(app)/(dashboard)/tools/tts/defaultSpeed";
 import { providerLabel } from "@/lib/ttsProviders";
 import { isBuiltInPocketVoice } from "@/app/voiceCloning/bawthubVoices";
 
@@ -51,29 +53,42 @@ const SPEEDS = [0.8, 0.9, 1, 1.1, 1.15, 1.2, 1.25, 1.3, 1.4, 1.5];
 /** The speeds to offer, plus the ones in use. */
 export const savedSpeedChoices = (...current: number[]) => [...new Set([...SPEEDS, ...current])].sort((a, b) => a - b);
 
-/** Saves as soon as a speed is picked; the row's own Play then speaks at it. */
+/** Saves as soon as a speed is picked; the row's own Play then speaks at it. Default erases it (TASK-4962). */
 export function VoiceSpeedPanel({ name, savedId, speed, pending, onPick, onClose }: {
   name: string;
   savedId: string;
-  speed: number;
+  /** The voice's own; null follows the site's. */
+  speed: number | null;
   /** What's being saved, until the list comes back with it. The row holds it, and any failure: this panel can close first. */
-  pending: number | null;
-  onPick: (speed: number, savedId: string) => void;
+  pending: { speed: number | null } | null;
+  onPick: (speed: number | null, savedId: string) => void;
   onClose: () => void;
 }) {
   const [opened] = useState(savedId);
-  const value = pending ?? speed;
+  const site = useDefaultSpeed();
+  const value = pending ? pending.speed : speed;
+  const select = useRef<HTMLSelectElement>(null);
+  // Default goes away once it's used: the picker takes its focus, when it can again.
+  const cleared = useRef(false);
+  useEffect(() => {
+    if (pending || !cleared.current) return;
+    cleared.current = false;
+    select.current?.focus();
+  }, [pending]);
   return (
     <div role="group" aria-label={`Speed of ${name}`} className="border-t border-white/10 px-2.5 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-label text-white/85">Speed
-          <select autoFocus value={value} disabled={pending !== null} onChange={(e) => onPick(Number(e.target.value), opened)}
+          <select ref={select} autoFocus value={value ?? ""} disabled={pending !== null}
+            onChange={(e) => onPick(e.target.value === "" ? null : Number(e.target.value), opened)}
             className={`min-h-11 rounded-md border border-white/20 bg-slate-900 px-2 text-base ${FOCUS}`}>
-            {savedSpeedChoices(value).map((s) => (
+            <option value="">{defaultSpeedLabel(site)}</option>
+            {savedSpeedChoices(value ?? site).map((s) => (
               <option key={s} value={s}>{s === 1 ? "1× (normal)" : `${s}×`}</option>
             ))}
           </select>
         </label>
+        {value !== null && <DefaultSpeedButton speed={site} disabled={pending !== null} onClick={() => { cleared.current = true; onPick(null, opened); }} className="min-h-11" />}
         <button type="button" onClick={onClose} className={`${PLAIN} ml-auto`}>Close</button>
       </div>
       <p role="status" className="mt-1 text-caption text-white/65">

@@ -8,6 +8,7 @@ import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from
 import { useChatStore } from "../useChatStore";
 import { mapToolEventsByHistoryMessages } from "./agentActivity";
 import { toolActivityMessageRefs } from "./useToolActivityFetch";
+import { turnToolCalls } from "../interleave";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 
@@ -104,6 +105,37 @@ test("pending trigger beyond the loaded page hydrates under its own canonical ID
   const selected = toolActivityMessageRefs(history, [TRIGGER], true);
   assert.deepEqual(selected.queryIds, [VISIBLE], "selected thread excludes foreign pending IDs");
   assert.deepEqual(mapToolEventsByHistoryMessages([event], selected.references), {});
+});
+
+test("a loaded reply gets its cards while its prompt is on an older page (TASK-4863)", () => {
+  const history = [{ id: VISIBLE, role: "assistant" as const, content: "done", timestamp: TS, replyToMessageId: TRIGGER }];
+  for (const selectedThread of [false, true]) {
+    const { queryIds, references } = toolActivityMessageRefs(history, [], selectedThread);
+    assert.deepEqual(queryIds, [TRIGGER]);
+    const cards = mapToolEventsByHistoryMessages([{
+      message_id: TRIGGER, turn_id: TURN, created_at: TS,
+      tool_calls: [{ name: "Bash", call_id: "call-older", status: "completed" as const }],
+    }], references);
+    assert.equal(turnToolCalls(history, 0, cards)?.[0]?.callId, "call-older");
+  }
+});
+
+test("trimming a long chat keeps the cards of a reply whose prompt it drops (TASK-4863)", () => {
+  reset();
+  const store = useChatStore.getState();
+  store.upsertToolCall(BOT, TRIGGER, { messageId: TRIGGER, turnId: TURN, callId: "call-older", name: "Read" });
+  store.upsertToolCall(BOT, "dropped", { messageId: "dropped", turnId: "turn-dropped", callId: "call-dropped", name: "Read" });
+  const at = (n: number) => Date.parse(TS) / 1000 + n;
+  store.setMessages(BOT, [
+    { id: "dropped", role: "user", content: "old", timestamp: at(0) },
+    { id: TRIGGER, role: "user", content: "prompt", timestamp: at(1) },
+    ...Array.from({ length: 210 }, (_, n) => ({ id: `row-${n}`, role: "user" as const, content: `row ${n}`, timestamp: at(n + 2) })),
+    { id: "reply", role: "assistant", content: "done", timestamp: at(300), replyToMessageId: TRIGGER },
+  ]);
+  store.upsertMessage(BOT, { id: "newest", role: "user", content: "next", timestamp: at(301) });
+  const bot = store.getBotState(BOT);
+  assert.equal(bot.messages.some((message) => message.id === TRIGGER), false);
+  assert.deepEqual(Object.keys(bot.activityByMessageId), [TRIGGER]);
 });
 
 test("completed turn-log-only history recovers canonical tools without pending IDs", () => {

@@ -1,7 +1,8 @@
 import React from "react";
 import { groupConsecutiveSameName } from "./toolGrouping";
-import { TOOL_CARD_GROUP_MIN_WIDTH } from "./toolLayout";
-import { useContainerMinWidth } from "./useContainerMinWidth";
+import { TOOL_GROUP_WIDTHS, toolGroupColumns } from "./toolLayout";
+import { returnsPictures } from "./toolResults/summaries";
+import { useContainerWidthStep } from "./useContainerMinWidth";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { splitAtResponseStarts, type ResponseScope } from "./activity/llmResponses";
 import ResponseDivider from "./ResponseDivider";
@@ -11,16 +12,16 @@ import { useResponseDividersVisible } from "./activity/responseDividerVisibility
  * Stable wrapper for singleton and multi-card groups. Adding a second call or
  * expanding a card changes only grid placement, never the card's identity.
  */
-function GridGroup<T>({ items, getKey, renderCard, twoCol, last }: {
+function GridGroup<T>({ items, getKey, renderCard, columns, last }: {
   items: T[];
   getKey: (item: T) => string;
   renderCard: (item: T, followed: boolean) => React.ReactNode;
-  twoCol: boolean;
+  columns: string;
   /** The newest thing in the reply, if it is in this group. */
   last?: T;
 }) {
   return (
-    <div className={`grid items-start gap-x-2.5 gap-y-2 [&>.tool-card]:min-w-0 [&>.tool-card[data-tool-owns-row=true]]:col-span-full ${items.length >= 2 && twoCol ? "grid-cols-2" : "grid-cols-1"}`}>
+    <div className={`grid items-start gap-x-2.5 gap-y-2 [&>.tool-card]:min-w-0 [&>.tool-card[data-tool-owns-row=true]]:col-span-full ${columns}`}>
       {items.map((item) => (
         <React.Fragment key={getKey(item)}>{renderCard(item, item !== last)}</React.Fragment>
       ))}
@@ -29,7 +30,8 @@ function GridGroup<T>({ items, getKey, renderCard, twoCol, last }: {
 }
 
 /**
- * Pair consecutive same-name compact cards at container widths of 1000px+.
+ * Pair consecutive same-name compact cards at container widths of 1000px+, and
+ * picture-only cards sooner (`toolGroupColumns`).
  * Cards that own a row (`toolCardOwnsRow`: clicked, failed or otherwise open)
  * span the grid; ordinary (not dense) placement preserves order.
  * Shared by normal/compact turns, legacy activity and nested subagent tools.
@@ -61,7 +63,7 @@ export function GroupedToolCards<T>({
   followed?: boolean;
 }) {
   const last = followed ? undefined : items[items.length - 1];
-  const [containerRef, twoCol] = useContainerMinWidth<HTMLDivElement>(TOOL_CARD_GROUP_MIN_WIDTH);
+  const [containerRef, step] = useContainerWidthStep<HTMLDivElement>(TOOL_GROUP_WIDTHS);
   // TASK-2124: hiding drops only the line; segments (and so grouping) are unchanged.
   const showDividers = useResponseDividersVisible();
   const segments = getCall && responseScope
@@ -86,7 +88,8 @@ export function GroupedToolCards<T>({
               </div>
             )}
             {groupConsecutiveSameName(segment.items, getName).map((group) => (
-              <GridGroup key={getKey(group.items[0])} items={group.items} getKey={getKey} renderCard={renderCard} twoCol={twoCol} last={last} />
+              <GridGroup key={getKey(group.items[0])} items={group.items} getKey={getKey} renderCard={renderCard} last={last}
+                columns={toolGroupColumns(step, group.items.length, returnsPictures(group.name))} />
             ))}
           </React.Fragment>
         );

@@ -299,6 +299,11 @@ test("TASK-3177: an ok check's live reason text is not a verdict change; a faili
   assert.notEqual(verdictSignature(provider("offline")), verdictSignature(provider("ok")));
 });
 
+test("a mute starting or ending is a verdict change", () => {
+  const payload = (muted?: boolean) => ({ status: "down", checkedAt: "x", checks: [{ slug: "job", status: "down", reason: "HTTP 500", muted }] }) as unknown as Parameters<typeof verdictSignature>[0];
+  assert.notEqual(verdictSignature(payload(true)), verdictSignature(payload()));
+});
+
 test("TASK-3921: a ticking age in a failing check's reason is not a verdict change; anything else is", () => {
   const payload = (reason: string, child = "x") => ({ status: "down", checkedAt: "x", checks: [{ slug: "host.job", status: "down", reason,
     children: [{ name: "queue", status: "degraded", reason: child }] }] }) as unknown as Parameters<typeof verdictSignature>[0];

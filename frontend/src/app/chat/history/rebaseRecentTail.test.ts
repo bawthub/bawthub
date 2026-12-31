@@ -69,6 +69,18 @@ test("TASK-1822: a pending row from another thread is not carried over", () => {
   assert.deepEqual(result.messages.map(m => m.id), ["db"]);
 });
 
+test("TASK-4870: a row that came while history was being read stays, in any load", () => {
+  for (const [authoritativeTail, showLoading, scopeMatches] of [[true, false, true], [true, false, false], [false, true, false]]) {
+    const result = resolveRecentHistory({
+      existing: [msg("stale", 30), msg("db", 20), msg("late", 50)], tail: [msg("db", 20)],
+      authoritativeTail, showLoading, scopeMatches,
+      hasMore: false, oldest: 20, previousHasMore: false, previousOldest: null,
+      arrived: (m) => m.id === "late",
+    });
+    assert.deepEqual(result.messages.map(m => m.id), ["db", "late"]);
+  }
+});
+
 test("background sync that adds nothing keeps the existing array (TASK-3013)", () => {
   const existing = [msg("a", 10), msg("b", 20)];
   const base = { authoritativeTail: false, showLoading: false, scopeMatches: true, hasMore: false, oldest: null, previousHasMore: false, previousOldest: null };

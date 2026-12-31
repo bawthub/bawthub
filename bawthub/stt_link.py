@@ -50,8 +50,12 @@ STT_UNHEARD_SEC = 1.5
 # This much of it in the middle of a turn gets one while the caller still talks.
 # Trying in vain is cheap there, so it waits less: their words stand still.
 STT_STALL_SEC = 1.0
+# TASK-4875: with no turn started, this much is enough once the caller stops: any
+# word would have come by then. "Did anything fail so far?" is 1.4 s of sound.
+UNHEARD_SHORT_SEC = 0.4
 # With no turn started, sounds further apart than this are not one utterance.
 UNHEARD_GAP_SEC = 2.0
+UNHEARD_VOICE_SEC = 0.5  # the least audio a voice can be judged on
 UNHEARD_CHECK_SEC = 1.5  # a stuck voice check must not hold the call up
 # A connection fed silence can go deaf after about a minute, so the one from the
 # last try is worth replacing after this long, even with no word heard on it.
@@ -202,26 +206,30 @@ class SttLink:
         """TASK-4544: notice speech that gave no words before any turn began.
 
         Only a word starts the caller's turn, so ``determine_pause`` never sees
-        the first thing they say when the recognizer misses all of it.
+        the first thing they say when the recognizer misses all of it. That
+        includes what they say to a bot still working on its reply (TASK-4875).
         """
         call = self._call
         now = call.audio_received_sec()
         seen = self._words_seen(stt)
         if (
             seen != self._unheard_watch
-            or call.chatbot.conversation_state() != "waiting_for_user"
-            or call.turn_in_flight
+            or (
+                call.chatbot.conversation_state() == "user_speaking"
+                and not call.turn_in_flight
+            )
             or call.paused
             or self.catching_up
             or self.provider in FINAL_ONLY_STT_PROVIDERS
-            or call.barge_in.reply_playing_at(now)
         ):
             self._unheard_watch = seen
             self._unheard = None
             return
         gate = call.speaker_gate
         threshold = gate.threshold_db(now)
-        if threshold is None:
+        if call.barge_in.reply_playing_at(now):
+            loud = False  # may be the bot's echo; barge-in judges it
+        elif threshold is None:
             loud = amplitude >= STT_DEAF_LEVEL
         else:
             loud = gate.peak_db(now, now) >= threshold
@@ -233,14 +241,17 @@ class SttLink:
             self._unheard = (start, now, spoken)
             # TASK-4758: someone who talks on, as after cutting a reply off,
             # doesn't wait for their first pause. One try until a word is heard.
-            due = call.words_heard != self._retried_after
+            due = spoken >= STT_UNHEARD_SEC and call.words_heard != self._retried_after
             last = now
         else:
-            due = now - last >= MIN_SILENCE_BEFORE_PAUSE_SEC
-        if due and spoken >= STT_UNHEARD_SEC:
+            due = (
+                spoken >= UNHEARD_SHORT_SEC
+                and now - last >= MIN_SILENCE_BEFORE_PAUSE_SEC
+            )
+        if due:
             self._unheard = None
             self.reconnect_task = asyncio.create_task(
-                self._recover_unheard(seen, start, last)
+                self._recover_unheard(seen, min(start, last - UNHEARD_VOICE_SEC), last)
             )
 
     def watch_stall(self, stt: SpeechToText) -> None:

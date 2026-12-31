@@ -30,6 +30,7 @@ import {
   type BoardScope,
   type UpdatedWindow,
 } from "./taskBoard";
+import { labelHref } from "./taskLabels";
 import { ALL_TASK_ROWS, type TaskRowFilters } from "./taskRowFilters";
 import { TASK_STATUS_INFO, TASK_STATUSES, type TaskStatus } from "./taskStatuses";
 
@@ -434,4 +435,34 @@ test("TASK-1679 archiveAllTargets: the kanban Done lane under search and filters
   assert.equal(archiveAllLane("kanban")?.id, "done");
   assert.equal(archiveAllLane("status"), undefined);
   for (const r of archiveAllTargets(rows, scope())) assert.ok(isArchivable(r.status));
+});
+
+test("labels narrow the board by filter, by label: and by plain words", () => {
+  const rows = [
+    row({ shortId: "TASK-1", status: "QUEUED", title: "Dark mode", focusRank: 1, labels: ["bot idea", "phone"] }),
+    row({ shortId: "TASK-2", status: "QUEUED", title: "Phone rings", focusRank: 2 }),
+  ];
+  const found = (query: string) => rows.filter((r) => matchesQuery(r, query)).map((r) => r.shortId);
+  assert.deepEqual(found("phone"), ["TASK-1", "TASK-2"]);
+  assert.deepEqual(found("label:phone"), ["TASK-1"]);
+  assert.deepEqual(found('dark label:"Bot Idea"'), ["TASK-1"]);
+  assert.deepEqual(found('rings label:"bot idea"'), []);
+  const params = new URLSearchParams("view=kanban&updated=all&label=Phone");
+  const scope = boardScopeOf((key) => params.get(key));
+  assert.equal(boardFilterCount({ ...scope, updated: "default" }), 1);
+  const todoLane = boardLayout(rows, scope, Date.now()).columns.find((c) => c.lane.id === "todo");
+  assert.deepEqual(todoLane?.items.map((t) => t.shortId), ["TASK-1"]);
+});
+
+test("a label named all filters like any other, archiving included", () => {
+  const rows = [
+    row({ shortId: "TASK-1", status: "COMPLETED", labels: ["all"] }),
+    row({ shortId: "TASK-2", status: "COMPLETED", labels: ["voice"] }),
+  ];
+  const params = new URL(labelHref({ pathname: "/tasks/board", search: "?updated=all" }, "all"), "http://x").searchParams;
+  const scope = boardScopeOf((k) => params.get(k));
+  assert.equal(scope.filters.label, "all");
+  assert.equal(boardFilterCount(scope), 2);
+  assert.deepEqual(archiveAllTargets(rows, scope).map((r) => r.shortId), ["TASK-1"]);
+  assert.equal(boardScopeOf(() => "").filters.label, undefined);
 });

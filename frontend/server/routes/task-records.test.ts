@@ -23,6 +23,7 @@ let app: Hono<AppEnv>;
 before(async () => {
   mock.module("../lib/monitorWakes", { namedExports: { fetchHolders: async () => ["fixture", "lead"].map((slug) => ({ slug })) } });
   const realStore = await import("../lib/taskStore");
+  const { taskTextSearchOr } = await import("../lib/taskTextSearch");
   // The real error classes; the write itself is a fake ctx recording what the
   // route handed it. What the write does with it (audits, invariants, locks)
   // is tested on the handler (taskWrites/handler.test.ts) and against
@@ -78,6 +79,8 @@ before(async () => {
   mock.module("../lib/taskStore", {
     namedExports: {
       ...realStore,
+      // Reading the labels in use needs a database (taskLabels.pg.test.ts).
+      taskSearchWhere: async (text: string) => ({ where: { OR: taskTextSearchOr(text) }, text }),
       listTasksWithTotal: async (query: Record<string, unknown>) => {
         queries.push(query);
         return { tasks: [], total: 0 };
@@ -147,11 +150,13 @@ test("TASK-2898: assignment asks for a handoff, hold parks it, and a non-boolean
   }
 });
 
-test("TASK-4685: an assignment carries its coordinator to the write; a bot that can't coordinate is refused", async () => {
+test("an assignment or a status change offers the write every coordinator, whoever makes it; a bot that can't coordinate is refused", async () => {
   assert.equal((await request("POST", "", { title: "New", agentBotId: "coder" })).status, 201);
-  assert.deepEqual(writes.at(-1)?.data.coordinator, { assigner: "fixture" });
+  assert.deepEqual(writes.at(-1)?.data.coordinator, { holders: ["fixture", "lead"] });
   assert.equal((await request("PATCH", "/TASK-1", { agentBotId: "coder" })).status, 200);
-  assert.deepEqual(writes.at(-1)?.data.coordinator, { assigner: "fixture" });
+  assert.deepEqual(writes.at(-1)?.data.coordinator, { holders: ["fixture", "lead"] });
+  assert.equal((await request("PATCH", "/TASK-1", { status: "IN_PROGRESS" })).status, 200);
+  assert.deepEqual(writes.at(-1)?.data.coordinator, { holders: ["fixture", "lead"] });
   assert.equal((await request("PATCH", "/TASK-1", { title: "Renamed" })).status, 200);
   assert.deepEqual(writes.at(-1)?.data.coordinator, {});
   assert.equal((await request("PATCH", "/TASK-1", { coordinatorBotId: "lead" })).status, 200);

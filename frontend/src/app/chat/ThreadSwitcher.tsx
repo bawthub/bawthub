@@ -13,6 +13,7 @@ import { groupThreads, listedThreads } from "./threads/threadPresentation";
 import { useThreadSearch } from "./threads/useThreadSearch";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./threads/useThreadStore";
 import { useSelectedThread } from "./threads/useSelectedThread";
+import { useStartPrivateChat } from "./threads/useStartPrivateChat";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { notify } from "@/lib/notifications/notify";
 import LoadError from "@/app/(app)/(dashboard)/tools/_components/LoadError";
@@ -52,7 +53,6 @@ function ThreadSwitcher({
   const hydrateThreads = useThreadStore((state) => state.hydrateThreads);
   const renameThread = useThreadStore((state) => state.renameThread);
   const deleteThread = useThreadStore((state) => state.deleteThread);
-  const createPrivateThread = useThreadStore((state) => state.createPrivateThread);
 
   const [query, setQuery] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -159,19 +159,12 @@ function ThreadSwitcher({
     onNewThread();
   }, [onNewThread, router, selectedBot, viewBot, closePicker]);
 
-  const [privatePending, setPrivatePending] = useState(false);
+  const { start: openPrivateChat, pending: privatePending } = useStartPrivateChat(viewBot, selectedUser);
   const startPrivate = useCallback(async () => {
-    if (privatePending) return;
     setActionError(null);
-    setPrivatePending(true);
-    const thread = await createPrivateThread(viewBot, selectedUser).finally(() => setPrivatePending(false));
-    if (!thread) {
-      setActionError("Couldn't start a private conversation.");
-      return;
-    }
-    closePicker();
-    router.push(`/chat/${encodeURIComponent(viewBot)}/${encodeURIComponent(thread.id)}`, { scroll: false });
-  }, [privatePending, createPrivateThread, viewBot, selectedUser, closePicker, router]);
+    if (await openPrivateChat()) closePicker();
+    else setActionError("Couldn't start a private conversation.");
+  }, [openPrivateChat, closePicker]);
 
   if (!open) return null;
 

@@ -18,6 +18,7 @@ import LoadError from "../_components/LoadError";
 import PageHeader from "../_components/PageHeader";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import ProfileEditor from "../profile/ProfileEditor";
+import PasswordSection from "../settings/profile/_components/PasswordSection";
 import SignInSection from "../settings/profile/_components/SignInSection";
 import ConnectedAppsSection from "../settings/profile/_components/ConnectedAppsSection";
 import PersonalTokensSection from "../settings/profile/_components/PersonalTokensSection";
@@ -49,6 +50,7 @@ function useCurrentIdentity() {
     ?? (email ? (lookup.isError ? null : lookup.data?.entity_id) : legacy ? selectedUser : null) ?? null;
   return {
     id: id || null,
+    email: auth.data?.email ?? null,
     waiting: auth.isPending || (Boolean(email) && lookup.isPending),
     failed: auth.error ? auth : lookup.error ? lookup : null,
   };
@@ -99,6 +101,7 @@ export default function UsersPage() {
       <ViewTabPanel idBase={tabsId} value={tab}>
         <div hidden={tab !== "profile"}><ProfileEditor target={{ type: "user", id }} /></div>
         {self && accountOpened && <div hidden={tab !== "account"} className="space-y-3">
+          {sessionsEnabled() && <PasswordSection email={identity.email} />}
           {passkeysEnabled() && <SignInSection enrollOnly={!sessionsEnabled()} />}
           {sessionsEnabled() && <ConnectedAppsSection />}
           {passkeysEnabled() && <PersonalTokensSection />}

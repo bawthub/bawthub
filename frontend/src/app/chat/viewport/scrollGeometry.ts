@@ -1,4 +1,4 @@
-import type { ChatScrollGeometry } from "./useChatScrollLock";
+import type { ChatScrollGeometry } from "./scrollSnapshot";
 
 /** Preserve only the room needed by the current anchor, never a historical
  * transcript height. A removed/replaced answer cannot leave pages of padding. */

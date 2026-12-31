@@ -11,7 +11,7 @@ import type { Prisma } from "@prisma/client";
 import type { Actor } from "../agentActivity";
 import { BROWSER_CHECK_ENTITY_ID } from "../auth/browserCheck";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
-import { resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
+import { rankCoordinators, resolveCoordinator, type CoordinatorRequest } from "../taskCoordinator";
 import { resolveStatusEntry } from "../taskStatusValidation";
 import { createTaskRow, updateTaskRow } from "./rows";
 import type { WriteScope } from "./scope";
@@ -62,6 +62,8 @@ export interface CreateTaskInput {
   imageUrls?: string[];
   /** TASK-2494 role/caption per image, already checked against imageUrls. */
   imageLabels?: ImageLabels;
+  /** In their stored spelling (parseTaskFields). */
+  labels?: string[];
   status?: string;
   /** Raw request value; checked by the status entry rules (TASK-1368). */
   blockedReason?: unknown;
@@ -93,7 +95,9 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
     checkLinks: input.checkLinks, requireCheckLinks: s.actor.actorType !== "user",
   });
   if (!entry.ok) throw new TaskWriteConflictError(entry.error);
-  const coordinator = resolveCoordinator(null, { agentBotId: input.agentBotId ?? null, status }, input.coordinator ?? {});
+  // The pick lock comes before the short-ID lock.
+  const ranked = input.coordinator && await rankCoordinators(s.tx, input.coordinator, null);
+  const coordinator = resolveCoordinator(null, { agentBotId: input.agentBotId ?? null, status }, input.coordinator?.named, ranked);
   if (!coordinator.ok) throw new TaskWriteConflictError(coordinator.error);
   const task = await createTaskRow(s, {
     data: {
@@ -103,6 +107,7 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
       description: input.description ?? null,
       outcome: input.outcome ?? null,
       imageUrls: input.imageUrls ?? [],
+      labels: input.labels ?? [],
       ...(input.imageLabels && Object.keys(input.imageLabels).length > 0
         && { imageLabels: input.imageLabels as unknown as Prisma.InputJsonValue }),
       status: status as Prisma.AgentTaskCreateInput["status"],
@@ -115,7 +120,7 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
       priority: (input.priority ?? "MEDIUM") as Prisma.AgentTaskCreateInput["priority"],
       projectId: input.projectId ?? null,
       agentBotId: input.agentBotId ?? null,
-      coordinatorBotId: coordinator.coordinatorBotId ?? null,
+      ...(coordinator.coordinatorBotId && { coordinatorBotId: coordinator.coordinatorBotId, coordinatorSetAt: new Date() }),
       ...(input.planned !== undefined && { planned: input.planned }),
       position: input.position ?? 0,
       steps: input.steps?.length ? { createMany: { data: input.steps.map(stepRow) } } : undefined,

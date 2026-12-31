@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Pin } from "lucide-react";
 import Link from "@/lib/AppLink";
@@ -8,6 +9,7 @@ import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { useAppStore } from "@/lib/useAppStore";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
 import { timeAgo } from "@/lib/dates";
+import { keptQuery, startFromLastKnown, useLastKnown } from "@/lib/lastKnown";
 import { useMinuteNow } from "@/lib/useMinuteNow";
 import { HOME_BOARD_HREF, TASK_HOME_QUERY_KEY, type TaskHomeReply } from "@/lib/taskHome";
 
@@ -28,9 +30,11 @@ interface CardProps {
   retry: () => void;
   openTask: (id: string) => void;
   now: number;
+  /** The newest task when this opened: only one that came after it arrives with a fade. */
+  openedWith?: string | null;
 }
 
-export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, openTask, now }: CardProps) {
+export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, openTask, now, openedWith }: CardProps) {
   return (
     <section aria-labelledby="home-task-activity-title" className="home-task-activity min-w-0 overflow-hidden rounded-2xl border border-sky-200/[0.14] bg-slate-900/60">
       <header className="home-task-activity__head flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
@@ -68,7 +72,7 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
           </div>
           {data.tasks.length ? <ol aria-label="Recent tasks" className="divide-y divide-white/[0.05]">
             {data.tasks.map((task, index) => (
-              <li key={task.id} className={index === 0 ? "home-task-activity__latest" : undefined}>
+              <li key={task.id} className={index === 0 && openedWith !== undefined && task.id !== openedWith ? "home-task-activity__latest" : undefined}>
                 <button type="button" onClick={() => openTask(task.id)}
                   aria-label={`Open ${task.shortId}: ${task.title}. Full task details`}
                   title={task.title}
@@ -105,11 +109,15 @@ export default function HomeTaskActivity() {
   const user = useAppStore((state) => state.selectedUser);
   const query = useQuery({
     queryKey: [...TASK_HOME_QUERY_KEY, user], queryFn: ({ signal }) => fetchHomeTasks(signal),
-    staleTime: 30_000, retry: false,
+    staleTime: 30_000, retry: false, ...startFromLastKnown<TaskHomeReply>(user, "task-activity"),
   });
+  const { data, loaded } = keptQuery(query);
+  useLastKnown("task-activity", loaded ? data : undefined);
+  const [openedWith, setOpenedWith] = useState<string | null>();
+  if (loaded && data && openedWith === undefined) setOpenedWith(data.tasks[0]?.id ?? null);
   const openTask = useTaskModalStore((state) => state.openTask);
   const now = useMinuteNow();
-  return <HomeTaskActivityCard data={query.data} pending={query.isPending} error={query.isError}
+  return <HomeTaskActivityCard data={data} pending={!data && !query.isError} error={query.isError}
     refreshing={query.isFetching} retry={() => void query.refetch()} openTask={openTask}
-    now={now} />;
+    now={now} openedWith={openedWith} />;
 }

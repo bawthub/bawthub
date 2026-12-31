@@ -132,10 +132,9 @@ class UtteranceReview:
         False when the level gate has no reference yet (or is off), so a call
         without one keeps the plain countdown.
         """
-        gate = self._call.speaker_gate
-        now = self._call.audio_received_sec()
-        threshold = gate.threshold_db(now)
-        return threshold is not None and gate.peak_db(now - seconds, now) >= threshold
+        return self._call.speaker_gate.voice_in_last(
+            seconds, self._call.audio_received_sec()
+        )
 
     async def set_keyword(self, keyword: str) -> None:
         """TASK-4094: turned on, off or changed, also in the middle of a call."""

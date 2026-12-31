@@ -28,13 +28,14 @@ export function useSideComposer({ botId, userId, enabled, imageAttach, textareaR
   useSavedAttachments(botId && sideKey, userId);
   const setInputValue = useChatDraftSetter(sideKey);
   const onSide = view.lane === "side";
-  const start = useCallback(() => {
-    if (!botId || !userId) return;
-    startSide(botId, userId)
-      .then(() => requestAnimationFrame(() => textareaRef.current?.focus()))
+  /** False when it didn't start; the reason has been shown. */
+  const start = useCallback(async (): Promise<boolean> => {
+    if (!botId || !userId) return false;
+    return startSide(botId, userId)
+      .then(() => { requestAnimationFrame(() => textareaRef.current?.focus()); return true; })
       .catch((error: unknown) => {
-        if (serverErrorAlreadyShown(error)) return;
-        notify.error(`Couldn't start a side chat. ${error instanceof Error ? error.message : ""}`.trim(), { dedupeKey: `side-start:${botId}` });
+        if (!serverErrorAlreadyShown(error)) notify.error(`Couldn't start a side chat. ${error instanceof Error ? error.message : ""}`.trim(), { dedupeKey: `side-start:${botId}` });
+        return false;
       });
   }, [botId, userId, textareaRef]);
   const strip: ReactNode = view.active && userId

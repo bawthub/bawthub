@@ -3,6 +3,7 @@
    (TASK-3277, a sample in noGroupHas.test.ts did). */
 @source not "../../**/*.{test,browser}.{ts,tsx}";
 @import "./typography.css";
+@import "./emojiFont.css";
 @import "./chat/usage/contextBreakdown.css";
 @import "./chat/CallLiveMessage.css";
 @import "../lib/motion.css";
@@ -26,6 +27,15 @@
   @container messages (width >= 640px) { @slot; }
   @media (width < 48rem) { @slot; }
   :is(.call-words, .call-fol) & { @slot; }
+}
+/* TASK-4940: the task board sets its columns side by side from 768px of the
+   room it has: the pane's width beside a chat, else the window's. `:where`
+   keeps the variant as light as a plain breakpoint. */
+@custom-variant task-cards {
+  @media (width >= 768px) {
+    &:where(:not(.workspace-route-pane *)) { @slot; }
+  }
+  @container workspace-route (width >= 768px) { @slot; }
 }
 
 /* Tabs are menus: a shared recessed track, never a transparent row of labels.
@@ -135,12 +145,14 @@ html, body {
      72rem = 1152px (the old max-w-6xl default). */
   --chat-content-max-width: 72rem;
 
-  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* The emoji font follows the text font, which has no emoji of its own. Safari
+     needs it first; that order is below, after this block. */
+  --font-ui: system-ui, "BawtHub Emoji", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 
   /* Monospace stack used by inline code, code blocks, and anywhere that should
      read as "code" regardless of the parent's font-family. Centralized here
      so every code surface stays in sync. */
-  --font-mono: "SF Mono", "Fira Code", "Cascadia Code", "JetBrains Mono", "Consolas", "Monaco", "Menlo", monospace;
+  --font-mono: "SF Mono", "Fira Code", "Cascadia Code", "JetBrains Mono", "Consolas", "Monaco", "Menlo", "BawtHub Emoji", monospace;
 
   font-family: var(--font-ui);
   line-height: 1.5;
@@ -155,6 +167,16 @@ html, body {
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Safari draws emoji in Apple's font before it looks past the text font, so ours
+   goes first there. The line face keeps line height, the symbols face keeps plain ❤ ☀ ✔
+   as text (emojiFont.css). */
+@supports (font: -apple-system-body) {
+  :root {
+    --font-ui: "BawtHub Line", "BawtHub Symbols", "BawtHub Emoji Safari", system-ui, -apple-system, sans-serif;
+    --font-mono: "BawtHub Line Mono", "BawtHub Symbols", "BawtHub Emoji Safari", "SF Mono", "Fira Code", "Cascadia Code", "JetBrains Mono", "Monaco", "Menlo", monospace;
+  }
 }
 
 /* On narrow viewports the bot rail is a floating OVERLAY on top of content.
@@ -251,7 +273,6 @@ select optgroup {
 
 
 @theme {
-  --breakpoint-task-cards: 768px;
   --breakpoint-task-grid: 1360px;
   /* The app's stacking layers (TASK-3981), used as z-popup and so on. Everything
      that opens shares z-popup and is portaled to <body>, so the one opened last
@@ -2161,20 +2182,37 @@ nextjs-portal {
   background-color: #1e2836;
   box-shadow: 0 1px 0 #344854;
 }
+/* The jobs row is drawn 2px short of its box; the header's top color fills that
+   gap, or the card's text shows in it. */
+.tool-card[data-tool-full-view] > .tool-card-head[data-stuck] {
+  box-shadow: 0 1px 0 #344854, 0 -2px 0 #273146;
+}
 
 /* As tall as what covers the top of the transcript right now. An iPhone keyboard
    can slide the page up, bars and all, while the chat follows the visible part
    (--shell-top), and typing sideways folds the bars away (TASK-4618). Where the
    transcript is clipped below the bot strip, that edge is the top. */
 [data-transcript-top-bars] {
+  --menu-over-chat: calc(var(--app-nav-height, 56px) + var(--chat-strip-offset, 0px));
   height: max(
     0px,
-    var(--app-nav-height, 56px) + var(--chat-strip-offset, 0px) + var(--event-row-offset, 0px) - var(--shell-top, 0px),
+    var(--menu-over-chat) + var(--event-row-offset, 0px) - var(--shell-top, 0px),
     var(--bot-strip-edge, 0px)
   );
 }
+/* A folded menu keeps its measured height, but only the jobs row is left. */
+html[data-primary-nav-hidden] [data-transcript-top-bars] {
+  --menu-over-chat: calc(env(safe-area-inset-top, 0px) + var(--ops-strip-offset, 0px));
+}
 html[data-typing-short] [data-transcript-top-bars] {
   height: var(--bot-strip-edge, 0px);
+}
+/* The menus lie over the last column, the top row, or the page beside the chat;
+   the other panes have nothing over them. */
+html .workspace-chat-pane [data-transcript-top-bars],
+html [data-split-orientation="columns"] [data-chat-pane]:not(:last-child) [data-transcript-top-bars],
+html [data-split-orientation="rows"] [data-chat-pane] ~ [data-chat-pane] [data-transcript-top-bars] {
+  height: 0;
 }
 
 /* TASK-3062: a collapsed step on the turn's work rail is a plain text row.

@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { forgetDraws, noteDraw, noteFrame } from "../avatar/mouthLag";
 
 // Execute the actual shipped worklet, with only its browser host replaced.
 const source = readFileSync(new URL("../../../public/speech-tap-processor.js", import.meta.url), "utf8");
-interface Sent { pcm: Int16Array; sound: boolean; epoch: number }
+interface Sent { pcm: Int16Array; sound: boolean; epoch: number; at?: number }
 function createTap(rate = 48_000) {
   const sent: Sent[] = [];
   let Tap!: new () => { port: { onmessage: (e: { data: object }) => void }; process: (i: Float32Array[][]) => boolean };
   runInNewContext(source, {
     sampleRate: rate,
+    currentTime: 7,
     AudioWorkletProcessor: class { port = { onmessage: null, postMessage: (m: Sent) => sent.push(m) }; },
     registerProcessor: (_: string, ctor: typeof Tap) => { Tap = ctor; },
   });
@@ -29,7 +31,7 @@ test("the tap sends 80 ms frames at 24 kHz, clipped, then a second of silence an
   assert.equal(sent.length, 10);
   assert.equal(sent[0].pcm.length, 1920);
   assert.equal(sent[5].pcm[0], 32767);
-  assert.ok(sent.every((s) => s.sound));
+  assert.ok(sent.every((s) => s.sound && s.at === 7));
   run(3000, 0); // 8 s
   assert.equal(sent.length, 10 + 12);
   assert.equal(sent.at(-1)!.sound, false);
@@ -47,11 +49,13 @@ test("a clear drops what the tap had gathered and marks what follows", () => {
 
 // The page side, against a fake app and audio graph.
 const calls: { method: string; options: Record<string, unknown> }[] = [];
+let answer: { left: number; latency?: number } | undefined;
 Object.defineProperty(globalThis, "window", { configurable: true, value: globalThis });
 (globalThis as unknown as Record<string, unknown>).Capacitor = {
   nativePromise: async (_p: string, method: string, options: Record<string, unknown>) => {
     if (method === "info") return { capabilities: ["speechOut"] };
     calls.push({ method, options });
+    return answer;
   },
   addListener: () => ({ remove() {} }),
 };
@@ -85,6 +89,52 @@ test("frames go to the app with their stream; a clear drops late ones", async ()
   assert.equal(calls.length, 2, "nothing left to drop");
   frame(posted.at(-1)!.epoch);
   assert.equal(calls.at(-1)!.method, "speechFrame");
+});
+
+test("the mouth is as late as the app is heard, and as before where that isn't known (TASK-4808)", async (t) => {
+  t.after(() => { answer = undefined; });
+  const { connectNativeSpeech } = await import("./nativeSpeech");
+  const { useCallRoute } = await import("./callRoute");
+  t.after(() => useCallRoute.getState().reset());
+  const delay = { delayTime: { value: 0 }, connect: (to: unknown) => to };
+  const analyser = {};
+  const clock = { ...context, currentTime: 0, createDelay: () => delay, createAnalyser: () => analyser } as unknown as { currentTime: number } & AudioContext;
+  const notes: Record<string, unknown>[] = [];
+  const speech = await connectNativeSpeech(clock, "live", undefined, (fields) => notes.push(fields));
+  assert.equal(speech.mouth({ connect: (to: unknown) => to } as unknown as AudioNode), analyser);
+  const near = (seconds: number) => assert.ok(Math.abs(delay.delayTime.value - seconds) < 1e-9, `${delay.delayTime.value} is not ${seconds}`);
+  /** One frame, answered `transit` seconds after it left the graph. */
+  const answered = async (transit: number, left: number, latency?: number) => {
+    answer = { left, latency };
+    const at = clock.currentTime;
+    FakeNode.last.port.onmessage!({ data: { pcm: new Int16Array(1920), sound: true, epoch: 0, at } });
+    (clock as { currentTime: number }).currentTime = at + transit;
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  near(0.47);
+  useCallRoute.getState().setCurrent({ id: "s", name: "Speaker", type: "speaker" });
+  for (let i = 0; i < 5; i++) await answered(0.01, 0.8);
+  near(0.47); // still gathering
+  await answered(0.06, 0.4);
+  await answered(0.01, 0.4);
+  await answered(0.09, 0.4);
+  near(0.4); // 0.01 there, 0.4 waiting, 0.02 in the phone, less the mouth's own 0.03
+  assert.deepEqual(notes.at(-1), { heardAfterMs: 430, mouthAfterMs: 400, avatarFps: null, avatarDrawMs: null, outputLatencyMs: 20, route: "speaker" });
+  useCallRoute.getState().setCurrent({ id: "b", name: "Buds", type: "bluetooth" });
+  await answered(0.01, 0.4);
+  near(0.47); // an older app doesn't say how late a headset is
+  for (let i = 0; i < 6; i++) await answered(0.01, 0.4, 0.2);
+  near(0.58);
+  // A device that draws slowly gets the sound sooner, and says so in the log.
+  t.after(forgetDraws);
+  for (let i = 0; i < 5; i++) { noteFrame(0.04); noteDraw(0.06); }
+  await answered(0.01, 0.4, 0.2);
+  near(0.61 - (0.02 + 0.02 + 0.06 + 1 / 60));
+  assert.deepEqual(notes.at(-1), { heardAfterMs: 610, mouthAfterMs: 493, avatarFps: 25, avatarDrawMs: 60, outputLatencyMs: 200, route: "bluetooth" });
+  noteFrame(0.05);
+  const before = delay.delayTime.value;
+  await answered(0.01, 0.4, 0.2);
+  assert.equal(delay.delayTime.value, before, "a small change leaves the delay alone");
 });
 
 test("a pause holds an unheard reply; an idle one gives the music back", async () => {

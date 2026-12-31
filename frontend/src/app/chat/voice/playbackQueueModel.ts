@@ -4,7 +4,8 @@
  *
  * "Stuck" marks a turn that is taking long: before the arbiter's own limits
  * end a playing one (ARRIVAL_GAP_MS, GRANT_TIMEOUT_MS), or once one has waited
- * a while with nothing playing ahead of it. The user can skip either.
+ * a while with nothing playing ahead of it. The user can skip either. A waiting
+ * turn whose bot's voice is down can't play at all and says so at once (TASK-4894).
  */
 import type { ArbiterState, ArbiterTurnDetail, SkipReason } from "./outputArbiterTypes";
 
@@ -32,7 +33,9 @@ export interface QueueView {
 
 const secs = (ms: number) => Math.max(0, Math.floor(ms / 1000));
 
-export function queueView(state: ArbiterState, detail: (key: string) => ArbiterTurnDetail | null, now: number): QueueView {
+export function queueView(
+  state: ArbiterState, detail: (key: string) => ArbiterTurnDetail | null, now: number, voiceDown: (botId: string) => boolean = () => false,
+): QueueView {
   const row = (t: { key: string; botId: string; turnId: string }, playing: boolean): QueueRow => {
     const d = detail(t.key);
     let stuck: string | null = null;
@@ -41,8 +44,10 @@ export function queueView(state: ArbiterState, detail: (key: string) => ArbiterT
       // A playing reply whose turn is still generating (tools, thinking) is
       // just quiet between sentences, not stuck; the arbiter's own gap limit
       // handles a real stall.
-      // TASK-3855: waiting behind a reply that is being read is the queue working.
+    } else if (!playing && !d?.hasAudio && voiceDown(t.botId)) {
+      stuck = "voice is down";
     } else if (d && !state.speaking && now - d.startedAt > STUCK_WAIT_MS) {
+      // TASK-3855: waiting behind a reply that is being read is the queue working.
       stuck = `waiting ${secs(now - d.startedAt)} s`;
     }
     return { ...t, playing, seconds: d ? secs(now - d.startedAt) : 0, stuck };

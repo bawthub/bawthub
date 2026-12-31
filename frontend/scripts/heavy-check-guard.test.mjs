@@ -19,7 +19,7 @@ function fixture(run) {
   const dir = mkdtempSync(join(tmpdir(), "heavy-check-guard-"));
   try {
     for (const sub of ["scripts", "src", "server"]) mkdirSync(join(dir, sub));
-    for (const name of ["heavy-check-guard.cjs", "run-strict-node-tests.mjs", "run-pg-tests.mjs", "run-typecheck.cjs", "node-test-css.mjs", "test-memory-guard.cjs"]) {
+    for (const name of ["heavy-check-guard.cjs", "run-strict-node-tests.mjs", "run-pg-tests.mjs", "run-typecheck.cjs", "node-test-css.mjs", "node-test-mock-timers.mjs", "test-memory-guard.cjs"]) {
       copyFileSync(join(scripts, name), join(dir, "scripts", name));
     }
     const files = ["src/a.test.ts", "src/b.test.ts", "server/a.pg.test.ts", "server/b.pg.test.ts"];

@@ -25,6 +25,10 @@ export const CHAT_VOICE_CONNECT_TIMEOUT_MS = 4_000;
 let lastInputAt = 0;
 let lastReportedAt = 0;
 let sent: { botId: string; id: string; at: number }[] = [];
+/** Messages this window sent, kept over a reload: a bot acting on one acts here (TASK-4913). */
+const SENT_HERE_KEY = "chat-sent-here";
+const SENT_HERE_LIMIT = 50;
+let sentHere: string[] | null = null;
 /** The open voice socket of each bot on this page (split screen has several). */
 const sockets = new Map<string, (frame: Frame) => void>();
 
@@ -37,11 +41,35 @@ function report(now: number) {
   for (const send of sockets.values()) send({ type: "active", ago_ms: Math.max(0, now - lastInputAt) });
 }
 
+function idsSentHere(): string[] {
+  if (sentHere) return sentHere;
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(SENT_HERE_KEY) ?? "[]");
+    sentHere = Array.isArray(kept) ? kept.filter((id) => typeof id === "string") : [];
+  } catch {
+    sentHere = [];
+  }
+  return sentHere;
+}
+
+/** This window sent the message. One added to a running turn needs only this: that turn's voice is already claimed. */
+export function noteSentHere(messageId: string): void {
+  sentHere = [...idsSentHere().filter((id) => id !== messageId), messageId].slice(-SENT_HERE_LIMIT);
+  try {
+    sessionStorage.setItem(SENT_HERE_KEY, JSON.stringify(sentHere));
+  } catch {
+    // Storage is full or blocked: it lasts until a reload.
+  }
+}
+
+export const wasSentHere = (messageId: string) => idsSentHere().includes(messageId);
+
 /** A message for `botId` is being sent from this page. */
 export function noteSentMessage(botId: string, messageId: string): void {
   const now = Date.now();
   prune(now);
   sent.push({ botId, id: messageId, at: now });
+  noteSentHere(messageId);
   lastInputAt = now;
   sockets.get(botId)?.({ type: "sent", message_id: messageId });
   report(now);
@@ -148,6 +176,7 @@ export function resetSpeakerClaimsForTests(): void {
   lastInputAt = 0;
   lastReportedAt = 0;
   sent = [];
+  sentHere = null;
   sockets.clear();
   avatarViews.clear();
 }

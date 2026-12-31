@@ -74,8 +74,8 @@ export function MediaModelOptions({ model, isDefault, onPickDefault, onClose }: 
       <div className="border-t border-white/[0.08] pt-3">
         <p className="text-caption leading-relaxed text-white/55">{isDefault
           ? `This is the default for ${words.many}. Pick another default before removing it.`
-          : local ? "Installed on this computer. Remove it in Studio → Video."
-            : `Remove ${model.display_name} from your library? ${model.kind === "image" ? "Pictures" : "Videos"} you already made stay in Studio.`}</p>
+          : local ? "Installed on this computer. Remove it in Media → Video."
+            : `Remove ${model.display_name} from your library? ${model.kind === "image" ? "Pictures" : "Videos"} you already made stay in Media.`}</p>
         {local ? null : <button type="button" disabled={isDefault || busy}
           onClick={() => void save(() => mediaModelsApi.remove(model.id), `${model.display_name} removed.`, "Couldn't remove the model")}
           className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-red-400/30 bg-red-500/10 px-3 text-body text-red-100 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40">

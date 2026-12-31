@@ -21,7 +21,7 @@ test("a push link opens only an app-relative path", () => {
 test("an entry about one item names it, whichever way it came", () => {
   const id = "pg_01JABCDEFGHJKMNPQRSTVWXYZ0";
   assert.equal(entryArtifactId({ type: "playground", artifactId: id }), id);
-  assert.equal(entryArtifactId({ type: "push", link: `/bots/playground?open=${id}` }), id);
+  assert.equal(entryArtifactId({ type: "push", link: `/media/playground?open=${id}` }), id);
   assert.equal(entryArtifactId({ type: "push", link: "/tasks" }), null);
   assert.equal(entryArtifactId({ type: "playground", artifactId: "../x" }), null);
   assert.equal(entryArtifactId({ type: "other", artifactId: id }), null);
@@ -30,5 +30,5 @@ test("an entry about one item names it, whichever way it came", () => {
 test("a Playground entry is recognised and always opens the Playground page", () => {
   assert.equal(isPlaygroundEntry({ type: "playground", link: "//evil.example" }), true);
   assert.equal(isPlaygroundEntry({ type: "push" }), false);
-  assert.equal(PLAYGROUND_PATH, "/bots/playground");
+  assert.equal(PLAYGROUND_PATH, "/media/playground");
 });

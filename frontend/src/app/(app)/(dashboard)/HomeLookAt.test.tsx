@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act } from "react";
+import { act, useEffect, useReducer, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { Window } from "happy-dom";
 import { useChatUiStore } from "@/app/chat/useChatUiStore";
 import type { LookAtItem } from "@/lib/lookAt";
+import { PreferencesContext } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import HomeLookAt, { HomeLookAtPanel } from "./HomeLookAt";
 import { lookAtReference } from "./lookAtReply";
@@ -24,7 +26,7 @@ const line = (id: string, text: string, link: string | null, setBy: string): Loo
   ({ id, text, link, setBy, setAt: "2026-01-01T00:00:00Z", dismissedAt: null });
 const LINES: LookAtItem[] = [
   line("1", "Try the new menu", null, "ada"),
-  { ...line("2", "Pick a layout", `/bots/playground?open=${ART}`, "bea"), ask: "Left or right?", task: "TASK-9" },
+  { ...line("2", "Pick a layout", `/media/playground?open=${ART}`, "bea"), ask: "Left or right?", task: "TASK-9" },
   line("3", "Check the card", "/tasks/tasks/TASK-12", "ada"),
   line("4", "Settings moved", "/settings/navigation", "ada"),
   line("5", "From a retired bot", null, "gone"),
@@ -58,7 +60,11 @@ async function withPanel(run: (page: {
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   let path = "";
-  function Path() { path = useLocation().pathname; return null; }
+  function Path() {
+    const { pathname } = useLocation();
+    useEffect(() => { path = pathname; }, [pathname]);
+    return null;
+  }
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   for (const bot of ["ada", "bea"]) useChatUiStore.getState().setDraft(bot, "");
   try {
@@ -115,7 +121,7 @@ test("the message names the card, the link, or the Playground version", () => wi
   found.artifact = false;
   useChatUiStore.getState().setDraft("bea", "");
   await reply("Reply to Bea about: Pick a layout");
-  assert.equal(draft("bea"), `Re: "Pick a layout: Left or right?" (/bots/playground?open=${ART})\n`, "a deleted item still gets a reply");
+  assert.equal(draft("bea"), `Re: "Pick a layout: Left or right?" (/media/playground?open=${ART})\n`, "a deleted item still gets a reply");
 }));
 
 test("TASK-4469: a row shows its question and opens its card in place; one without either still reads", () => withPanel(async ({ host, path }) => {
@@ -144,11 +150,24 @@ test("TASK-4469: a narrow line shows a real question, and the subject instead of
   assert.deepEqual(questionFirst, [false, true, true, false]);
 });
 
+/** An account's saved settings, kept in `stored`. */
+function Account({ stored, children }: { stored: Map<string, unknown>; children: ReactNode }) {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  return <PreferencesContext.Provider value={{
+    get: <T,>(key: string, fallback: T) => (stored.has(key) ? stored.get(key) as T : fallback),
+    set: (key, value) => { stored.set(key, value); redraw(); },
+    remove: () => {}, setEntry: () => {}, owner: null, loadError: false, loading: false,
+    initialize: async () => { throw new Error("not used"); },
+  }}>{children}</PreferencesContext.Provider>;
+}
+
 /** The panel alone with `count` lines, and what its buttons say. */
 async function withPages(count: number, run: (page: {
+  /** Pick how many rows to show, from the menu on the range. */
+  pick: (rows: number) => Promise<void>; stored: Map<string, unknown>;
   document: Document; show: (count: number, wide?: boolean) => Promise<void>; subjects: (root?: ParentNode) => string[];
   press: (label: string) => Promise<void>; button: (label: string) => HTMLButtonElement | undefined; dismissed: string[];
-}) => Promise<void>) {
+}) => Promise<void>, stored = new Map<string, unknown>()) {
   const window = new Window({ url: "https://app.example.test/" });
   const values = { window, document: window.document, navigator: window.navigator, location: window.location,
     HTMLElement: window.HTMLElement, CustomEvent: window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true };
@@ -161,16 +180,22 @@ async function withPages(count: number, run: (page: {
   const client = new QueryClient();
   const dismissed: string[] = [];
   const noop = () => {};
-  const show = (size: number, wide = false) => act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>
+  const show = (size: number, wide = false) => act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><Account stored={stored}>
     <HomeLookAtPanel items={Array.from({ length: size }, (_, i) => line(`${i + 1}`, `Item ${i + 1}`, null, "ada"))}
       botOf={() => ({ name: "Ada", palette: null })} onReply={noop} onDismiss={(item) => dismissed.push(item.id)} onOpenTask={noop}
       onUndo={null} error={null} now={0} wide={wide} />
-  </MemoryRouter></QueryClientProvider>));
+  </Account></MemoryRouter></QueryClientProvider>));
   const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent?.trim() === label);
   try {
     await show(count);
     await run({
-      document, show, dismissed, button,
+      document, show, dismissed, button, stored,
+      pick: async (rows) => {
+        await act(async () => host.querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent === `Show ${rows}`);
+        assert.ok(option, `no choice of ${rows}`);
+        await act(async () => option.click());
+      },
       subjects: (from = host) => [...from.querySelectorAll("li .home-look-at__subject")].map((s) => s.textContent ?? ""),
       press: async (label) => { const found = button(label); assert.ok(found, `no button "${label}"`); await act(async () => { found.focus(); found.click(); }); },
     });
@@ -189,20 +214,51 @@ async function withPages(count: number, run: (page: {
 test("TASK-4469: six items a page, and a page that empties falls back to the last one", () => withPages(22, async ({ document, show, subjects, press, button }) => {
   const range = () => document.querySelector("output")?.textContent;
   assert.equal(range(), "1–6 of 22");
-  assert.equal(button("Previous six")?.disabled, true);
-  for (let i = 0; i < 3; i++) await press("Next six");
+  assert.equal(button("Previous 6")?.disabled, true);
+  for (let i = 0; i < 3; i++) await press("Next 6");
   assert.equal(range(), "19–22 of 22");
   assert.deepEqual(subjects(), ["Item 19", "Item 20", "Item 21", "Item 22"]);
-  assert.equal(button("Next six")?.disabled, true);
+  assert.equal(button("Next 6")?.disabled, true);
   await show(18);
   assert.equal(range(), "13–18 of 18");
   await show(4);
   assert.equal(range(), "1–4 of 4");
-  assert.ok(!button("Next six"), "one page needs no arrows");
+  assert.ok(!button("Next 6"), "one page needs no arrows");
 }));
 
+test("TASK-4953: the range picks how many show, keeps the item on screen, and is saved", async () => {
+  const stored = new Map<string, unknown>();
+  await withPages(19, async ({ document, subjects, press, pick, button }) => {
+    const range = () => document.querySelector("output")?.textContent;
+    await press("Next 6");
+    assert.equal(range(), "7–12 of 19");
+    await pick(3);
+    assert.equal(range(), "7–9 of 19");
+    await press("Next 3");
+    assert.deepEqual(subjects(), ["Item 10", "Item 11", "Item 12"]);
+    await pick(10);
+    assert.equal(range(), "1–10 of 19", "the page that holds item 10");
+    await press("Next 10");
+    assert.equal(subjects()[0], "Item 11");
+    assert.equal(document.querySelector<HTMLElement>("ol")?.style.getPropertyValue("--rows"), "10");
+    await pick(20);
+    assert.equal(range(), "1–19 of 19");
+    assert.ok(!button("Next 20"), "one page needs no arrows");
+    await pick(3);
+    assert.equal(range(), "1–3 of 19", "item 1 was on top, so it stays");
+    await pick(20);
+  }, stored);
+  assert.deepEqual([...stored], [[ACCOUNT_PREF_KEYS.homeLookAtRows, 20]]);
+  await withPages(19, async ({ subjects, pick }) => {
+    assert.equal(subjects().length, 19, "still 20 after a reload");
+    await pick(6);
+    assert.equal(subjects().length, 6, "and there is a way back from one page");
+  }, stored);
+  await withPages(19, async ({ subjects }) => assert.equal(subjects().length, 6), new Map([[ACCOUNT_PREF_KEYS.homeLookAtRows, 7]]));
+});
+
 test("TASK-4469: Full list shows every item with its controls, and Close returns to the same page and button", () => withPages(22, async ({ document, subjects, press, button, dismissed }) => {
-  await press("Next six");
+  await press("Next 6");
   await press("Full list");
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
@@ -239,5 +295,5 @@ test("a slow version lookup doesn't hold the tap", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reference = lookAtReference(LINES[1], () => new Promise(() => {}));
   t.mock.timers.tick(1500);
-  assert.equal(await reference, `Re: "Pick a layout: Left or right?" (/bots/playground?open=${ART})\n`);
+  assert.equal(await reference, `Re: "Pick a layout: Left or right?" (/media/playground?open=${ART})\n`);
 });

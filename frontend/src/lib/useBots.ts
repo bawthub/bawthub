@@ -1,8 +1,9 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { isListedBot } from "./botTags";
+import { useLastKnown } from "./lastKnown";
 
 /** Shared bot shape — superset of fields used across consumers. */
 export interface BotRecord {
@@ -25,6 +26,8 @@ export interface BotRecord {
    *  small WebP for images), resolved server-side at assignment time so the
    *  UI never fetches an avatar from an external CDN. Null = native fallback. */
   avatar_render?: string | null;
+  /** Set when the bot has a portrait, and changes with it. Draw it with `BotPortrait`. */
+  portrait?: string | null;
   agent_backend?: string | null;
   /** Steer capabilities a new run of this bot would bind (llm-bawt TASK-1243),
    *  a hint only: an in-flight run's own caps decide. Absent on older llm-bawt;
@@ -88,6 +91,30 @@ export async function fetchBots(): Promise<BotRecord[]> {
   if (!Array.isArray(payload?.data)) throw new Error("Invalid bot lookup response");
   // Preserve the last good roster/presentation on transient refresh failures.
   return payload.data as BotRecord[];
+}
+
+/** Put a bot's new portrait version (null once removed) in the cached roster, so every open page draws it without a read. */
+export function setBotPortrait(client: QueryClient, slug: string, portrait: string | null) {
+  client.setQueryData<BotRecord[]>(BOTS_QUERY_KEY, (bots) =>
+    bots?.map((bot) => (bot.slug === slug ? { ...bot, portrait } : bot)));
+}
+
+/**
+ * `bot_profile_changed`: a portrait change carries its new version, and nothing else in the roster changed.
+ * Any other change reads the roster again.
+ */
+export function applyBotProfileChanged(client: QueryClient, detail: unknown) {
+  const { bot_id: slug, portrait } = (detail ?? {}) as { bot_id?: string; portrait?: string | null };
+  if (slug && portrait !== undefined) setBotPortrait(client, slug, portrait);
+  else void client.invalidateQueries({ queryKey: BOTS_QUERY_KEY });
+}
+
+/** The bots a list shows, from what this browser last saw until the roster is read. For drawing only, never to decide that a bot is gone. */
+export function useBotsToDraw() {
+  const { bots, isLoading, error } = useBots();
+  const last = useLastKnown("bots", isLoading || error ? undefined : bots);
+  const drawn = isLoading ? last ?? bots : bots;
+  return { bots: drawn, isLoading: isLoading && drawn.length === 0 };
 }
 
 /**

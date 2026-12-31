@@ -7,6 +7,7 @@ from typing import Any
 
 import msgpack
 import pytest
+import websockets
 
 import bawthub.tts.settings as tts_settings
 from bawthub.tts.azure_provider import (
@@ -130,8 +131,6 @@ class _FakeWS:
     async def recv(self) -> str | bytes:
         if self._frames:
             return self._frames.pop(0)
-        import websockets
-
         raise websockets.ConnectionClosedOK(None, None)
 
 
@@ -142,6 +141,33 @@ async def test_grok_error_event_raises() -> None:
     await session._receive_loop()  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(TTSProviderError):
         await _collect(session)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_grok_hanging_up_before_the_end_raises(raises: bool) -> None:
+    """TASK-4961: a clean close mid-read is a cut-off read, not a finished one."""
+
+    class HangsUp(_FakeWS):
+        async def _gen(self):
+            if raises:
+                raise websockets.ConnectionClosedOK(None, None)
+            for frame in self._frames:
+                yield frame
+
+    session = _grok()
+    session._ws = HangsUp([])  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    await session._receive_loop()  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(TTSProviderError):
+        await _collect(session)
+
+
+@pytest.mark.asyncio
+async def test_grok_finishing_does_not_raise() -> None:
+    session = _grok()
+    session._ws = _FakeWS(['{"type": "audio.done"}'])  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    await session._receive_loop()  # pyright: ignore[reportPrivateUsage]
+    assert await _collect(session) == []
 
 
 @pytest.mark.asyncio

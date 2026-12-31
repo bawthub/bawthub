@@ -2,6 +2,7 @@
   "source": "llm-bawt src/llm_bawt/mcp_server/catalog_contracts.py TOOL_SUMMARIES",
   "names": [
     "activity_get",
+    "admin_change",
     "agent_context_compact",
     "agent_context_health",
     "agent_context_reset",

@@ -49,12 +49,14 @@ export interface ProviderHealthEntry extends ProviderHealth {
   endpoint?: boolean;
   /** Its HealthCheck row's `critical` switch; off keeps it out of Needs you and the nav chip. */
   critical?: boolean;
+  /** Its HealthCheck row is muted or in maintenance now. */
+  muted?: boolean;
 }
 
-/** Entries that should raise an alert: warning/broken on a critical row. */
+/** Entries that should raise an alert: warning/broken on a critical row that isn't muted. */
 export function alertingProblems(health: readonly ProviderHealthEntry[] | null | undefined): ProviderHealthEntry[] {
   return (health ?? []).filter(
-    (h) => (h.state === "warning" || h.state === "broken") && h.critical !== false,
+    (h) => (h.state === "warning" || h.state === "broken") && h.critical !== false && !h.muted,
   );
 }
 
@@ -364,7 +366,7 @@ export function useProviderHealth() {
   const client = useQueryClient();
   const health = useMemo<ProviderHealthEntry[] | null>(() => data
     ? data.checks.flatMap((check) => check.provider
-      ? [{ ...check.provider, label: check.name || check.provider.label, critical: check.critical }]
+      ? [{ ...check.provider, label: check.name || check.provider.label, critical: check.critical, muted: check.muted }]
       : [])
     : null, [data]);
   const problems = alertingProblems(health);

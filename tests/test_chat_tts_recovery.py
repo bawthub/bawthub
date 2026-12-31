@@ -11,6 +11,7 @@ import pytest
 from bawthub.tts import chat_tts_driver as driver
 from bawthub.tts import chat_turn
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
+from bawthub.tts.held_turns import event_position
 from bawthub.tts.opus_output import OpusOutput
 
 
@@ -78,6 +79,8 @@ async def handle_event(
     event: dict[str, Any], conn: driver.Connection, bot_id: str = "", user_id: str = ""
 ) -> None:
     conn.bot_id, conn.user_id = bot_id, user_id
+    for message_id in vars(driver)["_sent_messages"](event, conn):  # as it is read
+        await conn.cut_older(message_id, event_position(event))
     await vars(driver)["_handle_event"](event, conn)
 
 
@@ -365,7 +368,9 @@ async def test_open_call_silences_every_other_turn_for_that_user() -> None:
         voice_sessions.admit(connection_id, "helper-bot", "caller")
         # TASK-3473: the call speaks the delivery itself, once, after its reply.
         handed: list[str] = []
-        voice_sessions.set_speaker(connection_id, lambda text, *_: handed.append(text))
+        voice_sessions.set_speaker(
+            connection_id, lambda text, *_, **__: handed.append(text)
+        )
         silent = Session()
         ctx = context([silent])
         second = context([Session()])
@@ -405,7 +410,7 @@ async def test_call_handoff_carries_when_the_reply_began() -> None:
         voice_sessions.admit(connection_id, "helper-bot", "typing-caller")
         handed: list[tuple[str, float]] = []
         voice_sessions.set_speaker(
-            connection_id, lambda text, at, _turn: handed.append((text, at))
+            connection_id, lambda text, at, _turn, **_: handed.append((text, at))
         )
         ctx = context([])
         for turn_id, ts, kind in (("relay", 100.0, "bot"), ("typed", 200.0, "user")):

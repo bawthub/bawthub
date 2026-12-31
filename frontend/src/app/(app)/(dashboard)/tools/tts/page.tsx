@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createLatestGate } from "@/lib/latestOnly";
 import { AudioLines, RefreshCw, RotateCw, Settings2 } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useBots } from "@/lib/useBots";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
@@ -18,6 +18,7 @@ import AzureSection from "./AzureSection";
 import GrokSection from "./GrokSection";
 import MoshiSection from "./MoshiSection";
 import DefaultVoiceSection from "./DefaultVoiceSection";
+import DictationSection from "./DictationSection";
 import PlaybackSection from "./PlaybackSection";
 import PocketSection from "./PocketSection";
 import TtsPlayground from "./TtsPlayground";
@@ -27,6 +28,7 @@ import type { AddProvider } from "@/app/voiceCatalog/addableVoices";
 import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "@/app/chat/voice/VoiceBrowser";
 import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
 import VoiceToolDialog from "./VoiceToolDialog";
+import { requestedTool, type VoiceTool } from "./voiceTools";
 import PageBotUse, { type SwitchBotVoice } from "./PageBotUse";
 import { createTtsSettingsApi, type PlaybackSettings, type TtsConfig } from "./ttsSettingsApi";
 import { readCapabilities, type Capabilities } from "./capabilities";
@@ -35,19 +37,11 @@ import { useVoiceAudition } from "@/app/voiceCatalog/useVoiceAudition";
 import type { VoicesChange } from "./voiceRows";
 import { addSources, addedFromRow } from "@/app/chat/voice/useAddVoice";
 import { VoiceCloningSection } from "@/app/voiceCloning/VoiceCloningPanel";
-import { VOICE_CLONING_ANCHOR } from "@/app/voiceCloning/cloningApi";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 
 // Voices (TASK-946 TTS admin, TASK-3711 library first): the voice browser is
 // the page; studio, playback, engine/GPU and each provider's settings open as
 // dialogs from the header and provider sections, saving via /v1/tts/admin.
-
-type VoiceTool = "studio" | "playback" | "engine" | "moshi" | "pocket" | "azure" | "grok";
-const TOOLS: readonly VoiceTool[] = ["studio", "playback", "engine", "moshi", "pocket", "azure", "grok"];
-export function initialTool(param: string | null, hash: string): VoiceTool | null {
-  if (TOOLS.includes(param as VoiceTool)) return param as VoiceTool;
-  return hash === `#${VOICE_CLONING_ANCHOR}` ? "pocket" : null;
-}
 
 type ProviderStatus = { name: string; configured: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown } };
 
@@ -66,14 +60,22 @@ export default function VoicesPage() {
   const [azureCatalog, setAzureCatalog] = useState<AzureCatalogVoice[] | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
-  // TASK-3711: which tool dialog is open, from ?tool= (the chat menu's links)
-  // or #voice-cloning (Add voice's "Turn on voice cloning").
+  // TASK-3711: which tool dialog is open. The address can ask for one, also
+  // while the page is already on screen (TASK-4957). Closing it or choosing
+  // another clears that request, so the same link works again.
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tool, setToolState] = useState<VoiceTool | null>(() => initialTool(searchParams.get("tool"), window.location.hash));
+  const asked = requestedTool(searchParams, useLocation().hash);
+  const [tool, setToolState] = useState(asked);
+  const [lastAsked, setLastAsked] = useState(asked);
+  if (asked !== lastAsked) {
+    setLastAsked(asked);
+    if (asked) setToolState(asked);
+  }
   const setTool = useCallback((next: VoiceTool | null) => {
     setToolState(next);
-    if (next === null && searchParams.has("tool")) { const copy = new URLSearchParams(searchParams); copy.delete("tool"); setSearchParams(copy, { replace: true }); }
-  }, [searchParams, setSearchParams]);
+    // Setting the params drops the hash too.
+    if (asked) { const copy = new URLSearchParams(searchParams); copy.delete("tool"); setSearchParams(copy, { replace: true }); }
+  }, [asked, searchParams, setSearchParams]);
   const [focusProvider, setFocusProvider] = useState<AddProvider | null>(null);
   const isAdmin = useIsAdmin();
   const { bots } = useBots();
@@ -185,6 +187,7 @@ export default function VoicesPage() {
     <div className="flex flex-col gap-3">
       <SectionHeader title="Voices" description="The voices bots can speak with." />
       <Notice tone="info">Only an admin can add, change or tune voices.</Notice>
+      <DictationSection />
     </div>
   );
   if (!backendServerUrl || (loading && !config)) {
@@ -193,7 +196,8 @@ export default function VoicesPage() {
   const failed = <LoadError what="Voices" load={{
     error: loadError, data: config, isFetching: loading, refetch: () => void load(),
   }} />;
-  if (!config || !capabilities) return failed;
+  // Dictation doesn't need the speech engine, so its switch stays when that is down.
+  if (!config || !capabilities) return <div className="flex flex-col gap-3"><DictationSection />{failed}</div>;
 
   const configured = (name: string) => !!providers?.some((p) => p.name === name && p.configured);
   // TASK-2658: what this install can run. Nothing Moshi or clone-related is
@@ -236,6 +240,7 @@ export default function VoicesPage() {
       {failed}
       {restart.message && <p role="alert" className={`text-caption ${restart.uncertain ? "text-amber-200" : "text-rose-300"}`}>{restart.message}</p>}
 
+      <DictationSection />
       {useWithSlug && <PageBotUse slug={useWithSlug} onReady={onBotUseReady} />}
       <VoiceBrowser backendServerUrl={backendServerUrl} extras={extras} focusProvider={focusProvider} onOpenCloning={() => setTool("pocket")}
         shared={{ config, setConfig, providers, providersRead }}
@@ -256,19 +261,19 @@ export default function VoicesPage() {
         } />
 
       {tool === "studio" && (
-        <VoiceToolDialog title="Speech Studio" size="editor" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Speech Studio" size="editor" onClose={() => setTool(null)}>
           <TtsPlayground backendServerUrl={backendServerUrl} selectedVoiceId={studioVoiceId} onSelectedVoiceIdChange={setStudioVoiceId}
             savedOutputGain={config.providers.playback.settings.chat_output_gain} />
         </VoiceToolDialog>
       )}
       {tool === "playback" && (
-        <VoiceToolDialog title="Playback" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Playback" onClose={() => setTool(null)}>
           <PlaybackSection section={config.providers.playback} api={api} onSaved={onPlaybackSaved} />
           <DefaultVoiceSection backendServerUrl={backendServerUrl} />
         </VoiceToolDialog>
       )}
       {tool === "engine" && (
-        <VoiceToolDialog title="Engine & GPU" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Engine & GPU" onClose={() => setTool(null)}>
           <section className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3 text-body">
             <span className="flex-[1_1_12rem] text-white/80">Speech engine: {engineState}</span>
             <button type="button" className={TOOL_BUTTON} disabled={loading} onClick={() => void load()}><RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />Refresh status</button>
@@ -281,23 +286,23 @@ export default function VoicesPage() {
         </VoiceToolDialog>
       )}
       {tool === "moshi" && (
-        <VoiceToolDialog title="Moshi tuning" size="editor" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Moshi tuning" size="editor" onClose={() => setTool(null)}>
           <MoshiSection section={config.providers.moshi} fields={config.moshi_fields} available={providersRead ? moshiOn : null} {...sectionProps} />
         </VoiceToolDialog>
       )}
       {tool === "pocket" && config.providers.pocket && (
-        <VoiceToolDialog title="Pocket settings" size="editor" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Pocket settings" size="editor" onClose={() => setTool(null)}>
           <VoiceCloningSection />
           <PocketSection section={config.providers.pocket} cloning={providersRead ? pocketCloning : null} {...sectionProps} />
         </VoiceToolDialog>
       )}
       {tool === "azure" && (
-        <VoiceToolDialog title="Azure settings" size="editor" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Azure settings" size="editor" onClose={() => setTool(null)}>
           <AzureSection section={config.providers.azure} catalog={azureCatalog} {...sectionProps} />
         </VoiceToolDialog>
       )}
       {tool === "grok" && (
-        <VoiceToolDialog title="Grok settings" size="editor" onClose={() => setTool(null)}>
+        <VoiceToolDialog tool={tool} title="Grok settings" size="editor" onClose={() => setTool(null)}>
           <GrokSection section={config.providers.grok} api={api} />
         </VoiceToolDialog>
       )}

@@ -56,7 +56,7 @@ export function useActiveTurnsReconcile({
         const read = await readRunningTurns();
         if (!read || cancelled) return;
         trackRunningTurns(read.turns);
-        useRunningTurnsKnown.setState({ known: true });
+        useRunningTurnsKnown.setState({ known: true, readAt: Date.now() });
         onServerActiveBots(new Set(read.turns.map((turn) => turn.bot_id)), read.requestedAt);
         // TASK-709: a displayed thread also needs the missed turn_start itself
         // (prompt, usage, phase), or its reply stays inert until the turn ends.

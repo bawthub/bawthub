@@ -11,6 +11,10 @@
  *   pnpm auth:owner revoke-links                      drop every unused link
  *
  * Then set BAWTHUB_AUTH_SESSIONS=on. See lib/auth/ownerEnroll.ts.
+ *
+ *   pnpm auth:owner password    set the owner's password, read as one line from stdin
+ *
+ * That one is for a locked-out owner; `bh reset-password` asks for it and runs it.
  */
 
 import { prisma } from "../lib/prisma";
@@ -24,9 +28,17 @@ import {
   ownerPasskeys,
   removeOwnerPasskey,
   revokeEnrollLinks,
+  setOwnerPassword,
 } from "../lib/auth/ownerEnroll";
 
-const USAGE = "usage: auth:owner adopt <entityId> [name] | links [count] | passkeys | remove-passkey <id> | revoke-links";
+const USAGE = "usage: auth:owner adopt <entityId> [name] | links [count] | passkeys | remove-passkey <id> | revoke-links | password";
+
+/** One line from stdin: never an argument, which other processes could read. */
+async function readLine(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8").replace(/\r?\n[\s\S]*$/, "");
+}
 
 async function main(args: string[]): Promise<number> {
   const runtime = createProcessAuthRuntime(prisma);
@@ -75,6 +87,12 @@ async function main(args: string[]): Promise<number> {
     }
     case "revoke-links": {
       console.log(`Revoked ${await revokeEnrollLinks(prisma)} unused enroll link(s).`);
+      return 0;
+    }
+    case "password": {
+      const { email } = await setOwnerPassword(prisma, await readLine());
+      console.log(`Password changed. Sign in at ${d.baseURL} with ${email} and the new password.`);
+      console.log("Every browser and phone was signed out. Passkeys, chats and settings are unchanged.");
       return 0;
     }
   }

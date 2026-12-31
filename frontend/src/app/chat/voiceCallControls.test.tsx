@@ -28,7 +28,7 @@ const base: VoiceCallControls = {
   setVoice: () => {},
   speed: null,
   setSpeed: () => {}, switchBot: () => {},
-  setNarrator: async () => {},
+  setSpeaker: async () => true,
 };
 
 test("TASK-2785: review seconds are saved per browser and the server event is held in the store", () => {

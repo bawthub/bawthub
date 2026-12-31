@@ -141,8 +141,7 @@ export const PRODUCT_DEFAULTS: {
               }
             }
           ],
-          "label": "Main menu",
-          "tileSize": "standard"
+          "label": "Main menu"
         }
       ]
     },
@@ -344,6 +343,15 @@ export const PRODUCT_DEFAULTS: {
                 "kind": "DESTINATION"
               },
               "tone": "emerald"
+            },
+            {
+              "icon": "lucide:Gift",
+              "id": "main-bots-playground",
+              "target": {
+                "destinationKey": "bots.playground",
+                "kind": "DESTINATION"
+              },
+              "tone": "pink"
             }
           ],
           "icon": "lucide:Clapperboard",
@@ -374,15 +382,6 @@ export const PRODUCT_DEFAULTS: {
                 "kind": "DESTINATION"
               },
               "tone": "teal"
-            },
-            {
-              "icon": "lucide:Gift",
-              "id": "main-bots-playground",
-              "target": {
-                "destinationKey": "bots.playground",
-                "kind": "DESTINATION"
-              },
-              "tone": "pink"
             },
             {
               "icon": "lucide:Tags",
@@ -563,6 +562,14 @@ export const PRODUCT_DEFAULTS: {
               "id": "main-settings-mcp-servers",
               "target": {
                 "destinationKey": "settings.mcp-servers",
+                "kind": "DESTINATION"
+              }
+            },
+            {
+              "icon": "lucide:Laptop",
+              "id": "main-settings-computer-access",
+              "target": {
+                "destinationKey": "settings.computer-access",
                 "kind": "DESTINATION"
               }
             },

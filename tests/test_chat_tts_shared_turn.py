@@ -217,24 +217,12 @@ async def test_closing_the_page_ends_the_wait() -> None:
     [
         ({"_type": "turn_complete", "turn_id": "t", "status": "cancelled"}, True),
         ({"_type": "turn_complete", "turn_id": "t", "status": "ok"}, False),
-        (
-            {
-                "_type": "turn_start",
-                "turn_id": "n",
-                "trigger_role": "user",
-                "speak": False,
-            },
-            True,
-        ),
         ({"_type": "turn_start", "turn_id": "n", "trigger_role": "bot"}, False),
     ],
 )
 async def test_an_event_behind_the_wait_can_end_it(
-    monkeypatch: pytest.MonkeyPatch, event: dict[str, Any], ends: bool
+    event: dict[str, Any], ends: bool
 ) -> None:
-    monkeypatch.setattr(
-        driver, "_interrupts", lambda e, _prior: e.get("trigger_role") == "user"
-    )
     _server, ctx, task = await waiting_reply()
     await vars(driver)["_end_wait"](event, ctx)
     await asyncio.sleep(0.02)
@@ -247,18 +235,25 @@ async def test_an_event_behind_the_wait_can_end_it(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "last",
+    "last,told",
     [
-        {"_type": "turn_complete", "turn_id": "t", "status": "cancelled"},
-        {"_type": "turn_start", "turn_id": "n", "speak": False, "newer": True},
+        ({"_type": "turn_complete", "turn_id": "t", "status": "cancelled"}, "done"),
+        (
+            {
+                "_type": "turn_start",
+                "turn_id": "n",
+                "speak": False,
+                "author": {"entity_type": "user", "entity_id": "u"},
+            },
+            "cut",
+        ),
     ],
 )
 async def test_an_end_read_before_the_wait_starts_still_ends_it(
-    monkeypatch: pytest.MonkeyPatch, last: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, last: dict[str, Any], told: str
 ) -> None:
     """Review: start, text and the end arrive in one chunk, all read before
     the reply starts waiting on the full server."""
-    monkeypatch.setattr(driver, "_interrupts", lambda e, _prior: bool(e.get("newer")))
     server = TwoSlots()
     server.open = 2
     ctx: Any = context([])
@@ -307,7 +302,7 @@ async def test_an_end_read_before_the_wait_starts_still_ends_it(
     assert ctx.speaking is None
     assert server.open == 2, "the ended reply took a stream"
     kinds = [m["type"] for m in messages(ctx)]
-    assert kinds.count("done") == 1 and "audio" not in kinds and "error" not in kinds
+    assert kinds.count(told) == 1 and "audio" not in kinds and "error" not in kinds
 
 
 class TwoSlots:

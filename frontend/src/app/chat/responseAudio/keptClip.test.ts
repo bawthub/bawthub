@@ -24,6 +24,8 @@ const say = (sec: number) => captureLiveFrame(new Float32Array(sec * RATE).fill(
 const state = () => useResponseAudio.getState();
 const audioEvent = (turn: string, id: string, status: string, available = false) =>
   applyResponseAudioEvent({ _type: "response_audio", turn_id: turn, assistant_message_id: id, status, available });
+/** A bubble's read whose text the server spoke to the end. */
+const readWhole = (...args: Parameters<typeof startBubbleSpeech>) => Object.assign(startBubbleSpeech(...args), { done: true, whole: true });
 let backlog = 0;
 function reset() {
   resetResponseAudioForTests();
@@ -34,7 +36,7 @@ const phase = (id: string) => replyPhase(state(), id);
 
 test("a finished read-aloud goes back to normal and replays from the captured clip", async () => {
   reset();
-  startBubbleSpeech("m1");
+  readWhole("m1");
   assert.equal(phase("m1"), "idle", "nothing to pause before its first sound");
   say(3);
   assert.equal(phase("m1"), "playing");
@@ -62,6 +64,37 @@ test("a stopped read keeps no clip, so the next one starts from the text", () =>
   }
 });
 
+test("a read cut off by an error or a lost connection isn't kept: the next press reads the whole message", () => {
+  reset();
+  startBubbleSpeech("m1");
+  say(5);
+  endBubbleSpeech("m1"); // what arrived played out, but the server never said done
+  assert.equal(phase("m1"), "idle");
+  assert.equal(state().keptId, null);
+});
+
+test("a spoken reply is kept only when the server finished it", () => {
+  const ends = {
+    done: [{ type: "done" }],
+    error: [{ type: "error" }],
+    cancelled: [{ type: "done", cancelled: true }],
+    "lost connection": [],
+    "lost connection, then the rest": [{ type: "turn_start" }, { type: "audio", t: 0.08 }, { type: "done" }],
+  };
+  for (const [how, frames] of Object.entries(ends)) {
+    reset();
+    const turn_id = `ends ${how}`;
+    noteSpeechFrame({ type: "turn_start", turn_id });
+    noteSpeechFrame({ type: "audio", turn_id, t: 0.08 });
+    audioEvent(turn_id, "m1", "recording");
+    noteLiveTurn(turn_id);
+    say(3);
+    for (const frame of frames) noteSpeechFrame({ ...frame, turn_id });
+    setLiveSpeech(false);
+    assert.equal(state().keptId, how === "done" ? "m1" : null, how);
+  }
+});
+
 test("the speaker plays the saved recording once it is ready, the clip until then", async () => {
   reset();
   setLiveSpeech(true, "t1");
@@ -78,13 +111,13 @@ test("the speaker plays the saved recording once it is ready, the clip until the
 
 test("reading a reply again replaces its paused replay with the new read", async () => {
   reset();
-  startBubbleSpeech("m1");
+  readWhole("m1");
   say(5);
   endBubbleSpeech("m1");
   await playResponseAudio("m1");
   pauseResponseAudio();
   assert.equal(phase("m1"), "paused");
-  startBubbleSpeech("m1");
+  readWhole("m1");
   assert.equal(state().activeId, null);
   say(9);
   endBubbleSpeech("m1");
@@ -94,7 +127,7 @@ test("reading a reply again replaces its paused replay with the new read", async
 
 test("newer speech drops the held clip only when it really plays", () => {
   reset();
-  startBubbleSpeech("m1");
+  readWhole("m1");
   say(2);
   endBubbleSpeech("m1");
   setLiveSpeech(true, "t2"); // announced, then skipped

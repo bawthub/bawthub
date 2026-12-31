@@ -10,15 +10,17 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
+import { ACCOUNT_PREF_KEYS, PREFERENCE_ORDER_HEADER } from "@/lib/prefKeys";
 import { useAppStore } from "@/lib/useAppStore";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { RequestError } from "@/lib/requestError";
 import { randomUuid } from "@/lib/randomUuid";
 import { onAppResync } from "@/lib/appResync";
 import { AVATAR_MODEL_PREF_KEY, parseAvatarModelChanged } from "@/lib/avatarModelLive";
+import { avatarPins } from "@/lib/avatarPins";
 import { claimLegacyPreferenceOwner } from "./legacyPreferenceOwner";
 import { onAppEvent } from "./appEvents";
+import { readLastKnown, saveLastKnown } from "./lastKnown";
 import { renamedPreference, renamedPreferences } from "./renamedBotPreferences";
 
 // ---------------------------------------------------------------------------
@@ -26,7 +28,7 @@ import { renamedPreference, renamedPreferences } from "./renamedBotPreferences";
 // ---------------------------------------------------------------------------
 
 interface PreferencesContextValue {
-  /** Get a preference value. Returns defaultValue if not loaded yet or missing. */
+  /** Get a preference value. While `loading`, it is what this browser last saw. Returns defaultValue if missing. */
   get<T>(key: string, defaultValue: T): T;
   /** Set a preference value. Writes through to the server. */
   set(key: string, value: unknown): void;
@@ -55,6 +57,8 @@ export const PreferencesContext = createContext<PreferencesContextValue | null>(
 
 /** Debounce period for batching multiple set() calls into one PUT. */
 const FLUSH_DELAY_MS = 300;
+/** Where the last loaded snapshot is kept in this browser. */
+const LAST_KNOWN_NAME = "preferences";
 /** The browser refuses a request that outlives its page above 64 KiB in total. */
 const KEEPALIVE_MAX_BYTES = 60_000;
 
@@ -202,7 +206,13 @@ function isPreferenceSyncMessage(value: unknown): value is PreferenceSyncMessage
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   // One snapshot per subject: a load or edit for one subject can never read
   // or keep another subject's values.
-  const [stores, setStores] = useState<Record<string, Record<string, unknown>>>({});
+  // It starts from what this browser last saw, still "loading", so a page draws
+  // as they left it instead of in its defaults (TASK-4753).
+  const [stores, setStores] = useState<Record<string, Record<string, unknown>>>(() => {
+    const subject = useAppStore.getState().selectedUser;
+    const last = readLastKnown<Record<string, unknown>>(subject, LAST_KNOWN_NAME);
+    return last && typeof last === "object" && !Array.isArray(last) ? { [subject]: last } : {};
+  });
   const updateStore = useCallback(
     (subject: string, update: (prev: Record<string, unknown>) => Record<string, unknown>) =>
       setStores((all) => ({ ...all, [subject]: update(all[subject] ?? {}) })),
@@ -301,6 +311,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     };
   }, [selectedUser, updateStore]);
 
+  const loadedStore = !loading && storeSubject === selectedUser ? stores[selectedUser] : undefined;
+  useEffect(() => {
+    if (!loadedStore) return;
+    // Not on every step of a slider.
+    const timer = setTimeout(() => saveLastKnown(selectedUser, LAST_KNOWN_NAME, loadedStore), FLUSH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [selectedUser, loadedStore]);
+
   // Keep every open BawtHub tab/window on the same optimistic preference state.
   // The server remains durable authority; BroadcastChannel closes the gap before
   // another tab's next request can reuse a stale toggle value.
@@ -334,14 +352,34 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     };
   }, [markChanged, syncSourceId, updateStore]);
 
+  /** Per-entry writes (setEntry), one after another for each setting. */
+  const entryChainRef = useRef(new Map<string, {
+    tail: Promise<void>; latest: number;
+    /** Per entry with a write under way: its newest write and the last value the server held. */
+    unsaved: Map<string, { seq: number; saved: unknown }>;
+  }>());
   // TASK-3889: an avatar picked on another device. The server sends the frame
   // only to this user's windows; an unsaved pick made here wins over it.
   useEffect(() => {
     return onAppEvent("app:avatar-model-changed", (detail) => {
-      const modelPath = parseAvatarModelChanged(detail);
-      if (!modelPath || !shouldApplyRemote(scopedKey(selectedUser, AVATAR_MODEL_PREF_KEY), outstandingRef.current)) return;
-      markChanged(selectedUser, AVATAR_MODEL_PREF_KEY);
-      updateStore(selectedUser, (prev) => ({ ...prev, [AVATAR_MODEL_PREF_KEY]: modelPath }));
+      const change = parseAvatarModelChanged(detail);
+      if (change?.scope === "default") {
+        if (!shouldApplyRemote(scopedKey(selectedUser, AVATAR_MODEL_PREF_KEY), outstandingRef.current)) return;
+        markChanged(selectedUser, AVATAR_MODEL_PREF_KEY);
+        updateStore(selectedUser, (prev) => ({ ...prev, [AVATAR_MODEL_PREF_KEY]: change.modelPath }));
+      }
+      // TASK-4741: an avatar pinned to one bot, or unpinned from it.
+      if (change?.scope === "pin") {
+        const key = ACCOUNT_PREF_KEYS.avatarPins;
+        if (entryChainRef.current.get(scopedKey(selectedUser, key))?.unsaved.has(change.bot)) return;
+        markChanged(selectedUser, key);
+        updateStore(selectedUser, (prev) => {
+          const pins: Record<string, string> = { ...avatarPins(prev[key]) };
+          if (change.modelPath) pins[change.bot] = change.modelPath;
+          else delete pins[change.bot];
+          return { ...prev, [key]: pins };
+        });
+      }
     });
   }, [selectedUser, markChanged, updateStore]);
 
@@ -452,12 +490,6 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     broadcastPreference(mutation);
   }, [broadcastPreference, markChanged, updateStore]);
 
-  /** Per-entry writes (setEntry), one after another for each setting. */
-  const entryChainRef = useRef(new Map<string, {
-    tail: Promise<void>; latest: number;
-    /** Per entry with a write under way: its newest write and the last value the server held. */
-    unsaved: Map<string, { seq: number; saved: unknown }>;
-  }>());
   // TASK-4564: a bot's ID changed. The server has moved its saved settings; the
   // copy here moves the same way. An edit not saved yet, or on its way under the
   // old ID, is saved again under the new one.

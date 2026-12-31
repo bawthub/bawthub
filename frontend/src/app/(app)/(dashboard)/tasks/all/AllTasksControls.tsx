@@ -12,6 +12,7 @@ import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { FilterCount } from "@/app/SecondaryNavRows";
 import { BotSelect } from "@/lib/bots/BotSelect";
 import { useBotColors } from "@/lib/bots/useBotColors";
+import { LabelFilterSelect, useLabelFilter } from "@/app/tasks/TaskLabels";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
 import { useBots } from "@/lib/useBots";
 import { Select } from "@/lib/ui";
@@ -100,11 +101,12 @@ function FilterPickers({ projectOptions }: { projectOptions: { value: string; la
 }
 
 function ClearFilters() {
-  const active = useAllTasksView((s) => filtersActive(s.filters));
+  const { label, setLabel } = useLabelFilter();
+  const active = useAllTasksView((s) => filtersActive({ ...s.filters, label }));
   const clearFilters = useAllTasksView((s) => s.clearFilters);
   if (!active) return null;
   return (
-    <button type="button" onClick={clearFilters} className={toolButton(false)} title="Back to open tasks with no filters or search">
+    <button type="button" onClick={() => { clearFilters(); setLabel(""); }} className={toolButton(false)} title="Back to open tasks with no filters or search">
       <X className="h-3.5 w-3.5" aria-hidden />
       Clear
     </button>
@@ -171,7 +173,9 @@ function GridTools() {
 }
 
 export default function AllTasksControls() {
-  const filters = useAllTasksView((s) => s.filters);
+  const stored = useAllTasksView((s) => s.filters);
+  const { label } = useLabelFilter();
+  const filters = useMemo(() => ({ ...stored, label }), [stored, label]);
   const anchor = useAllTasksView((s) => s.anchor);
   const setFilter = useAllTasksView((s) => s.setFilter);
   const clearCount = useAllTasksView((s) => s.clearCount);
@@ -209,6 +213,7 @@ export default function AllTasksControls() {
       <SearchControl key={clearCount} query={filters.query} setQuery={(q) => setFilter("query", q)} />
       <div role="group" aria-label="Task filters" className="flex shrink-0 items-center gap-1.5">
         <FilterPickers projectOptions={projectOptions} />
+        <LabelFilterSelect rows={rows} />
       </div>
       <ClearFilters />
       <GridTools />

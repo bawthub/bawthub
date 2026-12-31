@@ -19,7 +19,7 @@ import {
 import { BotChip } from "@/lib/bots/BotChip";
 import { useBotIcon } from "@/lib/bots/useBotIcon";
 import { useTurnProvider } from "@/app/chat/usage/turnProvider";
-import { recordedTurnCost } from "@/app/chat/usage/turnCostSemantics";
+import { recordedTurnCost, withEarlierCost } from "@/app/chat/usage/turnCostSemantics";
 import {
   getPalette,
   bubbleStyle,
@@ -170,7 +170,7 @@ const META_PILL =
 // pressure (cyan → yellow → red), with output tokens + $cost in the hover.
 function ContextChip({ tu, model }: { tu: TokenUsage; model?: string }) {
   const provider = useTurnProvider(model, tu.access_path);
-  const cost = recordedTurnCost(tu, provider?.billingMode);
+  const cost = withEarlierCost(recordedTurnCost(tu, provider?.billingMode), tu.route_switch, provider?.billingMode === "metered");
   const total = contextTotal(tu);
   if (total <= 0) return null;
   const pct = contextPct(tu);

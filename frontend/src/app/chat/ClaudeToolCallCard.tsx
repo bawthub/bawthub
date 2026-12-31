@@ -9,8 +9,7 @@ import {
 } from "lucide-react";
 import { isWritingArgs, type ToolActivityCall } from "./activity/agentActivity";
 import ToolCallFullscreenModal from "./ToolCallFullscreenModal";
-import ImageLightbox from "./ImageLightbox";
-import AttachmentChip from "./AttachmentChip";
+import { enlargesWhenOpen, OpenStepPictures, StepAttachmentStrip } from "./StepPictures";
 import { imageAttachments } from "./useChatStore";
 import { isLongDraft } from "./toolCardExpansion";
 import { useToolCardExpansion } from "./useToolCardExpansion";
@@ -24,7 +23,7 @@ import { usePreference } from "@/lib/preferences";
 import { displayToolName, normalizeToolName } from "./toolPresentation";
 import { getToolMeta } from "./toolRegistry";
 import { TOOL_FOOTERS, TOOL_RESULT_BODIES, toolFooterId, toolResultRendererId } from "./toolResults/registry";
-import { findToolResultEntry, type ToolResultSummaryEntry } from "./toolResults/summaries";
+import { findToolResultEntry, holdsOnlyPictures, type ToolResultSummaryEntry } from "./toolResults/summaries";
 import { useCompleteResultCall, useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteResultCall";
 import { isWorkingMemoryWriteName } from "./toolResults/workingMemoryResults";
 import { PlaygroundSendBody } from "./toolResults/ControlBodies";
@@ -41,6 +40,8 @@ import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./T
 import { isToolQueued } from "./activity/toolTiming";
 import { useToolDraft } from "./toolDrafts";
 import ComputerAccessCard, { asksForComputer, isComputerAccessRequestName } from "./ComputerAccessCard";
+import PageHandoffCard from "./PageHandoffCard";
+import { handedPage } from "./toolResults/browserResults";
 import { asSecretShowCall } from "./secretShow";
 import ActiveToolPreview, { ToolDraftPane, ToolDraftPreview } from "./ActiveToolPreview";
 import ToolCardCopyButton from "./toolResults/ToolCardCopyButton";
@@ -240,13 +241,16 @@ function ClaudeToolCallCardEntry(given: ClaudeToolCallCardProps) {
 function DeferredToolCallCard({ secret, ...props }: ClaudeToolCallCardProps & { secret: boolean }) {
   // TASK-3895: a finished card far from the view is a box holding only its text for now.
   const landedName = useLandedName(toolReaderKey(props.call));
-  const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending" || !!landedName,
-    () => findableText(props.call.name, props.call.arguments, props.call.result));
+  // A page the user has to answer is always drawn, so a link can land on it.
+  const page = useMemo(() => handedPage(props.call), [props.call]);
+  const pictures = useMemo(() => holdsOnlyPictures(props.call), [props.call]);
+  const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending" || !!landedName || !!page,
+    () => findableText(props.call.name, props.call.arguments, props.call.result), pictures);
   if (box) return box;
   return isWorkingMemoryWriteName(props.call.name)
     ? <CompleteWorkingMemoryWriteCard {...props} landedName={landedName} />
     // A command that turns out to be a password card opens as one.
-    : <ClaudeToolCallCardImpl key={secret ? "secret" : "own"} {...props} landedName={landedName} />;
+    : <ClaudeToolCallCardImpl key={secret ? "secret" : "own"} {...props} pictures={pictures} landedName={landedName} />;
 }
 
 /** A tool with no entry in the result registry. */
@@ -263,6 +267,7 @@ function ClaudeToolCallCardImpl({
   defaultExpanded,
   groupViewLevel = null,
   followed = false,
+  pictures = false,
   landedName,
   onUserOverride,
 }: {
@@ -272,6 +277,8 @@ function ClaudeToolCallCardImpl({
   groupViewLevel?: "minimal" | "preview" | "expanded" | null;
   /** Something is drawn after this card in the reply. */
   followed?: boolean;
+  /** `holdsOnlyPictures`: the card takes a picture column of its group. */
+  pictures?: boolean;
   /** The reader jumped here from the running-jobs list (BackgroundJobList). */
   landedName?: string;
   /** Records user interaction without changing sibling density. */
@@ -322,10 +329,9 @@ function ClaudeToolCallCardImpl({
   const bodyOpen = showExpanded || bodyAlwaysShown;
   const keepOpen = useCallback(() => setExpanded(true), [setExpanded]);
   const [fullscreen, setFullscreen] = useState(false);
-  // TASK-483: index into call.attachments when the inline screenshot lightbox
-  // is open; null = closed. Screenshots are stamped on the card by the
-  // tool_end SSE event so they render here the moment the tool finishes.
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  /** The page this step put in front of the user, for as long as it can be open (TASK-4620). */
+  const page = useMemo(() => handedPage(rawCall), [rawCall]);
+  const bigPictures = bodyOpen && !hideBody && !page && enlargesWhenOpen(call.name);
   // Output and diffs share the global wrap default; local overrides win.
   // Output follows this value everywhere; shell commands follow it on phones and always wrap on desktop (TASK-3965). file_change has only path/status, no wrap control.
   const [globalWrap] = usePreference<boolean>(TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP);
@@ -381,7 +387,9 @@ function ClaudeToolCallCardImpl({
       <div
         ref={cardRef}
         data-tool-arriving={arriving || undefined}
-        data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={ownsRow}
+        // A picture card keeps its column through its own running preview (TASK-4809).
+        data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={(ownsRow && !(pictures && autoPreview)) || !!page}
+        data-tool-pictures={pictures || undefined}
         data-tool-full-view={fullView || undefined}
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
         data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
@@ -494,6 +502,7 @@ function ClaudeToolCallCardImpl({
         {/* The header cuts a long name; the reader came here for this job. */}
         {landedName && <div data-landed-name className="px-3 py-2 text-left text-body text-white/85 [overflow-wrap:anywhere]">{landedName}</div>}
         {showExpanded && !hideBody && !draftPane && <ToolCardPathLine call={call} className="px-2 pb-1" />}
+        {bigPictures && <OpenStepPictures attachments={call.attachments} className="px-1 pt-1" />}
 
         {/* ── Body — omitted entirely when `groupViewLevel === "minimal"`
             (single-line / header-only view).  Otherwise the same panels in
@@ -533,46 +542,11 @@ function ClaudeToolCallCardImpl({
             stamped by the tool_end SSE event. Rendered OUTSIDE the hideBody
             gate: the screenshot is the payoff of the call, so it stays
             visible even in minimal / collapsed density. Same thumb + lightbox
-            affordance as the end-of-turn grid in AssistantTurn. ── */}
-        {call.attachments && call.attachments.length > 0 && (
-          <div
-            className={`flex flex-wrap gap-2 px-2.5 pb-2 ${
-              hideBody ? "pt-2" : "pt-1"
-            }`}
-          >
-            {call.attachments.map((att) => {
-              // TASK-847: file attachments render as chips; the lightbox
-              // indexes over the image subset only.
-              if (att.kind !== "image") {
-                return <AttachmentChip key={att.assetId} attachment={att} stopPropagation />;
-              }
-              const images = imageAttachments(call.attachments);
-              const i = images.indexOf(att);
-              return (
-              <button
-                type="button"
-                key={att.assetId}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxIndex(i);
-                }}
-                className="block cursor-zoom-in overflow-hidden rounded-lg border border-white/10 transition-colors hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
-                aria-label={`Open screenshot ${i + 1} of ${images.length}`}
-              >
-                <img
-                  src={att.urls.thumb ?? att.urls.original}
-                  alt={`Screenshot ${i + 1}`}
-                  width={att.width ?? undefined}
-                  height={att.height ?? undefined}
-                  className="block max-h-[200px] max-w-[200px] object-cover"
-                  loading="lazy"
-                  draggable={false}
-                />
-              </button>
-              );
-            })}
-          </div>
-        )}
+            affordance as the end-of-turn grid in AssistantTurn.
+            An open step that shows its pictures big keeps only its files here. ── */}
+        {page && <PageHandoffCard page={page} still={imageAttachments(call.attachments)[0]} />}
+        {!page && <StepAttachmentStrip className={hideBody ? "pt-2" : "pt-1"}
+          attachments={bigPictures ? call.attachments?.filter((att) => att.kind !== "image") : call.attachments} />}
         {Footer && <Footer call={call} />}
         {/* TASK-1973: a delegated decision stays fully visible at every density —
             outside the body frame so the preview clamp can't clip it. */}
@@ -586,20 +560,12 @@ function ClaudeToolCallCardImpl({
           onClose={() => setFullscreen(false)}
         >
           <WrapContext.Provider value={wrap}>
+            {enlargesWhenOpen(call.name) && <OpenStepPictures attachments={call.attachments} className="pb-1" />}
             {writing ? <ToolDraftPane call={call} fullscreen /> : <ClaudeToolBodyFullscreen call={call} />}
             <DelegatedApprovalFooter call={call} />
             {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
           </WrapContext.Provider>
         </ToolCallFullscreenModal>
-      )}
-
-      {/* ── Inline screenshot lightbox (TASK-483) ── */}
-      {lightboxIndex !== null && imageAttachments(call.attachments).length > 0 && (
-        <ImageLightbox
-          attachments={imageAttachments(call.attachments)}
-          index={lightboxIndex}
-          onClose={() => setLightboxIndex(null)}
-        />
       )}
     </ToolRequestState>
   );

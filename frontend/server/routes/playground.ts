@@ -25,7 +25,8 @@ import { LLM_TIMEOUT_MS, llmFetch, logLlmFailure } from "../lib/llmFetch";
 import { boundUser } from "../lib/identity/requestUser";
 import { isAutomationSession } from "../lib/automationSession";
 import { dismissLookAtArtifact } from "../lib/lookAtStore";
-import { withCards } from "../lib/playgroundTasks";
+import { resolveActor } from "../lib/agentActivity";
+import { approverOf, withCards } from "../lib/playgroundTasks";
 import { mayUse } from "../middleware/routeGuard";
 
 export const playgroundRoutes = new Hono<AppEnv>();
@@ -248,7 +249,7 @@ playgroundRoutes.post("/api/playground/:id/approve", async (c) => {
   const revision = ((await c.req.json().catch(() => null)) as { revision?: unknown } | null)?.revision;
   if (!Number.isInteger(revision) || (revision as number) < 1) return c.json({ detail: "invalid_revision" }, 400);
   try {
-    const response = await upstream(c, user, { path: `/${id}/approve`, method: "POST", body: { revision } });
+    const response = await upstream(c, user, { path: `/${id}/approve`, method: "POST", body: { revision, approved_by: approverOf(resolveActor(c)) } });
     const latest = response.ok ? ((await response.clone().json().catch(() => null)) as { revision?: unknown } | null)?.revision : null;
     // An earlier version's approval leaves the newer one waiting. Best effort: the approval itself is already recorded.
     if (latest === revision && !isAutomationSession(c)) {

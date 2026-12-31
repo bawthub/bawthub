@@ -48,6 +48,7 @@ const ORIGINAL_ROUTES = [
   ["DELETE", "/api/tasks/projects/:id"],
   ["GET", "/api/tasks/projects/:id/context"],
   ["GET", "/api/tasks/grid"],
+  ["GET", "/api/tasks/labels"],
   ["GET", "/api/tasks/grid/search"],
   ["GET", "/api/tasks/board"],
   ["GET", "/api/tasks/activity"],

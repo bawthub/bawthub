@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hardwareRows, modelUse, searchRow, signInRow, voiceRow } from "./installRows";
+import { hardwareRows, jobsRow, modelUse, searchRow, signInRow, voiceRow } from "./installRows";
 
 const plan = modelUse({ display_name: "Sample Model", access_path_key: "claude-code", access_vendor: "anthropic", auth_mechanism: "oauth", engine_kind: null } as never);
 const key = modelUse({ display_name: "Sample Model", access_path_key: "openai-api", access_vendor: "openai", auth_mechanism: "api_key", engine_kind: null } as never);
@@ -46,4 +46,17 @@ test("an Ollama Cloud model isn't called free or on this computer", () => {
   assert.equal(cloud.local, false);
   assert.deepEqual(cloud.row, { name: "Model", value: "Big Model, on your Ollama account", detail: "Runs on Ollama Cloud" });
   assert.equal(cloud.report, "Each report is one short request on your Ollama account.");
+});
+
+test("the background jobs row names the real model and how it is reached, or offers to add one", () => {
+  const on = (route: object) => jobsRow({ state: "ready", stale: false, ref: "small", endpoint: { display_name: "Small Model", ...route } as never }, true)?.value;
+  assert.equal(on({ access_path_key: "openrouter", access_vendor: "openrouter", auth_mechanism: "api-key", engine_kind: null }), "On, using Small Model through your OpenRouter key");
+  assert.equal(on({ access_path_key: "ollama", access_vendor: "local", auth_mechanism: "none", engine_kind: "ollama" }), "On, using Small Model on this computer");
+  const off = { state: "ready", stale: false, ref: "", endpoint: undefined } as const;
+  assert.equal(jobsRow(off, true)?.value, "Off");
+  assert.equal(jobsRow(off, true)?.link?.href, "/settings/models");
+  assert.equal(jobsRow(off, false)?.link, undefined, "only an admin can add one");
+  assert.match(jobsRow({ ...off, ref: "gone@openrouter" }, true)?.detail ?? "", /isn’t available/);
+  assert.equal(jobsRow({ ...off, state: "loading" }, true), null);
+  assert.equal(jobsRow({ ...off, stale: true }, true), null, "a failed refresh never says Off");
 });

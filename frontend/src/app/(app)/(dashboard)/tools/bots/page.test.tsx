@@ -15,6 +15,7 @@ for (const path of [
   "./_components/EffectiveConfigDrawer", "../settings/context/BotContextPanel",
   "../settings/context/_components/SeedPreviewModal",
 ]) mock.module(path, { defaultExport: nothing });
+mock.module("@/app/chat/stream/useStreamingBotIds", { namedExports: { useStreamingBotIds: () => new Set<string>() } });
 mock.module("../profile/ProfileEditor", { defaultExport: ({ aside }: { aside: ReactNode }) => aside });
 for (const [path, name] of [
   ["./_components/NewBotEditor", "NewBotEditor"],
@@ -49,7 +50,7 @@ let Page: typeof import("./page").default;
 let ConfirmHost: typeof import("@/lib/ui/confirmAction").ConfirmHost;
 let useToolsControls: typeof import("@/app/tools/toolsPageControls").useToolsControls;
 before(async () => {
-  Object.assign(globalThis, { CustomEvent: win.CustomEvent, Event: win.Event, sessionStorage: win.sessionStorage });
+  Object.assign(globalThis, { CustomEvent: win.CustomEvent, Event: win.Event, ResizeObserver: win.ResizeObserver, sessionStorage: win.sessionStorage });
   ({ default: Page } = await import("./page"));
   ({ ConfirmHost } = await import("@/lib/ui/confirmAction"));
   ({ useToolsControls } = await import("@/app/tools/toolsPageControls"));
@@ -64,6 +65,18 @@ const profile = (slug: string) => ({
 let settings: { key: string; value: unknown }[] = [];
 let profiles: Record<string, ReturnType<typeof profile>> = {};
 let connected = true;
+/** What the server says Narrator uses for alpha when no model is chosen. */
+const HAIKU = { model: "sample-haiku@anthropic-api-2", source: "haiku", why_none: null };
+const DISCONNECTED = { model: null, source: null, why_none: "disconnected" };
+let connectedModels = true;
+let narratorDefault: { model: string | null; source: string | null; why_none: string | null } = HAIKU;
+const anthropicKey = (number: number, name: string) => {
+  const id = number > 1 ? `anthropic-api-${number}` : "anthropic-api";
+  return { id, label: name, auth_methods: ["api_key"], connection: { status: "connected", connected: true },
+    key: { id, provider: "anthropic-api", number, name, last4: "0000" } };
+};
+const narratorEndpoint = (id: number, access_path_key: string) => ({ id, model_key: "sample-haiku", display_name: "Sample Haiku", access_path_key,
+  access_vendor: "anthropic", model_vendor: "anthropic", protocol: "anthropic-messages", auth_mechanism: "api_key", engine_kind: null, upstream_model_id: null });
 /** URL fragments the server fails, as `<path> -> 500`. */
 let failing: string[] = [];
 let writes: { url: string; method: string; body: unknown }[] = [];
@@ -88,6 +101,13 @@ async function server(input: string, init?: RequestInit): Promise<Response> {
   if (input.startsWith(`${API}/settings`) && input.includes("scope_id=alpha")) return Response.json({ settings });
   if (slug) return Response.json(profiles[slug]);
   if (input === "/api/chat/bots") return Response.json({ data: Object.values(profiles) });
+  if (input.startsWith(`${API}/narrator-model`)) {
+    const own = new URL(input, "http://x").searchParams.get("model");
+    return Response.json(!own ? narratorDefault : connectedModels ? { model: own, source: "own", why_none: null } : DISCONNECTED);
+  }
+  if (input.startsWith(`${API}/models/catalog/endpoints`) && input.includes("job=narrator")) {
+    return Response.json({ endpoints: [narratorEndpoint(11, "anthropic-api"), narratorEndpoint(12, "anthropic-api-2")] });
+  }
   if (input.startsWith(`${API}/models`)) return Response.json({ data: [] });
   if (input.startsWith(`${API}/config/schema`)) return Response.json({ settings: [] });
   if (input === `${API}/live-voice/options`) return Response.json({
@@ -96,7 +116,8 @@ async function server(input: string, init?: RequestInit): Promise<Response> {
       { id: "aurora", name: "Aurora", language: "English", region: "British", presentation: "feminine" }],
   });
   if (input === `${API}/providers`) return Response.json({
-    providers: [{ id: "openai-api", label: "OpenAI API", auth_methods: ["api_key"], connection: { status: connected ? "connected" : "disconnected", connected } }],
+    providers: [{ id: "openai-api", label: "OpenAI API", auth_methods: ["api_key"], connection: { status: connected ? "connected" : "disconnected", connected } },
+      anthropicKey(1, "Home"), anthropicKey(2, "Work")],
   });
   if (input === "/api/bot-colors") return Response.json({ colors: [] });
   return Response.json({ settings: [], data: [], bots: [], voices: [] });
@@ -114,10 +135,7 @@ const click = async (name: string) => {
   await act(async () => target.click());
   await settle();
 };
-const pickBot = async (slug: string) => {
-  await act(async () => useToolsControls.getState().pages["/bots"]?.controls.bot?.onChange?.(slug));
-  await settle();
-};
+const pickBot = (slug: string) => click(`Select ${slug}`);
 const fetchCalls = () => (fetchMock.mock as unknown as { calls: { arguments: unknown[] }[] }).calls.map((call) => String(call.arguments[0]));
 let address = "";
 function Address() {
@@ -138,6 +156,8 @@ beforeEach(() => {
   profiles = { alpha: profile("alpha"), beta: profile("beta") };
   failing = [];
   connected = true;
+  narratorDefault = HAIKU;
+  connectedModels = true;
   writes = [];
   settings = [];
   fetchMock = mock.method(globalThis, "fetch", server);
@@ -193,6 +213,35 @@ test("TASK-4302: an address that names a bot follows the one picked, and keeps i
   await pickBot("beta");
   assert.equal(address, "/bots?bot=beta&tab=model");
   assert.equal(button("Edit prompt")?.dataset.prompt, "You are beta.");
+});
+
+test("TASK-4966: the faces lead the page as its one bot picker, inactive bots included, and arrow keys walk them", async () => {
+  profiles.gone = { ...profile("gone"), tags: ["inactive"] };
+  await open();
+  const faces = () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Choose a bot"] button')];
+  assert.deepEqual(faces().map((face) => face.title), ["alpha", "beta", "gone"]);
+  assert.deepEqual(faces().map((face) => face.getAttribute("aria-pressed")), ["true", "false", "false"]);
+  assert.deepEqual(faces().map((face) => face.tabIndex), [0, -1, -1]);
+  assert.equal(useToolsControls.getState().pages["/bots"]?.controls.bot, undefined);
+
+  const press = (key: string) => act(async () => {
+    document.activeElement?.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }) as unknown as Event);
+  });
+  faces()[0].focus();
+  await press("ArrowRight");
+  assert.equal(document.activeElement?.getAttribute("title"), "beta");
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha."); // walking doesn't pick
+  await press("End");
+  assert.equal(document.activeElement?.getAttribute("title"), "gone");
+  await press("ArrowRight");
+  assert.equal(document.activeElement?.getAttribute("title"), "gone");
+});
+
+test("TASK-4966: picking another face asks before it drops unsaved edits", async () => {
+  await open();
+  await click("Edit prompt");
+  await pickBot("beta");
+  assert.equal(button("Edit prompt")?.dataset.prompt, "You are alpha. Be brief.");
 });
 
 test("TASK-4302: a plain Bots address stays plain when a bot is picked", async () => {
@@ -337,12 +386,95 @@ test("TASK-4655: a bot's calls switch to the OpenAI voice and back, apart from i
   assert.deepEqual(writes, [alphaSetting("live_voice_name", "aurora"), alphaSetting("live_voice_model", "live-model")]);
 
   writes = [];
-  await click("Use the normal voice");
+  await click("Read the full reply");
   await click("Save");
   assert.deepEqual(writes.map((write) => write.method), ["DELETE"]);
   assert.match(writes[0].url, /key=live_voice_model/);
   assert.deepEqual(settings, [{ key: "live_voice_name", value: "aurora" }], "the voice is kept for next time");
   assert.equal(profiles.alpha.default_voice, "");
+});
+
+test("TASK-4751: a bot says a short version of its replies in its own voice, or OpenAI does, never both", async () => {
+  await open("/bots?bot=alpha&tab=model");
+  await click("Narrator");
+  assert.match(host.textContent ?? "", /short version of what it writes, in the normal voice.*Applies to the next call/);
+  assert.ok(!button("OpenAI Narrator's voice"));
+  await click("Save");
+  assert.deepEqual(writes, [alphaSetting("narrates_calls", true)]);
+
+  writes = [];
+  await click("OpenAI Narrator");
+  await click("Save");
+  assert.deepEqual(settings, [{ key: "live_voice_model", value: "live-model" }]);
+
+  await click("Narrator");
+  await click("Save");
+  assert.deepEqual(settings, [{ key: "narrates_calls", value: true }]);
+  await click("Read the full reply");
+  await click("Save");
+  assert.deepEqual(settings, []);
+});
+
+/** Opens the Narrator model picker and picks the row that reads like `row`. */
+async function pickNarratorModel(trigger: string, row: (rows: HTMLElement[]) => HTMLElement | undefined) {
+  await click(trigger);
+  const target = row([...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="dialog"] [role="option"]')]);
+  assert.ok(target, "no such model in the picker");
+  await act(async () => target.click());
+  await settle();
+}
+
+test("TASK-4751: the Narrator model names its account, and the pick is saved with it", async () => {
+  await open("/bots?bot=alpha&tab=model");
+  assert.ok(!button("Sample Haiku"), "only shown with Narrator chosen");
+  await click("Narrator");
+  assert.ok(button("Default: Sample Haiku · Work"), "the default says whose key it uses");
+  await pickNarratorModel("Default: Sample Haiku", (rows) => rows.filter((el) => el.textContent?.includes("Sample Haiku") && !el.textContent.includes("Default"))[0]);
+  const account = button("Sample Haiku")?.textContent?.includes("Home") ? "anthropic-api" : "anthropic-api-2";
+  assert.match(button("Sample Haiku")?.textContent ?? "", /Sample Haiku· (Home|Work)$/);
+  await click("Save");
+  assert.deepEqual(writes, [alphaSetting("narrator_model", `sample-haiku@${account}`), alphaSetting("narrates_calls", true)]);
+
+  // Leaving Narrator puts an unsaved pick back, so it isn't saved unseen.
+  await pickNarratorModel("Sample Haiku", (rows) => rows.find((el) => el.textContent?.includes("Default: Sample Haiku · Work")));
+  await click("Read the full reply");
+  writes = [];
+  await click("Save");
+  assert.deepEqual(writes.map((write) => new URL(write.url, "http://x").searchParams.get("key")), ["narrates_calls"]);
+});
+
+test("TASK-4751: Narrator can't be turned on with no model; a private bot says why and takes its own", async () => {
+  narratorDefault = { model: null, source: null, why_none: "private" };
+  await open("/bots?bot=alpha&tab=model");
+  await click("Narrator");
+  assert.match(host.textContent ?? "", /This bot is private, so only a model you choose here is used\./);
+  assert.match(host.textContent ?? "", /Choose a Narrator model before saving\./);
+  await click("Save");
+  assert.equal(writes.length, 0);
+  await pickNarratorModel("Choose a model", (rows) => rows.find((el) => el.textContent?.includes("Sample Haiku")));
+  assert.doesNotMatch(host.textContent ?? "", /Choose a Narrator model before saving/);
+  await click("Save");
+  assert.deepEqual(writes.map((write) => (write.body as { key: string }).key), ["narrator_model", "narrates_calls"]);
+});
+
+test("TASK-4751: Narrator can't be turned on with the model set for every bot once its account is disconnected", async () => {
+  narratorDefault = DISCONNECTED;
+  await open("/bots?bot=alpha&tab=model");
+  await click("Narrator");
+  assert.match(host.textContent ?? "", /set for every bot isn't connected/);
+  await click("Save");
+  assert.deepEqual(writes, []);
+});
+
+test("TASK-4751: nor with the bot's own saved model once its account is disconnected", async () => {
+  connectedModels = false;
+  settings = [{ key: "narrator_model", value: "sample-haiku@anthropic-api" }];
+  await open("/bots?bot=alpha&tab=model");
+  await click("Narrator");
+  await settle();
+  assert.match(host.textContent ?? "", /Connect the Narrator model's account or choose another/);
+  await click("Save");
+  assert.deepEqual(writes, []);
 });
 
 test("TASK-4696: Narrator waits for the bot unless told to answer itself", async () => {
@@ -362,10 +494,36 @@ test("TASK-4696: Narrator waits for the bot unless told to answer itself", async
 
   // A pick that is hidden again is not saved.
   await click("Answer when it can");
-  await click("Use the normal voice");
+  await click("Read the full reply");
   writes = [];
   await click("Save");
   assert.deepEqual(writes.map((write) => new URL(write.url, "http://x").searchParams.get("key")), ["live_voice_model"]);
+});
+
+test("TASK-4872: what Narrator calls a bot goes by its voice until someone picks", async () => {
+  await open("/bots?bot=alpha&tab=model");
+  assert.equal(button("Go by the voice")?.getAttribute("aria-checked"), "true");
+  await click("She");
+  assert.match(host.textContent ?? "", /says this bot’s name, then “she”/);
+  await click("Save");
+  assert.deepEqual(writes, [alphaSetting("pronoun", "she")]);
+  assert.equal(button("She")?.getAttribute("aria-checked"), "true");
+
+  writes = [];
+  await click("Go by the voice");
+  await click("Save");
+  assert.deepEqual(writes.map((write) => write.method), ["DELETE"]);
+  assert.match(writes[0].url, /key=pronoun/);
+});
+
+test("TASK-4872: call settings the server withholds say so; they never pass for defaults", async () => {
+  profiles.alpha = { ...profile("alpha"), system_prompt: null as unknown as string };
+  await open("/bots?bot=alpha&tab=model");
+  const rows = Object.fromEntries([...host.querySelectorAll("dl > div")].map((row) =>
+    [row.querySelector("dt")!.textContent, row.querySelector("dd")!.textContent]));
+  assert.equal(rows["Live calls"], "Only an admin can see this.");
+  assert.equal(rows["He, she or they"], "Only an admin can see this.");
+  assert.notEqual(rows["Normal voice"], "Only an admin can see this.");
 });
 
 test("TASK-4655: without the OpenAI API a bot can't be switched, but one already switched still saves", async () => {
@@ -384,7 +542,7 @@ test("TASK-4655: without the OpenAI API a bot can't be switched, but one already
   await click("Connect OpenAI API");
   assert.ok(host.querySelector("#provider-key-openai-api"));
   assert.equal(button("OpenAI Narrator")?.getAttribute("aria-checked"), "true");
-  await click("Use the normal voice");
+  await click("Read the full reply");
   assert.match(bar().textContent ?? "", /Unsaved changes/);
   assert.ok(!barSave().disabled);
   // Connected meanwhile: choosing it again asks, and it can be saved.
@@ -396,7 +554,7 @@ test("TASK-4655: without the OpenAI API a bot can't be switched, but one already
   connected = false;
   await click("Save");
   assert.equal(writes.length, 0);
-  await click("Use the normal voice");
+  await click("Read the full reply");
   await click("Save");
   assert.deepEqual(writes.map((write) => write.method), ["PATCH"]);
 });

@@ -46,15 +46,16 @@ class FakeSocket {
   static OPEN = 1;
   static CONNECTING = 0;
   static instances: FakeSocket[] = [];
+  url: string;
   readyState = FakeSocket.OPEN;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   sent: unknown[] = [];
-  constructor() { FakeSocket.instances.push(this); }
+  constructor(url: string) { this.url = url; FakeSocket.instances.push(this); }
   send(data: unknown) { this.sent.push(data); }
   close() { this.readyState = 3; }
-  frame(type: string) { this.onmessage?.({ data: JSON.stringify({ type }) }); }
+  frame(type: string, more: object = {}) { this.onmessage?.({ data: JSON.stringify({ type, ...more }) }); }
 }
 
 mock.module("opus-recorder", { defaultExport: FakeRecorder });
@@ -73,18 +74,18 @@ let useDictation: typeof import("./useDictation").useDictation;
 let COMPOSER_SUBMIT_EVENT!: string;
 before(async () => { ({ useDictation, COMPOSER_SUBMIT_EVENT } = await import("./useDictation")); });
 
-function setup() {
+function setup(onAutoSend?: () => void, draft = "") {
   errors.length = 0;
   let api!: ReturnType<typeof useDictation>;
   const target = new EventTarget();
   const field = Object.assign(target, {
-    value: "", selectionEnd: 0, disabled: false, readOnly: false, isConnected: true,
+    value: draft, selectionEnd: draft.length, disabled: false, readOnly: false, isConnected: true,
     setRangeText(text: string, start: number, end: number) {
       field.value = field.value.slice(0, start) + text + field.value.slice(end);
     },
     setSelectionRange() {},
   }) as unknown as HTMLTextAreaElement;
-  function Capture() { api = useDictation({ current: field }); return null; }
+  function Capture() { api = useDictation({ current: field }, undefined, onAutoSend); return null; }
   renderToString(createElement(Capture));
   lastField = field;
   return api;
@@ -307,4 +308,104 @@ test("a send waiting on dictation goes with the live text after the bound (TASK-
   } finally {
     mock.timers.reset();
   }
+});
+
+async function dictateByItself() {
+  let sent = 0;
+  const api = setup(() => { sent++; });
+  api.toggle();
+  await settle();
+  const ws = currentSocket();
+  ws.frame("ready");
+  for (const text of ["move", "the", "panel."]) ws.frame("word", { text });
+  return { api, ws, field: lastField, sent: () => sent };
+}
+const review = { text: "Move the panel.", seconds: 0.05 };
+const reviewTime = () => new Promise((resolve) => setTimeout(resolve, 80));
+
+test("a message that sends by itself goes out as the final wording on screen", async () => {
+  const { ws, field, sent } = await dictateByItself();
+  ws.frame("review", review);
+  assert.equal(field.value, "Move the panel.");
+  assert.equal(sent(), 0);
+  ws.frame("listening");
+  ws.frame("word", { text: "Then" });
+  ws.frame("word", { text: "stop." });
+  assert.equal(field.value, "Move the panel. Then stop.");
+  const all = { text: "Move the panel, then stop.", seconds: 0.05 };
+  ws.frame("review", all);
+  assert.equal(field.value, all.text);
+  await settle();
+  assert.deepEqual(ws.sent, [], "our own writing is not an edit");
+  ws.frame("done", { text: all.text, send: true });
+  assert.equal(sent(), 0, "a done right behind the review waits for the countdown");
+  await reviewTime();
+  assert.equal(sent(), 1);
+  assert.equal(ws.readyState, 3);
+});
+
+for (const [what, takeOver] of [
+  ["typing", (field) => { field.value += " now"; field.dispatchEvent(new Event("input")); }],
+  ["a draft swapped in without typing", (field) => { field.value = "Another chat's draft"; }],
+  ["a tap on the mic", (_field, stop) => stop()],
+] as [string, (field: HTMLTextAreaElement, stop: () => void) => void][]) {
+  test(`${what} keeps the words as a draft`, async () => {
+    const { api, ws, field, sent } = await dictateByItself();
+    ws.frame("review", review);
+    takeOver(field, api.stop);
+    const draft = field.value;
+    await settle();
+    ws.frame("done", { text: review.text, send: true });
+    await reviewTime();
+    assert.equal(sent(), 0);
+    assert.equal(field.value, draft);
+  });
+  test(`${what} still works once the server is done`, async () => {
+    const { api, ws, field, sent } = await dictateByItself();
+    ws.frame("review", review);
+    ws.frame("done", { text: review.text, send: true });
+    takeOver(field, api.stop);
+    const draft = field.value;
+    await reviewTime();
+    assert.equal(sent(), 0);
+    assert.equal(field.value, draft);
+    api.toggle();
+    await settle();
+    assert.notEqual(currentSocket(), ws, "the mic is free again");
+  });
+}
+
+test("a message whose review never reached the screen stays a draft", async () => {
+  const { ws, sent } = await dictateByItself();
+  ws.frame("done", { text: review.text, send: true });
+  await reviewTime();
+  assert.equal(sent(), 0);
+  assert.equal(ws.readyState, 3);
+});
+
+test("text put back before the first word is not sent along", async () => {
+  let sent = 0;
+  const api = setup(() => { sent++; });
+  api.toggle();
+  await settle();
+  const ws = currentSocket();
+  ws.frame("ready");
+  lastField.value = "Earlier message put back";
+  ws.frame("word", { text: "Move" });
+  ws.frame("word", { text: "it." });
+  ws.frame("review", { ...review, text: "Move it." });
+  ws.frame("done", { text: "Move it.", send: true });
+  await reviewTime();
+  assert.equal(sent, 0);
+});
+
+test("a draft that was already there is never sent by itself", async () => {
+  let sent = 0;
+  const api = setup(() => { sent++; }, "Half a thought");
+  api.toggle();
+  await settle();
+  const ws = currentSocket();
+  assert.doesNotMatch(ws.url, /auto/);
+  ws.frame("done", { text: "x", send: true });
+  assert.equal(sent, 0);
 });

@@ -136,3 +136,15 @@ def test_saved_speed_follows_the_recording(store: TtsSettingsStore):
     assert saved_speed("a/deep.wav") == 1.25
     with pytest.raises(ValueError):
         store.put_voice("moshi", "deep", VoiceUpsert(config={**config, "speed": 3}))
+
+
+def test_a_voice_without_a_speed_follows_the_site(store: TtsSettingsStore):
+    config = {"path_on_server": "a/deep.wav"}
+    store.put_voice("moshi", "deep", VoiceUpsert(config=config))
+    store.patch_settings("playback", {"speech_speed": 1.1})
+    assert saved_speed("a/deep.wav") == saved_speed("other.wav") == 1.1
+    unsaved_mix = MoshiTTSProvider(voice_embedding=[[0.0]])
+    assert vars(unsaved_mix)["_speed"] == 1.1
+    # Normal, saved on purpose, is not the same as nothing saved.
+    store.put_voice("moshi", "deep", VoiceUpsert(config={**config, "speed": 1.0}))
+    assert saved_speed("a/deep.wav") == 1.0

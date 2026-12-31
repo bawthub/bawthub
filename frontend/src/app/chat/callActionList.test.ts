@@ -5,14 +5,17 @@ import { beforeEach, test } from "node:test";
 import { onAppEvent } from "@/lib/appEvents";
 import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import { setBotCycleHandler } from "../appActions/botCycle";
+import { registerChatPane } from "../appActions/chatPanes";
+import { testChat } from "../appActions/testChat";
 import { runCallAction } from "./callActionList";
+import { resolvePanes } from "./splitPanes";
 import { getChatDraft } from "./useChatUiStore";
 import { useSplitView } from "./useSplitView";
 
 const bots = [{ slug: "ada", name: "Ada" }, { slug: "max", name: "Doctor Max" }, { slug: "zed", name: "Zed" }];
 const searches: string[] = [];
-const act = (action: string, text = "", avatarWindow = false) =>
-  runCallAction(action, { bot: "ada", text, bots, openSearch: (words) => { searches.push(words); } }, avatarWindow) as { done?: string; error?: string };
+const act = (action: string, text = "", avatarWindow = false, onCall = true) =>
+  runCallAction(action, { bot: "ada", onCall, text, bots, openSearch: (words) => { searches.push(words); } }, avatarWindow) as { done?: string; error?: string };
 const size = (width: number, wide = true) => {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
@@ -41,9 +44,11 @@ test("popup, events, search and conversations", () => {
   assert.equal(events, 1);
   assert.deepEqual(searches, ["", "blue lantern"]);
   assert.match(act("open_conversations").error!, /No chat is open/);
-  const offList = onAppEvent("app:open-thread-switcher", (detail, event) => { assert.equal(detail.botId, "ada"); event.preventDefault(); });
+  const chat = testChat({ botId: "ada" });
+  const close = registerChatPane({ element: () => document.body, context: () => chat });
   assert.ok(act("open_conversations").done);
-  offList();
+  assert.deepEqual(chat.calls, ["conversations"]);
+  close();
 });
 
 test("back only when there is a page to go back to", () => {
@@ -61,7 +66,8 @@ test("words go in the message box, unsent", () => {
 test("another active bot, or none", () => {
   assert.match(act("next_bot").error!, /No other bot/);
   const off = setBotCycleHandler((direction) => (direction === 1 ? "max" : null));
-  assert.match(act("next_bot").done!, /max/);
+  assert.match(act("next_bot").done!, /max.*call is still with you/);
+  assert.doesNotMatch(act("next_bot", "", false, false).done!, /call/);
   assert.match(act("previous_bot").error!, /No other bot/);
   off();
 });
@@ -81,11 +87,29 @@ test("pin and panes, by the bot's name, where they fit", () => {
   assert.ok(act("remove_pane", "Doctor Max").done);
   assert.match(act("remove_pane", "max").error!, /no extra pane/);
   size(400, false);
-  assert.match(act("add_pane", "zed").error!, /no room/);
-  assert.match(act("pin_chat", "zed").error!, /too narrow/);
+  assert.match(act("add_pane", "zed").error!, /no room for a second chat/);
+  assert.match(act("pin_chat", "zed").error!, /too narrow to pin/);
   window.history.replaceState({ idx: 0 }, "", "/tasks");
   assert.match(act("add_pane", "zed").error!, /No chat is open/);
   assert.deepEqual([view().extraPanes, view().pinnedBot], [[], null]);
+});
+
+test("pin yourself and show me another on the right: one after the other, in that order", () => {
+  assert.ok(act("pin_chat", "", false, false).done);
+  assert.ok(act("add_pane", "max", false, false).done);
+  const { pinnedBot, extraPanes } = useSplitView.getState();
+  assert.deepEqual(resolvePanes({ urlBot: "ada", pinnedBot, extraPanes, isValid: () => true, maxPanes: 4 }), ["ada", "max"]);
+  size(800);
+  assert.match(act("add_pane", "zed").error!, /no room for another/);
+});
+
+test("what it says is about what is on screen, not what was kept from a wider window", () => {
+  size(850, false);
+  assert.match(act("pin_chat").error!, /too narrow to pin/);
+  assert.ok(act("add_pane", "max").done, "two chats still fit");
+  size(390, false);
+  assert.match(act("add_pane", "max").error!, /no room for a second chat/);
+  assert.deepEqual(useSplitView.getState().extraPanes, ["max"]);
 });
 
 test("the avatar's window and an app that doesn't know the action say so", () => {

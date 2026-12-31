@@ -80,9 +80,16 @@ async function verify(width: number) {
       seen: boxes().filter(box => { const r = box.getBoundingClientRect(); return r.bottom > view.top && r.top < view.bottom; }).length };
   };
   const untilFilled = async (each: () => void) => {
-    const began = performance.now();
+    // A busy machine fills slowly; only a fill that has stopped is a failure.
+    let drewAt = performance.now();
+    let left = boxes().length;
     let empty = 0;
-    while (performance.now() - began < 15_000 && empty < 20) { await frame(); each(); empty = boxes().length ? 0 : empty + 1; }
+    while (performance.now() - drewAt < 15_000 && empty < 20) {
+      await frame(); each();
+      const now = boxes().length;
+      if (now !== left) { left = now; drewAt = performance.now(); }
+      empty = now ? 0 : empty + 1;
+    }
   };
 
   // First open: heights unknown, so the pane may grow, but only above the view.

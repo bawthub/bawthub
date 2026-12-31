@@ -6,11 +6,13 @@ import { SECONDARY } from "./styles";
 import { useComputerAccess } from "./useComputerAccess";
 import { useFirstRun } from "./useFirstRun";
 
-/** Lets bots use the computer, or takes it back. Only a signed-in admin's press changes it. */
-export default function ComputerAccess({ place = "settings", turnIds = [] }: {
-  place?: "settings" | "chat" | "home";
+/**
+ * The question inside a bot's chat reply. Its text and layout are approved as
+ * they are (TASK-4887); everywhere else shows app/computerAccess.
+ */
+export default function ComputerAccess({ turnIds }: {
   /** The turns whose questions "Not now" here answers; any other task's stays open. */
-  turnIds?: readonly string[];
+  turnIds: readonly string[];
 }) {
   const { access, failed, set, dismiss } = useComputerAccess();
   const account = useFirstRun().data?.facts.account;
@@ -19,14 +21,8 @@ export default function ComputerAccess({ place = "settings", turnIds = [] }: {
   const [error, setError] = useState<string | null>(null);
   if (!access) return failed ? <p className="text-body text-white/60">Couldn’t check whether bots can use this computer.</p> : null;
   const { allowed, canManage } = access;
-  const whose = account ? `${account}, the account that installed BawtHub` : "the account that installed BawtHub";
-  // Home offers it to anyone who was asked. The chat card keeps its approved layout: the two buttons, for an admin.
-  const notNow = place === "home" ? turnIds.length > 0 : place === "chat" && canManage && !allowed && !later;
-  const rights = `run commands, open files and reach your network, with the same rights as ${whose}`;
-  const locked = place === "home"
-    ? canManage ? `If you allow it, they can ${rights}. This turns access on for all bots until you turn it off. Waiting tasks can resume.`
-      : `With access, bots can ${rights}. Only an admin can turn this on.`
-    : `If you allow it, they can ${rights}. ${canManage ? "Nothing changes until you press this." : "Only an admin can allow it."}`;
+  const rank = `the same rights as ${account ? `${account}, the account that installed BawtHub` : "the account that installed BawtHub"}`;
+  const locked = `If you allow it, they can run commands, open files and reach your network, with ${rank}. ${canManage ? "Nothing changes until you press this." : "Only an admin can allow it."}`;
   const save = async (run: () => Promise<void>) => {
     setSaving(true);
     setError(null);
@@ -57,13 +53,13 @@ export default function ComputerAccess({ place = "settings", turnIds = [] }: {
             {allowed ? "Your bots can use this computer" : "Your bots can’t use this computer yet"}
           </p>
           <p className="mt-1 text-body leading-6 text-white/60">
-            {allowed ? `They have the same rights as ${whose}.` : locked}
+            {allowed ? `They have ${rank}.` : locked}
           </p>
         </div>
-        {(canManage || notNow) && (
+        {canManage && (
           <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:flex-col">
-            {canManage && <button type="button" className={SECONDARY} disabled={saving} onClick={() => void change()}>{allowed ? "Turn off" : "Let my bots use this computer"}</button>}
-            {notNow && <button type="button" className={SECONDARY} disabled={saving} onClick={() => void putOff()}>Not now</button>}
+            <button type="button" className={SECONDARY} disabled={saving} onClick={() => void change()}>{allowed ? "Turn off" : "Let my bots use this computer"}</button>
+            {!allowed && !later && <button type="button" className={SECONDARY} disabled={saving} onClick={() => void putOff()}>Not now</button>}
           </div>
         )}
       </div>

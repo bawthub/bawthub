@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ExternalLink, Fingerprint, KeyRound, Loader2 } from "lucide-react";
 import { claimOwner, takeSetupCodeFromUrl } from "@/lib/auth/signInState";
-import { signInWithPasskey, signInWithPassword } from "@/lib/auth/authClient";
+import { PASSWORDS_DIFFER, signInWithPasskey, signInWithPassword } from "@/lib/auth/authClient";
 import { OidcButtons } from "./OidcButtons";
 import { HomeNetworkPicker, useHomeNetworkUsers } from "./HomeNetworkPicker";
 import { useDesktopFrame, useDesktopSignIn, type BrowserSignIn } from "@/lib/desktopMode";
@@ -156,6 +156,14 @@ export function SignInForm({ onDone }: { onDone: () => void }) {
           {busy === "password" ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <KeyRound aria-hidden className="h-4 w-4" />}
           Sign in
         </button>
+        <details className="text-body text-white/60">
+          <summary className="mx-auto flex min-h-11 w-fit cursor-pointer list-none items-center rounded-lg px-2 underline underline-offset-4 hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 [&::-webkit-details-marker]:hidden">
+            Forgot password?
+          </summary>
+          <p className="text-center">
+            If you’re the owner, open a terminal on the computer that runs BawtHub and run <code className="whitespace-nowrap text-white/90">bh reset-password</code>. It sets a new password and shows the email to sign in with. Nothing is deleted.
+          </p>
+        </details>
       </form> : <FormError message={error} />}
       {atHome ? null : divider}
       {browserSignIn ? (
@@ -192,12 +200,17 @@ export function SignInForm({ onDone }: { onDone: () => void }) {
 export function OwnerSetupForm({ onDone }: { onDone: () => void }) {
   const [fromInstaller] = useState(() => takeSetupCodeFromUrl());
   const [form, setForm] = useState({ code: fromInstaller, name: "", email: "", password: "" });
+  const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (confirm !== form.password) {
+      setError(PASSWORDS_DIFFER);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -216,7 +229,7 @@ export function OwnerSetupForm({ onDone }: { onDone: () => void }) {
       <Field
         id="setup-code"
         label="Setup code"
-        hint={fromInstaller ? "Filled in by the installer." : "Shown by the installer when it finishes, or saved in the setup-code file it names."}
+        hint={fromInstaller ? "Filled in by the installer." : "To get it, run the install line again on the computer BawtHub is on and choose Finish setup."}
       >
         <input id="setup-code" autoComplete="one-time-code" required maxLength={64} value={form.code} onChange={set("code")} className={`${INPUT} font-mono`} />
       </Field>
@@ -228,6 +241,9 @@ export function OwnerSetupForm({ onDone }: { onDone: () => void }) {
       </Field>
       <Field id="setup-password" label="Password" hint="8 to 128 characters.">
         <input id="setup-password" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={form.password} onChange={set("password")} className={INPUT} />
+      </Field>
+      <Field id="setup-confirm" label="Confirm password">
+        <input id="setup-confirm" type="password" autoComplete="new-password" required maxLength={128} value={confirm} onChange={(e) => setConfirm(e.target.value)} className={INPUT} />
       </Field>
       <FormError message={error} />
       <button type="submit" disabled={busy} className={PRIMARY}>

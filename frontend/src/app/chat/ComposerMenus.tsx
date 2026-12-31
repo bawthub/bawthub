@@ -2,33 +2,20 @@ import React from "react";
 import SlashCommandMenu from "./SlashCommandMenu";
 import SlashCommandEditor from "./SlashCommandEditor";
 import RecipientMenu from "./directMessage/RecipientMenu";
-import type { SlashCommand, SlashParseResult } from "@/lib/slashCommands";
-import type { useSlashCommandEditor } from "./useSlashCommandEditor";
+import type { useComposerSlash } from "./useComposerSlash";
 import type { DirectMessageState } from "./directMessage/useDirectMessage";
 
 export interface ComposerMenusProps {
-  slashEditor: ReturnType<typeof useSlashCommandEditor>;
+  slashMenu: ReturnType<typeof useComposerSlash>;
   dm: DirectMessageState;
-  slash: SlashParseResult;
-  slashVisible: boolean;
-  slashActiveIdx: number;
-  setSlashActiveIdx: (idx: number) => void;
-  insertSlash: (cmd: SlashCommand) => void;
 }
 
 /**
  * The one overlay above the composer, by precedence: the inline slash-command
  * editor, then the `/msg` recipient picker, then the custom slash menu.
  */
-export default function ComposerMenus({
-  slashEditor,
-  dm,
-  slash,
-  slashVisible,
-  slashActiveIdx,
-  setSlashActiveIdx,
-  insertSlash,
-}: ComposerMenusProps): React.ReactElement | null {
+export default function ComposerMenus({ slashMenu, dm }: ComposerMenusProps): React.ReactElement | null {
+  const { slash, editor: slashEditor } = slashMenu;
   if (slashEditor.editing) {
     return (
       <SlashCommandEditor
@@ -56,15 +43,15 @@ export default function ComposerMenus({
       />
     );
   }
-  if (!slashVisible) return null;
+  if (!slashMenu.visible) return null;
   return (
     <SlashCommandMenu
-      matches={slash.matches}
-      query={slash.query}
+      rows={slashMenu.rows}
+      query={slashMenu.choosing ? slash.argsText.trim() : slash.query}
       argsText={slash.argsText}
-      activeIdx={Math.min(slashActiveIdx, slash.matches.length - 1)}
-      onHover={setSlashActiveIdx}
-      onSelect={insertSlash}
+      activeIdx={slashMenu.activeIdx}
+      onHover={slashMenu.setActiveIdx}
+      onSelect={slashMenu.insertSlash}
       onEdit={(cmd) => slashEditor.setEditing({ cmd })}
       onCreate={() => slashEditor.setEditing({ cmd: null })}
     />

@@ -8,12 +8,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { copyToClipboard } from "@/lib/clipboard";
 import { RequestError } from "@/lib/requestError";
+import { secretIssue } from "@/lib/useSecretReveal";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { ChatPaneBotContext } from "./chatPaneBot";
 import { ChatStreamActionsContext, type ChatStreamActions } from "./stream/chatStreamActions";
 import { useAppStore } from "@/lib/useAppStore";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
-import { asSecretShowCall, isSecretShowName, secretExpired, secretIssue, secretShow } from "./secretShow";
+import { asSecretShowCall, isSecretShowName, secretExpired, secretShow } from "./secretShow";
 
 const VALUE = "made-up Value 42!";
 const LATER = new Date(Date.now() + 3_600_000).toISOString();

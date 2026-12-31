@@ -37,7 +37,7 @@ const attachment = (name: string, kind: "image" | "file" = "image"): ImageAttach
 });
 
 /** `announced`: the turn the app stream announces before a `dropped` send loses its connection. */
-async function fixture(t: TestContext, { tags = [], running = false, dropped = false, arrived = null, sessionId, isAgentBot = true, announced }: { tags?: string[]; running?: boolean; dropped?: boolean; arrived?: boolean | null; sessionId?: string; isAgentBot?: boolean; announced?: "this message" | "another message" | "another reply" } = {}) {
+async function fixture(t: TestContext, { tags = [], running = false, dropped = false, arrived = null, sessionId, isAgentBot = true, announced, steerTurnId = null }: { steerTurnId?: string | null; tags?: string[]; running?: boolean; dropped?: boolean; arrived?: boolean | null; sessionId?: string; isAgentBot?: boolean; announced?: "this message" | "another message" | "another reply" } = {}) {
   const { createRoot } = await import("react-dom/client");
   const bot = `image-send-${randomUuid()}`;
   const host = document.createElement("div"); document.body.append(host);
@@ -79,7 +79,7 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
       steers.push(String(init?.body)); return Response.json({ ok: true, persisted: true });
     }
     return Response.json({ activeBotIds: [], data: [], settings: [],
-      turns: running ? [{ id: "live-turn", trigger_message_id: "earlier", status: "running", steer_caps: ["next", "attachments"] }] : [] });
+      turns: running ? [{ id: "live-turn", trigger_message_id: "earlier", status: "running", steer_caps: ["next", "images"] }] : [] });
   });
   let api!: ReturnType<typeof useSendMessage>;
   const statuses: string[] = [];
@@ -87,7 +87,7 @@ async function fixture(t: TestContext, { tags = [], running = false, dropped = f
     const chatStream = useChatStream();
     const imageAttach = useImageAttachments(bot, { allowFiles: true });
     const send = useSendMessage({
-      selectedBot: bot, selectedUser: "fixture-user", sessionId, isAgentBot, canSteer: running,
+      selectedBot: bot, selectedUser: "fixture-user", sessionId, isAgentBot, canSteer: running || !!steerTurnId, steerTurnId,
       injectUserPrefix: false, ttsMode: false, isTouchDevice: true, imageAttach, chatStream,
       setInputValue: value => useChatUiStore.getState().setDraft(bot, value), setIsLoading: noop,
     });
@@ -169,6 +169,26 @@ for (const running of [false, true]) {
       assert.equal(f.draft(), "first\n\nsecond");
       assert.deepEqual(f.composer().map(i => [i.id, i.uploadError]), [["att-a.png", "Too large"], ["att-later.png", undefined]]);
       assert.ok(f.composer()[0].dataUrl, "ready to upload again");
+    } finally { await f.dispose(); }
+  });
+}
+
+for (const [running, delivered] of [[true, false], [true, true], [false, false]]) {
+  test(`TASK-4839: a message sent mid-reply ${running ? "is painted where it lands in that reply and stays there" : "leaves a reply that already ended"}${delivered ? ", in a turn this page did not start" : ""}`, async t => {
+    const f = await fixture(t, { running, steerTurnId: "live-turn" });
+    const store = useChatStore.getState();
+    const place = () => f.bubbles().map(m => [m.interruptSourceMessageId, m.interruptContentOffset]);
+    try {
+      if (delivered) store.setTurnMessageMapping(f.bot, "live-turn", "earlier");
+      else store.setActiveStreamMessageId(f.bot, "earlier");
+      store.setPartialResponse(f.bot, "earlier", "Started it.");
+      await f.type("and this"); await f.attach(attachment("a.png"));
+      await f.send();
+      assert.deepEqual(place(), [["earlier", 11]], "before the upload and the lookup answer");
+      store.setPartialResponse(f.bot, "earlier", "Started it. Still going.");
+      await f.finish(stored);
+      assert.deepEqual(place(), [running ? ["earlier", 11] : [undefined, undefined]]);
+      if (running) assert.equal(JSON.parse(f.steers[0]).contentOffset, 11);
     } finally { await f.dispose(); }
   });
 }

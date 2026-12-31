@@ -1,5 +1,5 @@
 import type { OpsJob } from "@/lib/opsApi";
-import { isRestartOperation, restartTarget } from "./restartNames";
+import { isRestartOperation, replacesService, restartTarget } from "./restartNames";
 import { releaseState, releaseWaitsForCall } from "../(app)/(dashboard)/tools/approvals/_lib/releases";
 
 const ACTIVE_STATES = new Set(["queued", "quiescing", "dispatching", "accepted", "running"]);
@@ -44,6 +44,16 @@ export function operationPhase(job: OpsJob): string {
   if (job.state === "dispatching") return "starting";
   if (job.state === "accepted" || job.state === "running") return job.operation.includes("restart") ? "restarting" : "running";
   return job.state;
+}
+
+/** An unfinished job that stops messages to bots in general (TASK-4971): it
+ * holds every bot, or every bot on a backend, or replaces a service chat runs
+ * through. A hold on a few named bots doesn't count. */
+export function locksMessaging(job: OpsJob): boolean {
+  if (operationTerminal(job)) return false;
+  const scope = job.quiesce?.scope;
+  if (scope?.all_agents || scope?.backends?.length) return true;
+  return replacesService(job.operation) && restartTarget(job).carriesChat === true;
 }
 
 export function holdingJobForBot(jobs: readonly OpsJob[], botId: string, backend?: string | null): OpsJob | null {

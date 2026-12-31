@@ -81,6 +81,26 @@ export interface TokenUsage {
   compactions?: TurnCompaction[];
   /** Per-turn SDK options and foreground cache evidence, not current provider state. */
   prompt_cache?: unknown;
+  /** Set when the turn ran out of quota and moved to the bot's fallback account. */
+  route_switch?: TurnRouteSwitch | null;
+}
+
+/** The two accounts of a turn that switched (TASK-4798). The turn's own access path, cost and output
+ *  are the account it finished on; `turn_request_totals` is both. */
+export interface TurnRouteSwitch {
+  at_ms: number;
+  from: {
+    /** `model@access_path`. */
+    ref?: string | null;
+    access_path?: TurnAccessPath | null;
+    /** The refused turn, when the fallback answered in a new one; its usage is on that turn. */
+    turn_id?: string;
+    turn_request_totals?: Pick<TurnRequestTotals, "requests"> | null;
+    total_cost_usd?: number | null;
+    cost_kind?: TokenUsage["cost_kind"];
+    cost_source?: string | null;
+  };
+  to: { ref?: string | null; access_path?: TurnAccessPath | null };
 }
 
 /** Turn-wide upstream request totals; input_tokens includes cached and cache-write tokens. */
@@ -154,6 +174,9 @@ export interface Message {
   /** TASK-3888: "side" on a side chat's rows, live and after it ends. */
   lane?: "side";
   timestamp?: string | number;
+  /** Epoch seconds the user said or sent it (TASK-4807), the time shown. One that
+   *  waited is placed by `timestamp`, when its turn started. */
+  sentAt?: number;
   /** Original server time for paging; display normalization can shift tied timestamps. */
   historyTimestamp?: number;
   /** Canonical originating user-message UUID for assistant rows. */
@@ -182,6 +205,10 @@ export interface Message {
   /** Client-only (TASK-4004): a bot's or the system's queued message, drawn from
    * its delivery. Nothing is saved until the bot gets it. */
   unsent?: boolean;
+  /** Client-only (TASK-4901): the waiting message this one shows as part of. */
+  joinedTo?: string;
+  /** Client-only, on a row drawn with others in it (`composeJoined`): their ids. */
+  joinedIds?: string[];
   /** Saved Speak-responses audio for assistant rows (TASK-1115). */
   responseAudio?: import("./responseAudio/responseAudioStore").ResponseAudioInfo | null;
   animate?: boolean;

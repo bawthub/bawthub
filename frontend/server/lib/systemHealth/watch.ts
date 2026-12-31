@@ -5,7 +5,6 @@ import { publishHealthChanged, publishServicesChanged } from "../taskWrites/publ
 import { opsServicesView } from "../opsServiceProjects";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
 import { syncProviderChecks } from "./checks";
-import { fetchProviderHealth } from "./probe";
 import { healthForNonAdmin } from "./nonAdmin";
 import { runSystemHealth } from "./run";
 
@@ -41,13 +40,14 @@ export function invalidateSystemHealthCache(): void {
  * nor are latency, `since` or checkedAt. A provider's state is: offline and
  * unconfigured servers report status ok. Nor is a ticking age in a failing
  * check's reason ("no ping for 38 hours"): it moved on every run, so one silent
- * heartbeat re-sent the whole verdict each time (TASK-3921). */
+ * heartbeat re-sent the whole verdict each time (TASK-3921). A mute starting or
+ * ending is a change: the bell drops or raises the check. */
 export function verdictSignature(payload: SystemHealthPayload): string {
   const reason = (status: string, text: unknown) => {
     if (status === "ok") return null;
     return typeof text === "string" ? text.replace(/\b(?:just over )?\d+(?:\.\d+)?\s?(?:s|min|m|h|d|(?:second|minute|hour|day)s?)\b/g, "#") : text ?? null;
   };
-  return JSON.stringify([payload.status, payload.checks.map((c) => [c.slug, c.status, reason(c.status, c.reason), c.provider?.state ?? null,
+  return JSON.stringify([payload.status, payload.checks.map((c) => [c.slug, c.status, reason(c.status, c.reason), c.provider?.state ?? null, !!c.muted,
     c.children?.map((k) => [k.name, k.status, reason(k.status, k.reason)])])]);
 }
 
@@ -232,7 +232,7 @@ export function startSystemHealthTimer(intervalMs = SYSTEM_HEALTH_INTERVAL_MS): 
     const sync = (): Promise<void> => {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = null;
-      return fetchProviderHealth().then(syncProviderChecks).then(() => {
+      return syncProviderChecks().then(() => {
         syncFailures = 0;
       }).catch((error: unknown) => {
         syncFailures += 1;

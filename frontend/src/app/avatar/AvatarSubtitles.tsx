@@ -78,6 +78,7 @@ export default function AvatarSubtitles({
   onStopVoice,
   getSpokenText,
   conversationVisible = false,
+  hintRef,
 }: {
   /** This bot's chat already owns the composer and send feedback. */
   conversationVisible?: boolean;
@@ -100,6 +101,8 @@ export default function AvatarSubtitles({
   onStopVoice: () => void;
   /** Words the listener has heard this turn, or null without word timings. */
   getSpokenText?: () => string | null;
+  /** The idle hint while it shows, so a bot switch can fade it under the name. */
+  hintRef?: React.Ref<HTMLParagraphElement>;
 }): React.ReactElement | null {
   // Keep the newest turn after its stream ends, so the reply can finish
   // being spoken and linger instead of vanishing with the stream.
@@ -180,7 +183,7 @@ export default function AvatarSubtitles({
     if (inCall) return callBubble ? <div className="flex flex-col">{callBubble}</div> : null;
     if (conversationVisible) return null;
     return (
-      <p className="text-center text-caption text-slate-500 [text-shadow:0_1px_6px_#000]">
+      <p ref={hintRef} className="mx-auto w-fit text-center text-caption text-slate-500 [text-shadow:0_1px_6px_#000]">
         Type, hold the mic, or start a call
       </p>
     );

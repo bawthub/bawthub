@@ -34,6 +34,25 @@ export function noticeText(notice: DesktopUpdateNotice, installed: string): stri
   }
 }
 
+/** The version the app would install, and whether its About window is open. */
+export interface DesktopOffer {
+  version: string | null;
+  about: boolean;
+}
+
+/** The notice once the app's offer changed: it never names an older one. */
+export function followOffer(notice: DesktopUpdateNotice | null, offer: DesktopOffer): DesktopUpdateNotice | null {
+  if (notice?.kind !== "available" && notice?.kind !== "failed") return notice;
+  if (!offer.version) return notice.kind === "available" ? null : notice;
+  return offer.version === notice.version ? notice : { kind: "available", version: offer.version };
+}
+
+/** One place at a time asks: while About shows the offer, this window doesn't. */
+export function noticeHere(notice: DesktopUpdateNotice | null, offer: DesktopOffer | null): DesktopUpdateNotice | null {
+  const asks = notice?.kind === "available" || notice?.kind === "failed";
+  return asks && offer?.about && offer.version ? null : notice;
+}
+
 /** What to show when the window opens: a failed install first, then a newer version. */
 export async function openingNotice(invoke: TauriInvoke): Promise<{ status: DesktopAppStatus; notice: DesktopUpdateNotice | null } | null> {
   const raw = await invoke("update_status").catch(() => null) as { version?: unknown; auto?: unknown; failed?: unknown } | null;
@@ -65,10 +84,14 @@ export function updateActions(invoke: () => TauriInvoke | null, show: (notice: D
       const version = await app("check_update", { manual: true });
       return typeof version === "string" ? { kind: "available", version } : { kind: "current" };
     }, { kind: "check-failed" }),
-    /** Settles only when it failed: a successful install closes this window. */
+    /**
+     * Settles only when it didn't install: a successful install closes this
+     * window. A version in the answer has replaced the one agreed to, so ask
+     * again.
+     */
     install: (version: string) => run({ kind: "installing", version }, async (app) => {
-      await app("install_update");
-      return null;
+      const instead = await app("install_update", { version });
+      return typeof instead === "string" ? { kind: "available", version: instead } : null;
     }, { kind: "failed", version }),
   };
 }
@@ -76,6 +99,7 @@ export function updateActions(invoke: () => TauriInvoke | null, show: (notice: D
 export function useDesktopUpdate() {
   const [status, setStatus] = useState<DesktopAppStatus | null>(null);
   const [notice, setNotice] = useState<DesktopUpdateNotice | null>(null);
+  const [offer, setOffer] = useState<DesktopOffer | null>(null);
   const [{ checkNow, install }] = useState(() => updateActions(desktopInvoke, setNotice));
   const busy = notice?.kind === "checking" || notice?.kind === "installing";
 
@@ -83,12 +107,17 @@ export function useDesktopUpdate() {
     const invoke = desktopInvoke();
     if (!invoke) return;
     let gone = false;
+    const host = window as unknown as { __setUpdateOffer?: (offer: DesktopOffer) => void };
+    host.__setUpdateOffer = (now) => {
+      setOffer(now);
+      setNotice((shown) => followOffer(shown, now));
+    };
     void openingNotice(invoke).then((r) => {
       if (gone || !r) return;
       setStatus(r.status);
       setNotice((now) => now ?? r.notice);
     });
-    return () => { gone = true; };
+    return () => { gone = true; delete host.__setUpdateOffer; };
   }, []);
 
   const setAuto = useCallback((on: boolean) => {
@@ -104,5 +133,5 @@ export function useDesktopUpdate() {
     setNotice(null);
   }, [notice]);
 
-  return { status, notice, busy, checkNow, setAuto, install, dismiss };
+  return { status, notice: noticeHere(notice, offer), busy, checkNow, setAuto, install, dismiss };
 }

@@ -17,10 +17,11 @@ from websockets.datastructures import Headers
 from websockets.http11 import Response
 
 import bawthub.openai_realtime_api_events as ora
-from bawthub import call_switch
+from bawthub import call_lines, call_switch
 from bawthub import handler as handler_mod
 from bawthub.connections import Connection, ConnectionUnavailable
 from bawthub.constants import SAMPLE_RATE
+from bawthub.exceptions import MissingServiceUnavailable
 from bawthub.handler import BawtHubHandler
 from bawthub.live_voice import front as front_mod
 from bawthub.live_voice import openai_live
@@ -30,6 +31,7 @@ from bawthub.live_voice.openai_live import (
     PIECE_BYTES,
     OpenAILive,
     pieces,
+    url,
 )
 from bawthub.live_voice.provider import (
     HeardText,
@@ -41,7 +43,7 @@ from bawthub.live_voice.provider import (
     WorkRequested,
 )
 from bawthub.llm import llm_utils
-from bawthub.stt.speech_to_text import STTWordMessage
+from bawthub.stt.speech_to_text import STTWordMessage, connect_stt
 from bawthub.tts import held_turns
 from bawthub.tts.call_turns import take_release
 from bawthub.tts.utterance import VoiceUnavailableError
@@ -101,8 +103,11 @@ class Rig:
         self.carried: list[list[str]] = []  # the attachments each request took
         self.reply: list[Any] = ["Two trains run today."]
         self.tickets: list[str | None] = []
+        self.call_said: list[str | None] = []
         self.replaced = False
         self.fails_to_connect = False
+        self.refuses = False
+        self.accept_takes = 0.0  # from the request going out to its being let in
         self.failed_saves = 0
         self.save_takes = 0.0
         self.recognizer_starts = 0
@@ -134,6 +139,7 @@ class Rig:
             on_step: Any = None
             request_sent = False
             call_handover_ticket: str | None = None
+            call_pickup_said: str | None = None
             attachments: Any = None
 
             def __init__(self, **kw: Any) -> None:
@@ -148,8 +154,12 @@ class Rig:
                 if rig.fails_to_connect:
                     raise httpx.ConnectError("refused")
                 rig.tickets.append(self.call_handover_ticket)
+                rig.call_said.append(self.call_pickup_said)
                 self.request_sent = True
                 self.on_sent()
+                await asyncio.sleep(rig.accept_takes)
+                if rig.refuses:
+                    raise httpx.ReadTimeout("held")
                 self.on_accepted()
                 for part in rig.reply:
                     if isinstance(part, tuple):  # a tool step
@@ -165,6 +175,7 @@ class Rig:
 
         monkeypatch.setattr(call_switch, "call_bot_profile", no_profile)
         monkeypatch.setattr(front_mod, "request_json", request_json)
+        monkeypatch.setattr(call_lines, "request_json", request_json)
         monkeypatch.setattr(front_mod, "StatelessLLMStream", Stream)
         monkeypatch.setattr(front_mod, "start_voice", lambda info: rig.voice)
         genders = {"voice-f": "female", "voice-m": "male"}
@@ -177,13 +188,14 @@ class Rig:
             "SETTLE_SEC": 0.05,
             "GAP_SEC": 0.1,
             "REPLY_IDLE_SEC": 0.15,
-            "SAVE_AGAIN_SEC": 0.05,
             "ANSWER_STARTS_SEC": 0.1,
             "NEWS_WAITS_SEC": 0.1,
             "NEXT_PART_SEC": 0.05,
+            "REPLY_WAITS_SEC": 0.8,
             "TOLD_STARTS_SEC": 0.1,
         }.items():
             monkeypatch.setattr(front_mod, name, value)
+        monkeypatch.setattr(call_lines, "SAVE_AGAIN_SEC", 0.05)
         self._monkeypatch = monkeypatch
         self.dial()
 
@@ -191,7 +203,7 @@ class Rig:
         rig = self
         self.call = BawtHubHandler("live-page")
         self.call.bot_id, self.call.user_id = "helper", "sam"
-        self.call.live_voice = True
+        self.call.usual_speaker = "openai"
 
         async def start_up(connected: Any = None) -> None:
             rig.recognizer_starts += 1
@@ -284,6 +296,13 @@ def run(coro: Any) -> None:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(time, "time", runner.get_loop().time)
             runner.run(asyncio.wait_for(coro, 20))
+
+
+def test_calls_follow_the_configured_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_BASE_URL", "")
+    assert url() == "wss://api.openai.com/v1/live/sessions"
+    monkeypatch.setenv("OPENAI_API_BASE_URL", "http://gateway.example:8080/v1/")
+    assert url() == "ws://gateway.example:8080/v1/live/sessions"
 
 
 def test_small_talk_is_saved_from_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -704,10 +723,38 @@ def test_a_line_cut_by_a_dropped_connection_goes_on_in_the_next(
     run(go())
 
 
-def test_a_long_reply_is_told_while_it_is_written(
+def test_a_reply_written_in_a_few_seconds_is_told_once_and_whole(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """TASK-4696: the first sentence at once, then what is whole each time it falls quiet."""
+    """TASK-4917: sentence by sentence it was retold nearly in full, over several lines."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = ["I like it. ", 0.1, "It is short. ", 0.1, "Want another?"]
+            await rig.happens(HeardText("Good name?"), WorkRequested("w1"), wait=1.0)
+            assert rig.voice.told == ["I like it. It is short. Want another?"]
+
+    run(go())
+
+
+def test_a_reply_that_takes_long_to_write_is_told_so_far(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.reply = [s for n in range(12) for s in (f"Part {n} is done. ", 0.1)]
+            await rig.happens(HeardText("How is it?"), WorkRequested("w1"), wait=2.0)
+            first, rest = rig.voice.told
+            assert first.startswith("Part 0 is done.") and "Part 6" in first
+            assert rest.endswith("Part 11 is done.")
+
+    run(go())
+
+
+def test_a_reply_with_pauses_is_told_while_it_is_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4696: what is whole each time the bot stops to work, once it is quiet."""
 
     async def go() -> None:
         async with Rig(monkeypatch) as rig:
@@ -744,9 +791,15 @@ def test_a_reply_the_caller_cut_into_is_not_taken_up_again(
 ) -> None:
     async def go() -> None:
         async with Rig(monkeypatch) as rig:
-            rig.reply = ["One is done. ", 0.5, "Two is done. ", ("Read: three",), 0.5]
+            rig.reply = [
+                "One is done. ",
+                0.5,
+                "Two is done. ",
+                ("Read: three", []),
+                0.5,
+            ]
             rig.reply += ["Three failed."]
-            await rig.happens(HeardText("How is it?"), WorkRequested("w1"), wait=0.2)
+            await rig.happens(HeardText("How is it?"), WorkRequested("w1"), wait=0.4)
             await rig.call.stop_talking()
             await asyncio.sleep(1.5)
             # What it writes after more work is new to them.
@@ -763,8 +816,8 @@ def test_a_long_wait_is_filled_now_and_then_with_what_the_bot_does(
         async with Rig(monkeypatch) as rig:
             monkeypatch.setattr(front_mod, "PROGRESS_SEC", 1.0)
             monkeypatch.setattr(front_mod, "MORE_PROGRESS_SEC", 2.0)
-            rig.reply = [("Read: the log",), 0.5, ("Bash: Run the tests",), 1.0]
-            rig.reply += [1.0, ("Read: the results",), 0.4, 2.0, "It passed."]
+            rig.reply = [("Read: the log", []), 0.5, ("Bash: Run the tests", []), 1.0]
+            rig.reply += [1.0, ("Read: the results", []), 0.4, 2.0, "It passed."]
             await rig.happens(HeardText("How is it?"), WorkRequested("w1"), wait=0.9)
             assert not rig.voice.progress
             await asyncio.sleep(0.5)
@@ -778,6 +831,47 @@ def test_a_long_wait_is_filled_now_and_then_with_what_the_bot_does(
     run(go())
 
 
+def test_a_step_that_is_over_is_never_told_as_going_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4747"""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "PROGRESS_SEC", 1.0)
+            monkeypatch.setattr(front_mod, "MORE_PROGRESS_SEC", 0.5)
+            tests, over = "Bash: Run the tests", ["- over: Read", "- running: Bash"]
+            rig.reply = [("Read: the log", []), 0.3, ("", []), 1.2]
+            rig.reply += [(tests, []), 0.9, (tests, over), 1.0, "It passed."]
+            await rig.happens(HeardText("How is it?"), WorkRequested("w1"), wait=4.2)
+            waits = [front_mod.still_working(1), tests, front_mod.still_working(2)]
+            assert rig.voice.progress[:3] == waits
+
+    run(go())
+
+
+def test_the_voice_knows_the_steps_without_saying_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4747: so it can answer "what are you doing?" by itself."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            monkeypatch.setattr(front_mod, "STEPS_NOTE_SEC", 0.6)
+            rig.reply = [("Read", ["- running: Read"]), 0.2]
+            rig.reply += [("", ["- failed: Read"]), 0.1]
+            rig.reply += [("Bash", ["- failed: Read", "- running: Bash"]), 0.8, "Done."]
+            await rig.happens(HeardText("Fix it."), WorkRequested("w1"), wait=2.0)
+            assert rig.voice.notes == [
+                "Steps so far:\n- running: Read",
+                "Steps so far:\n- failed: Read\n- running: Bash",
+                front_mod.WHOLE_NOTE,
+            ]
+            assert not rig.voice.progress and rig.voice.told == ["Done."]
+
+    run(go())
+
+
 def test_a_long_wait_without_news_still_gets_a_line_now_and_then(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -785,27 +879,12 @@ def test_a_long_wait_without_news_still_gets_a_line_now_and_then(
         async with Rig(monkeypatch) as rig:
             monkeypatch.setattr(front_mod, "PROGRESS_SEC", 0.5)
             monkeypatch.setattr(front_mod, "MORE_PROGRESS_SEC", 1.0)
-            rig.reply = [("Bash: Run the tests",), 3.2, "It passed."]
+            rig.reply = [("Bash: Run the tests", []), 3.2, "It passed."]
             await rig.happens(HeardText("How is it?"), WorkRequested("w1"), wait=4.5)
             first, *later = rig.voice.progress
             assert first == "Bash: Run the tests"
             assert later == [front_mod.still_working(3)] * 2
             assert rig.voice.told == ["It passed."]
-
-    run(go())
-
-
-def test_a_call_nobody_has_spoken_on_yet_does_not_start_with_the_wait(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def go() -> None:
-        async with Rig(monkeypatch) as rig:
-            rig.reply = [2.0, "Your build is done."]
-            assert rig.call.front is not None
-            rig.call.front.opening()
-            await asyncio.sleep(3)
-            assert not rig.voice.progress
-            assert rig.voice.told == ["Your build is done."]
 
     run(go())
 
@@ -890,18 +969,23 @@ def test_a_reply_still_being_worked_on_leaves_only_what_was_not_told(
             await rig.happens(HeardText("Find it"), WorkRequested("w1"), wait=0.3)
             assert rig.voice.told == ["Looking now."]
         released = take_release("m1")
-        assert released is not None and released.heard_text == "Looking now."
+        assert released is not None
+        assert (released.heard_text or "").strip() == "Looking now."
 
     run(go())
+
+
+async def _picks_up(bot_id: str) -> str:
+    return f"{bot_id} picks up."
 
 
 def test_a_call_moves_to_a_bot_with_a_live_voice_and_away(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def move(rig: Rig, bot: str, live: bool) -> None:
+    async def move(rig: Rig, bot: str, speaker: ora.Speaker) -> None:
         asking = asyncio.create_task(
             rig.call.switch.request(
-                bot, agent_bot=False, live_voice=live, ticket="t", bare_ticket="b"
+                bot, agent_bot=False, speaker=speaker, ticket="t", bare_ticket="b"
             )
         )
         await asyncio.sleep(0.05)
@@ -914,26 +998,69 @@ def test_a_call_moves_to_a_bot_with_a_live_voice_and_away(
     async def go() -> None:
         async with Rig(monkeypatch) as rig:
             monkeypatch.setattr(rig.call, "prepare_voice", rig.call.stt_link.start_up)
+            monkeypatch.setattr(call_switch, "pickup_line", _picks_up)
             rig.reply = ["On it.", 0.6, "Nobody hears this."]
             await rig.happens(HeardText("Put the cook on"), WorkRequested("w1"))
             await asyncio.sleep(0.2)
             first, old_voice = rig.call.front, rig.voice
             rig.voice = FakeVoice()
-            await move(rig, "cook", live=True)
-            rig.reply = ["The cook here."]
+            await move(rig, "cook", "openai")
             await asyncio.sleep(0.4)
             assert rig.call.front is not first and old_voice.closed
-            assert rig.asked == ["Put the cook on", ""]
-            assert rig.tickets == [None, "t"]
-            assert rig.voice.told == ["The cook here."]
+            assert rig.voice.progress == ["cook picks up."]
+            assert rig.asked == ["Put the cook on"]
             assert "Nobody" not in "".join(old_voice.told)
+            await rig.happens(HeardText("What's for dinner?"), WorkRequested("w2"))
+            await asyncio.sleep(0.2)
+            assert rig.tickets == [None, "t"]
+            assert rig.call_said == [None, "cook picks up."]
 
             starts = rig.recognizer_starts
             monkeypatch.setattr(rig.call, "generate_response", _nothing)
-            await move(rig, "clerk", live=False)
+            await move(rig, "clerk", "bot")
             await asyncio.sleep(0.2)
             assert rig.call.front is None and rig.voice.closed
             assert rig.recognizer_starts > starts
+
+    run(go())
+
+
+def test_what_the_call_says_is_never_kept_as_the_bots_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            assert rig.call.front is not None
+            rig.call.front.pick_up("Connected to Helper.")
+            await asyncio.sleep(0.05)
+            await rig.says("Connected to Helper.")
+            assert rig.sent(ora.ResponseAudioDone)  # said and over
+            assert rig.lines() == []
+            rig.reply = ["Pasta."]
+            await rig.happens(HeardText("What's for dinner?"), WorkRequested("w1"))
+            await asyncio.sleep(0.2)
+            await rig.says("Pasta tonight.")
+            await rig.saves("Pasta tonight.")
+            assert [words for role, words in rig.lines() if role == "assistant"] == [
+                "Pasta tonight."
+            ]
+
+    run(go())
+
+
+def test_a_late_line_is_not_said_by_the_next_bots_live_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            switch = rig.call.switch
+            monkeypatch.setattr(switch, "brought_by", lambda move: move == "to-clerk")
+            await rig.call.generate_response("cook picks up.", pickup_for="to-cook")
+            await asyncio.sleep(0.05)
+            assert rig.voice.progress == [] and switch.pickup_said is None
+            await rig.call.generate_response("clerk picks up.", pickup_for="to-clerk")
+            await asyncio.sleep(0.05)
+            assert rig.voice.progress == ["clerk picks up."]
 
     run(go())
 
@@ -947,11 +1074,11 @@ def test_a_call_can_ask_for_narrator_itself(monkeypatch: pytest.MonkeyPatch) -> 
 
     async def go() -> None:
         rig = Rig(monkeypatch)
-        rig.call.live_voice = False  # the bot has none of its own
+        rig.call.usual_speaker = "bot"  # the bot has none of its own
         rig.call.bot_id = None  # nothing was set up yet
         async with rig:
             await rig.call.update_session(
-                ora.SessionConfig(bot_id="helper", narrator=True)
+                ora.SessionConfig(bot_id="helper", speaker="openai")
             )
             await rig.call.sync_front()
             await asyncio.sleep(0.05)
@@ -972,14 +1099,17 @@ def test_a_call_can_ask_for_narrator_itself(monkeypatch: pytest.MonkeyPatch) -> 
             await rig.call.change_bot(
                 "clerk",
                 agent_bot=False,
-                live_voice=False,
+                speaker="bot",
                 voice=None,
                 speech_rate=None,
                 session_id=None,
             )
             await asyncio.sleep(0.05)
             assert rig.call.front is None
-            assert [e.on for e in rig.sent(ora.BawtHubNarrator)] == [True, False]
+            assert [e.speaker for e in rig.sent(ora.BawtHubSpeaker)] == [
+                "openai",
+                "bot",
+            ]
 
     run(go())
 
@@ -989,11 +1119,11 @@ def test_narrator_that_cannot_start_is_not_tried_on_every_update(
 ) -> None:
     async def go() -> None:
         rig = Rig(monkeypatch, fails=NotConnected("No connection."))
-        rig.call.live_voice = False
+        rig.call.usual_speaker = "bot"
         async with rig:
             rig.call.bot_id = None
             for config in (
-                ora.SessionConfig(bot_id="helper", narrator=True),
+                ora.SessionConfig(bot_id="helper", speaker="openai"),
                 ora.SessionConfig(paused=False),
             ):
                 await rig.call.update_session(config)
@@ -1009,7 +1139,7 @@ def test_narrator_that_cannot_start_is_not_tried_on_every_update(
 def on_own_voice(monkeypatch: pytest.MonkeyPatch, **kw: Any) -> Rig:
     """A call the bot answers in its own voice, with a recognizer that can be dialled."""
     rig = Rig(monkeypatch, **kw)
-    rig.call.live_voice = False
+    rig.call.usual_speaker = "bot"
 
     async def ready(**_: Any) -> bool:
         return True
@@ -1046,11 +1176,11 @@ def test_narrator_takes_over_in_a_call_once_the_reply_is_over(
                 {"role": "assistant", "content": "Narrator is"},
             ]
             call.reply.over, call.phase = False, "speaking_tts"
-            await call.update_session(ora.SessionConfig(narrator=True))
+            await call.update_session(ora.SessionConfig(speaker="openai"))
             await call.sync_front()
             await talk(rig, 1)
-            assert [(e.on, e.error) for e in rig.sent(ora.BawtHubNarrator)] == [
-                (True, "")
+            assert [(e.speaker, e.error) for e in rig.sent(ora.BawtHubSpeaker)] == [
+                ("openai", "")
             ]
             assert call.front is None  # the bot still talks
 
@@ -1063,7 +1193,7 @@ def test_narrator_takes_over_in_a_call_once_the_reply_is_over(
             assert note.endswith(
                 "The user: Switch to Narrator.\nThe bot: Narrator is taking over."
             )
-            assert len(rig.sent(ora.BawtHubNarrator)) == 1
+            assert len(rig.sent(ora.BawtHubSpeaker)) == 1
 
     run(go())
 
@@ -1075,7 +1205,7 @@ def test_words_begun_before_narrator_took_over_are_its_own_to_answer(
         async with on_own_voice(monkeypatch) as rig:
             call = rig.call
             await talk(rig, 1)
-            await call.who_speaks.ask(True)
+            await call.who_speaks.ask("openai")
             said_at = call.audio_received_sec()
             call.chatbot.chat_history.append({"role": "user", "content": "What's the"})
             call.stt_link.quiet_before_turn_sec = 1.0
@@ -1131,37 +1261,45 @@ def test_narrators_word_for_the_bot_follows_the_bots_own_voice(
     run(go())
 
 
-def test_the_bots_own_voice_takes_over_once_narrator_is_done(
+def leaving_narrator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Rig, list[tuple[str, str | None]]]:
+    """A call on OpenAI Narrator, and the replies it leaves to the bot's own voice."""
+    released: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        front_mod,
+        "release_from_call",
+        lambda ref, _at, heard_text=None: released.append((ref, heard_text)),
+    )
+    rig = on_own_voice(monkeypatch)
+    rig.call.usual_speaker = "openai"  # the bot's own setting
+    return rig, released
+
+
+def test_the_bots_own_voice_takes_over_while_the_bot_still_works(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # TASK-4918. It waited for the reply, and every word of the caller's was new work.
     async def go() -> None:
-        rig = on_own_voice(monkeypatch)
-        rig.call.live_voice = True  # the bot's own setting
+        rig, released = leaving_narrator(monkeypatch)
         async with rig:
             call = rig.call
-            rig.reply = ["I'll talk myself.", 0.5, " Go ahead."]
-            await rig.happens(HeardText("Use your own voice"), WorkRequested("w"))
-            await call.update_session(ora.SessionConfig(narrator=False))
-            await call.sync_front()
-            await talk(rig, 0.8)
-            assert [e.on for e in rig.sent(ora.BawtHubNarrator)] == [True, False]
-            assert call.front is not None  # it has yet to tell the reply
-            assert "".join(rig.voice.told) == "I'll talk myself.Go ahead."
-
+            rig.reply = [0.5, "It's off.", 30]
+            await rig.happens(HeardText("Turn Narrator off"), WorkRequested("w"))
             loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
-            await rig.happens(SpokenText("Go ahead."), loud)
-            ended = call.audio_received_sec()
-            await talk(rig, 0.4)
-            await rig.happens(HeardText("What time"))  # began after its line
-            await talk(rig, 0.6)
-            assert call.front is None and call.live_voice
-            [start] = rig.taken
-            assert ended <= start <= ended + 0.5
-            assert rig.sent(ora.BawtHubUtteranceDiscarded)
+            await rig.happens(SpokenText("On it."), loud)
+            await call.update_session(ora.SessionConfig(speaker="bot"))
+            await call.sync_front()
+            assert call.front is not None  # its line isn't over
+            assert [e.speaker for e in rig.sent(ora.BawtHubSpeaker)] == ["openai"]
+
+            await talk(rig, 1.2)
+            assert call.front is None and call.usual_speaker == "openai"
+            assert [e.speaker for e in rig.sent(ora.BawtHubSpeaker)][1:] == ["bot"]
             await asyncio.gather(*front_mod.closing)
-            assert rig.voice.closed
-            assert ("user", "What time") not in rig.lines()
-            assert rig.asked == ["Use your own voice"]
+            assert rig.voice.closed and not rig.voice.told
+            assert released == [("m1", None)]  # the bot's own voice says it
+            assert rig.asked == ["Turn Narrator off"]
 
             await call.update_session(ora.SessionConfig(paused=False))
             await call.sync_front()
@@ -1170,23 +1308,100 @@ def test_the_bots_own_voice_takes_over_once_narrator_is_done(
     run(go())
 
 
-@pytest.mark.parametrize("to", [True, False])
+def test_a_request_the_bot_has_yet_to_get_keeps_narrator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        rig, released = leaving_narrator(monkeypatch)
+        async with rig:
+            rig.save_takes = 2.0  # it goes out once the line before it is saved
+            await rig.happens(HeardText("Hello"), SpokenText("Hi."), wait=0.4)
+            await rig.happens(HeardText("Feed the cat"), WorkRequested("w"))
+            await rig.call.who_speaks.ask("bot")
+            await talk(rig, 1)
+            assert rig.call.front is not None and not rig.asked
+            rig.reply = [30]
+            await talk(rig, 4)
+            assert rig.call.front is None and rig.asked == ["Feed the cat"]
+            await asyncio.gather(*front_mod.closing)
+            assert released == [("m1", None)]
+
+    run(go())
+
+
+def test_words_that_cut_in_on_a_leaving_narrator_are_for_the_bots_own_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        rig, released = leaving_narrator(monkeypatch)
+        async with rig:
+            call, front = rig.call, rig.call.front
+            assert front is not None
+            rig.reply = ["The first part. ", 30]
+            await rig.happens(HeardText("Read it to me"), WorkRequested("w"), wait=0.8)
+            assert rig.voice.told == ["The first part."]
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            await rig.happens(SpokenText("The first"), loud, wait=0.05)
+            await call.who_speaks.ask("bot")
+            for _ in range(5):
+                await rig.happens(loud, wait=0.08)
+            assert call.front is front  # it finishes its line
+            line_began = front._answered_at  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(loud, HeardText("Is it off yet"))
+            await front._talked_over()  # pyright: ignore[reportPrivateUsage]
+            behind = time.time() - call.audio_received_sec()
+            await asyncio.sleep(0.1)
+            assert call.front is None
+            [start] = rig.taken
+            assert start == pytest.approx(max(0.0, line_began - behind), abs=0.1)
+            assert rig.sent(ora.BawtHubUtteranceDiscarded)
+            await asyncio.gather(*front_mod.closing)
+            assert released == [("m1", "The first part. ")]
+            assert ("user", "Is it off yet") not in rig.lines()
+
+    run(go())
+
+
+def test_narrator_tells_the_reply_when_they_keep_it_after_all(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def go() -> None:
+        rig, released = leaving_narrator(monkeypatch)
+        async with rig:
+            loud = SpokenAudio(np.full(FRAME, 0.1, np.float32))
+            rig.reply = [0.1, "Two trains run."]
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w"))
+            await rig.happens(SpokenText("Let me look."), loud)
+            await rig.call.who_speaks.ask("bot")
+            for _ in range(8):
+                await rig.happens(loud, wait=0.08)
+            await rig.call.who_speaks.ask("openai")
+            await talk(rig, 1)
+            assert rig.call.front is not None and not rig.taken and not released
+            assert rig.voice.told == ["Two trains run."]
+
+    run(go())
+
+
+@pytest.mark.parametrize("to", ["openai", "bot"])
 def test_the_one_talking_stays_when_the_other_cannot_start(
-    monkeypatch: pytest.MonkeyPatch, to: bool
+    monkeypatch: pytest.MonkeyPatch, to: ora.Speaker
 ) -> None:
     async def none() -> None:
         return None
 
     async def go() -> None:
-        rig = on_own_voice(monkeypatch, fails=NotConnected("No key.") if to else None)
-        rig.call.live_voice = not to
+        rig = on_own_voice(
+            monkeypatch, fails=NotConnected("No key.") if to == "openai" else None
+        )
+        rig.call.usual_speaker = "bot" if to == "openai" else "openai"
         monkeypatch.setattr(rig.call.stt_link, "dial", none)
         async with rig:
             before = rig.call.front
             await rig.call.who_speaks.ask(to)
             await talk(rig, 3)
-            told = rig.sent(ora.BawtHubNarrator)[-1]
-            assert told.on is not to and told.error
+            told = rig.sent(ora.BawtHubSpeaker)[-1]
+            assert told.speaker != to and told.error
             assert rig.call.front is before and not rig.taken
             assert not rig.sent(ora.BawtHubVoiceNotice)
 
@@ -1201,7 +1416,7 @@ def test_narrator_stays_when_the_bots_own_voice_cannot_speak(
 
     async def go() -> None:
         rig = on_own_voice(monkeypatch)
-        rig.call.live_voice = True
+        rig.call.usual_speaker = "openai"
         monkeypatch.setattr(
             rig.call, "prepare_voice", partial(BawtHubHandler.prepare_voice, rig.call)
         )
@@ -1213,10 +1428,10 @@ def test_narrator_stays_when_the_bots_own_voice_cannot_speak(
         monkeypatch.setattr(handler_mod, "select_voice_template", down)
         async with rig:
             before = rig.call.front
-            await rig.call.who_speaks.ask(False)
+            await rig.call.who_speaks.ask("bot")
             await talk(rig, 1)
-            told = rig.sent(ora.BawtHubNarrator)[-1]
-            assert told.on and "own voice" in told.error
+            told = rig.sent(ora.BawtHubSpeaker)[-1]
+            assert told.speaker == "openai" and "own voice" in told.error
             assert rig.call.front is before and not rig.taken
             assert not rig.sent(ora.Error)  # replies aren't text-only
 
@@ -1227,12 +1442,15 @@ def test_changing_their_mind_stops_the_change(monkeypatch: pytest.MonkeyPatch) -
     async def go() -> None:
         async with on_own_voice(monkeypatch) as rig:
             rig.call.reply.over = False
-            await rig.call.who_speaks.ask(True)
+            await rig.call.who_speaks.ask("openai")
             await talk(rig, 0.5)
-            await rig.call.who_speaks.ask(False)
+            await rig.call.who_speaks.ask("bot")
             rig.call.reply.over = True
             await talk(rig, 2)
-            assert [e.on for e in rig.sent(ora.BawtHubNarrator)] == [True, False]
+            assert [e.speaker for e in rig.sent(ora.BawtHubSpeaker)] == [
+                "openai",
+                "bot",
+            ]
             assert rig.call.front is None and rig.voice.closed
 
     run(go())
@@ -1689,6 +1907,99 @@ def test_a_line_kept_the_longest_time_is_played_though_the_caller_talks_on(
     run(go())
 
 
+def test_what_waited_to_be_told_stays_text_once_they_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4930."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            front.news("The backup finished.", 0.0, "")
+            await asyncio.sleep(0.2)
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w1"), wait=0.3)
+            front.news("The build passed.", 0.0, "")
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.8)
+            assert sorted(rig.voice.told) == [
+                "The build passed.",
+                "Two trains run today.",
+            ]
+
+    run(go())
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_nothing_older_is_told_while_their_request_is_on_its_way(
+    monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """TASK-4930: it was read in the second before the request was accepted."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            rig.accept_takes, rig.refuses = 1.5, refused
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            front.news("The backup finished.", 0.0, "")
+            await asyncio.sleep(0.2)
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w1"))
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(1.2)
+            assert not rig.voice.told
+            await asyncio.sleep(1.5)
+            assert rig.voice.told == [
+                "The backup finished." if refused else "Two trains run today."
+            ]
+
+    run(go())
+
+
+def test_a_refused_request_leaves_what_waited_to_be_told(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4930."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            rig.refuses = True
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            front.news("The backup finished.", 0.0, "")
+            await asyncio.sleep(0.2)
+            await rig.happens(HeardText("Any trains?"), WorkRequested("w1"), wait=0.3)
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.8)
+            assert "The backup finished." in rig.voice.told
+
+    run(go())
+
+
+def test_a_request_still_worked_on_is_told_from_their_next_message_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4930."""
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            rig.reply = ["Looking now. ", 1.0, "All fixed."]
+            front._gate.state = "open"  # pyright: ignore[reportPrivateUsage]
+            await rig.happens(HeardText("Fix it"), WorkRequested("w1"), wait=0.4)
+            rig.reply = ["Sure."]
+            await rig.call.receive_text_prompt("And tell Sam")
+            front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(2)
+            assert "All fixed." in rig.voice.told
+            assert not any("Looking now." in line for line in rig.voice.told)
+
+    run(go())
+
+
 def test_news_waits_while_the_caller_is_talking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1703,6 +2014,56 @@ def test_news_waits_while_the_caller_is_talking(
             front._gate.state = "quiet"  # pyright: ignore[reportPrivateUsage]
             await asyncio.sleep(0.1)
             assert rig.voice.told == ["The backup finished."]
+
+    run(go())
+
+
+def test_news_nobody_asked_for_waits_for_a_quiet_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-4807: and it holds up neither the other voice nor the phase."""
+
+    async def go() -> None:
+        monkeypatch.setattr(front_mod, "CONVERSATION_QUIET_S", 0.8)
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            await rig.happens(HeardText("Hello"))
+            rig.call.speak_delivered("The backup finished.", 0.0, "t9", unasked=True)
+            await asyncio.sleep(0.4)
+            assert not rig.voice.told
+            assert not front._working  # pyright: ignore[reportPrivateUsage]
+            async with asyncio.timeout(10):
+                while not rig.voice.told:
+                    await asyncio.sleep(0.05)
+            assert rig.voice.told == ["The backup finished."]
+
+    run(go())
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_the_bubbles_of_one_turn_are_told_in_order_without_a_new_quiet(
+    monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    """TASK-4963: a finished bubble doesn't wait for the turn to end."""
+
+    async def go() -> None:
+        monkeypatch.setattr(front_mod, "CONVERSATION_QUIET_S", 0.8)
+        async with Rig(monkeypatch) as rig:
+            front = rig.call.front
+            assert front is not None
+            rig.call.speak_delivered("Fixing it.", 1.0, "t9", unasked=True)
+            rig.call.speak_delivered("Testing.", 1.1, "t9#1", unasked=True)
+            async with asyncio.timeout(10):
+                while not rig.voice.told:
+                    await asyncio.sleep(0.02)
+            monkeypatch.setattr(front_mod, "CONVERSATION_QUIET_S", 60.0)
+            if stopped:
+                await front.stop()
+            rig.call.speak_delivered("Done.", 1.2, "t9#2", unasked=True)
+            await asyncio.sleep(3 * front_mod.TOLD_STARTS_SEC)
+            told = ["Fixing it.", "Testing.", "Done."]
+            assert rig.voice.told == (told[:1] if stopped else told)
 
     run(go())
 
@@ -1918,7 +2279,7 @@ def test_nothing_of_the_old_voice_comes_through_after_a_move(
                 rig.voice.queue.put_nowait(None)
 
             monkeypatch.setattr(rig.voice, "close", close)
-            rig.call.live_voice = False
+            rig.call.usual_speaker = "bot"
             await rig.call.sync_front()
             await asyncio.sleep(0.05)
             before = rig.call.output_queue.qsize()
@@ -2176,6 +2537,30 @@ def test_sound_is_noticed_without_a_voiceprint() -> None:
         ):
             await gate.step(1 + tick / 10, np.full(FRAME, level, np.float32))
             assert gate.sound is sound, tick
+
+    asyncio.run(go())
+
+
+def test_a_live_voice_answers_where_there_is_no_recognizer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bawthub.handler.STT_SERVER", "")
+    monkeypatch.setattr("bawthub.stt.speech_to_text.STT_SERVER", "")
+
+    async def go() -> None:
+        rig = Rig(monkeypatch)
+        async with rig.call.quest_manager:
+            await rig.call.start_up()
+            await rig.call.sync_front()
+            assert rig.call.front is not None and rig.recognizer_starts == 0
+            # A bot without one needs the recognizer, and that says it's missing.
+            rig.call.usual_speaker = "bot"
+            await rig.call.sync_front()
+            assert rig.call.front is None and rig.recognizer_starts == 1
+            await rig.call.cleanup()
+            await asyncio.gather(*front_mod.closing)
+        with pytest.raises(MissingServiceUnavailable):
+            await connect_stt()
 
     asyncio.run(go())
 

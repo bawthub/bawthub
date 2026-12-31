@@ -137,6 +137,11 @@
   gap: 10px;
 }
 
+.retro .overTime {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+
 .retro .viz .line small {
   white-space: nowrap;
 }
@@ -402,9 +407,7 @@
 
 .retro .cols {
   position: sticky;
-  /* The page scrolls under the app's bars, so stop below them (DashboardLayout's sum), and follow the
-     phone tabs up as they slide away. */
-  top: calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + max(var(--app-secondary-nav-height, 0px) - var(--mobile-chrome-offset, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px));
+  top: var(--app-bars-bottom, 0px);
   z-index: 2;
   background: #0d1931;
 }
@@ -714,6 +717,9 @@
   }
   .retro .costcard {
     grid-row: auto;
+  }
+  .retro .overTime {
+    grid-row: 2;
   }
   .retro .viz {
     gap: 6px;

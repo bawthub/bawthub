@@ -9,15 +9,16 @@ import { setRequestUser, type UserVia } from "../lib/identity/requestUser";
 import { createServiceAuth } from "../middleware/serviceAuth";
 import { routeGuard } from "../middleware/routeGuard";
 import { createComputerAccessRoutes } from "./computer-access";
+import type { ComputerHost } from "@/lib/computerAccess";
 
 const waiting = [{ botId: "jo", userId: "operator-1", turnId: "t1", task: "TASK-9", messageId: "m1" }];
 const PATH = "/api/computer-access";
 const state = (allowed: boolean): LlmServiceReply => ({ status: 200, body: {
-  allowed, changed_at: null, changed_by: null,
+  allowed, changed_at: null, changed_by: null, decided: allowed,
   requests: allowed ? [] : [{ bot_id: "jo", user_id: "operator-1", turn_id: "t1", task: "TASK-9", message_id: "m1" }],
 } });
 
-function fixture(via: UserVia = "proxy", reply?: () => Promise<LlmServiceReply>) {
+function fixture(via: UserVia = "proxy", reply?: () => Promise<LlmServiceReply>, fallback: ComputerHost | null = null) {
   const calls: { allowed: boolean; actor: string }[] = [];
   const dismissed: [turnId: string, actor: string][] = [];
   const app = new Hono<AppEnv>();
@@ -38,7 +39,7 @@ function fixture(via: UserVia = "proxy", reply?: () => Promise<LlmServiceReply>)
       dismissed.push([turnId, actor]);
       return { status: 200, body: { ...state(false).body as object, dismissed: turnId === "t1" } };
     },
-  }));
+  }, fallback));
   const put = (body: unknown, headers: Record<string, string> = {}) => app.request(PATH, {
     method: "PUT", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
   });
@@ -51,13 +52,33 @@ function fixture(via: UserVia = "proxy", reply?: () => Promise<LlmServiceReply>)
 test("anyone here can read it; only a signed-in person is told they may change it", async () => {
   const res = await fixture().app.request(PATH);
   assert.equal(res.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await res.json(), { allowed: false, requests: waiting, canManage: true });
-  assert.deepEqual(await (await fixture("picker").app.request(PATH)).json(), { allowed: false, requests: waiting, canManage: false });
+  assert.deepEqual(await res.json(), { allowed: false, decided: false, requests: waiting, canManage: true });
+  assert.deepEqual(await (await fixture("picker").app.request(PATH)).json(), { allowed: false, decided: false, requests: waiting, canManage: false });
+});
+
+test("the read says what bots would sign in to, and drops what it doesn't know", async () => {
+  const host = async (raw: unknown) => {
+    const { app } = fixture("proxy", async () => ({ status: 200, body: { ...state(false).body as object, host: raw } }));
+    return (await (await app.request(PATH)).json() as { host?: unknown }).host;
+  };
+  assert.deepEqual(await host({ system: "windows", computer: "OFFICE-PC", account: "alex" }), { system: "windows", computer: "OFFICE-PC", account: "alex" });
+  assert.deepEqual(await host({ system: "mac", computer: null, account: "" }), { system: "mac", computer: null, account: null });
+  assert.equal(await host({ system: "plan9" }), undefined);
+});
+
+test("on Windows a read that can't name the computer still says it is Windows", async () => {
+  const windows: ComputerHost = { system: "windows", computer: null, account: null };
+  const older = fixture("proxy", undefined, windows);
+  assert.deepEqual((await (await older.app.request(PATH)).json() as { host?: unknown }).host, windows);
+  assert.equal("host" in (await (await older.put({ allowed: true })).json() as object), false, "a change keeps the name already read");
+  const named = { system: "windows", computer: "OFFICE-PC", account: "alex" };
+  const newer = fixture("proxy", async () => ({ status: 200, body: { ...state(false).body as object, host: named } }), windows);
+  assert.deepEqual((await (await newer.app.request(PATH)).json() as { host?: unknown }).host, named);
 });
 
 test("a signed-in person's change is saved under their name", async () => {
   const { put, calls } = fixture();
-  assert.deepEqual(await (await put({ allowed: true })).json(), { allowed: true, requests: [], canManage: true });
+  assert.deepEqual(await (await put({ allowed: true })).json(), { allowed: true, decided: true, requests: [], canManage: true });
   assert.deepEqual(calls, [{ allowed: true, actor: "operator-1" }]);
 });
 
@@ -89,7 +110,7 @@ test("not now is recorded for the person who pressed it, never for a bot", async
 
 test("not now says whether it put anything off", async () => {
   for (const [turnId, dismissed] of [["t1", true], ["gone", false]] as const) {
-    assert.deepEqual(await (await fixture().notNow({ turnId })).json(), { allowed: false, requests: waiting, canManage: true, dismissed });
+    assert.deepEqual(await (await fixture().notNow({ turnId })).json(), { allowed: false, decided: false, requests: waiting, canManage: true, dismissed });
   }
 });
 

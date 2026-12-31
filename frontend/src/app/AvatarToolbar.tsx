@@ -6,6 +6,7 @@ import {
   ScrollText,
   SlidersVertical,
   Pencil,
+  Pin,
   Check,
   X,
   Loader2,
@@ -27,7 +28,14 @@ import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { useAvatarStore } from "./useAvatarStore";
 import { useBesideBotStrip } from "@/app/(app)/botStrip";
 import { useMoreRoom } from "./system/opsStripVisibility";
-import { useBotBySlug } from "@/lib/useBots";
+import { useBotBySlug, type BotRecord } from "@/lib/useBots";
+import { avatarWearers } from "@/lib/avatarPins";
+import { getPalette } from "@/lib/botColorUtils";
+import { BotChip } from "@/lib/bots/BotChip";
+import { useBotColors } from "@/lib/bots/useBotColors";
+import { Button } from "@/lib/ui";
+import { AvatarThumb, modelPhotoUrl } from "./avatar/AvatarThumb";
+import type { BotAvatar } from "./avatar/useBotAvatar";
 import { botVoice } from "./chat/voice/botVoice";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { useSpeakToggle } from "./chat/voice/useSpeakToggle";
@@ -48,28 +56,27 @@ interface ModelEntry {
   hasPhoto: boolean;
 }
 
-/** Derive the photo URL for a model path (must match API logic). */
-function modelPhotoUrl(modelPath: string): string {
-  const rel = modelPath.replace(/^\/models\//, "");
-  const noExt = rel.replace(/\.[^/.]+$/, "");
-  return `/model-photos/${noExt.replace(/\//g, "__")}.jpg`;
-}
-
 function ModelCard({
   model,
   active,
+  isDefault,
+  wearers,
   onSelect,
   onRename,
 }: {
   model: ModelEntry;
   active: boolean;
+  /** What a bot with nothing pinned wears. */
+  isDefault: boolean;
+  /** The bots wearing it. */
+  wearers: readonly BotRecord[];
   onSelect: () => void;
   onRename: () => void;
 }) {
   const version = useAvatarStore((s) => s.photoVersions[model.path]);
   const hasKnownPhoto = model.hasPhoto || version !== undefined;
   const [photoOk, setPhotoOk] = useState(hasKnownPhoto);
-  const ext = model.path.split(".").pop()?.toUpperCase() ?? "";
+  const colors = useBotColors();
   const baseUrl = modelPhotoUrl(model.path);
   const photoSrc = version ? `${baseUrl}?v=${version}` : baseUrl;
 
@@ -87,7 +94,8 @@ function ModelCard({
     <div className="relative group">
       <button
         onClick={onSelect}
-        className={`w-full flex flex-col rounded-xl overflow-hidden border transition-all ${
+        aria-pressed={active}
+        className={`h-full w-full flex flex-col rounded-xl overflow-hidden border transition-all ${
           active
             ? "border-cyan-400/60 shadow-lg shadow-cyan-500/20"
             : "border-white/10 hover:border-white/30"
@@ -110,13 +118,24 @@ function ModelCard({
             </div>
           )}
           {active && (
-            <div className="absolute inset-0 ring-2 ring-inset ring-cyan-400/50 rounded-xl pointer-events-none" />
+            <>
+              <div className="absolute inset-0 ring-2 ring-inset ring-cyan-400/50 rounded-xl pointer-events-none" />
+              <span className="absolute left-1.5 top-1.5 rounded-full border border-cyan-300 bg-cyan-900 p-0.5 text-cyan-100"><Check aria-hidden className="h-3 w-3" /></span>
+            </>
           )}
         </div>
         {/* Name bar */}
-        <div className={`px-2 py-1.5 ${active ? "bg-cyan-500/20" : "bg-black/40"}`}>
-          <p className="text-caption font-medium truncate text-left text-white/80">{model.name}</p>
-          <p className="text-caption font-mono text-white/25 text-left">{ext}</p>
+        <div className={`flex-1 px-2 py-1.5 text-left text-caption ${active ? "bg-cyan-500/20" : "bg-black/40"}`}>
+          <p title={model.name} className="font-medium truncate text-white/80">{model.name}</p>
+          {isDefault && <p className="text-cyan-200/90">Default</p>}
+          <div title={wearers.map((bot) => bot.name).join(", ") || undefined} className="mt-0.5 flex flex-col items-start gap-0.5 text-white/65">
+            {wearers.slice(0, WEARERS_SHOWN).map((bot) => (
+              <BotChip key={bot.slug} name={bot.name} avatar={bot.avatar} avatarRender={bot.avatar_render}
+                palette={getPalette(colors, bot.display_color ?? bot.color)} size="xs" variant="plain" uppercase={false} truncateName />
+            ))}
+            {wearers.length > WEARERS_SHOWN && <span>+{wearers.length - WEARERS_SHOWN} more</span>}
+            {!wearers.length && <span>Not assigned</span>}
+          </div>
         </div>
       </button>
       {/* Rename button */}
@@ -133,7 +152,14 @@ function ModelCard({
   );
 }
 
+/** Bots named on a card before it counts the rest. */
+const WEARERS_SHOWN = 2;
+
 function ModelPickerDropdown({
+  avatar,
+  bots,
+  botSlug,
+  botName,
   models,
   currentPath,
   onModelSwitch,
@@ -141,6 +167,11 @@ function ModelPickerDropdown({
   onModelRenamed,
   triggerRef,
 }: {
+  avatar: BotAvatar;
+  bots: readonly BotRecord[];
+  /** The bot being dressed; "" when there is none, so nothing can be pinned. */
+  botSlug: string;
+  botName: string;
   models: ModelEntry[];
   currentPath: string;
   onModelSwitch: (path: string) => void;
@@ -183,6 +214,8 @@ function ModelPickerDropdown({
   const filtered = search
     ? models.filter((m) => m.name.toLowerCase().includes(search.toLowerCase()))
     : models;
+  const { pins, pin, trying, defaultPath } = avatar;
+  const nameOf = (path: string) => models.find((m) => m.path === path)?.name ?? path.split("/").pop() ?? path;
 
   return (
     <div
@@ -191,6 +224,17 @@ function ModelPickerDropdown({
       className="absolute top-full inset-x-3 -mt-1 max-w-[420px] rounded-xl border border-white/15 bg-black/85 backdrop-blur-xl shadow-2xl shadow-black/50 z-50 overflow-hidden"
     >
       <div className="p-2 border-b border-white/10">
+        <div className="mb-2 px-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="min-w-0 truncate text-body font-semibold text-white">Avatar for {botName}</h2>
+            <button type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 hover:bg-white/10 hover:text-white pointer-coarse:h-11 pointer-coarse:w-11">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <p className="text-label leading-snug text-slate-300">
+            {pin ? `Pinned: ${nameOf(pin)}. Try another without changing the default.` : "Choosing here changes the default for every unpinned bot."}
+          </p>
+        </div>
         <input
           type="text"
           placeholder="Search models…"
@@ -227,7 +271,7 @@ function ModelPickerDropdown({
         </div>
       )}
 
-      <div className="max-h-[480px] overflow-y-auto p-2">
+      <div className="max-h-[min(480px,45dvh)] overflow-y-auto p-2">
         {filtered.length > 0 ? (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
             {filtered.map((m) => (
@@ -235,6 +279,8 @@ function ModelPickerDropdown({
                 key={m.path}
                 model={m}
                 active={m.path === currentPath}
+                isDefault={m.path === defaultPath}
+                wearers={avatarWearers(m.path, bots, pins, defaultPath, botSlug)}
                 onSelect={() => { onModelSwitch(m.path); onClose(); }}
                 onRename={() => { setEditingPath(m.path); setEditName(m.name); }}
               />
@@ -244,6 +290,20 @@ function ModelPickerDropdown({
           <p className="text-caption text-white/30 text-center py-6">No models found</p>
         )}
       </div>
+      {botSlug && (
+        <div className="flex flex-wrap gap-2 border-t border-white/10 p-2">
+          {(!pin || trying) && (
+            <Button variant="accent" className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11" onClick={() => { avatar.pinTo(currentPath); onClose(); }}>
+              <Pin aria-hidden className="h-3.5 w-3.5 shrink-0" />{pin ? `Keep for ${botName}` : `Pin ${nameOf(currentPath)} to ${botName}`}
+            </Button>
+          )}
+          {pin && (
+            <Button className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11" onClick={() => { avatar.unpin(); onClose(); }}>
+              Unpin · Use {nameOf(defaultPath)}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -407,6 +467,8 @@ export default function AvatarToolbar({
   models,
   currentModelPath,
   onModelSwitch,
+  avatar,
+  bots,
   onModelRenamed,
   presets,
   activePreset,
@@ -420,6 +482,7 @@ export default function AvatarToolbar({
   onTogglePose,
   clipBarOn = true,
   onToggleClipBar,
+  onModelPickerOpen,
 }: {
   /** Spans from the page's top to the toolbar's bottom, so its height says how much they cover. */
   barRef?: RefObject<HTMLDivElement | null>;
@@ -427,6 +490,9 @@ export default function AvatarToolbar({
   models: ModelEntry[];
   currentModelPath: string;
   onModelSwitch: (path: string) => void;
+  /** TASK-4741: what `speakBot` wears, and pinning it. */
+  avatar: BotAvatar;
+  bots: readonly BotRecord[];
   onModelRenamed?: (oldPath: string, newPath: string) => void;
   presets: Preset[];
   activePreset: Preset;
@@ -445,16 +511,16 @@ export default function AvatarToolbar({
   /** TASK-3653: the idle clip bar's on/off switch. */
   clipBarOn?: boolean;
   onToggleClipBar?: () => void;
+  /** The avatar list opened or closed. */
+  onModelPickerOpen?: (open: boolean) => void;
 }) {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  useLayoutEffect(() => onModelPickerOpen?.(modelPickerOpen), [modelPickerOpen, onModelPickerOpen]);
   // Open Feedback lifts the toolbar over the clip bar (z 49), as the model picker does.
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const currentModel = models.find((m) => m.path === currentModelPath);
-  const [thumbOk, setThumbOk] = useState(true);
-  const thumbKey = currentModelPath;
-  const [prevThumbKey, setPrevThumbKey] = useState(thumbKey);
-  if (prevThumbKey !== thumbKey) { setPrevThumbKey(thumbKey); setThumbOk(true); }
+  const pinned = !!avatar.pin && !avatar.trying;
 
   // TASK-3656: fold low-use buttons into ⋯ by measured fit, so Pose and Studio stay on screen.
   // Each resize restarts at nothing folded; the layout effect folds one more per pass until it fits.
@@ -564,16 +630,14 @@ export default function AvatarToolbar({
             title="Change avatar model"
             className="flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-white/12 bg-slate-900/70 pl-1 pr-2.5 text-body text-slate-200 backdrop-blur-md hover:bg-slate-900/90 group-data-[tight]/bar:gap-1 group-data-[tight]/bar:pr-1"
           >
-            {thumbOk ? (
-              <img
-                src={modelPhotoUrl(currentModelPath)}
-                alt=""
-                className="h-6 w-6 shrink-0 rounded-full object-cover object-top"
-                onError={() => setThumbOk(false)}
-              />
-            ) : (
-              <span className="h-6 w-6 shrink-0 rounded-full bg-gradient-to-br from-blue-600 to-indigo-900" />
-            )}
+            <span className="relative shrink-0">
+              <AvatarThumb path={currentModelPath} className="h-6 w-6 rounded-full" />
+              {pinned && (
+                <span role="img" aria-label="Pinned" className="absolute -bottom-1 -right-1 rounded-full border border-cyan-300/60 bg-cyan-950 p-0.5 text-cyan-100">
+                  <Pin aria-hidden className="h-2.5 w-2.5" />
+                </span>
+              )}
+            </span>
             <span className="truncate max-w-[7rem] group-data-[wide]/bar:max-w-[14rem] group-data-[tight]/bar:hidden">
               {botLabel}
               {currentModel ? <span className="hidden text-white/40 group-data-[wide]/bar:inline"> · {currentModel.name}</span> : null}
@@ -582,6 +646,10 @@ export default function AvatarToolbar({
           </button>
           {modelPickerOpen && (
             <ModelPickerDropdown
+              avatar={avatar}
+              bots={bots}
+              botSlug={speakBot}
+              botName={botLabel}
               models={models}
               currentPath={currentModelPath}
               onModelSwitch={onModelSwitch}

@@ -1,3 +1,4 @@
+import { SecretField } from "@/lib/ui/SecretField";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -103,7 +104,7 @@ function ProviderEditor({ settings, provider, onClose, onSaved }: {
           <input className={FIELD} value={clientId} maxLength={256} disabled={busy} autoComplete="off" onChange={(event) => setClientId(event.target.value)} />
         </label>
         <label className="block space-y-2"><span>Client secret{provider ? " (leave blank to keep the saved one)" : ""}</span>
-          <input className={FIELD} type="password" value={secret} disabled={busy} autoComplete="new-password" onChange={(event) => setSecret(event.target.value)} />
+          <SecretField className={FIELD} value={secret} disabled={busy} onChange={(event) => setSecret(event.target.value)} />
         </label>
         <div className="space-y-2">
           <p>Redirect URI to paste into the provider</p>

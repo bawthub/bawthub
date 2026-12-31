@@ -1,6 +1,6 @@
 /**
  * TASK-4073: whether bots may use the computer BawtHub runs on. A new install
- * starts with it off. BawtHub's /api/computer-access reads and sets it; every
+ * starts with it off, and only a person turns it on. BawtHub's /api/computer-access reads and sets it; every
  * change reaches open windows as a `computer_access_changed` event.
  */
 
@@ -18,8 +18,19 @@ export interface ComputerAccessRequest {
 /** Names the question inside its reply, for a link's `part` (llm-bawt's card links use it too). */
 export const ACCESS_PART = "computer-access";
 
+/** What bots sign in to. Unknown parts are null. */
+export interface ComputerHost {
+  system: "linux" | "mac" | "windows";
+  computer: string | null;
+  account: string | null;
+}
+
 export interface ComputerAccess {
   allowed: boolean;
+  /** A person has chosen, on or off. An older install is on without anyone having said so (TASK-4785). */
+  decided: boolean;
+  /** Only in the first read; a change or an event leaves it out. */
+  host?: ComputerHost;
   /** Empty while bots are allowed. */
   requests: ComputerAccessRequest[];
 }
@@ -34,9 +45,18 @@ export interface ComputerAccessView extends ComputerAccess {
 const PATH = "/api/computer-access";
 
 export function parseComputerAccess(raw: unknown): ComputerAccess | null {
-  const value = raw as { allowed?: unknown; requests?: unknown } | null;
+  const value = raw as { allowed?: unknown; decided?: unknown; requests?: unknown; host?: unknown } | null;
   if (!value || typeof value !== "object" || typeof value.allowed !== "boolean" || !Array.isArray(value.requests)) return null;
-  return { allowed: value.allowed, requests: value.requests.flatMap(parseRequest) };
+  const host = parseHost(value.host);
+  return { allowed: value.allowed, decided: value.decided !== false, requests: value.requests.flatMap(parseRequest), ...(host && { host }) };
+}
+
+function parseHost(raw: unknown): ComputerHost | null {
+  const value = raw as Record<string, unknown> | null | undefined;
+  const system = value?.system;
+  if (system !== "linux" && system !== "mac" && system !== "windows") return null;
+  const text = (part: unknown) => typeof part === "string" && part !== "" ? part : null;
+  return { system, computer: text(value?.computer), account: text(value?.account) };
 }
 
 /** llm-bawt's row, or the one BawtHub's route already parsed. */

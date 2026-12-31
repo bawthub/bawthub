@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lockedCoordinator, mainContact, proposeTeam, purposes, reportsTo, roleOf, startingCoordinator, suggestedEndpoints, teamFlow, withCoordinator, type TeamPreset } from "./teamPlan";
+import { assistantJob, lockedCoordinator, mainContact, proposeTeam, purposes, reportsTo, roleOf, startingCoordinator, suggestedEndpoints, teamFlow, withCoordinator, type TeamPreset } from "./teamPlan";
 
 // A catalog shaped like the stock pack: alphabetical, roles only in tags.
 const catalog: TeamPreset[] = [
@@ -121,4 +121,17 @@ test("the coordinator setup talks about is the checked one, else the one it woul
   assert.equal(startingCoordinator([], catalog)?.name, "Jo");
   assert.equal(startingCoordinator(["p/ada", "p/kit"], catalog)?.name, "Kit");
   assert.equal(startingCoordinator([], catalog.filter((p) => !p.coordinates)), null);
+});
+
+test("an assistant's abilities are promised only for bots setup creates (TASK-4906)", () => {
+  const job = "Your everyday helper: quick questions, writing and ideas.";
+  const roles = "Ed handles quick requests; Jo hands out tasks.";
+  const abilities = "can search the web and work inside BawtHub. Bots can use the computer’s files or run commands only if you allow computer access.";
+  const ed = { name: "Ed", action: "create" };
+  const jo = { name: "Jo", action: "create" };
+  assert.equal(assistantJob(ed, jo), `${job} ${roles} Both ${abilities}`);
+  assert.equal(assistantJob(ed, { ...jo, action: "skip" }), `${job} ${roles} Ed ${abilities}`, "an existing coordinator isn't compared");
+  assert.equal(assistantJob(ed, null), `${job} Ed ${abilities}`);
+  assert.equal(assistantJob({ name: "Ed" }, jo), `${job} ${roles} A new assistant ${abilities}`, "unchecked, it may already exist");
+  assert.equal(assistantJob({ ...ed, action: "skip" }, jo), job);
 });

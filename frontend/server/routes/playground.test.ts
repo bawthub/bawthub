@@ -182,7 +182,7 @@ test("the bell entry is fixed to the Playground page and keyed by artifact", () 
     title: "Vex sent you an artifact", message: "Sunset", link: "https://evil.example" });
   assert.ok(!("error" in parsed));
   assert.equal(parsed.turnId, `playground-${ID}`);
-  assert.equal(parsed.metadata.link, "/bots/playground");
+  assert.equal(parsed.metadata.link, "/media/playground");
   assert.equal(parsed.kind, "other");
   assert.equal(parsed.revision, 1);
   assert.ok("error" in parsePlaygroundNotification({ artifactId: "../x", botId: "vex", userId: "u", title: "t", message: "m" }));
@@ -224,7 +224,7 @@ test("list forwards view and search; state and delete forward with checks", asyn
   const approved = await approve({ revision: 3 });
   assert.equal(approved.response.status, 200);
   assert.ok(approved.seen[0].url.pathname.endsWith(`/v1/playground/${ID}/approve`));
-  assert.equal(approved.seen[0].init?.body, JSON.stringify({ revision: 3 }));
+  assert.equal(approved.seen[0].init?.body, JSON.stringify({ revision: 3, approved_by: "user" }));
   assert.deepEqual(doneItems, [["test-user", ID]], "its Look at lines are done; failing to drop them doesn't fail the approval");
   assert.equal((await approve({ revision: 2 })).response.status, 200);
   assert.equal(doneItems.length, 1, "approving an earlier version leaves the newer one waiting");

@@ -308,3 +308,15 @@ test("TASK-3229: stored identity-less unknown takes a resolved server sender", a
   const known = normalizeMessageAuthor({ entity_type: "bot", entity_id: "other-bot", display_name: "Other Bot" });
   assert.equal(mergeStoredMessageAuthor(known, sender), known);
 });
+
+test("TASK-4791: a stored reply becomes the app's when the server says so, never the other way", async () => {
+  const { BAWTHUB_AUTHOR, isBawthubLine, mergeStoredMessageAuthor } = await import("./messageAuthor");
+  const bot = normalizeMessageAuthor({ entity_type: "bot", entity_id: "sample", display_name: "Sample" });
+  const app = normalizeMessageAuthor({ entity_type: "system", entity_id: "bawthub", display_name: "BawtHub", color: "slate" });
+  assert.equal(mergeStoredMessageAuthor(bot, app), app);
+  assert.equal(mergeStoredMessageAuthor(app, bot), app);
+  assert.equal(mergeStoredMessageAuthor(BAWTHUB_AUTHOR, bot), bot, "a note made here gives way to the saved row");
+  assert.equal(mergeStoredMessageAuthor(BAWTHUB_AUTHOR, app), app);
+  assert.equal(mergeMessageAuthor(app, bot), app, "the chat's bot never repaints it");
+  assert.deepEqual([app, BAWTHUB_AUTHOR, bot].map(isBawthubLine), [true, true, false]);
+});

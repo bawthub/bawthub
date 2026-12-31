@@ -8,12 +8,18 @@ import type { ClipTuning, NowPlaying } from "@/lib/avatarClipTuning";
 import ClipReviewBar, { type BarOffset, type MyClipVote } from "./ClipReviewBar";
 import { chatUploadImage } from "@/lib/uploads";
 import { captureAvatarFrame, myVoteFromRow, type VoteRowLike } from "./clipShot";
-import { getActiveMotion, onClipHoldRequest, shownClips, subscribeActiveMotion, type ShownClips } from "./activeMotion";
+import { getActiveMotion, onClipHoldRequest, shownClips, subscribeActiveMotion, type ActiveMotion, type ShownClips } from "./activeMotion";
 import { clipOverrides } from "../clipEdit/clipOverrides";
 import { revertClipOverride } from "../clipEdit/clipEdit";
 import { canStepBack, heldClip, loopShowing, stepBack, stepForward, type Browse } from "./clipBrowse";
 import { PHONE_QUERY } from "./clipTransport";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
+
+/** Browsing that starts on `clipId`, any idle clip this body has. */
+function browseFrom({ motion: { review } }: ActiveMotion, clipId: string): Browse | null {
+  const history = review.idleHistory();
+  return loopShowing(history, [...history, ...review.idleClips()].find((c) => c.clipId === clipId) ?? { clipId, label: clipId });
+}
 
 /**
  * TASK-3589: the clip label wired to the motion driving the viewer. It
@@ -34,9 +40,11 @@ export default function ClipReview({ botSlug, top, position, boxHeight, onEdit, 
   const [shown, setShown] = useState<ShownClips>(() => shownClips(getActiveMotion()));
   // Browsing belongs to one motion; a new model starts fresh.
   const [browsing, setBrowsing] = useState<{ motion: unknown; b: Browse } | null>(null);
-  // A hold the motion let go of (its idle pack loaded late) ends the browsing too.
-  const browse = browsing && active && browsing.motion === active.motion
-    && active.motion.review.heldId === heldClip(browsing.b)?.clipId ? browsing.b : null;
+  // The motion says what is held. A hold it let go of (its idle pack loaded late) ends the browsing;
+  // one this bar didn't start (the bar was off, or the pose editor open) is taken over, so Play works.
+  const heldId = active?.motion.review.heldId ?? null;
+  const browse = !active || !heldId ? null
+    : browsing?.motion === active.motion && heldClip(browsing.b)?.clipId === heldId ? browsing.b : browseFrom(active, heldId);
   const setBrowse = useCallback((b: Browse | null) => setBrowsing(b && active ? { motion: active.motion, b } : null), [active]);
   /** The dialog held its clip (no browsing was going on), so closing it lets go. */
   const askHeld = useRef(false);
@@ -76,12 +84,16 @@ export default function ClipReview({ botSlug, top, position, boxHeight, onEdit, 
     return () => ctl.abort();
   }, [modelPath]);
   useEffect(() => {
-    askHeld.current = false;
     if (!active) return undefined;
     // The first frames settle what is showing; the motion reports every later change.
     const settle = requestAnimationFrame(() => setShown(shownClips(active)));
     const off = active.motion.review.onShownChange(() => setShown(shownClips(active)));
-    return () => { cancelAnimationFrame(settle); off(); };
+    return () => {
+      cancelAnimationFrame(settle); off();
+      // The bar went away with its form open: nothing else would let that clip go.
+      if (askHeld.current) active.motion.review.holdIdle(null);
+      askHeld.current = false;
+    };
   }, [active]);
 
   const history = active?.motion.review.idleHistory() ?? [];
@@ -104,9 +116,7 @@ export default function ClipReview({ botSlug, top, position, boxHeight, onEdit, 
   // TASK-3639: a row in the feedback history loops that clip (any idle clip the body has).
   useEffect(() => onClipHoldRequest((clipId) => {
     if (!active) return false;
-    const history = active.motion.review.idleHistory();
-    const known = [...history, ...active.motion.review.idleClips()].find((c) => c.clipId === clipId) ?? { clipId, label: clipId };
-    return go(loopShowing(history, known));
+    return go(browseFrom(active, clipId));
   }), [active, go]);
   const onResume = useCallback(() => {
     if (!active) return;
@@ -120,11 +130,12 @@ export default function ClipReview({ botSlug, top, position, boxHeight, onEdit, 
   const onAsking = useCallback((target: NowPlaying | null) => {
     if (!active) return;
     if (target && target.slot === "idle") {
-      if (!browse && active.motion.review.holdIdle(target.clipId)) askHeld.current = true;
+      if ((!browse || askHeld.current) && active.motion.review.holdIdle(target.clipId)) askHeld.current = true;
     } else if (askHeld.current) {
       askHeld.current = false;
       active.motion.review.holdIdle(null);
     }
+    setShown(shownClips(active));
   }, [active, browse]);
 
   const onVote = useCallback<React.ComponentProps<typeof ClipReviewBar>["onVote"]>(async (vote) => {

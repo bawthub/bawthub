@@ -8,9 +8,11 @@ import { createRoot } from "react-dom/client";
 import { emitAppEvent } from "@/lib/appEvents";
 import { PreferencesContext } from "@/lib/preferences";
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
+import type { Speaker } from "@/lib/wire/voice";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { answerCallSetting, CALL_SETTINGS, type CallSettingContext, type EarlierValues } from "./callSettingList";
 import CallSettingRequests from "./CallSettingRequests";
+import { noteSentHere } from "./voice/speakerClaims";
 
 const store = () => useVoiceCallControls.getState();
 const VOICES = [
@@ -94,34 +96,71 @@ test("another voice is one no other bot uses, or a shared one when all are taken
 });
 
 test("who speaks: Narrator, the bot itself, and why it can't be", async () => {
-  useVoiceCallControls.setState({ narrator: false });
+  useVoiceCallControls.setState({ speaker: "bot" });
   let refusal = "";
-  call = { ...call, setNarrator: async (on: boolean) => {
+  let kept = true;
+  call = { ...call, setSpeaker: async (speaker: Speaker) => {
     if (refusal) throw new Error(refusal);
-    useVoiceCallControls.setState({ narrator: on });
+    useVoiceCallControls.setState({ speaker });
+    return kept;
   } };
-  assert.deepEqual(await ask("voice_mode", "narrator").then((r) => [r.value, r.was, r.changed]), ["OpenAI Narrator", "Ada's own voice", true]);
-  for (const own of ["own", "your own voice", "back"]) {
+  assert.deepEqual(await ask("voice_mode", "narrator").then((r) => [r.value, r.was, r.changed]), ["Narrator", "Ada's own voice", true]);
+  assert.deepEqual(await ask("voice_mode", "openai narrator").then((r) => [r.value, r.was]), ["OpenAI Narrator", "Narrator"]);
+  await ask("voice_mode", "narrator");
+  for (const own of ["own", "your own voice", "normal"]) {
     assert.equal((await ask("voice_mode", own)).value, "Ada's own voice", own);
-    assert.equal((await ask("narrator", "on")).value, "OpenAI Narrator");
+    assert.equal((await ask("narrator", "openai")).value, "OpenAI Narrator");
   }
   refusal = "OpenAI Narrator can't start right now.";
-  useVoiceCallControls.setState({ narrator: false });
-  assert.match(String((await ask("voice_mode", "narrator")).error), /wasn't changed: OpenAI Narrator can't start/);
-  assert.equal(store().narrator, false);
+  useVoiceCallControls.setState({ speaker: "bot" });
+  assert.match(String((await ask("voice_mode", "openai")).error), /wasn't changed: OpenAI Narrator can't start/);
+  assert.equal(store().speaker, "bot");
+
+  refusal = "";
+  assert.match(String((await ask("voice_mode", "openai")).note), /once this reply is over.*Saved/);
+  kept = false;
+  assert.match(String((await ask("voice_mode", "own")).note), /Narrator is off for this call.*this call only/);
+});
+
+test("who speaks isn't reported as changed while the old voice goes on (TASK-4918)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useVoiceCallControls.setState({ speaker: "openai" });
+  call = { ...call, setSpeaker: () => new Promise<boolean>(() => {}) };
+  const answer = ask("voice_mode", "own");
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(8_000);
+  assert.equal((await answer).error, "I asked to switch voices, but I can't confirm the change yet.");
+});
+
+test("a switch that happened isn't denied while saving it is slow (TASK-4918)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useVoiceCallControls.setState({ speaker: "openai" });
+  call = { ...call, setSpeaker: (speaker: Speaker) => {
+    useVoiceCallControls.setState({ speaker });
+    return new Promise<boolean>(() => {});
+  } };
+  const answer = ask("voice_mode", "own");
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(8_000);
+  const { changed, value, note } = await answer;
+  assert.deepEqual([changed, value], [true, "Ada's own voice"]);
+  assert.equal(note, "Narrator is off for this call. I can't confirm yet whether that's saved for later calls.");
 });
 
 test("speed is this bot's own, and starts from its voice's", async () => {
-  assert.equal((await ask("speech_speed")).value, "Voice default (Normal)");
+  assert.equal((await ask("speech_speed")).value, "Default (1×)");
   assert.equal((await ask("speed", "down")).value, "0.9×");
   assert.equal(call.speed, 0.9);
   assert.equal((await ask("speech_speed", "1.3x")).value, "1.3×");
   assert.match(String((await ask("speech_speed", "7")).error), /0.8×, 0.9×, Normal/);
   assert.equal((await ask("speech_speed", "back")).value, "0.9×");
-  assert.equal((await ask("speech_speed", "default")).value, "Voice default (Normal)");
+  assert.equal((await ask("speech_speed", "default")).value, "Default (1×)");
+  assert.equal(call.speed, null);
+  call = { ...call, speed: 1.3 } as VoiceCallControls;
+  await ask("speech_speed", "back to default");
   assert.equal(call.speed, null);
   await ask("voice", "Amber Light");
-  assert.equal((await ask("speech_speed")).value, "Voice default (1.15×)");
+  assert.equal((await ask("speech_speed")).value, "Default (1.15×)");
   assert.equal((await ask("speech_speed", "up")).value, "1.2×", "a step from the voice's own");
   assert.equal((await ask("speech_speed", "normal")).value, "Normal");
   assert.equal(call.speed, 1);
@@ -231,5 +270,20 @@ test("TASK-4660: an action runs only when the user asked in this turn, or in a p
     assert.match(said(), /was stopped/);
     assert.deepEqual(posts.map((p) => p.claimed ?? "answer"), [true, "answer", true, "answer", true, "answer"]);
     useVoiceCallControls.setState({ callThread: null });
+  });
+});
+
+test("TASK-4913: an action asked for in a typed chat runs in the window that sent the message, call or not", async () => {
+  await mounted(true, async (posts, send) => {
+    noteSentHere("typed-here");
+    const ask = (message_id: string, user_wrote = true) => send({ action: "unpin_chat", user_wrote, message_id });
+    await ask("typed-elsewhere");
+    assert.equal(posts.length, 0);
+    await ask("typed-here");
+    await ask("typed-here", false); // private: its messages are never saved
+    assert.deepEqual(posts.map((p) => p.claimed ?? p.answer?.error), [true, "No chat is pinned.", true, "No chat is pinned."]);
+    useVoiceCallControls.setState({ localControls: call });
+    await ask("typed-elsewhere");
+    assert.equal(posts.length, 4, "the call's window leaves it to the one they wrote from");
   });
 });

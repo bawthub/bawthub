@@ -178,6 +178,24 @@ def test_word_with_no_recorded_input_is_let_in() -> None:
     assert gate.reference_db == pytest.approx(frame_level_db(loud))
 
 
+@pytest.mark.parametrize("margin_db", [15, 0])
+def test_a_word_made_up_from_silence_is_dropped(margin_db: float) -> None:
+    """TASK-4832: a silent mic's first word, "Thanks.", was sent as the caller's."""
+    gate = SpeakerLevelGate(margin_db=margin_db)
+    live = _Live(gate, np.zeros(6 * SR, dtype=np.float32))
+    assert not live.word(3.0)
+    assert gate.reference_db is None
+
+
+@pytest.mark.parametrize("late", [0.3, 1.0, 1.5])
+def test_a_quiet_first_word_is_kept_when_the_mic_mutes_after_it(late: float) -> None:
+    """TASK-4832: noise suppression can leave digital silence around soft speech."""
+    audio = np.zeros(6 * SR, dtype=np.float32)
+    audio[2 * SR : int(2.4 * SR)] = _speech_like(0.4, 10 ** (-60 / 20), 1)
+    live = _Live(SpeakerLevelGate(margin_db=15), audio)
+    assert live.word(2.4 + late)
+
+
 def test_sentence_final_word_reported_late_is_kept() -> None:
     """TASK-2865: the STT times a word up to ~0.35 s after its sound starts.
 

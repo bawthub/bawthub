@@ -1,19 +1,15 @@
 /**
  * TASK-3871: a `secret_show` tool call shown as a password card in chat.
- * React-free: recognize the call, read its receipt, and name what went wrong.
+ * React-free: recognize the call and read its receipt.
  * The receipt carries a name and a date only. The value is fetched on a tap
- * (`revealBotSecret`) and lives in the card's memory, nowhere else.
+ * (`useSecretReveal`) and lives in the card's memory, nowhere else.
  */
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { asRecord, finishedResult, mcpTool, str, toolArgs, unwrapToolResult } from "./toolResults/parse";
 import { normalizeToolName } from "./toolPresentation";
 import { BOT_SECRET_NAME } from "@/lib/botSecrets";
-import { RequestError } from "@/lib/requestError";
 
 export const isSecretShowName = mcpTool("secret_show");
-
-/** How long a shown value stays on screen. */
-export const SHOWN_MS = 30_000;
 
 export type SecretShow = {
   name: string;
@@ -78,18 +74,6 @@ export function asSecretShowCall(call: ToolActivityCall): ToolActivityCall {
   const { name, label, username } = receipt;
   const shown = { ...call, name: "mcp__bawthub__secret_show", arguments: { name, label, username }, result: JSON.stringify(receipt) };
   return secretShow(shown) ? shown : call;
-}
-
-export type SecretIssue = "expired" | "missing" | "signedOut" | "signInOff" | "notAdmin";
-
-/** The issue that replaces the rows; null for a failure worth another tap. */
-export function secretIssue(error: unknown, expiresAt: string | null): SecretIssue | null {
-  if (!(error instanceof RequestError)) return null;
-  if (error.status === 401) return "signedOut";
-  if (error.code === "sign_in_required") return "signInOff";
-  if (error.code === "admin_required" || error.code === "operator_required") return "notAdmin";
-  if (error.status === 404) return expiresAt ? "expired" : "missing";
-  return null;
 }
 
 /** Whether the store has already dropped the value. */

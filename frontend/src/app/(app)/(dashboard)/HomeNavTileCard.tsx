@@ -8,7 +8,6 @@ import type { MouseEvent, ReactNode } from "react";
 
 interface SharedProps {
   tile: ResolvedHomeTile;
-  compact?: boolean;
   isActive?: boolean;
   isDimmed?: boolean;
 }
@@ -19,12 +18,11 @@ type Props = SharedProps & (
 );
 
 export default function HomeNavTileCard(props: Props) {
-  const { tile, compact = false, isActive = false, isDimmed = false } = props;
+  const { tile, isActive = false, isDimmed = false } = props;
   const style = launcherStyleFor(tile.launcherStyle);
   const className = clsx(
-    "home-launcher__tile group relative flex w-full min-w-0 flex-col items-center justify-center rounded-2xl border bg-slate-900/60 px-3 py-4 backdrop-blur-sm transition-[transform,opacity,background-color,border-color,box-shadow] duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300",
+    "home-launcher__tile group relative w-full min-w-0 rounded-2xl border bg-slate-900/60 backdrop-blur-sm transition-[transform,opacity,background-color,border-color,box-shadow] duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300",
     tile.wide && "home-launcher__tile--wide",
-    compact && "home-launcher__tile--compact",
     isActive
       ? `scale-95 border-white/30 ${style.hoverGlow} brightness-110`
       : isDimmed
@@ -64,7 +62,7 @@ function tileContent(tile: ResolvedHomeTile, gradient: string, isActive: boolean
       <div
         aria-hidden="true"
         className={clsx(
-          "home-tile-emoji relative shrink-0 select-none text-5xl transition-transform duration-200 sm:text-6xl",
+          "home-tile-emoji relative shrink-0 select-none transition-transform duration-200",
           `tile-${tile.animationKey}`,
           isActive ? "scale-110" : "group-hover:scale-110 group-hover:-rotate-3",
         )}
@@ -72,14 +70,14 @@ function tileContent(tile: ResolvedHomeTile, gradient: string, isActive: boolean
       >
         {tile.emoji}
       </div>
-      <div className="home-launcher__copy relative min-w-0 text-center">
+      <div className="home-launcher__copy relative min-w-0">
         <p className={clsx(
-          "home-launcher__title mt-2 text-reading font-bold tracking-wide transition-colors duration-200 sm:text-title",
+          "home-launcher__title font-bold tracking-wide transition-colors duration-200",
           isActive ? "text-white" : "text-white/90 group-hover:text-white",
         )}>
           {tile.label}
         </p>
-        <p className="mt-1 text-caption leading-relaxed text-white/65 sm:text-label">
+        <p className="text-white/65">
           {tile.description}
         </p>
       </div>

@@ -5,7 +5,9 @@
  * store, no React.
  */
 import { failedTurnNote } from "@/lib/turnErrorText";
+import { BAWTHUB_AUTHOR } from "../messageAuthor";
 import type { Message } from "../messageTypes";
+import { isLiveVoiceLine } from "../narrator/narratorLine";
 
 /** One rule for "the user stopped this turn", shared by the live turn_complete
  * event (`end_reason`/`status`) and the persisted turn log (`status: aborted`). */
@@ -64,10 +66,10 @@ export function findTurnReply(messages: readonly Message[], keys: TurnReplyKeys)
   const prompt = messages.findIndex((m) => m.id === promptId);
   if (linked || prompt < 0) return linked;
   // Rows saved before replies named their prompt: the next one, up to the
-  // following user message.
+  // following user message. A Narrator line is nobody's reply (TASK-4833).
   for (const message of messages.slice(prompt + 1)) {
     if (message.role === "user") return undefined;
-    if (message.role === "assistant" && !message.replyToMessageId) return message;
+    if (message.role === "assistant" && !message.replyToMessageId && !isLiveVoiceLine(message.id)) return message;
   }
   return undefined;
 }
@@ -137,11 +139,14 @@ export function buildFailedTurnMessage(
   const note = failedTurnNote(failure.errorText);
   const reasoning = longer(copy?.reasoning, partialReasoning);
   const replyToMessageId = copy?.replyToMessageId ?? input.replyToMessageId;
+  // The server says whose its text is; a note made here is the app's.
+  const onlyNote = !failure.responseText?.trim() && !partialText && !reasoning && !copy?.content;
   return {
     id: copy?.id ?? (input.serverId || provisionalReplyId(input.turnId)),
     role: "assistant",
     content: (failure.responseText || "").trim() || [partialText, note].filter(Boolean).join("\n\n"),
     timestamp: copy?.timestamp ?? input.now(),
+    ...(onlyNote ? { author: BAWTHUB_AUTHOR } : {}),
     ...(replyToMessageId ? { replyToMessageId } : {}),
     ...(reasoning ? { reasoning } : {}),
   };

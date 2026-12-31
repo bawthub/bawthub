@@ -153,6 +153,23 @@ def test_every_tenant_service_clears_the_dns_search_domain_and_caps_its_logs(
     assert leaking == {}, (
         f"{label}: services that inherit the host search domain: {leaking}"
     )
+    # TASK-4888: a page that breaks out of the browser must not reach Redis,
+    # where a bot command could be forged, or the database.
+    on_tools = {name for name, svc in services.items() if "tools" in svc["networks"]}
+    callers = {
+        name
+        for name in services
+        if name in {"app", "frontend", "agent-bridge"} or name.startswith("house-")
+    }
+    assert on_tools == (_TOOLS | callers if _TOOLS <= set(services) else set()), label
+    for name, svc in services.items():
+        assert set(svc["networks"]) == (
+            {"tools"}
+            if name in _TOOLS
+            else {"default", "tools"}
+            if name in on_tools
+            else {"default"}
+        ), f"{label}: {name}"
     capped = {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}
     uncapped = [name for name, svc in services.items() if svc.get("logging") != capped]
     assert uncapped == [], f"{label}: services whose logs can fill the disk"

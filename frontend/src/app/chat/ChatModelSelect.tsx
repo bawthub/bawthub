@@ -7,16 +7,16 @@ import { useState } from "react";
 import { AddModelDialog } from "@/app/models/AddModelDialog";
 import { ModelSelect } from "@/app/models/ModelSelect";
 import { ProviderIcon } from "@/app/models/modelProviders";
-import { endpointAssignment, endpointScopeFor } from "@/app/models/endpointOptions";
+import { endpointScopeFor } from "@/app/models/endpointOptions";
 import { fetchModelEndpoints, useModelEndpoints } from "@/app/models/useModelEndpoints";
 import { isSelectable } from "@/app/models/endpointOptions";
 import { backendLabel } from "@/app/models/modelGrouping";
-import { toolsApi } from "@/app/tools/api";
 import type { ModelEndpoint } from "@/lib/api-types";
 import { useBotBySlug } from "@/lib/useBots";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useModels } from "@/lib/useModels";
 import { useHoldMenuLayout } from "./AnchoredChatActionsPanel";
+import { saveBotModel } from "./modelChoices";
 
 /**
  * The chat bot's model choice: its runtime's endpoints, grouped by route with
@@ -25,7 +25,7 @@ import { useHoldMenuLayout } from "./AnchoredChatActionsPanel";
  * save's own refusal (e.g. an unconnected provider) is returned as `error`.
  */
 function useChatModelChoice(botSlug: string) {
-  const { bot, invalidateBots } = useBotBySlug(botSlug);
+  const { bot } = useBotBySlug(botSlug);
   const { invalidateModels } = useModels();
   const queryClient = useQueryClient();
   const isAdmin = useIsAdmin();
@@ -44,10 +44,7 @@ function useChatModelChoice(botSlug: string) {
     setSaving(true);
     setError(null);
     try {
-      await toolsApi.patchBotProfile(botSlug, endpoint
-        ? endpointAssignment(endpoint, scope)
-        : { default_model: null, endpoint_id: null });
-      await invalidateBots();
+      await saveBotModel(queryClient, bot, endpoint);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Couldn't save the model change.");
     } finally {

@@ -11,6 +11,7 @@ import { useChatStore } from "./useChatStore";
 import { useAppStore } from "@/lib/useAppStore";
 import { restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "../voiceCallControls";
 import { callComposerFinal, callComposerKeepOnHangUp } from "../callComposer";
+import { absorbJoined } from "./turns/joinedMessages";
 import { useQueuedSteers } from "./turns/queuedSteers";
 
 const BOT = "sample-bot";
@@ -270,4 +271,33 @@ test("messages still uploading, or whose images were never stored, offer no Edit
   assert.equal(canEditQueued(message({ uploading: true })), false);
   assert.equal(canEditQueued(message({ imageDataUrls: ["data:image/png;base64,AA"] })), false);
   assert.equal(canEditQueued(message({ attachments: [{ assetId: "x", kind: "image", inline: true }] })), false);
+});
+
+for (const [name, place, repeat] of [["in a running turn", steer, false], ["as its own next turn", delivery, false],
+  ["as its own next turn, on a retry", delivery, true]] as const) {
+  test(`TASK-4901: Edit opens with what another window added to a message queued ${name}`, async () => {
+    useChatStore.getState().setMessages(BOT, [message()]); // this window hasn't heard of it
+    const row = { ok: true, user_text: "buy milk\n\nand eggs", user_attachments: [{ asset_id: "asset-9", mime_type: "image/png",
+      urls: { thumb: "/v1/uploads/asset-9/thumb", preview: "/v1/uploads/asset-9/preview", original: "/v1/uploads/asset-9" } }] };
+    answer = (url) => repeat && url.endsWith("/cancel")
+      ? json({ detail: "Delivery in state CANCELLED cannot be cancelled" }, 409) : json(row);
+    await startQueuedEdit(message(), BOT, USER, place);
+    assert.deepEqual([edit()?.phase, edit()?.text, edit()?.original], ["editing", row.user_text, row.user_text]);
+    await finishQueuedEdit(KEY);
+    assert.deepEqual(sent.map(({ text, assets }) => ({ text, assets })), [{ text: row.user_text, assets: ["asset-9"] }]);
+  });
+}
+
+test("TASK-4901: Edit opens with what joined the message meanwhile, and keeps what was said since", async () => {
+  const store = useChatStore.getState();
+  store.setMessages(BOT, [message()]);
+  let release: (r: Response) => void = () => {};
+  answer = (url) => (url.includes("cancel") ? new Promise((resolve) => { release = resolve; }) : json({}));
+  inCall();
+  const started = startQueuedEdit(message(), BOT, USER, steer);
+  queuedEditHears(BOT, "and jam");
+  absorbJoined(BOT, "m1", ["m2"], { content: "buy milk\n\nand eggs", attachments: [photo] });
+  release(json({ ok: true }));
+  await started;
+  assert.deepEqual([edit()?.phase, edit()?.text, edit()?.original, edit()?.attachments.length], ["editing", "buy milk\n\nand eggs and jam", "buy milk\n\nand eggs", 1]);
 });

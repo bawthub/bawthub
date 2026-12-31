@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { writeFile, mkdir, unlink, rmdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { unpinDeletedAvatar } from "../lib/avatarPins";
 import { prisma } from "../lib/prisma";
 import type { AppEnv } from "../lib/env";
 import { imageUploadLimit } from "../middleware/imageUploadLimit";
@@ -254,6 +255,7 @@ avatarRoutes.delete("/api/avatar/models", async (c) => {
     prisma.avatarClipOverride.deleteMany({ where: { modelPath } }),
     prisma.avatarClipTuning.deleteMany({ where: { modelPath } }),
   ]);
+  await unpinDeletedAvatar(modelPath);
 
   return c.json({ deleted: true, path: modelPath });
 });

@@ -1,11 +1,17 @@
+import { SecretField } from "@/lib/ui/SecretField";
 import { ExternalLink, Copy, Loader2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type ChangeEvent, type ReactNode } from "react";
 
 import BrowserOauthFlow from "@/app/providers/BrowserOauthFlow";
 import { useCliLogin, useDeviceLogin } from "@/app/providers/useProviderLogin";
 import { providersApi } from "@/app/providers/useProviders";
 import { PRIMARY, SECONDARY } from "@/app/start/styles";
 import { copyToClipboard } from "@/lib/clipboard";
+import { AddModelDialog } from "@/app/models/AddModelDialog";
+import { jobsThrough } from "@/app/start/installRows";
+import { JobModelPicker } from "@/app/tools/JobModelPicker";
+import { refreshJobModel, useJobModel } from "@/app/tools/jobModel";
+import { useQueryClient } from "@tanstack/react-query";
 import { Notice } from "@/lib/ui";
 import { CopyLine } from "@/lib/ui/CopyLine";
 import {
@@ -74,10 +80,13 @@ function ConnectField({ id, value, onChange, onConnect, busy, disabled, secret =
   action?: string;
 }) {
   const blocked = busy || disabled || !value.trim();
+  const box = {
+    id, placeholder, value, disabled: busy, className: FIELD,
+    onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
+  };
   return (
     <form className={FIELD_ROW} onSubmit={(event) => { event.preventDefault(); if (!blocked) onConnect(); }}>
-      <input id={id} type={secret ? "password" : "text"} autoComplete="off" spellCheck={false} placeholder={placeholder}
-        value={value} disabled={busy} onChange={(event) => onChange(event.target.value)} className={FIELD} />
+      {secret ? <SecretField {...box} /> : <input {...box} type="text" autoComplete="off" spellCheck={false} />}
       <button type="submit" disabled={blocked} className={PRIMARY}>{busy ? "Checking…" : action}</button>
     </form>
   );
@@ -338,8 +347,20 @@ export function LocalPanel({ provider, address, onConnected, problem, onUseAnywa
   );
 }
 
-/** Plans run chat only, so titles, summaries and memory search can get a key of their own. */
-export function SmallJobsCard({ text }: { text: string }) {
+/**
+ * Which model does titles, summaries and memory search, and how to change it.
+ * Plans run chat only, so without one these jobs can get a key of their own.
+ */
+export function SmallJobsCard({ text, expected }: {
+  /** Said while no model does these jobs. */
+  text: string;
+  /** The server found a model for them, so an empty setting is one not read yet. */
+  expected: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const jobs = useJobModel();
+  const [changing, setChanging] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -350,6 +371,7 @@ export function SmallJobsCard({ text }: { text: string }) {
     setProblem(null);
     try {
       const { background_model } = await providersApi.setApiKey("openrouter", key.trim());
+      await refreshJobModel(queryClient);
       setKey("");
       setOpen(false);
       setOutcome(background_model ? "On, using your OpenRouter key."
@@ -360,20 +382,44 @@ export function SmallJobsCard({ text }: { text: string }) {
       setSaving(false);
     }
   };
+  const change = async (endpoint: Parameters<typeof jobs.save>[0]) => {
+    setChanging(false);
+    setProblem(null);
+    try {
+      await jobs.save(endpoint);
+    } catch {
+      setProblem({ title: "That model wasn’t saved.", help: "Nothing changed. Try again in a minute." });
+    }
+  };
+  const model = jobs.endpoint;
+  const checking = !model && expected && (jobs.state === "loading" || jobs.checking);
+  const status = model ? `On. ${model.display_name} does these jobs, ${jobsThrough(model)}.`
+    : checking ? "Checking…" : outcome ?? (expected && jobs.state === "failed" ? "On." : text);
   return (
     <section className="rounded-lg border border-white/10 bg-white/[0.025] p-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 basis-full sm:flex-1 sm:basis-72">
-          <p className="text-body font-medium text-white/85">Optional: chat titles, summaries and memory search</p>
-          <p role="status" className="mt-0.5 text-body leading-6 text-white/60">{outcome ?? text}</p>
+          <p className="text-body font-medium text-white/85">{model || checking ? "Background jobs" : "Optional"}: chat titles, summaries and memory search</p>
+          <p role="status" className="mt-0.5 text-body leading-6 text-white/60">{status}</p>
         </div>
-        {!outcome && (
+        {model ? (
+          <button type="button" aria-haspopup="dialog" disabled={jobs.saving} onClick={() => setChanging(true)} className={SECONDARY}>Change</button>
+        ) : status === text && (
           <button type="button" aria-expanded={open} disabled={saving} onClick={() => setOpen(!open)} className={SECONDARY}>
             {open ? "Not now" : "Add one now"}
           </button>
         )}
       </div>
-      {open && (
+      {model && problem && <div className="mt-4"><ProblemBox problem={problem} /></div>}
+      {changing && <JobModelPicker jobs={jobs} onClose={() => setChanging(false)} onChange={(endpoint) => void change(endpoint)}
+        onAddModel={() => { setChanging(false); setBrowsing(true); }} />}
+      <AddModelDialog open={browsing} onClose={() => setBrowsing(false)} suggestedHarness="background"
+        suggestedAccessKey={model?.access_path_key} requireUsableRoute targetLabel="background jobs"
+        onAdded={async (alias, _endpoint, { access }) => {
+          await refreshJobModel(queryClient);
+          await change({ model_key: alias, access_path_key: access.key });
+        }} />
+      {open && !model && (
         <div className="mt-4 max-w-xl space-y-3 border-t border-white/10 pt-4 text-body">
           <p className="leading-6 text-white/65">
             An OpenRouter key works. It needs {COST.topUp} of credit, and these small jobs use very little of it.{" "}

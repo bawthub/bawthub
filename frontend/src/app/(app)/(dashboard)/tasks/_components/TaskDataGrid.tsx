@@ -25,6 +25,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import { BotAvatar } from "@/lib/bots/BotAvatar";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, STATUS_ORDER } from "@/app/tasks/taskStatus";
+import { TaskLabels } from "@/app/tasks/TaskLabels";
 import PriorityBadge from "./PriorityBadge";
 import AllTasksMobileList from "./AllTasksMobileList";
 import HighlightMatch from "./HighlightMatch";
@@ -193,6 +194,7 @@ function TaskTable({
                   <span className="truncate text-white/90">
                     <HighlightMatch text={task.title} query={searchQuery} />
                   </span>
+                  <TaskLabels labels={task.labels} max={2} oneLine className="max-w-1/2 shrink-0" />
                   {task.dependsOnIds.length > 0 && (
                     <span
                       className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-caption text-white/45"

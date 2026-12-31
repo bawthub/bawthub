@@ -14,6 +14,7 @@ import { ArrowLeft, ChevronDown, Loader2, Play, Plus, Square, X } from "lucide-r
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { PopupShell, Notice, useSaveSection } from "@/lib/ui";
+import { DefaultSpeedButton, SpeedRange } from "@/lib/ui/SpeedRange";
 import { useBackClosesViewer } from "@/lib/navigationGuard";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
 import { asSentence } from "@/lib/asSentence";
@@ -26,6 +27,7 @@ import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import LoadError from "../_components/LoadError";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import SectionHeader from "../settings/_components/SectionHeader";
+import { useDefaultSpeed } from "./defaultSpeed";
 import { createTtsSettingsApi, type MoshiVoiceConfig, type TtsVoice } from "./ttsSettingsApi";
 import {
   draftFromVoice, evenShares, mixId, mixWeights, rebalance, sameDraft, TWO_VOICE_SHARES, withoutVoice, type MixDraft,
@@ -95,12 +97,14 @@ export default function VoiceMixerPage() {
   const favorites = useVoiceFavorites();
   const panels = useVoicePanels();
   const nameOf = (id: string) => sources.find((v) => v.id === id)?.name ?? "Pick a voice";
-  // Sent with every clip: a new speed must not replay the kept one, and an unsaved mix has no other.
-  const speedOf = (id: string) => (voices ?? []).find((v) => v.id === id)?.config.speed;
+  const site = useDefaultSpeed();
+  const speedOf = (id: string) => (voices ?? []).find((v) => v.id === id)?.config.speed ?? null;
+  // Sent with every clip: a new speed must not replay the kept one.
+  const playedSpeed = (id: string) => speedOf(id) ?? site;
   const pathOf = (id: string) => sources.find((v) => v.id === id)?.config.path_on_server;
 
   const fresh = useCallback((): MixDraft => ({
-    id: "", name: "", parts: sources.slice(0, 2).map((v, i) => ({ voiceId: v.id, share: evenShares(2)[i] })),
+    id: "", name: "", parts: sources.slice(0, 2).map((v, i) => ({ voiceId: v.id, share: evenShares(2)[i] })), speed: null,
   }), [sources]);
 
   useEffect(() => {
@@ -117,7 +121,7 @@ export default function VoiceMixerPage() {
         const wanted = saved.find((m) => m.id === initialMix) ?? saved[0];
         const first: MixDraft = wanted
           ? draftFromVoice(wanted, originals)
-          : { id: "", name: "", parts: originals.slice(0, 2).map((v) => ({ voiceId: v.id, share: 50 })) };
+          : { id: "", name: "", parts: originals.slice(0, 2).map((v) => ({ voiceId: v.id, share: 50 })), speed: null };
         setVoices(all);
         setBase(first);
         setDraft(first);
@@ -158,9 +162,9 @@ export default function VoiceMixerPage() {
   const words = text.trim();
   const mixClip = (): MixClip => ({
     key: "mix",
-    body: { voice: draft!.parts[0].voiceId, text: words, mix: draft!.parts.map((p) => ({ voice: p.voiceId, weight: p.share / 100 })), speed: speedOf(draft!.id) },
+    body: { voice: draft!.parts[0].voiceId, text: words, mix: draft!.parts.map((p) => ({ voice: p.voiceId, weight: p.share / 100 })), speed: draft!.speed ?? site },
   });
-  const soloClip = (voiceId: string): MixClip => ({ key: `solo:${voiceId}`, body: { voice: voiceId, text: words, speed: speedOf(voiceId) } });
+  const soloClip = (voiceId: string): MixClip => ({ key: `solo:${voiceId}`, body: { voice: voiceId, text: words, speed: playedSpeed(voiceId) } });
 
   const save = async (copyName?: string) => {
     if (!draft || busy) return;
@@ -175,7 +179,7 @@ export default function VoiceMixerPage() {
     try {
       const saved = await api.putVoice<MoshiVoiceConfig>("moshi", id, {
         name, enabled: old?.enabled ?? true,
-        config: { ...(old?.config ?? { speed: speedOf(draft.id) }), path_on_server: old?.config.path_on_server ?? `bawthub-mix/${id.slice(4)}.wav`, local: true, mix: mixWeights(draft.parts, pathOf) },
+        config: { ...old?.config, speed: draft.speed ?? undefined, path_on_server: old?.config.path_on_server ?? `bawthub-mix/${id.slice(4)}.wav`, local: true, mix: mixWeights(draft.parts, pathOf) },
       });
       setVoices((list) => (list ?? []).some((v) => v.id === saved.id) ? list!.map((v) => (v.id === saved.id ? saved as Voice : v)) : [saved as Voice, ...(list ?? [])]);
       load({ ...draft, id: saved.id, name });
@@ -204,6 +208,15 @@ export default function VoiceMixerPage() {
       const was = base.name;
       setBase((b) => b && { ...b, name });
       setDraft((d) => (d && d.name === was ? { ...d, name } : d));
+    },
+    setSpeed: async (voice, speed, savedId) => {
+      const open = latest.current.draft;
+      const was = open?.id === savedId ? open.speed : speedOf(savedId);
+      await saved.setSpeed(voice, speed, savedId);
+      if (latest.current.draft?.id === savedId) player.stop();
+      setBase((b) => (b?.id === savedId ? { ...b, speed } : b));
+      // The slider follows, unless it was moved again during the save.
+      setDraft((d) => (d?.id === savedId && d.speed === was ? { ...d, speed } : d));
     },
     remove: async (voice, savedId) => {
       player.stop();
@@ -317,7 +330,7 @@ export default function VoiceMixerPage() {
                     onSelect={() => (on ? setLibraryOpen(false) : leave(() => load(d)))}
                     play={{
                       state: player.loadingKey === key ? "loading" : player.playingKey === key ? "playing" : "idle",
-                      onToggle: () => void player.toggle({ key, body: { voice: mix.id, text: words || SAMPLE_TEXT, speed: mix.config.speed } }),
+                      onToggle: () => void player.toggle({ key, body: { voice: mix.id, text: words || SAMPLE_TEXT, speed: playedSpeed(mix.id) } }),
                       error: player.error?.key === key ? player.error.message : null,
                     }}
                     favorite={{ on: favorites.has(star), onToggle: () => favorites.toggle(star) }}
@@ -342,7 +355,7 @@ export default function VoiceMixerPage() {
                 className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-slate-950 px-3 text-base font-semibold text-white" />
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3 @min-[520px]/mixer:p-4">
+            <div className="@container/preview rounded-xl border border-white/10 bg-slate-950/60 p-3 @min-[520px]/mixer:p-4">
               <div className="flex items-center justify-between">
                 <label htmlFor="mix-text" className="text-body font-semibold text-white">Preview text</label>
                 <button type="button" className={`${flat} px-1 text-caption text-sky-200`} disabled={text === SAMPLE_TEXT}
@@ -351,7 +364,7 @@ export default function VoiceMixerPage() {
               <textarea id="mix-text" rows={3} value={text} maxLength={400} placeholder="Type what you want to hear…"
                 onChange={(e) => { player.stop(); setText(e.target.value); }}
                 className="mb-3 mt-1 block min-h-[90px] w-full resize-y rounded-lg border border-slate-500 bg-slate-900 px-3 py-2 text-base text-white" />
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <button type="button" aria-label={mixState === "idle" ? "Play mix" : "Stop playback"} disabled={!ready || !words}
                   onClick={() => void player.toggle(mixClip())}
                   className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full disabled:opacity-50 @min-[520px]/mixer:h-14 @min-[520px]/mixer:w-14 ${mixState === "idle" ? "bg-emerald-900 text-emerald-300 hover:bg-emerald-800" : "bg-rose-900 text-rose-200"}`}>
@@ -369,6 +382,13 @@ export default function VoiceMixerPage() {
                       <i key={i} className="min-w-0 flex-1 rounded"
                         style={{ height: `${Math.max(10, h)}%`, background: i < player.wave.length * player.progress ? "white" : waveColor, opacity: i < player.wave.length * player.progress ? 1 : 0.64 }} />
                     ))}
+                  </div>
+                </div>
+                {/* Beside the waveform only where its 96 bars keep their width. */}
+                <div className="basis-full @min-[680px]/preview:basis-64">
+                  <SpeedRange sayNormal text="Mix speed" label="Mix speed" speed={draft.speed ?? site} onChange={(speed) => edit({ speed })} />
+                  <div className="flex justify-end">
+                    <DefaultSpeedButton speed={site} inUse={draft.speed === null} onClick={() => edit({ speed: null })} />
                   </div>
                 </div>
               </div>
@@ -497,6 +517,7 @@ function MixPicker({ slot, draft, sources, catalog, manage, text, player, onPick
   slot: number; draft: MixDraft; sources: Voice[]; catalog: MultiProviderVoice[]; manage: VoiceManagement; text: string;
   player: ReturnType<typeof useMixPreview>; onPick: (slot: number, voiceId: string) => void; onClose: () => void;
 }) {
+  const site = useDefaultSpeed();
   const adding = slot === draft.parts.length;
   const inMix = new Set(draft.parts.map((p) => p.voiceId));
   const list: MultiProviderVoice[] = sources
@@ -506,7 +527,7 @@ function MixPicker({ slot, draft, sources, catalog, manage, text, player, onPick
   const preview = {
     stateOf: (id: string) => (player.loadingKey === key(id) ? "loading" as const : player.playingKey === key(id) ? "playing" as const : "idle" as const),
     errorOf: (id: string) => (player.error?.key === key(id) ? player.error.message : null),
-    toggle: (id: string) => void player.toggle({ key: key(id), body: { voice: id, text, speed: sources.find((s) => s.id === id)?.config.speed } }),
+    toggle: (id: string) => void player.toggle({ key: key(id), body: { voice: id, text, speed: sources.find((s) => s.id === id)?.config.speed ?? site } }),
     stop: player.stop,
     available: true,
   };

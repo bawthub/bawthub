@@ -3,66 +3,69 @@ import { afterEach, describe, it, mock } from "node:test";
 import { requestedCoordinator, resolveCoordinator } from "./taskCoordinator";
 
 const holders = (...slugs: string[]) => mock.fn(async (_capability: string) => slugs.map((slug) => ({ slug })) as never);
-const bot = (actorId: string) => ({ actorType: "bot", actorId }) as never;
-const person = { actorType: "user", actorId: "sample" } as never;
 
 afterEach(() => mock.restoreAll());
 
 describe("requestedCoordinator", () => {
-  it("defaults to the assigning bot when it can coordinate", async () => {
-    const lookup = holders("lead");
-    assert.deepEqual(await requestedCoordinator(bot("lead"), undefined, "worker", null, lookup), { ok: true, request: { assigner: "lead" } });
+  it("offers every bot that can coordinate when the write may pick, and looks nothing up when it may not", async () => {
+    const lookup = holders("lead", "backup");
+    assert.deepEqual(await requestedCoordinator(undefined, true, null, lookup), { ok: true, request: { holders: ["lead", "backup"] } });
     assert.deepEqual(lookup.mock.calls.map((call) => call.arguments), [["coordinate"]]);
+    assert.deepEqual(await requestedCoordinator(undefined, false, null, lookup), { ok: true, request: {} });
+    assert.equal(lookup.mock.callCount(), 1);
   });
 
-  it("sets nobody when the assigner can't coordinate, is a person, takes the card itself, or one is already set", async () => {
-    const none = { ok: true, request: {} };
-    assert.deepEqual(await requestedCoordinator(bot("coder"), undefined, "worker", null, holders("lead")), none);
-    const unused = holders("lead");
-    assert.deepEqual(await requestedCoordinator(person, undefined, "worker", null, unused), none);
-    assert.deepEqual(await requestedCoordinator(bot("lead"), undefined, "lead", null, unused), none);
-    assert.deepEqual(await requestedCoordinator(bot("lead"), undefined, undefined, null, unused), none);
-    assert.deepEqual(await requestedCoordinator(bot("lead"), undefined, "worker", "other", unused), none);
-    assert.equal(unused.mock.callCount(), 0);
+  it("accepts a named holder in any case, refuses anyone else, and picks again on null", async () => {
+    assert.deepEqual(await requestedCoordinator(" Lead ", true, null, holders("lead")), { ok: true, request: { named: "lead" } });
+    assert.partialDeepStrictEqual(await requestedCoordinator("coder", false, null, holders("lead")), { ok: false, status: 400 });
+    assert.deepEqual(await requestedCoordinator(null, false, "lead", holders("lead")), { ok: true, request: { named: null, holders: ["lead"] } });
   });
 
-  it("replaces a coordinator who is being given the work", async () => {
-    assert.deepEqual(await requestedCoordinator(bot("lead"), undefined, "other", "other", holders("lead")), { ok: true, request: { assigner: "lead" } });
-  });
-
-  it("accepts a named holder in any case, refuses anyone else, and clears on null", async () => {
-    assert.deepEqual(await requestedCoordinator(person, " Lead ", undefined, null, holders("lead")), { ok: true, request: { named: "lead" } });
-    assert.partialDeepStrictEqual(await requestedCoordinator(person, "coder", undefined, null, holders("lead")), { ok: false, status: 400 });
-    assert.deepEqual(await requestedCoordinator(person, null, undefined, "lead", holders()), { ok: true, request: { named: null } });
-  });
-
-  it("refuses a named bot it can't check, but only skips the default", async () => {
+  it("refuses a request about the coordinator it can't check, but only skips a pick nobody asked for", async () => {
     mock.method(console, "warn", () => {});
     const down = mock.fn(async () => { throw new Error("down"); });
-    assert.partialDeepStrictEqual(await requestedCoordinator(person, "lead", undefined, null, down), { ok: false, status: 503 });
-    assert.deepEqual(await requestedCoordinator(bot("lead"), undefined, "worker", null, down), { ok: true, request: {} });
+    for (const named of ["lead", null]) {
+      assert.partialDeepStrictEqual(await requestedCoordinator(named, true, null, down), { ok: false, status: 503 });
+    }
+    assert.deepEqual(await requestedCoordinator(undefined, true, null, down), { ok: true, request: {} });
   });
 });
 
 describe("resolveCoordinator", () => {
-  const card = { agentBotId: "worker", status: "IN_PROGRESS" };
+  const card = { agentBotId: "worker", status: "QUEUED" };
+  const stored = (...args: Parameters<typeof resolveCoordinator>) => {
+    const result = resolveCoordinator(...args);
+    assert.ok(result.ok);
+    return result.coordinatorBotId;
+  };
 
-  it("keeps the card's coordinator over the assigner, and fills an empty one", () => {
-    assert.deepEqual(resolveCoordinator("lead", card, { assigner: "other" }), { ok: true, coordinatorBotId: undefined });
-    assert.deepEqual(resolveCoordinator(null, card, { assigner: "lead" }), { ok: true, coordinatorBotId: "lead" });
-    assert.deepEqual(resolveCoordinator(null, card, {}), { ok: true, coordinatorBotId: undefined });
+  it("a named bot always wins, unless it does the work", () => {
+    assert.equal(stored("lead", card, "lead", undefined), undefined, "already set");
+    assert.equal(stored("lead", card, "other", ["lead"]), "other");
+    assert.partialDeepStrictEqual(resolveCoordinator("lead", card, "worker", undefined), { ok: false });
   });
 
-  it("never lets a bot check its own work", () => {
-    assert.partialDeepStrictEqual(resolveCoordinator("lead", card, { named: "worker" }), { ok: false });
-    assert.deepEqual(resolveCoordinator("worker", card, {}), { ok: true, coordinatorBotId: null });
-    assert.deepEqual(resolveCoordinator("worker", card, { assigner: "lead" }), { ok: true, coordinatorBotId: "lead" });
+  it("fills an empty card with the first in line and keeps the one it has", () => {
+    assert.equal(stored(null, card, undefined, ["lead", "backup"]), "lead");
+    assert.equal(stored("backup", card, undefined, ["lead", "backup"]), undefined);
+    assert.equal(stored("backup", card, null, ["lead", "backup"]), "lead", "automatic picks again");
   });
 
-  it("can be changed but not cleared during REVIEW", () => {
-    const review = { ...card, status: "REVIEW" };
-    assert.partialDeepStrictEqual(resolveCoordinator("lead", review, { named: null }), { ok: false });
-    assert.deepEqual(resolveCoordinator("lead", review, { named: "other" }), { ok: true, coordinatorBotId: "other" });
-    assert.deepEqual(resolveCoordinator("lead", card, { named: null }), { ok: true, coordinatorBotId: null });
+  it("replaces one that can't coordinate any more or was given the work", () => {
+    assert.equal(stored("gone", card, undefined, ["lead"]), "lead");
+    assert.equal(stored("gone", card, undefined, []), null);
+    assert.equal(stored("worker", card, undefined, ["worker", "lead"]), "lead");
+    assert.equal(stored("worker", card, undefined, ["worker"]), null, "the only coordinator does the work");
+    assert.equal(stored("worker", card, undefined, undefined), null);
+  });
+
+  it("picks only for a card a bot has and that is still open", () => {
+    assert.equal(stored(null, { agentBotId: null, status: "QUEUED" }, undefined, ["lead"]), undefined);
+    assert.equal(stored(null, { agentBotId: "worker", status: "COMPLETED" }, undefined, ["lead"]), undefined);
+    assert.equal(stored("gone", { agentBotId: "worker", status: "COMPLETED" }, undefined, ["lead"]), undefined);
+    for (const status of ["IN_PROGRESS", "WAITING", "REVIEW", "BLOCKED"]) {
+      assert.equal(stored(null, { agentBotId: "worker", status }, undefined, ["lead"]), "lead");
+    }
+    assert.equal(stored(null, card, undefined, undefined), undefined, "the bots couldn't be read");
   });
 });

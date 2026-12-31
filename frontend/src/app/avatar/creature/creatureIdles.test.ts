@@ -286,6 +286,31 @@ test("a model's own arm fit gives its arms room on the shared clips (TASK-4608)"
   assert.deepEqual(armFit({ handRoom: 0.49, spread: 3 }, { retargeted: false }), armFit(undefined, { retargeted: false }));
 });
 
+test("a model can ask for its resting elbows to be the widest point (TASK-4608)", () => {
+  const past = (fit?: unknown) => {
+    const r = limbRig(true, false, fit);
+    const arms = (r.motion as unknown as { arms: { silhouette: unknown; pose(f: object): void } }).arms;
+    // A body wider at the hips, beside the hands, than at the ribs, beside the elbows.
+    arms.silhouette = { measured: true, pending: false, update() {}, at: (_: string, y: number) => (y > 0.95 ? 0.1 : 0.5) };
+    for (let i = 0; i < 90; i++) {
+      // Upright, with straight arms at the sides, as a clip leaves them each frame.
+      for (const n of ["hips", "chest", "leftShoulder", "rightShoulder"]) r.get(n)!.quaternion.identity();
+      for (const [s, z] of [["left", -1.45], ["right", 1.45]] as const) {
+        r.get(`${s}UpperArm`)!.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), z);
+        r.get(`${s}LowerArm`)!.quaternion.identity();
+      }
+      arms.pose({ now: i / 30, dt: 1 / 30, talkShare: 0, gesturing: false, idle: true, speaking: false, breath: 0, liftL: 0, liftR: 0, armSpace: 0 });
+    }
+    const out = (["left", "right"] as const).map((s, i) => (i ? -1 : 1) * (r.at(`${s}LowerArm`).x - r.at(`${s}Hand`).x));
+    r.motion.dispose();
+    return out;
+  };
+  const plain = past();
+  for (const d of plain) assert.ok(d < 0, `by default the elbow hangs ${d} m past the hand`);
+  for (const d of past({ elbowOut: 0.1 })) assert.ok(d > 0, `the elbow hangs ${d} m past the hand`);
+  for (const bad of [-0.1, 0.51, "0.1", NaN]) assert.deepEqual(past({ elbowOut: bad }), plain, String(bad));
+});
+
 test("an arm fit that isn't valid is ignored", (t) => {
   t.mock.method(Math, "random", () => 0.5);
   const plain = armFit(undefined);

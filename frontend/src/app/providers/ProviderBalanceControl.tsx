@@ -1,5 +1,6 @@
 "use client";
 
+import { SecretField } from "@/lib/ui/SecretField";
 import { confirmAction } from "@/lib/ui/confirmAction";
 import { requestJson } from "@/lib/apiClient";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
@@ -273,7 +274,7 @@ export function ProviderKeyForm({ provider, accountKey = provider?.key, adding, 
           <input type="text" value={name} onChange={(event) => setName(event.target.value)} maxLength={50} autoComplete="off" disabled={saving}
             autoFocus={focusOn === "name"} className={field} /></label>
         {adding ? <label className="min-w-0"><span className={labelText}>{adding.keyLabel ?? "API key"}</span>
-          <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} autoComplete="off" spellCheck={false} disabled={saving} className={field} /></label>
+          <SecretField value={apiKey} onChange={(event) => setApiKey(event.target.value)} disabled={saving} className={field} /></label>
           : <div className="min-w-0"><span className={labelText}>API key</span>
             <span className={`${field} flex items-center border-white/10 text-white/60`}>{endsIn(accountKey?.last4) ?? "Saved"}</span></div>}
       </>}

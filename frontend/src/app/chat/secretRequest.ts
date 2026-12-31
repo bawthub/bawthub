@@ -16,7 +16,32 @@ export type SecretRequest = {
   alreadyStored: boolean;
   /** Set when the form connects a provider's API key instead of storing a secret for the bot (TASK-4695). */
   providerKey: ProviderKeyRequest | null;
+  /** Set when the form connects a mailbox (TASK-4795). */
+  email: EmailRequest | null;
 };
+
+export type EmailRequest = {
+  address: string;
+  imapUrl: string;
+  smtpUrl: string;
+  /** Empty when it's the address. */
+  username: string;
+  /** The mailbox bots used when the bot asked; `since` is null for one signed in with Google. */
+  replaces: { address: string; since: string | null } | null;
+};
+
+function emailRequest(row: Record<string, unknown> | null): EmailRequest | null {
+  const address = str(row?.address);
+  const imapUrl = str(row?.imap_url);
+  const smtpUrl = str(row?.smtp_url);
+  if (!row || !address || !imapUrl || !smtpUrl) return null;
+  const replaced = str(row.replaces);
+  return {
+    address, imapUrl, smtpUrl,
+    username: str(row.username) ?? "",
+    replaces: replaced ? { address: replaced, since: str(row.replaces_since) ?? null } : null,
+  };
+}
 
 export type ProviderKeyRequest = {
   providerId: string;
@@ -53,6 +78,7 @@ export function secretRequest(call: ToolActivityCall): SecretRequest | null {
       expiry: expiryChoice(args.expires),
       alreadyStored: row.already_stored === true,
       providerKey: providerKeyRequest(row),
+      email: emailRequest(asRecord(row.email)),
     };
   }));
 }
@@ -81,4 +107,13 @@ export function keySavedMessage(request: ProviderKeyRequest, last4: string | nul
 /** Tells the bot why it doesn't. */
 export function keyRefusedMessage(request: ProviderKeyRequest, why: string): string {
   return `The ${quotedTitle(request)} is not connected: ${quoted(why)}`;
+}
+
+/** Tells the bot the mailbox works. Never the password. */
+export function emailConnectedMessage({ address }: EmailRequest): string {
+  return `The email account ${quoted(address)} is connected.`;
+}
+
+export function emailRefusedMessage({ address }: EmailRequest, why: string): string {
+  return `The email account ${quoted(address)} is not connected: ${quoted(why)}`;
 }

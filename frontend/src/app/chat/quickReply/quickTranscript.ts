@@ -1,5 +1,6 @@
 import { deduplicateMessages } from "../history/messageMerge";
 import { normalizeHistoryAttachments } from "../history/normalize";
+import { normalizeMessageAuthor } from "../messageAuthor";
 import type { Message } from "../messageTypes";
 import type { ActiveStream } from "../stream/streamTypes";
 import { buildFailedTurnMessage, isFailedTurn, provisionalReplyId, replyText } from "../turns/settleTurn";
@@ -101,16 +102,18 @@ export function finishedReply(event: TurnCompleteEvent, partialText: string): Me
   const id = event.assistant_message_id || provisionalReplyId(event.turn_id);
   const attachments = normalizeHistoryAttachments(event.attachments);
   const timestamp = event.ts;
+  const author = event.assistant_author ? { author: normalizeMessageAuthor(event.assistant_author) } : {};
   if (isFailedTurn(event)) {
     return {
       ...buildFailedTurnMessage({
         messages: [], turnId: event.turn_id, serverId: id, partialText, partialReasoning: "",
         now: () => new Date(timestamp * 1000).toISOString(),
       }, { responseText: event.response_text, errorText: event.error_text }),
+      ...author,
       ...(attachments.length ? { attachments } : {}),
     };
   }
   const content = replyText({ final: event.response_text, partial: partialText });
   if (!content.trim() && !attachments.length) return null;
-  return { id, role: "assistant", content, timestamp, ...(attachments.length ? { attachments } : {}) };
+  return { id, role: "assistant", content, timestamp, ...author, ...(attachments.length ? { attachments } : {}) };
 }

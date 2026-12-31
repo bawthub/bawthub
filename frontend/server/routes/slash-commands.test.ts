@@ -5,14 +5,16 @@ import { createSlashCommandRoutes, type SlashCommandDb } from "./slash-commands"
 type Row = { id: string; trigger: string; template: string; actionId: string | null };
 
 /** In-memory stand-in for the slashCommand delegate: enough for POST/PUT. */
-function fixture(rows: Row[] = []) {
+function fixture(rows: Row[] = [], ready: () => Promise<void> = async () => {}) {
+  const removed: string[] = [];
+  const removedSlashCommand = {
+    findMany: async () => removed.map((actionId) => ({ actionId })),
+    createMany: async ({ data }: { data: { actionId: string }[] }) => { removed.push(...data.map((row) => row.actionId)); },
+  };
   const writes: Array<{ op: string; data: Record<string, unknown> }> = [];
   const slashCommand = {
-    count: async () => rows.length,
-    createMany: async () => ({ count: 0 }),
     findMany: async () => rows,
     aggregate: async () => ({ _max: { sortOrder: rows.length - 1 } }),
-    findUnique: async ({ where }: { where: { id: string } }) => rows.find((r) => r.id === where.id) ?? null,
     create: async ({ data }: { data: Record<string, unknown> }) => {
       writes.push({ op: "create", data });
       return { id: "new", ...data };
@@ -26,12 +28,12 @@ function fixture(rows: Row[] = []) {
   };
   // The PUT binding check reads the row with SELECT … FOR UPDATE inside $transaction.
   const tx = {
-    slashCommand,
+    slashCommand, removedSlashCommand,
     $queryRaw: async (_sql: TemplateStringsArray, id: string) => rows.filter((r) => r.id === id),
   };
   const $transaction = async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx);
-  const app = createSlashCommandRoutes({ slashCommand, $transaction } as unknown as SlashCommandDb);
-  return { app, writes, rows };
+  const app = createSlashCommandRoutes({ slashCommand, removedSlashCommand, $transaction } as unknown as SlashCommandDb, ready);
+  return { app, writes, rows, removed };
 }
 
 const send = (app: ReturnType<typeof fixture>["app"], method: string, path: string, body: unknown) =>
@@ -95,41 +97,45 @@ test("PUT that leaves the binding alone skips the binding check", async () => {
   assert.equal((await send(app, "PUT", `${BASE}/a`, { title: "Message all" })).status, 200);
 });
 
-test("GET coalesces initialization but still reads fresh command rows", async () => {
-  let counts = 0;
-  let reads = 0;
-  const app = createSlashCommandRoutes({ slashCommand: {
-    count: async () => { counts++; return 1; },
-    findMany: async () => [{ id: `read-${++reads}` }],
-  } } as unknown as SlashCommandDb);
-  const results = await Promise.all([app.request(BASE), app.request(BASE)]);
-  assert.ok(results.every(response => response.status === 200));
-  assert.equal(counts, 1);
-  assert.equal(reads, 2);
-  await app.request(BASE);
-  assert.equal(counts, 1);
-  assert.equal(reads, 3);
+test("GET returns the saved commands and the built-ins that are gone", async () => {
+  const { app, rows, removed } = fixture([{ id: "a", trigger: "mine", template: "hi", actionId: null }]);
+  removed.push("tail");
+  assert.deepEqual(await (await app.request(BASE)).json(), { commands: rows, removed: ["tail"] });
 });
 
-test("GET retries initialization after a transient failure", async () => {
-  let counts = 0;
-  const app = createSlashCommandRoutes({ slashCommand: {
-    count: async () => { if (++counts === 1) throw new Error("unavailable"); return 1; },
-    findMany: async () => [],
-  } } as unknown as SlashCommandDb);
-  assert.equal((await app.request(BASE)).status, 500);
+test("nothing is read or written until the built-ins have moved, and a failure is retried", async () => {
+  let tries = 0;
+  const { app, writes } = fixture([], async () => { if (++tries < 3) throw new Error("unavailable"); });
+  assert.equal((await app.request(BASE)).status, 503);
+  assert.equal((await send(app, "POST", BASE, { trigger: "x", template: "x" })).status, 503);
+  assert.equal(writes.length, 0);
   assert.equal((await app.request(BASE)).status, 200);
-  assert.equal(counts, 2);
 });
 
-test("GET in a house preview lists commands without adding the defaults", async (t) => {
-  t.after(() => { delete process.env.BAWT_HOUSE_PREVIEW; });
-  process.env.BAWT_HOUSE_PREVIEW = "on";
-  const refuse = async () => { throw new Error("permission denied for table SlashCommand"); };
-  const app = createSlashCommandRoutes({
-    slashCommand: { count: async () => 0, createMany: refuse, findMany: async () => [] },
-  } as unknown as SlashCommandDb);
-  const res = await app.request(BASE);
+test("changing a built-in saves a copy and retires the original", async () => {
+  const { app, writes, removed } = fixture();
+  const res = await send(app, "PUT", `${BASE}/builtin:limits`, { trigger: "usage", title: "Usage", template: "", actionId: "limits" });
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { commands: [] });
+  assert.deepEqual(removed, ["limits"]);
+  assert.deepEqual([writes[0].op, writes[0].data.trigger, writes[0].data.actionId], ["create", "usage", "limits"]);
+});
+
+test("a changed prompt built-in keeps the arguments it asks for", async () => {
+  const { app, writes } = fixture();
+  await send(app, "PUT", `${BASE}/builtin:forward`, { trigger: "relay", template: "self fwd" });
+  assert.deepEqual((writes[0].data.args as { name: string }[]).map((arg) => arg.name), ["bot", "N"]);
+});
+
+test("a built-in changed into something invalid stays as it was", async () => {
+  const { app, writes, removed } = fixture();
+  assert.equal((await send(app, "PUT", `${BASE}/builtin:limits`, { trigger: "usage", template: "" })).status, 400);
+  assert.equal((await send(app, "PUT", `${BASE}/builtin:nope`, { trigger: "x", template: "x" })).status, 404);
+  assert.deepEqual([writes, removed], [[], []]);
+});
+
+test("deleting a built-in only records that it is gone", async () => {
+  const { app, writes, removed } = fixture();
+  assert.equal((await app.request(`${BASE}/builtin:wakeups`, { method: "DELETE" })).status, 200);
+  assert.equal((await app.request(`${BASE}/builtin:nope`, { method: "DELETE" })).status, 404);
+  assert.deepEqual([writes, removed], [[], ["wakeups"]]);
 });

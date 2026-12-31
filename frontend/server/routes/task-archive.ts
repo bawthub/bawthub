@@ -1,6 +1,6 @@
 /**
  * TASK-1679 bulk archive routes, registered by the task router:
- *   POST /api/tasks/tasks/archive-all {ids, view, q, project, bot, priority}
+ *   POST /api/tasks/tasks/archive-all {ids, view, q, project, bot, priority, label}
  *     Archives the confirmed `ids` (the cards the person counted), keeping
  *     only those the board, with those params, still puts in its Done lane
  *     at any age (lib/taskBoard archiveAllTargets), decided on the locked
@@ -31,13 +31,13 @@ function idList(ids: unknown): string[] | string {
 const reply = (r: { tasks: Array<{ id: string; shortId: string }>; archivedAt: Date | null }): BulkArchiveResult =>
   ({ tasks: r.tasks, count: r.tasks.length, archivedAt: r.archivedAt?.toISOString() ?? null });
 
-const SCOPE_KEYS = ["view", "q", "project", "bot", "priority"] as const;
+const SCOPE_KEYS = ["view", "q", "project", "bot", "priority", "label"] as const;
 
 export function registerTaskArchiveRoutes(taskRoutes: Hono<AppEnv>): void {
   taskRoutes.post("/api/tasks/tasks/archive-all", async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
-      return c.json({ error: "body must be the board scope: {view, q, project, bot, priority}" }, 400);
+      return c.json({ error: "body must be the board scope: {view, q, project, bot, priority, label}" }, 400);
     }
     const params = body as Record<string, unknown>;
     for (const key of SCOPE_KEYS) {

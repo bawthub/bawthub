@@ -425,9 +425,12 @@ class TurnSynth:
         self._session_closed = True
         self._disarm_idle()
         if self._recorder is not None:
-            # Stop/cancel/failure keep what was spoken as a labelled partial.
+            # Stop/cancel/failure keep what was spoken as a labelled partial. So
+            # does a turn picked up midway: its first part isn't in this recording.
             with contextlib.suppress(Exception):
-                self._recorder.finish(complete=self._drained_successfully)
+                self._recorder.finish(
+                    complete=self._drained_successfully and self._scrubbed_base == 0
+                )
         if not self._drained_successfully:
             # The encoder is shared across turns. Discard its partial packet
             # and lookahead on failure/stop, or the next turn can speak old PCM.

@@ -1,21 +1,23 @@
 import { useChatStore } from "../useChatStore";
 import type { Message } from "../messageTypes";
-import { useSideChats } from "../sideChat/sideChatStore";
+import { absorbJoined } from "../turns/joinedMessages";
 import { useQueuedSteers } from "../turns/queuedSteers";
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
 import { maintenanceQueuedMessage } from "./maintenanceAck";
 import { resolveSteerTurn, shouldSendOrdinaryCompletionAfterSteerFailure } from "./resolveSteerTurn";
+import { localSteerAnchor } from "./steerAnchor";
 import { runSteerRefusal, type SteerCaps } from "./steerCaps";
 import { SteerRequestError, type SteerPriority } from "./steerRequest";
 import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
+import { noteSentHere } from "../voice/speakerClaims";
 
 /** Steer the same conversation; hand other conversations to normal admission. */
 export async function queueActiveTurnMessage({
   botId, userId, message, streams, steerTurnId = null, sessionId = null,
   requestText = message.content, fetcher = fetch,
   priority, targetTurnId = null, recoverySince, beforeDeliver, fallbackCaps, attachmentIds = [],
-  painted = false,
+  painted = false, join, onJoined,
 }: {
   botId: string;
   userId: string;
@@ -40,6 +42,10 @@ export async function queueActiveTurnMessage({
   /** TASK-2067: the caller already painted `message` before the lookup. It is
    *  withdrawn wherever the lookup would not have painted it. */
   painted?: boolean;
+  /** TASK-4901: the waiting message `message` is drawn in. */
+  join?: string;
+  /** The server added it to that one; it has no row of its own any more. */
+  onJoined?: () => void;
 }): Promise<boolean> {
   if (!painted) return resolveAndDeliver();
   let kept = false;
@@ -55,14 +61,11 @@ export async function queueActiveTurnMessage({
   async function resolveAndDeliver(keep: () => void = () => {}): Promise<boolean> {
   const store = useChatStore.getState();
   const bot = store.getBotState(botId);
-  // TASK-3888: a side reply is never what Main's message interrupts.
-  const isSide = (id: string | null | undefined) => !!id && !!useSideChats.getState().sideMessages[id];
-  const activeStream = Object.values(streams).find(
-    (stream) => !targetTurnId && stream.botId === botId && stream.status === "streaming" && !isSide(stream.userMessageId),
-  );
-  let sourceId = activeStream?.userMessageId ?? (!targetTurnId && steerTurnId && !isSide(bot.activeStreamMessageId) ? bot.activeStreamMessageId : null);
-  let offset = activeStream?.content.length
-    ?? (sourceId ? (bot.partialResponseByUserMsgId[sourceId]?.length ?? 0) : null);
+  const local = targetTurnId ? null : localSteerAnchor(botId, streams, steerTurnId);
+  let sourceId = local?.interruptSourceMessageId ?? null;
+  // A bubble already painted in this reply stays where it is (TASK-4839).
+  let offset = (painted && sourceId && message.interruptSourceMessageId === sourceId ? message.interruptContentOffset : null)
+    ?? local?.interruptContentOffset ?? null;
   const anchor = () => ({
     ...message,
     ...(sourceId && offset !== null ? { interruptSourceMessageId: sourceId, interruptContentOffset: offset } : {}),
@@ -110,6 +113,7 @@ export async function queueActiveTurnMessage({
     keep();
   }
 
+  noteSentHere(message.id);
   useQueuedSteers.getState().begin(message.id, { botId, userId, turnId: resolution.turnId, priority, recoverySince });
   const confirmedDelivered = () => {
     const entry = useQueuedSteers.getState().messages[message.id];
@@ -129,14 +133,21 @@ export async function queueActiveTurnMessage({
           ...(sessionId ? { sessionId } : {}),
           ...(targetTurnId ? { allowQueue: false } : {}),
           ...(attachmentIds.length ? { attachmentIds } : {}),
+          ...(join ? { join } : {}),
         }),
       });
     } catch (error) {
       throw new SteerRequestError(null, error instanceof Error ? error.message : String(error));
     }
     const payload = (await response.json().catch(() => null)) as
-      | { ok?: boolean; detail?: string; persisted?: boolean; can_escalate?: boolean; can_cancel?: boolean; queued?: boolean; session_id?: string }
+      | { ok?: boolean; detail?: string; persisted?: boolean; can_escalate?: boolean; can_cancel?: boolean; queued?: boolean; session_id?: string; joined_to?: string | null }
       | null;
+    if (response.ok && payload?.joined_to && payload.joined_to !== message.id) {
+      absorbJoined(botId, payload.joined_to, [message.id]);
+      useQueuedSteers.getState().remove(message.id);
+      onJoined?.();
+      return true;
+    }
     // Exact-message lifecycle evidence outranks a late HTTP response, including
     // an apparent refusal. Never erase delivery or start a duplicate fallback.
     if (confirmedDelivered()) return true;

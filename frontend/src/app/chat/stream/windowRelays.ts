@@ -28,7 +28,7 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["ui_navigate", "app:ui-navigate"],
   // TASK-4515: a bot on a call reads or changes a setting (CallSettingRequests).
   ["call_setting", "app:call-setting"],
-  // TASK-4660: a bot on a call acts in the app when asked: hang up, open, close (CallSettingRequests).
+  // TASK-4660: a bot acts in the app when asked: open, close, pin, hang up (CallSettingRequests).
   ["call_action", "app:call-action"],
   // TASK-3183: events that carry the changed rows; caches patch from them.
   ["notification_changed", "app:notification-changed"],
@@ -66,6 +66,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["media_models_changed", "app:media-models-changed"],
   // TASK-4701: the web search settings were saved or a source was tested, with the settings.
   ["search_settings_changed", "app:search-settings-changed"],
+  // TASK-4777: remote access moved on a step, with what is set up (Settings › Phone app).
+  ["away_network_changed", "app:away-network-changed"],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

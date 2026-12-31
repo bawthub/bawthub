@@ -157,6 +157,66 @@ test("a live task worktree's own branch commit counts as committed", async (t) =
   assert.equal(result.reason, "snapshot_in_worktree_branch");
 });
 
+test("commit first, record later: committed in the shared checkout and a live worktree", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const abs = repos[0].abs;
+  const worktreesAbs = path.join(path.dirname(abs), ".worktrees");
+  const dir = path.join(worktreesAbs, ".wt-backend-bot-TASK-6");
+  git(abs, "worktree", "add", "-q", "-b", "task-6", dir);
+  const wired = repos.map((repo) => ({ ...repo, worktreeName: repo.id, worktreesAbs,
+    worktreeRoots: ["/bridge/dev/.worktrees"] }));
+  await writeFile(path.join(dir, "file.txt"), "new\n");
+  await writeFile(path.join(dir, "added.txt"), "added\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "in worktree");
+  const commit = git(dir, "rev-parse", "HEAD");
+  const late = { created_at: new Date(Date.now() + 31_000).toISOString(), git_head_sha: commit };
+  const inWorktree = snapshot(0, "new\n", { ...late, path: "/bridge/dev/.worktrees/.wt-backend-bot-TASK-6/file.txt" });
+  const live = await verifySnapshot(inWorktree, wired);
+  assert.equal(live.state, "committed");
+  assert.equal(live.commit_hash, commit);
+
+  git(abs, "merge", "-q", "--ff-only", "task-6");
+  const shared = snapshot(0, "new\n", late);
+  const added = snapshot(0, "added\n", { ...late, path: "/bridge/dev/backend/added.txt", change_kind: "added", before_sha256: null });
+  for (const file of [shared, added]) {
+    const result = await verifySnapshot(file, wired);
+    assert.equal(result.state, "committed");
+    assert.equal(result.reason, "snapshot_in_recorded_head");
+    assert.equal(result.commit_hash, commit);
+  }
+  // The recorded commit must hold these exact bytes: a dirty edit is still
+  // pending, and one that was then reverted is never called committed.
+  const dirty = snapshot(0, "dirty\n", late);
+  await writeFile(path.join(abs, "file.txt"), "dirty\n");
+  assert.equal((await verifySnapshot(dirty, wired)).state, "pending");
+  git(abs, "checkout", "-q", "--", "file.txt");
+  assert.equal((await verifySnapshot(dirty, wired)).state, "unknown");
+  assert.equal((await verifySnapshot({ ...shared, git_head_sha: "f".repeat(40) }, wired)).state, "unknown");
+});
+
+test("a recorded commit undone by a reset proves nothing", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const abs = repos[0].abs;
+  await writeFile(path.join(abs, "file.txt"), "new\n");
+  git(abs, "commit", "-qam", "undone");
+  const file = snapshot(0, "new\n", {
+    created_at: new Date(Date.now() + 31_000).toISOString(), git_head_sha: git(abs, "rev-parse", "HEAD") });
+  assert.equal((await verifySnapshot(file, repos)).state, "committed");
+  git(abs, "reset", "-q", "--soft", "HEAD~1");
+  assert.equal((await verifySnapshot(file, repos)).state, "pending");
+  git(abs, "reset", "-q", "--hard");
+  assert.equal((await verifySnapshot(file, repos)).state, "unknown");
+});
+
+test("a deletion recorded after its commit is committed", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const abs = repos[0].abs;
+  git(abs, "rm", "-q", "file.txt"); git(abs, "commit", "-qm", "delete");
+  const file = snapshot(0, "", { change_kind: "deleted", after_sha256: null,
+    created_at: new Date(Date.now() + 31_000).toISOString(), git_head_sha: git(abs, "rev-parse", "HEAD") });
+  assert.equal((await verifySnapshot(file, repos)).state, "committed");
+});
+
 test("container scratch paths are cleared, other unbound paths stay unknown", async (t) => {
   const { repos, snapshot } = await fixture(t);
   assert.equal((await verifySnapshot(snapshot(0, "x\n", { path: "/tmp/clone/file.txt" }), repos)).state, "cleared");

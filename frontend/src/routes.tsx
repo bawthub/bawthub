@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type CSSProperties } from "react";
 import type { RouteObject } from "react-router-dom";
 import { Outlet, useLocation } from "react-router-dom";
 import { legacyRedirectTarget } from "@/lib/navigation/catalog";
@@ -71,6 +71,7 @@ const ToolsSettingsGuidancePage = lazy(() => import("@/app/(app)/(dashboard)/too
 const ToolsSettingsSearchPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/search/page"));
 const ToolsSettingsSystemPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/system/page"));
 const ToolsSettingsTuningPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/tuning/page"));
+const ToolsSettingsComputerAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/computer-access/page"));
 const ToolsSettingsHostAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/host-access/page"));
 const StartPage = lazy(() => import("@/app/start/page"));
 const ToolsSettingsPhoneAppPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/phone-app/page"));
@@ -145,9 +146,11 @@ function DashboardLayout() {
       style={{
         minHeight: "100dvh",
         paddingTop: "calc(var(--app-nav-height, 56px) + max(var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px))",
+        // The page scrolls under the app's bars, so a sticky bar in it stops here, and follows the phone tabs up as they slide away.
+        "--app-bars-bottom": "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + max(var(--app-secondary-nav-height, 0px) - var(--mobile-chrome-offset, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px))",
         paddingLeft: "env(safe-area-inset-left, 0px)",
         paddingRight: "max(var(--app-bot-rail-width, 0px), env(safe-area-inset-right, 0px))",
-      }}
+      } as CSSProperties}
     >
       <Outlet />
     </div>
@@ -245,9 +248,11 @@ export const routes: RouteObject[] = [
               // Relay
               { path: "relay", ...legacyPage },
 
-              // Studio
+              // Media (was Studio). Old addresses redirect through catalog aliases.
+              { path: "studio", ...legacyPage },
+              { path: "studio/*", ...legacyPage },
               {
-                path: "studio",
+                path: "media",
                 element: <S><StudioLayout><Outlet /></StudioLayout></S>,
                 children: [
                   { index: true, element: <S><StudioEntry /></S> },
@@ -291,7 +296,7 @@ export const routes: RouteObject[] = [
                       { path: "memory", element: <S><ToolsMemoryPage /></S> },
                       { path: "profiles", ...legacyProfile },
                       { path: "campus", element: <S><ToolsCampusPage /></S> },
-                      { path: "playground", element: <S><PlaygroundPage /></S> },
+                      { path: "playground", ...legacyPage },
                       // TASK-2168: moved from /settings/tuning; keeps the Settings reading column.
                       { path: "tuning", element: <S><ToolsSettingsLayout><ToolsSettingsTuningPage /></ToolsSettingsLayout></S> },
                     ],
@@ -325,6 +330,7 @@ export const routes: RouteObject[] = [
                       { path: "integrations/:integrationId", element: <S><ToolsIntegrationDetailPage /></S> },
                       { path: "search", element: <S><ToolsSettingsSearchPage /></S> },
                       { path: "mcp-servers", element: <S><ToolsSettingsMcpServersPage /></S> },
+                      { path: "computer-access", element: <S><ToolsSettingsComputerAccessPage /></S> },
                       { path: "host-access", element: <S><ToolsSettingsHostAccessPage /></S> },
                       { path: "secrets", element: <S><ToolsSettingsSecretsPage /></S> },
                       { path: "phone-app", element: <S><ToolsSettingsPhoneAppPage /></S> },
@@ -336,14 +342,14 @@ export const routes: RouteObject[] = [
                   },
                   { path: "users", element: <S><ToolsUsersPage /></S> },
                   { path: "chat/history", element: <S><ToolsChatPage /></S> },
-                  // Moved under Bots (TASK-2190); old links and bells redirect through the catalog alias.
                   { path: "chat/playground", ...legacyPage },
                   { path: "voice/voices", element: <S><ToolsTtsPage /></S> },
                   { path: "voice/voices/mixer", element: <S><ToolsVoiceMixerPage /></S> },
                   { path: "avatar/animations", element: <S><ToolsAvatarAnimationsPage /></S> },
                   // Bones are mapped in the avatar's Studio (TASK-3983).
                   { path: "avatar/bones", ...legacyPage },
-                  { path: "studio/media", element: <S><ToolsMediaPage /></S> },
+                  { path: "media/saved", element: <S><ToolsMediaPage /></S> },
+                  { path: "media/playground", element: <S><PlaygroundPage /></S> },
                 ],
               },
 

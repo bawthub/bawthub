@@ -21,7 +21,7 @@ test("recognizes the tool on any MCP server", () => {
 
 test("a completed request opens the form with its purpose and expiry", () => {
   assert.deepEqual(secretRequest(call({})), {
-    name: "api-key", purpose: "Fixture service login", expiry: "1d", alreadyStored: false, providerKey: null,
+    name: "api-key", purpose: "Fixture service login", expiry: "1d", alreadyStored: false, providerKey: null, email: null,
   });
 });
 

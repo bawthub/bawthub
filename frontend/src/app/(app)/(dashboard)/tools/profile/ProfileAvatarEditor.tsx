@@ -6,11 +6,13 @@ import { BotAvatar } from "@/lib/bots/BotAvatar";
 import { getPalette } from "@/lib/botColorUtils";
 import { useIdentityColorMap } from "@/lib/useIdentityColors";
 
-export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, onChange }: {
+export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, compact = false, onChange }: {
   entityType: "bot" | "user";
   avatar: string;
   avatarRender?: string | null;
   color?: string | null;
+  /** A small "Icon" button, for a bot whose portrait has the big spot. */
+  compact?: boolean;
   onChange: (avatar: string) => void;
 }) {
   const id = useId();
@@ -19,7 +21,7 @@ export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, o
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0">
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -27,12 +29,16 @@ export function ProfileAvatarEditor({ entityType, avatar, avatarRender, color, o
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-label="Change avatar"
-        className="group relative rounded-full p-1 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-cyan-300"
+        className={compact
+          ? "flex min-h-11 items-center gap-2 rounded-lg px-1 text-body text-white/85 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-300"
+          : "group relative rounded-full p-1 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-cyan-300"}
       >
-        <BotAvatar size="hero" entityType={entityType} avatar={avatar} avatarRender={avatarRender} palette={palette} />
-        <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/20 bg-slate-900 text-white/75 group-hover:text-white">
-          <Pencil className="h-3 w-3" aria-hidden />
-        </span>
+        <BotAvatar size={compact ? "inline" : "hero"} entityType={entityType} avatar={avatar} avatarRender={avatarRender} palette={palette} />
+        {compact ? <>Icon <Pencil className="h-3.5 w-3.5" aria-hidden /></> : (
+          <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-6 w-6 items-center justify-center rounded-full border border-white/20 bg-slate-900 text-white/75 group-hover:text-white">
+            <Pencil className="h-3 w-3" aria-hidden />
+          </span>
+        )}
       </button>
       {open && (
         <PopupShell label="Change avatar" onClose={() => setOpen(false)} presentation="sheet" keyboardViewport>

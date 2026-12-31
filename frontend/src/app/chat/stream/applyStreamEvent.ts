@@ -1,5 +1,6 @@
 import { emitAppEvent } from "@/lib/appEvents";
 import { chatDebug } from "../chatDebug";
+import { absorbJoined } from "../turns/joinedMessages";
 import { useChatStore } from "../useChatStore";
 import { handleSessionResumed } from "../threads/sessionResumptionEvents";
 import { publishLiveTurnUsage } from "../usage/liveTurnUsage";
@@ -29,15 +30,18 @@ const text = (value: unknown): string | null => (typeof value === "string" ? val
 function applyQueued(run: StreamRun, event: WireEvent): void {
   try {
     const receipt = parseOrdinaryQueueReceipt(event);
-    if (!receipt || receipt.user_message_id !== run.userMessageId ||
-        receipt.assistant_message_id !== run.assistantMessageId) {
+    const joined = !!receipt?.joined_message_id && receipt.joined_message_id === run.userMessageId;
+    if (!receipt || (!joined && (receipt.user_message_id !== run.userMessageId ||
+        receipt.assistant_message_id !== run.assistantMessageId))) {
       throw new Error("Ordinary turn acknowledgement identity mismatch");
     }
-    releaseQueuedRequestPointers(run.botId, receipt);
+    releaseQueuedRequestPointers(run.botId, { ...receipt, user_message_id: run.userMessageId });
+    // TASK-4901: it is part of the waiting message now; the receipt is that one's.
+    if (joined) absorbJoined(run.botId, receipt.user_message_id, [run.userMessageId], { content: receipt.joined_text });
     notifyOrdinaryQueueReceipt(run.botId, receipt);
     run.remove();
     emitAppEvent("app:chat-queued", { botId: run.botId, userMessageId: run.userMessageId, deliveryId: receipt.delivery_id ?? null });
-    run.settle({ ok: true, kind: "queued" });
+    run.settle({ ok: true, kind: "queued", ...(joined ? { joined } : {}) });
     run.finish({ ok: true, kind: "queued" });
   } catch (error) {
     failRun(run, error instanceof Error ? error.message : String(error));

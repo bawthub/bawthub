@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { createDecipheriv, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { createServer } from "node:http2";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
-import { applePayload, appleToken, isAppleDevice, parseAppleKey, sendApplePush, type AppleKey } from "./applePush";
+import { applePayload, appleToken, isAppleDevice, parseAppleKey, PUSH_RELAY, readAppleKey, relayApplePush, sealApplePush, sendApplePush, type AppleKey, type ApplePush, UnusableAppleKey } from "./applePush";
+import { secretStore } from "./auth/secrets";
 import { pushToUsers, type WebPushDeps } from "./webPush";
 import { parseSubscription, replacedOnIphone } from "../routes/web-push";
 
@@ -100,6 +101,7 @@ function deps(over: Partial<WebPushDeps>) {
     subject: () => "https://example.test",
     appleKey: async () => KEY,
     sendApple: async (_key, push) => void sent.push(`app ${push.topic} ${push.server}${push.url}`),
+    relayApple: async (sealKey, push) => void sent.push(`relay ${sealKey} ${push.server}${push.url}`),
     ...over,
   };
   return { all, sent, removed };
@@ -174,4 +176,83 @@ test("Apple's answer decides: taken, device gone, or a failure with its reason",
   await assert.rejects(sendApplePush(KEY, push), { statusCode: 410 });
   await assert.rejects(sendApplePush(KEY, push), { statusCode: 410 });
   await assert.rejects(sendApplePush(KEY, push), { statusCode: 403, reason: "InvalidProviderToken" });
+});
+
+// TASK-4766: the relay, for a server without its own Apple key.
+const SEAL = Buffer.alloc(32, 9).toString("base64");
+const SEALED: ApplePush = { ...MESSAGE, tag: "bawthub-fixture", topic: "com.bawthub.app", server: SERVER, ttl: 60, endpoint: DEVICE };
+
+function open(sealed: string) {
+  const raw = Buffer.from(sealed, "base64");
+  const box = createDecipheriv("aes-256-gcm", Buffer.from(SEAL, "base64"), raw.subarray(0, 12));
+  box.setAuthTag(raw.subarray(-16));
+  return JSON.parse(Buffer.concat([box.update(raw.subarray(12, -16)), box.final()]).toString());
+}
+
+test("only a phone that agreed goes through the relay, and never from a server with its own key", async () => {
+  const pushed = async (auth: string, appleKey: WebPushDeps["appleKey"]) => {
+    const d = deps({ appleKey, list: async () => [{ id: "app", endpoint: DEVICE, p256dh: "", auth, apnsTopic: "com.bawthub.app", appServer: SERVER, rings: false, ringEndpoint: null }] });
+    await pushToUsers(["user-a"], MESSAGE, d.all);
+    return d.sent;
+  };
+  assert.deepEqual(await pushed(SEAL, async () => null), [`relay ${SEAL} ${SERVER}/chat/fixture`]);
+  assert.deepEqual(await pushed("", async () => null), []);
+  assert.deepEqual(await pushed(SEAL, async () => KEY), [`app com.bawthub.app ${SERVER}/chat/fixture`]);
+  assert.deepEqual(await pushed(SEAL, async () => { throw new Error("secret store down"); }), []);
+});
+
+test("a phone's key is taken for the App Store app only", () => {
+  const sub = { endpoint: DEVICE, topic: "com.bawthub.app", server: SERVER };
+  const saved = parseSubscription({ ...sub, sealKey: SEAL });
+  assert.ok(!("error" in saved) && saved.auth === SEAL);
+  assert.ok("error" in parseSubscription({ ...sub, topic: "com.example.app", sealKey: SEAL }));
+  for (const sealKey of ["short", 5, `${SEAL}${SEAL}`]) assert.ok("error" in parseSubscription({ ...sub, sealKey }), String(sealKey));
+});
+
+test("a sealed message opens with the phone's key only, and always fits the relay", () => {
+  assert.deepEqual(open(sealApplePush(SEAL, SEALED)), { title: "Fixture", body: "Done", url: "/chat/fixture", server: SERVER, tag: "bawthub-fixture" });
+  assert.notEqual(sealApplePush(SEAL, SEALED), sealApplePush(SEAL, SEALED));
+  const long = sealApplePush(SEAL, { ...SEALED, body: "🙂".repeat(1000) });
+  assert.ok(long.length <= 3840);
+  assert.match(open(long).body, /^(🙂)+…$/u);
+  assert.throws(() => sealApplePush(SEAL, { ...SEALED, body: "", url: "/x".repeat(2000) }));
+});
+
+test("the relay gets nothing readable, and its answers mean what Apple's do", async (t) => {
+  const answers: Array<[number, object]> = [[200, {}], [200, {}], [410, { reason: "Unregistered" }], [400, { reason: "BadDeviceToken" }], [404, { error: "not_found" }], [429, { error: "try_later" }], [502, { error: "apple_unreachable" }]];
+  const bodies: Array<Record<string, unknown>> = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, PUSH_RELAY);
+    const [status, body] = answers[bodies.length];
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json(body, { status });
+  });
+  await relayApplePush(SEAL, SEALED);
+  assert.deepEqual(Object.keys(bodies[0]).sort(), ["endpoint", "ring", "sealed", "ttl"]);
+  for (const secret of ["Fixture", "Done", "one.example.test", "/chat/"]) assert.ok(!JSON.stringify(bodies[0]).includes(secret), secret);
+  await relayApplePush(SEAL, { ...SEALED, ringUntil: 5 });
+  assert.equal(bodies[1].ring, true);
+  assert.equal(open(String(bodies[1].sealed)).ringUntil, 5);
+  await assert.rejects(relayApplePush(SEAL, SEALED), { statusCode: 410 });
+  await assert.rejects(relayApplePush(SEAL, SEALED), { statusCode: 410 });
+  await assert.rejects(relayApplePush(SEAL, SEALED), { statusCode: 502 });
+  await assert.rejects(relayApplePush(SEAL, SEALED), { statusCode: 429 });
+  await assert.rejects(relayApplePush(SEAL, SEALED), (err: Error) => !("statusCode" in err));
+});
+
+test("a stored key that can't be used stops the push; it never turns into the relay", async (t) => {
+  let stored: string | null = null;
+  t.mock.method(secretStore, "readService", async () => stored);
+  const send = async () => {
+    const d = deps({ appleKey: readAppleKey, list: async () => [{ id: "app", endpoint: DEVICE, p256dh: "", auth: SEAL, apnsTopic: "com.bawthub.app", appServer: SERVER, rings: false, ringEndpoint: null }] });
+    return { ...(await pushToUsers(["user-a"], MESSAGE, d.all)), to: d.sent.map((line) => line.split(" ")[0]) };
+  };
+  assert.deepEqual((await send()).to, ["relay"]);
+  stored = JSON.stringify(KEY);
+  assert.deepEqual((await send()).to, ["app"]);
+  for (stored of ["not json", "null", JSON.stringify({ ...KEY, key: "gone" })]) {
+    await assert.rejects(readAppleKey(), UnusableAppleKey);
+    const { to, failed } = await send();
+    assert.deepEqual([to, failed], [[], 1], stored ?? "");
+  }
 });

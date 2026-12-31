@@ -18,12 +18,16 @@
  *
  * The adopted owner has no password or passkey: until a passkey is added, an
  * enroll link or the trusted-proxy enroll is the only way into the account.
+ *
+ * A locked-out owner sets a new password from the same shell in any mode
+ * (setOwnerPassword, `bh reset-password`).
  */
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { AuthInstance } from "./instance";
-import { OWNER_ROW } from "./bootstrap";
+import { hashPassword } from "better-auth/crypto";
+import { MAX_PASSWORD, MIN_PASSWORD, OWNER_ROW } from "./bootstrap";
 import { BROWSER_CHECK_ENTITY_ID, ENROLL_SESSION_AGENT, mintShortSession, type MintedCookie } from "./browserCheck";
 import { isWellFormedUserId } from "../identity/userDirectory";
 
@@ -109,6 +113,36 @@ async function ownerAccount(db: Pick<PrismaClient, "authBootstrap" | "authUser">
   const user = await db.authUser.findUnique({ where: { entityId: row.entityId }, select: { id: true, role: true, banned: true } });
   if (!user || user.role !== "admin" || user.banned) throw new EnrollError("no_owner", "The owner account is missing or disabled");
   return { id: user.id, entityId: row.entityId };
+}
+
+/**
+ * Give the owner a new password and end their sessions, so whoever had the old
+ * one is out too. Passkeys, linked providers, connection tokens and all other
+ * data stay. Needs only the database: neither the signing secret nor llm-bawt
+ * has to be reachable. Returns the email to sign in with, which is often
+ * forgotten along with the password.
+ */
+export async function setOwnerPassword(
+  db: Pick<PrismaClient, "authBootstrap" | "authUser" | "authAccount" | "authSession" | "$transaction">,
+  password: string,
+): Promise<{ entityId: string; email: string }> {
+  if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) {
+    throw new EnrollError("invalid_password", `The password must be ${MIN_PASSWORD}–${MAX_PASSWORD} characters. Nothing was changed.`);
+  }
+  const owner = await ownerAccount(db);
+  const hash = await hashPassword(password);
+  const { email } = await db.authUser.findUniqueOrThrow({ where: { id: owner.id }, select: { email: true } });
+  await db.$transaction(async (tx) => {
+    // One reset at a time: nothing in the schema stops two from each adding a password account.
+    await tx.$queryRaw`SELECT 1 FROM "AuthUser" WHERE id = ${owner.id} FOR UPDATE`;
+    const { count } = await tx.authAccount.updateMany({ where: { userId: owner.id, providerId: "credential" }, data: { password: hash } });
+    if (count === 0) {
+      // An adopted owner has no password account yet. Better Auth's own shape: accountId is the user id.
+      await tx.authAccount.create({ data: { id: randomUUID(), userId: owner.id, accountId: owner.id, providerId: "credential", password: hash } });
+    }
+    await tx.authSession.deleteMany({ where: { userId: owner.id } });
+  });
+  return { entityId: owner.entityId, email };
 }
 
 /** One-use links for the owner, each valid ENROLL_LINK_TTL_S. */

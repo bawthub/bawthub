@@ -11,6 +11,7 @@ truncates the stored reply there (``POST /v1/history/{id}/heard``).
 from __future__ import annotations
 
 import logging
+import time
 from bisect import bisect_right
 from typing import AsyncIterator
 
@@ -29,6 +30,10 @@ class HeardTracker:
         self.user_id = user_id
         self.raw = ""
         self.all_written = False
+        self.written_at = 0.0  # when the last of it came
+        # TASK-4751: the part of ``raw`` that is a short version of the reply.
+        self.told_from: int | None = None  # None: not begun
+        self.told_to: int | None = None  # None: to the end
         self._cursor = 0
         self.word_ends: list[int] = []
         self._timing_stops: list[float] = []
@@ -39,6 +44,7 @@ class HeardTracker:
         """Pass the raw LLM stream through, keeping its text."""
         async for delta in stream:
             self.raw += delta
+            self.written_at = time.time()
             yield delta
         self.all_written = True
 
@@ -65,6 +71,17 @@ class HeardTracker:
     def add_audio(self, seconds: float) -> None:
         self.audio_s += seconds
 
+    def end_segment(self) -> None:
+        """A speech session has sent all its audio, so its words end within it.
+
+        TASK-4833: Moshi puts the end of a session's last word a second or two
+        past its audio, so that word never counted as heard.
+        """
+        for i in range(len(self._timing_stops) - 1, -1, -1):
+            if self._timing_stops[i] <= self.audio_s:
+                break
+            self._timing_stops[i] = self.audio_s
+
     def played_s(self, unplayed_s: float) -> float:
         return max(0.0, self.audio_s - max(0.0, unplayed_s))
 
@@ -79,6 +96,20 @@ class HeardTracker:
         if words <= 0 or not self.word_ends:
             return 0
         return self.word_ends[min(words, len(self.word_ends)) - 1]
+
+    def next_word_is_told(self) -> bool:
+        """Whether the next word to be timed belongs to the short version."""
+        if self.told_from is None:
+            return False
+        end = self.offset_after(self._timed_words + 1)
+        return self.told_from < end and (self.told_to is None or end <= self.told_to)
+
+    def told_text(self, offset: int) -> str:
+        """The short version, as far as it was heard."""
+        if self.told_from is None:
+            return ""
+        end = offset if self.told_to is None else min(offset, self.told_to)
+        return " ".join(self.raw[self.told_from : end].split())
 
     def rest_after(self, words: int) -> int | None:
         """The same, for a caller who heard ``words``; None if nothing is left

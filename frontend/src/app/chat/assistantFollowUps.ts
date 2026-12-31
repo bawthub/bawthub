@@ -14,6 +14,19 @@ export function assistantFollowUpUserIds(messages: readonly Message[]): Set<stri
   return answered;
 }
 
+/** Every message id the chat needs tool cards for: the loaded rows, plus the
+ * prompts loaded replies answer. A reply's cards are kept under its prompt,
+ * which can sit on an older page than the reply (TASK-4863). */
+export function toolHostIds(messages: readonly ReplyRow[]): Set<string> {
+  const ids = new Set<string>();
+  messages.forEach((message, index) => {
+    if (message.id) ids.add(message.id);
+    const sourceId = replySourceId(messages, index);
+    if (sourceId) ids.add(sourceId);
+  });
+  return ids;
+}
+
 /** Prompt-to-reply duration (ms) per assistant message id, measured from the
  * directing prompt to the reply's real completion time. Same reply-identity
  * rule as above, so concurrent turns are timed against their own prompt.

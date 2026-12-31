@@ -9,7 +9,8 @@ export interface ReplySpeech {
   words: SpokenWord[];
   /** All of its audio is here. Only a read of a finished text knows; a turn may speak again. */
   done?: boolean;
-  /** This tab got its audio from the first word on. */
+  /** This tab got all of it: from the first word on, until the server said it was
+   *  done. An error or a lost connection leaves it false, so it is read again. */
   whole: boolean;
 }
 
@@ -18,7 +19,9 @@ const FRAME_SEC = 0.08;
 
 class TurnSpeech implements ReplySpeech {
   words: SpokenWord[] = [];
-  whole = true;
+  /** Part of it never reached this tab: joined midway, or the connection dropped. */
+  private missing = false;
+  private finished = false;
   /** Seconds of this turn's audio sent to this tab. */
   private received = 0;
   /** Adds up to this tab's clock; the server's restarts when a turn speaks again. */
@@ -27,9 +30,18 @@ class TurnSpeech implements ReplySpeech {
   private syncing = true;
   private early: SpokenWord[] = [];
 
+  get whole(): boolean {
+    return this.finished && !this.missing;
+  }
+
   frame(msg: SpeechFrame): void {
     if (msg.type === "turn_start") {
+      // Started over without a done: what was said in between is lost.
+      if (this.received && !this.finished) this.missing = true;
+      this.finished = false;
       this.syncing = true;
+    } else if (msg.type === "done") {
+      this.finished = !msg.cancelled;
     } else if (msg.type === "word" && typeof msg.text === "string" && typeof msg.at === "number") {
       const word: SpokenWord = { text: msg.text, at: msg.at, ...(msg.estimated ? { estimated: true } : {}) };
       if (this.syncing) this.early.push(word);
@@ -42,7 +54,7 @@ class TurnSpeech implements ReplySpeech {
 
   private sync(t: number): void {
     const missed = Math.max(0, t - FRAME_SEC);
-    if (!this.received && missed > 0.25) this.whole = false; // joined midway
+    if (!this.received && missed > 0.25) this.missing = true; // joined midway
     this.base = this.received - (missed > 0.25 ? missed : 0);
     this.syncing = false;
     for (const word of this.early.splice(0)) this.add(word);
@@ -61,6 +73,8 @@ export interface SpeechFrame {
   text?: unknown;
   at?: unknown;
   estimated?: unknown;
+  /** On "done": it was stopped, not read to its end. */
+  cancelled?: unknown;
 }
 
 const turns = new Map<string, TurnSpeech>();

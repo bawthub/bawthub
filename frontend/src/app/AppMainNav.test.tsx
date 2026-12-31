@@ -111,6 +111,14 @@ test("a section menu opens on hover, but not over a dialog that opened first", a
   assert.equal(panels(), 1);
 });
 
+test("beside a pinned chat, the folded menu leaves the screen instead of landing on that chat", async () => {
+  await openAt("/chat/alpha");
+  const nav = host.querySelector<HTMLElement>("[data-app-primary-nav]")!;
+  assert.match(nav.style.left, /--workspace-route-pane-left/);
+  await act(async () => host.querySelector<HTMLElement>('[aria-label="Hide navigation"]')!.click());
+  assert.match(nav.style.left, /^-\d+px$/);
+});
+
 test("in a chat, Chat goes round the bots that are working; from another page it just returns to chat", async () => {
   busy = new Set(["beta", "gamma"]);
   await openAt("/chat/alpha");

@@ -15,18 +15,42 @@
  */
 
 import { Hono } from "hono";
+import { requestUser } from "../lib/identity/requestUser";
+import { prisma } from "../lib/prisma";
 import { createShellAppSource } from "../lib/shellAppBuild";
 
-export function createShellAppRoutes(env: NodeJS.ProcessEnv = process.env, source = createShellAppSource(env)) {
+/** Whether this person has a live sign-in made on a phone, in its browser or the app. */
+async function signedInOnPhone(entityId: string): Promise<boolean> {
+  const session = await prisma.authSession.findFirst({
+    where: {
+      user: { entityId },
+      expiresAt: { gt: new Date() },
+      OR: [{ userAgent: { contains: "iPhone" } }, { userAgent: { contains: "Android" } }],
+    },
+    select: { id: true },
+  });
+  return !!session;
+}
+
+export function createShellAppRoutes(
+  env: NodeJS.ProcessEnv = process.env,
+  source = createShellAppSource(env),
+  phoneCheck: (entityId: string) => Promise<boolean> = signedInOnPhone,
+) {
   const routes = new Hono();
 
   routes.get("/api/shell/app", async (c) => {
     c.header("Cache-Control", "no-store");
-    const build = await source.build();
-    if (!build) return c.json({ available: false });
+    const user = requestUser(c);
+    const [build, phoneSignedIn] = await Promise.all([
+      source.build(),
+      // Only decides which setup view opens first; the download never depends on it.
+      user ? phoneCheck(user).catch(() => false) : false,
+    ]);
+    if (!build) return c.json({ available: false, phoneSignedIn });
     const { versionName, versionCode, builtAt, size, certSha256 } = build;
     // certSha256: the updater only offers a build signed like the installed app.
-    return c.json({ available: true, versionName, versionCode, builtAt, size, certSha256 });
+    return c.json({ available: true, versionName, versionCode, builtAt, size, certSha256, phoneSignedIn });
   });
 
   routes.get("/api/shell/app/download", async (c) => {

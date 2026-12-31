@@ -6,13 +6,13 @@ import { isHiddenPrompt } from "../hiddenPrompt";
 import type { Message } from "../messageTypes";
 import { withoutSenderEnvelope } from "../threads/sessionLabel";
 import type { QueuedDelivery } from "./ordinaryQueuedDeliveries";
-import { sameWaitReason } from "./queuedWaitReason";
 
 /**
- * TASK-4268: waiting messages from bots and the system fold to one line, and
- * neighbours waiting for the same thing share one label. Each waiting message's
- * id maps to how many its label speaks for: 0 when a later one in its run
- * carries the label. A message that isn't in the map isn't waiting.
+ * Waiting messages fold to one line (TASK-4268). In the queue below the reply
+ * each has its own label and buttons (TASK-4824). Neighbours going into the
+ * running turn at the same point share one label: each one's id maps to how many
+ * its label speaks for, 0 when a later one carries it. A message that isn't in
+ * the map isn't waiting.
  */
 export type QueuedRuns = ReadonlyMap<string, number>;
 
@@ -20,38 +20,37 @@ const NONE: QueuedRuns = new Map();
 export const QueuedRunsContext = createContext<QueuedRuns>(NONE);
 
 export const hasAttachment = (message: Message) => !!message.attachments?.length || !!message.imageDataUrls?.some(Boolean);
-/** Draws no bubble, so it can't carry its run's label. */
-const drawsNoBubble = (message: Message) => isHiddenPrompt(message) || !!parseApprovalContinuation(message.content);
+/** Draws no bubble, so it can't carry a label or take a place in the queue. */
+export const drawsNoBubble = (message: Message) => isHiddenPrompt(message) || !!parseApprovalContinuation(message.content);
 
-/** `timeline` is every message, the ones inside a reply included. */
-export function queuedRuns(timeline: Message[], heldTail: Message[], held: Record<string, QueuedDelivery>, botId: string): QueuedRuns {
-  const waits = (message: Message) => {
+/** `timeline` is every message, the ones inside a reply included. `clicked` are
+ *  the ones the user sent on with Send now, which say so themselves. */
+export function queuedRuns(timeline: Message[], heldTail: Message[], held: Record<string, QueuedDelivery>, botId: string,
+  clicked: Record<string, unknown> = {}): QueuedRuns {
+  const entryOf = (message: Message) => {
     const entry = message.id ? held[message.id] : undefined;
-    return entry?.fromOther && entry.botId === botId && entry.state === "queued" ? entry : undefined;
+    return entry?.botId === botId ? entry : undefined;
   };
-  if (!timeline.some(waits)) return NONE;
-  const tailIds = new Set(heldTail.map((message) => message.id));
-  const inTail = (message: Message) => tailIds.has(message.id);
   const runs = new Map<string, number>();
+  for (const message of heldTail) {
+    const state = entryOf(message)?.state;
+    if ((state === "queued" || state === "cancelling") && !drawsNoBubble(message)) runs.set(message.id!, 1);
+  }
   let run: Message[] = [];
   const end = () => {
     run.forEach((message, i) => runs.set(message.id!, i === run.length - 1 ? run.length : 0));
     run = [];
   };
-  for (const message of [...timeline.filter((m) => !inTail(m)), ...heldTail]) {
-    const entry = waits(message);
-    if (entry && drawsNoBubble(message)) continue;
-    // One with an attachment is drawn in full. One that is neither in the tail
-    // nor going into the running turn is starting now, not waiting.
-    if (!entry || hasAttachment(message) || !(entry.steering || inTail(message))) { end(); continue; }
-    const last = run.at(-1);
-    const before = last && waits(last);
-    if (last && before && (!!before.steering !== !!entry.steering || !sameWaitReason(before.waitReason, entry.waitReason)
-      || last.interruptContentOffset !== message.interruptContentOffset)) end();
+  for (const message of timeline) {
+    const steering = !!entryOf(message)?.steering;
+    if (steering && drawsNoBubble(message)) continue;
+    // One with an attachment is drawn in full.
+    if (!steering || hasAttachment(message) || message.id! in clicked) { end(); continue; }
+    if (run.length && run.at(-1)!.interruptContentOffset !== message.interruptContentOffset) end();
     run.push(message);
   }
   end();
-  return runs;
+  return runs.size ? runs : NONE;
 }
 
 /** Bounded: a long message only ever shows its start on the line. */

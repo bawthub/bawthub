@@ -30,14 +30,15 @@ import { ApproverNoticeCard } from "./ApproverNoticeCard";
 import { GateRefusalCard } from "./GateRefusalCard";
 import { QueuedSteerStatus } from "./QueuedSteerStatus";
 import { useQueuedSteers } from "./turns/queuedSteers";
-import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
+import { SendNowOutcome, SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import { QueuedMessageFold } from "./QueuedMessageFold";
-import { QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns";
+import { hasAttachment, QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns";
+import { useSendNowClick } from "./turns/sendNowClicks";
 import { isSystemNotice } from "./turns/systemNotice";
 import type { MessageStreamState } from "./useMessageStreamState";
 import type { MessageAuthor } from "./messageAuthor";
-import { isLiveVoiceLine, NarratorOnlyContext } from "./narrator/narratorLine";
+import { heardByOpenAIOnly, NarratorOnlyContext } from "./narrator/narratorLine";
 import { isCallLiveHandoff } from "./callLiveHandoff";
 
 interface UserMessageProps {
@@ -81,18 +82,23 @@ export function UserMessage({
   // TASK-3693: a remount (optimistic → persisted row) must not replay the slide-in.
   const [firstMount] = useState(() => claimEntryAnimation(message.id));
   const shouldAnimate = message.animate !== false && !callHandoff && firstMount;
-  const timestamp = formatMessageTimestamp(message.timestamp);
+  const timestamp = formatMessageTimestamp(message.sentAt ?? message.timestamp);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const queuedSteerState = useQueuedSteers((store) => message.id ? store.messages[message.id]?.state : undefined);
   const ordinaryQueued = useOrdinaryQueuedDeliveries((store) => message.id ? store.messages[message.id] : undefined);
-  // TASK-4268: a waiting message from a bot or the system folds to one line, and
-  // stays as it is once its turn starts. A notice from BawtHub always starts folded.
+  // What Send now did, once the message is out of the queue (TASK-4824).
+  const click = useSendNowClick(message.id);
+  const sentOn = !ordinaryQueued && (click?.state === "sending" || click?.state === "sent") ? click : undefined;
+  // TASK-4268: a waiting message folds to one line. One from a bot or the system
+  // stays as it is once its turn starts; the user's own opens again. A notice from
+  // BawtHub always starts folded.
   const run = useContext(QueuedRunsContext).get(message.id ?? "");
   const waiting = run !== undefined;
   const notice = isSystemNotice(message);
-  const folds = useQueuedFolds((store) => !!message.id && message.id in store.open) || waiting || notice;
-  useLayoutEffect(() => { if (waiting && message.id) useQueuedFolds.getState().waited(message.id); }, [waiting, message.id]);
+  const waited = useQueuedFolds((store) => !!message.id && message.id in store.open) && !isSelf;
+  const folds = (waiting && !hasAttachment(message)) || waited || notice;
+  useLayoutEffect(() => { if (folds && waiting && !isSelf && message.id) useQueuedFolds.getState().waited(message.id); }, [folds, waiting, isSelf, message.id]);
   const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState))
     || (!!ordinaryQueued && ordinaryQueued.state !== "failed");
   const bubbleSize = useChatBubbleSizeClasses();
@@ -105,10 +111,11 @@ export function UserMessage({
 
   const below = (<>
           {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
-          {isSelf && message.id && <QueuedSteerStatus messageId={message.id} message={message} onDelete={onDelete} placement="row" />}
+          {sentOn && <SendNowOutcome click={sentOn} />}
+          {isSelf && message.id && !sentOn && <QueuedSteerStatus messageId={message.id} message={message} onDelete={onDelete} placement="row" />}
           {(isSelf || ordinaryQueued?.fromOther) && message.id && ordinaryQueued && run !== 0 && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} align={isOutgoing ? "end" : "start"} run={run} />}
           {!waiting && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
-            {isSelf && message.id && <QueuedSteerStatus messageId={message.id} placement="inline" />}
+            {isSelf && message.id && !sentOn && <QueuedSteerStatus messageId={message.id} placement="inline" />}
             {/* TASK-3062: same buttons and text style as the reply's receipt line. */}
             <div data-user-receipt="" className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
               {timestamp && (
@@ -238,7 +245,7 @@ export function UserMessage({
   </>);
 
   return (
-    <NarratorOnlyContext.Provider value={isLiveVoiceLine(message.id)}>
+    <NarratorOnlyContext.Provider value={heardByOpenAIOnly(message.id)}>
     <UserBubbleFrame author={author} palette={palette} isOutgoing={isOutgoing} hasWideContent={hasWideContent} animation={animation} below={below}>
       {folds ? <QueuedMessageFold messageId={message.id!} text={contentWithEmoji}
         senderBotId={author.entityType === "bot" ? author.entityId : null} notice={notice ? message.content : null}>{body}</QueuedMessageFold> : body}

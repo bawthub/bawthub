@@ -251,7 +251,7 @@ export function startBubbleSpeech(messageId: string, from?: SpokenFrom): ReplySp
   capture!.bubble = true;
   capture!.from = from;
   capture!.partText = messageId.startsWith(LIVE_REPLY) || !!from?.picked;
-  const speech = (capture!.speech = { words: [], done: false, whole: true });
+  const speech = (capture!.speech = { words: [], done: false, whole: false });
   useResponseAudio.setState({ liveActive: true, livePaused: false, liveMessageId: messageId, liveBubble: true });
   applyLiveHold();
   return speech;
@@ -519,8 +519,9 @@ function endLiveCapture(): void {
   if (!capture || capture.complete) return;
   capture.complete = true;
   if (capture.samples > 0) {
-    // Only the whole reply is worth replaying: not one stopped early, joined
-    // midway, or read aloud while it was still being written.
+    // Only the whole reply is worth replaying: not one stopped early, cut off by
+    // an error or a lost connection, joined midway, or read aloud while it was
+    // still being written.
     const id = useResponseAudio.getState().liveMessageId;
     const whole = !capture.cut && speechOf(capture)?.whole !== false && !capture.partText;
     kept = whole ? capture : null;

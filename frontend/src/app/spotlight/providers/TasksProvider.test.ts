@@ -50,3 +50,8 @@ test("Best matches asks the route to rank; other orders load the newest matches 
   assert.equal(tasksSort("relevance"), "relevance");
   for (const order of ["recent", "oldest", "title"]) assert.equal(tasksSort(order), "updated");
 });
+
+test("a result carries its card's labels", () => {
+  assert.deepEqual(toTaskSearchResult(task({ labels: ["phone"] })).task?.labels, ["phone"]);
+  assert.equal(toTaskSearchResult(task({ labels: [] })).task?.labels, undefined);
+});

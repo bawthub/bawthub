@@ -25,7 +25,7 @@ before(async () => {
   ({ default: Host } = await import("./AppActionHost"));
   ({ useAppActionStore: store } = await import("./appActionStore"));
 });
-beforeEach(() => store.setState({ limitsOpen: false }));
+beforeEach(() => store.setState({ surfaces: {} }));
 
 const account = (left: number) => ({
   provider: "sample_api", display_name: "Sample API", backend: null, kind: "balance", available: true, status: "ok", error: null,

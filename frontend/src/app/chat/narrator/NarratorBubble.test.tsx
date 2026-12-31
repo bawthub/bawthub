@@ -19,7 +19,15 @@ test("finished words read as one text under Narrator's name", () => {
   assert.equal(words(html), "OpenAI NarratorOne is fixed. Two are left.");
   assert.match(html, /aria-label="OpenAI Narrator"/);
   assert.doesNotMatch(html, /Speaking|narrator-word|narrator-meter/);
+  assert.match(bubble(said("lv-own-1", "All nine pass.")), /aria-label="Narrator".*Narrator<\/div><div>All nine pass\./);
   assert.equal(bubble(said("lv-1", "")), "");
+  assert.match(bubble(said("lv-own-1", "All nine pass."), said("lv-own-2", "Next.")), /<div>All nine pass\. Next\.<\/div>/);
+});
+
+test("what the call couldn't open is there as a link (TASK-4746)", () => {
+  const html = bubble(said("lv-app-1", "The link is in our chat. [Models](/settings/models)"));
+  assert.match(html, /aria-label="Narrator"/);
+  assert.match(html, /The link is in our chat\. <a href="\/settings\/models"/);
 });
 
 test("while it talks, the sentence and the word being heard are lit", () => {

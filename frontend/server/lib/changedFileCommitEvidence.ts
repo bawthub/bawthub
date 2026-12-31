@@ -17,6 +17,8 @@ export type SnapshotEvidenceInput = {
   binary?: boolean;
   truncated?: boolean;
   in_repo?: boolean | null;
+  /** HEAD of the checkout when the snapshot was taken. */
+  git_head_sha?: string | null;
 };
 export type CommitEvidence = {
   // "cleared": the workspace that held the edit is gone (or was a container-
@@ -175,6 +177,24 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
     }
     return null;
     };
+    // A snapshot can be recorded after its commit (a command that commits, or a
+    // checkout moved to an existing commit). If the commit it was recorded on
+    // already holds exactly these bytes, nothing was uncommitted. That commit must
+    // still be on a branch: a reset or amend can leave the bytes uncommitted again.
+    const recordedInCommit = async (): Promise<CommitEvidence | null> => {
+      const recorded = file.git_head_sha;
+      if (!recorded || !/^[a-f0-9]{40,64}$/.test(recorded)) return null;
+      try {
+        if (await at(recorded, relative) !== wanted) return null;
+        if (oldPath && await at(recorded, oldPath) !== null) return null;
+        const branch = await git(root, ["for-each-ref", "--count=1", `--contains=${recorded}`, "refs/heads", "refs/remotes"]);
+        if (!branch.length) return null;
+        const commit = (await git(root, ["log", "-1", "--format=%H", recorded, "--", relative])).toString().trim();
+        return commit ? { ...unknown, state: "committed", reason: "snapshot_in_recorded_head", commit_hash: commit } : null;
+      } catch {
+        return null; // the recorded commit is gone or unreadable: no proof
+      }
+    };
     const landed = await findCommit(commits);
     if (landed) return { ...unknown, state: "committed", reason: "snapshot_in_commit", commit_hash: landed };
     if (worktree) {
@@ -192,7 +212,7 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
           return { ...unknown, state: "committed", reason: "snapshot_in_worktree_branch", commit_hash: branchCommit };
         }
       }
-      return { ...unknown, reason: "snapshot_not_verified" };
+      return await recordedInCommit() ?? { ...unknown, reason: "snapshot_not_verified" };
     }
     const current = await worktreeHash(root, relative);
     const headHash = await at(head, relative);
@@ -203,14 +223,14 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       if (current === wanted && headHash === null && oldCurrent === null && oldHead === file.before_sha256) {
         return { ...unknown, state: "pending", reason: "rename_in_worktree_not_head" };
       }
-      return { ...unknown, reason: "rename_not_verified" };
+      return await recordedInCommit() ?? { ...unknown, reason: "rename_not_verified" };
     }
     // Dirty matching bytes prove pending content. Clean/reverted/discarded scope is
     // UNKNOWN, not committed. Missing/truncated history also remains unknown.
     if (current === wanted && current !== headHash && (!deleted || headHash === file.before_sha256)) {
       return { ...unknown, state: "pending", reason: "snapshot_in_worktree_not_head" };
     }
-    return { ...unknown, reason: commits.length > MAX_COMMITS ? "history_bound_exceeded" : "snapshot_not_verified" };
+    return await recordedInCommit() ?? { ...unknown, reason: commits.length > MAX_COMMITS ? "history_bound_exceeded" : "snapshot_not_verified" };
   } catch {
     return unknown;
   }

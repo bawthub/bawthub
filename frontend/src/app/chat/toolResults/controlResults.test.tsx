@@ -149,11 +149,17 @@ test("a wake-up's header says when it fires, then what it's about", (t) => {
   assert.equal(summary({ timing: { kind: "cron", cron_expression: "0 9 * * 1" } }), "Every Monday at 9:00 AM · Water the plants");
   assert.equal(summary({ lifecycle: "cancelled" }, { action: "cancel" }), "Cancelled · Water the plants");
   assert.equal(summary({ for_user: true, ring: true, lifecycle: "cancelled" }, { action: "cancel" }), "Cancelled · Phone call · Water the plants", "an ended call never reads as one still to come");
-  const narrow = (extra: object) => /data-narrow-outcome[^>]*>([^<]*)</.exec(header({ next_run_at, ...extra }, { action: "create" }))?.[1];
+  const narrow = (extra: object, slot = 0) => /data-narrow-outcome[^>]*>(?:<span[^>]*>)?([^<]*)(?:<\/span><span[^>]*>([^<]*))?/.exec(header({ next_run_at, ...extra }, { action: "create" }))?.[1 + slot];
   assert.equal(narrow({}), "10am · Tomorrow · Water the plants");
   assert.equal(narrow({ next_run_at: new Date(2026, 10, 24, 19, 17).toISOString() }), "7:17pm · Water the plants");
   assert.equal(narrow({ timing: { kind: "cron", cron_expression: "0 9 * * 1" } }), "9am · Every Monday · Water the plants");
+  // Beside the open bot bar: the whole clock, minutes and half of the day included.
+  assert.equal(narrow({}, 1), "10:00");
+  assert.equal(narrow({ next_run_at: new Date(2026, 10, 24, 22, 15).toISOString() }, 1), "22:15");
+  assert.equal(narrow({ next_run_at: new Date(2026, 10, 25, 0, 45).toISOString() }, 1), "00:45");
   assert.equal(narrow({ ring: true, lifecycle: "cancelled" }), "Cancelled · Phone call · Water the plants");
+  assert.equal(narrow({ lifecycle: "cancelled" }, 1), "Cancelled", "beside the open bot bar it stands alone");
+  assert.match(header({ lifecycle: "cancelled" }, { action: "cancel" }, "gate-bot"), /data-tool-header-summary[^>]*min-w-14/, "the bot's name gives way to it");
   const list = (...rows: object[]) => toolResultSummary(call("schedule_wakeup", wrapped({ wakeups: rows.map((row) => wakeup(row)) }), { action: "list" }));
   assert.equal(list({ for_user: true }, { for_user: false }), "2 wake-ups · 1 for you");
   assert.equal(list({}, {}), "2 wake-ups");

@@ -23,9 +23,6 @@ on:
       dockerfile:
         required: true
         type: string
-      cache_scope:
-        required: true
-        type: string
 
 permissions: {}
 
@@ -70,19 +67,33 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # GitHub evicts layers once a repository's Actions cache passes 10 GB, and
-      # a build whose cache index still lists an evicted layer fails. The cache
-      # is only a speed-up, so a failed build runs once more without it.
+      # The newest image is its own cache (`buildcache` tag, inline record), so an
+      # unchanged 3 GB dependency layer is neither rebuilt nor uploaded again. A
+      # separate cache would upload it twice, and the Actions cache evicts it
+      # past 10 GB per repository (TASK-4920). Inline keeps final layers only:
+      # builder layers can hold tools that may not be redistributed.
+      # Two steps, because a release judges a failure by its step's name
+      # (release_build.py): a broken build ends it, a dropped push is re-run.
+      # The push reuses this step's layers from the same builder.
       - name: Build linux/amd64
-        id: cached
-        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with: &build
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: linux/amd64
+          outputs: type=cacheonly
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+      - name: Push the image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
           platforms: linux/amd64
           push: true
-          tags: ${{ env.IMAGE }}:sha-${{ inputs.sha }}
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ inputs.sha }}
+            ${{ env.IMAGE }}:buildcache
           provenance: mode=max
           sbom: false
           labels: |
@@ -92,23 +103,11 @@ jobs:
             org.opencontainers.image.revision=${{ inputs.sha }}
             org.opencontainers.image.version=sha-${{ inputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          # Final layers only: builder layers can hold tools that may not be redistributed.
-          cache-from: ${{ !env.UNCACHED && format('type=gha,scope={0}', inputs.cache_scope) || '' }}
-          cache-to: type=gha,scope=${{ inputs.cache_scope }},mode=min,ignore-error=true
-      - name: Forget the cached layers
-        if: steps.cached.outcome == 'failure'
-        run: |
-          echo "::warning::The build failed; building once more without the Actions cache"
-          docker buildx prune --all --force
-          echo "UNCACHED=1" >> "$GITHUB_ENV"
-      - name: Build again without the cache
-        id: build
-        if: steps.cached.outcome == 'failure'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with: *build
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
+          cache-to: type=inline
       - name: Record digest and receipt
         env:
-          DIGEST: ${{ steps.build.outputs.digest || steps.cached.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Missing image digest"; exit 1; }
@@ -132,7 +131,7 @@ jobs:
         uses: ./attest-action/.github/actions/attest-release
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest || steps.cached.outputs.digest }}
+          subject-digest: ${{ steps.build.outputs.digest }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: tenant-${{ inputs.name }}-digest

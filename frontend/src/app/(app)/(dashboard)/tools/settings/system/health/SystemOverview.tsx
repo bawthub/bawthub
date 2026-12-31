@@ -5,7 +5,7 @@ import Link from "@/lib/AppLink";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
 import { formatRelativeTime } from "@/lib/dates";
 import { buildSystemSections, SECTION_LABEL, type SystemItem } from "./systemSections";
-import { GroupFold, shownSince, STATUS_DOT, stateWord, useFoldState, WatchedRow } from "./SystemRows";
+import { GroupFold, MutedMark, shownSince, STATUS_DOT, stateWord, useFoldState, WatchedRow } from "./SystemRows";
 import { Notice } from "@/lib/ui/Notice";
 import RetryButton from "../../../../tasks/_components/RetryButton";
 
@@ -100,6 +100,7 @@ export default function SystemOverview({ payload, loading, error, onRetry, retry
                   <span aria-hidden="true" className={clsx("h-2 w-2 shrink-0 translate-y-[-1px] rounded-full", STATUS_DOT[check.status])} />
                   <b className="font-semibold text-[var(--text-primary)]">{check.name}</b>
                   <span className={clsx("text-caption", word.className)}>{word.text}</span>
+                  <MutedMark check={check} />
                   {check.reason ? <span className="min-w-0 basis-full break-words pl-4 text-caption text-white/65 [overflow-wrap:anywhere] @[40rem]:basis-auto @[40rem]:flex-1 @[40rem]:pl-0"><span aria-hidden="true" className="hidden @[40rem]:inline">· </span>{check.reason}</span> : <span className="flex-1" />}
                   <span className="whitespace-nowrap pl-4 text-caption text-white/45 @[40rem]:pl-0">
                     {SECTION_LABEL[section]}

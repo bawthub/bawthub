@@ -10,6 +10,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { listBots } from "./botInfo";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { STREAMING_VOICE_PREF_KEY } from "@/lib/streamingVoicePrefKey";
 
 type JsonMap = Record<string, unknown>;
@@ -72,4 +73,5 @@ async function pruneDeletedBots(entityId: string, key: string, entry: string, sa
 
 export const PREFERENCE_ENTRY_PRUNERS: Record<string, (entityId: string, key: string, entry: string, saved: JsonMap) => Promise<JsonMap>> = {
   [STREAMING_VOICE_PREF_KEY]: pruneDeletedBots,
+  [ACCOUNT_PREF_KEYS.avatarPins]: pruneDeletedBots,
 };

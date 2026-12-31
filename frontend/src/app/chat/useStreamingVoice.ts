@@ -59,8 +59,8 @@ interface UseStreamingVoiceArgs {
   /**
    * User volume multiplier applied ON TOP of the server's makeup gain
    * (`chat_output_gain`). 1 = server default (unchanged behavior); >1 louder,
-   * <1 quieter. The final output gain is `serverGain * volume`, clamped by
-   * setOutputGain to [0.5, 4]. Defaults to 1 when omitted.
+   * <1 quieter. The final output gain is `serverGain * volume`, capped by
+   * setOutputGain at 4. Defaults to 1 when omitted.
    */
   volume?: number;
 }
@@ -196,10 +196,8 @@ export function useStreamingVoice({
 
   /* ── Audio plumbing ──────────────────────────────────────────────── */
 
-  // AudioWorklet needs a secure context (HTTPS or localhost). On the plain
-  // HTTP LAN/dev hosts setupOutput throws — surface that as a clear error
-  // instead of an uncaught TypeError. The shared promise serializes concurrent
-  // callers in this hook; setupOutput also guards globally because the shared
+  // A setup failure becomes this hook's error, not an uncaught one. The shared
+  // promise serializes concurrent callers in this hook; setupOutput also guards globally because the shared
   // VoiceCallContext can have more than one consumer.
   const audioReadyRef = useRef<Promise<boolean> | null>(null);
   const ensureAudio = useCallback((): Promise<boolean> => {
@@ -234,11 +232,7 @@ export function useStreamingVoice({
         },
         (err: unknown) => {
           audioReadyRef.current = null; // allow retry on next attempt
-          setError(
-            typeof window !== "undefined" && !window.isSecureContext
-              ? "streaming voice needs HTTPS"
-              : `audio init failed: ${err instanceof Error ? err.message : String(err)}`,
-          );
+          setError(`audio init failed: ${err instanceof Error ? err.message : String(err)}`);
           return false;
         },
       );
@@ -388,6 +382,12 @@ export function useStreamingVoice({
           break;
         case "turn_pending_end":
           if (msg.turn_id) arbiter.turnPendingEnd(instanceId, msg.turn_id);
+          break;
+        // TASK-4930: the user sent something. What was written before it stays text.
+        case "cut":
+          arbiter.cut(instanceId);
+          turnActiveRef.current = turnStallEndedRef.current = false;
+          setTurnActive(false);
           break;
         case "audio": {
           if (typeof msg.delta !== "string") break;

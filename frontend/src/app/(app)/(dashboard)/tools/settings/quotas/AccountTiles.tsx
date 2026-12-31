@@ -8,7 +8,7 @@
  */
 import clsx from "clsx";
 import { Pencil } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import Link from "@/lib/AppLink";
 import { reportName, type UsageLimit } from "@/app/chat/useUsage";
 import { balanceAmount, formatUsd } from "@/app/chat/usage/providerQuota";
@@ -236,7 +236,7 @@ export function AccountTiles({ accounts, readOnly = false, onReconnected, onRena
   return (
     <div className="lim">
       {accountGroups(accounts).map(({ label, subscriptions, keys }) => (
-        <section key={label ?? ""} aria-label={label ?? "Accounts"} className="lim-group">
+        <section key={label ?? ""} aria-label={label ?? "Accounts"} className="lim-group" style={{ "--lim-cards": subscriptions.length + keys.length } as CSSProperties}>
           {label && <h3 className="lim-provider">{label}</h3>}
           {subscriptions.map((account) => (
             <article key={account.provider.provider} className={clsx("lim-tile", accountTone(account, now))}>

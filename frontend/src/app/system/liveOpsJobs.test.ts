@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { OpsJob, QuiesceMember } from "@/lib/opsApi";
 import { queuedLabel } from "../chat/turns/queuedWaitReason";
-import { activeOpsJobs, holdingJobForBot, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
+import { activeOpsJobs, holdingJobForBot, locksMessaging, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
 
 function job(state: string, extra: Partial<OpsJob> = {}): OpsJob {
   return {
@@ -37,6 +37,25 @@ test("quiesce status labels the actual job, not an unrelated bot's turn", () => 
   const label = queuedLabel({ kind: "system_hold", gate: "quiesce" }, "Bot A", operationLabel(quiesce));
   assert.equal(label, "Queued · Claude and Codex bots restart in progress · sends when it finishes");
   assert.equal(queuedLabel({ kind: "turn_running", gate: null }, "Bot A"), "Queued · sends when Bot A's turn ends");
+});
+
+test("a job locks messaging by what it holds or replaces, not by its name (TASK-4971)", () => {
+  const held = (scope: NonNullable<OpsJob["quiesce"]>["scope"]) => ({ scope } as OpsJob["quiesce"]);
+  const locks = (operation: string, extra: Partial<OpsJob> = {}) => locksMessaging(job("running", { operation, ...extra }));
+  assert.equal(locks("sample.anything", { quiesce: held({ all_agents: true }) }), true);
+  assert.equal(locks("sample.anything", { quiesce: held({ backends: ["claude-code"] }) }), true);
+  assert.equal(locks("sample.anything", { quiesce: held({ bots: ["bot-a"] }) }), false);
+  // A job that only owes its requester a receipt has a quiesce block with no scope.
+  assert.equal(locks("sample.test-run", { quiesce: held(null) }), false);
+  for (const operation of ["llm-bawt.restart-app", "llm-bawt.recreate-app", "llm-bawt.recreate-redis", "llm-bawt.deploy-claude-code-bridge-image"]) {
+    assert.equal(locks(operation), true, operation);
+  }
+  assert.equal(locks("container.restart", { args: { container: "llm-bawt-app" } }), true);
+  for (const operation of ["bawthub.restart-backend", "bawthub.recreate-dev-frontend", "llm-bawt.recreate-crawl4ai", "bawthub.release-prod"]) {
+    assert.equal(locks(operation), false, operation);
+  }
+  assert.equal(locks("llm-bawt.test-run", { args: { target: "app" } }), false);
+  assert.equal(locks("llm-bawt.recreate-app", { terminal: true, state: "succeeded" }), false);
 });
 
 test("authoritative release lifecycle overrides generic parent runtime and keeps unfinished releases live", () => {

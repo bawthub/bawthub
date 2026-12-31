@@ -39,6 +39,8 @@ SEGMENT_IDLE_S = 1.2
 # TASK-4083: the same after a finished sentence. Its last words are held back
 # while the rest plays, so waiting longer left a silence in a short line.
 SENTENCE_IDLE_S = 0.3
+# TASK-4751: the same for text that comes a whole line at a time.
+WHOLE_LINE_IDLE_S = 0.05
 
 
 class _BubbleEnd:

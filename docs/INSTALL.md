@@ -16,8 +16,11 @@ Run `docker info` and `docker compose version` to check Docker. Give Docker at l
 2. Downloads the rest of that same release: the source snapshot, image pins, checksums and `release.sigstore.json`.
 3. Checks with [cosign](https://github.com/sigstore/cosign) that every file was signed by this repository's release workflow on `main`. If anything doesn't match, it stops before changing anything.
 4. Runs the verified installer, which unpacks BawtHub into `~/bawthub`, pulls each image from GHCR by the digest the signed release pins, starts it and prints the address.
-5. Sets up a free HTTPS name for your install, such as `https://hub.bawthub.net`, so phones and computers on your network can use the microphone and passkeys. In a terminal it asks first and lets you pick the name; you can change it later in **Settings > Updates**, under **Address**. The name points at this computer's address on your network; your chats don't pass through it. On a Mac this asks for your password once, to forward port 443. If the name can't be set up, the install still finishes without it.
+5. Offers a free HTTPS name for your install, such as `https://hub.bawthub.net`, so phones and computers on your network can use the microphone and passkeys. It says what that shares, asks first and lets you pick the name; you can change it later in **Settings > Updates**, under **Address**. The name comes from a BawtHub service that runs on Cloudflare, and it makes this computer's network address public; your chats don't go through it. An install that can't ask, because there's no terminal or `BAWTHUB_NONINTERACTIVE=1` is set, doesn't set it up unless you pass `--managed-https` or `--name`. See [The free HTTPS address](#the-free-https-address). On a Mac this asks for your password once, to forward port 443. If the name can't be set up, the install still finishes without it.
 6. Adds the `bh` command, for example `bh status`, `bh logs` and `bh update`.
+7. Opens BawtHub in your browser. On a computer without a desktop, or an install that can't ask, it only prints the address.
+
+Everything BawtHub contacts outside your own hardware, and how to turn it off, is on [Privacy and outside services](PRIVACY.md).
 
 On Windows, `install.ps1` first prints what it will do on this PC (only steps not already done) and asks once, then:
 
@@ -26,13 +29,13 @@ On Windows, `install.ps1` first prints what it will do on this PC (only steps no
 - installs Docker Engine in it, and the NVIDIA Container Toolkit when the PC has an NVIDIA card (no Docker Desktop: it only runs while someone is signed in);
 - keeps WSL from sleeping when idle and turns on mirrored networking, so other devices can reach BawtHub;
 - adds a timer inside the `BawtHub` Linux system that checks every 10 minutes and, when Linux holds more than 2 GB of file cache, gives it back to Windows;
-- adds a startup task, `BawtHub (<your user>)`, that starts it at boot with nobody signed in and brings it back within about a minute if it stops (Windows can shut WSL down when you sign out), and a firewall rule for ports 80, 443, 3000 and 8443;
-- then runs the steps above inside that Linux system;
+- adds a startup task, `BawtHub (<your user>)`, that starts it at boot with nobody signed in and brings it back within about a minute if it stops (Windows can shut WSL down when you sign out), and a firewall rule that opens ports 80, 443, 3000 and 8443 on private (home or work) networks, not public ones;
+- then runs the steps above inside that Linux system, in the administrator window. When that window closes, the window you started from shows the address and the setup link, and your browser opens;
 - adds a `bh` command to your Windows PATH that runs `bh` inside that Linux system, so `bh status`, `bh chat` and `bh update` work from PowerShell or Command Prompt, including the window you installed from.
 
 To stop BawtHub, run `bh stop`; it stays stopped until `bh start`. `wsl --shutdown` alone doesn't last, because the startup task starts it again. To keep its Linux system off too, disable that task in Task Scheduler and then run `wsl --shutdown`.
 
-Re-running it is safe. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``.
+Running the install line again on a PC that already has BawtHub shows its address and lets you open it, update or repair it, change settings or uninstall it. If phones and other computers can't reach BawtHub, check that Windows doesn't treat your home network as public: **Settings > Network & internet > Wi-Fi** (or **Ethernet**) **>** your network **> Private network**. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``. That doesn't set up [the free HTTPS address](#the-free-https-address); it prints the command that adds it later.
 
 To remove it on Windows, run `bh uninstall` in PowerShell or Command Prompt. It removes BawtHub's containers and keeps your data and settings, then asks whether to remove the startup task and firewall rule (default yes). It also asks whether to erase the `BawtHub` Linux system, which deletes all BawtHub data on the PC; it only does that if you type `ERASE`. Erasing also takes out the rest of what the install added: the WSL settings it put in `.wslconfig` (settings you had before are kept; for an install made before this version, which didn't record what it added, it asks first), the `bh` command and its PATH entry, its folder in `%LOCALAPPDATA%\BawtHub`, and the BawtHub Avatar app if you installed it. It also gives back the free HTTPS name; if the name service can't be reached, it stops before erasing anything so you can try again later. WSL itself stays, since other Linux systems may use it. If `bh` is missing, run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall` in PowerShell instead.
 
@@ -59,7 +62,7 @@ Other useful options:
 
 | Option | What it does |
 | --- | --- |
-| `--no-managed-https` | Skip the free HTTPS name |
+| `--no-managed-https` | Skip [the free HTTPS address](#the-free-https-address) and the BawtHub service behind it |
 | `--name hub` | Ask for a particular free name, here `hub.bawthub.net` |
 | `--host-access off` | Don't let bots reach this computer (see below) |
 | `--gpu on` or `--gpu off` | Use the Moshi voice on an NVIDIA GPU, or don't. A first install offers it when your GPU can run it |
@@ -67,7 +70,7 @@ Other useful options:
 
 ### What bots can reach
 
-**On a new install, bots can't use the computer you install on until you allow it in BawtHub.** The installer only prepares a login for them. If you allow it, they can run commands and use Docker as your user. That lets them look after BawtHub and work on your projects, but it also means they can change anything you can. Installs from before this choice existed have it on, and the installer says so when it finishes. To leave the login out entirely, add `--host-access off` when you install, or remove it later:
+**On a new install, bots can't use the computer you install on until an admin allows it in BawtHub.** The installer only prepares a login for them. BawtHub asks when a bot first needs it, and you can change your answer any time in **Settings > Computer access**. If you allow it, they can run commands and use Docker as your user. That lets them look after BawtHub and work on your projects, but it also means they can change anything you can. A bot tricked by a web page or a repo could then get at your saved API keys and logins. **On Windows, it currently also gives them full administrator rights on the PC, without Windows asking you.** Installs from before this choice existed have it on; the installer says so when it finishes, and BawtHub asks once whether to keep it. To leave the login out entirely, add `--host-access off` when you install, or remove it later:
 
 ```bash
 bash ~/bawthub/deploy/install.sh configure --host-access off
@@ -75,9 +78,30 @@ bash ~/bawthub/deploy/install.sh configure --host-access off
 
 That keeps bots off the computer. A bot can still show you a live preview of BawtHub from its own workspace. The preview has its own limited access to the database, without passwords or sign-in data.
 
+## The free HTTPS address
+
+BawtHub runs on your computer. The free address, such as `https://hub.bawthub.net`, is an exception: it needs a service that BawtHub runs on Cloudflare, at `names.bawthub.net`. The installer tells you this before it contacts the service.
+
+**Your chats, files and calls don't go through it.** Your devices connect straight to your computer, and the certificate's private key never leaves it.
+
+| | |
+| --- | --- |
+| What the service sees | The name, this computer's address on your network (such as `192.168.1.20`), your internet address, and a code made from this computer's ID (a hash, never the ID itself). BawtHub checks in every 5 minutes while the address is on. |
+| What it keeps | The name and any earlier names, the network address, your country, when the name was made and last seen, a hash of that code, the codes used to prove the name for its certificate, and a hash of your internet address with the times names were requested from it. That last hash can be worked back to the address. There is no set date for deleting any of this. |
+| What anyone can look up | The name and this computer's network address, in public DNS. That address only works inside your network. The name also stays in public certificate records for good, even after you stop using it. |
+| Who else is involved | Cloudflare runs the network and the DNS, so it sees the same things and may keep its own records. Your computer gets its certificate from Let's Encrypt, which sees the name and your internet address. |
+
+BawtHub has request logs turned off for this service.
+
+**To say no,** answer `n` when the installer asks, or install with `--no-managed-https`. An install that can't ask leaves the address off unless you passed `--managed-https` or `--name`. Without the address, phones and other computers can still open BawtHub at its `http://` address, but browsers there won't allow the microphone, passkeys or notifications, and the Android app won't connect. You can use your own domain instead: run `bash ~/bawthub/deploy/install.sh`, then **Change settings**.
+
+**To stop using it,** run `bash ~/bawthub/deploy/install.sh configure --https-domain off`. The check-ins stop, the name and network address come out of public DNS, and the service deletes the network address. The same happens if you uninstall and keep your data. The service keeps the rest of the list above, so the name stays yours: `configure --managed-https`, or running Install again, brings the same one back. If the service can't be reached, the installer says so and tells you how to try again. If the service fills up, a name that has been off for four months can lose its place. Installing again on the same computer with that name asks for it back.
+
+A full erase also takes the name out of public DNS. If the service can't be reached, the installer stops and asks; if you erase anyway, the name and this computer's network address may stay there. The service still keeps the name, when it was made and removed, the hash of this computer's code and the hash of your internet address. That way no other computer can take the name, and you can have it back: install BawtHub on the same computer again and type the same name. The computer is recognized by an ID its system keeps, so reinstalling Windows, macOS or Linux itself usually ends that. If the service didn't save a matching computer ID, it can't recognize your old name.
+
 ## Set up your first bot
 
-1. Open the setup link the installer printed. If you open the address yourself (normally `http://localhost:3000`), enter the one-time setup code from the terminal. Treat both like a password.
+1. Open the setup link the installer printed. Lost it? Run the install line again on the computer BawtHub is on and choose **Finish setup**, or run `bh open`. If you open the address yourself (normally `http://localhost:3000`), enter the one-time setup code shown there. Treat both like a password.
 2. Create your administrator account.
 3. Connect a provider: sign in with a subscription or enter an API key.
 4. Choose your bots. **Choose presets** asks what you'll use BawtHub for and suggests a team. **Create a custom bot** makes one: pick its model, then name it.
@@ -88,51 +112,88 @@ The [user guide](USER_GUIDE.md) covers what to do next.
 
 Keep the install on the local machine or a trusted network; don't expose its ports to the internet. On a plain `http://` LAN address, sign in with your password; passkeys need HTTPS or `localhost`. See [Access and sign-in](../deploy/README.md#access-and-sign-in) before changing the address or adding a reverse proxy.
 
+## Forgot your password
+
+Don't reinstall. On the computer that runs BawtHub, open a terminal and run:
+
+```bash
+bh reset-password
+```
+
+It asks for a new password twice, then shows the address and the email to sign in with. Your chats, bots, settings and passkeys stay. It signs you out on every browser and phone. It resets the owner's password, the account made during setup, and BawtHub has to be running.
+
+If you still know your password, change it under **Settings › You › Account**.
+
 ## Update, change settings or remove
 
-When a new release is out, **Settings › Updates** shows it. If there's an **Update to** button, the owner can update from there. You can also run `bh update` or the install line again; your settings, data, custom pins and turned-off parts are kept. Or run the installed copy without arguments to open its menu:
+When a new release is out, **Settings › Updates** shows it. If there's an **Update to** button, the owner can update from there. You can also run `bh update` or the install line again; your settings, data, custom pins and turned-off parts are kept. The install line's menu also opens BawtHub, changes settings and uninstalls it:
 
 | To… | Run… |
 | --- | --- |
-| Update to the latest release | the install line again, or `... \| bash -s -- update` to skip the prompt |
+| Open BawtHub, or finish setup | `bh open`, or the install line again |
+| Try an address again that could not be set up | The install line again, then **Try the address again** |
+| Update to the latest release | the install line again and **Update or repair**, or `... \| bash -s -- update` to skip the prompt |
 | Start or repair without changing image pins | `bash ~/bawthub/deploy/install.sh install` |
 | Change voice, microphone, web tools, port, address, HTTPS, sign-in or host access | `bash ~/bawthub/deploy/install.sh`, then **Change settings** |
 | Add the free HTTPS name later | `bash ~/bawthub/deploy/install.sh configure --managed-https` |
 | Turn off voice, microphone and web tools | `bash ~/bawthub/deploy/install.sh configure --voice off --microphone off --agent-tools off` |
 | Remove containers, keep data and settings | `bash ~/bawthub/deploy/install.sh uninstall` (on Windows: `bh uninstall`, which also offers to remove the Windows parts) |
 
-Updating straight from v0.1.10 or earlier (July 2026) disconnects Claude, because those versions kept its login in a file that is no longer read. Connect Claude again under **Settings › Providers**; nothing else is lost.
+Updating straight from v0.1.10 or earlier (July 2026) disconnects Claude, because those versions kept its login in a file that is no longer read. Connect Claude again under **Settings › Models**; nothing else is lost.
 
-If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Each update first saves a copy of both databases in `~/bawthub/deploy/.update/databases/bawthub` and keeps the last two, or up to four while updates keep failing (an external database needs its own backups). If the disk has less free space than the databases take, the update stops before changing anything and says how much it needs. These copies are erased with the install, so before a full erase, or for a copy you keep somewhere else, back up both databases and the key that unlocks your saved logins. For a normal install:
+If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Each update first saves a copy of both databases in `~/bawthub/deploy/.update/databases/bawthub` and keeps the last two, or up to four while updates keep failing (an external database needs its own backups). If the disk has less free space than the databases take, the update stops before changing anything and says how much it needs. These copies are erased with the install and don't hold your files, so they don't replace a backup.
+
+Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone. Your backups in `~/bawthub-backups` stay. A full erase normally removes the [free HTTPS name](#the-free-https-address) from public DNS. To ask for it back, reinstall BawtHub on the same computer and enter the same name.
+
+If the installer stops, read the next step it shows and the log it points to: on Windows `%LOCALAPPDATA%\BawtHub\install.log`, elsewhere under `~/.local/state/bawthub/`. Don't share setup links, credentials, or unredacted logs or configuration.
+
+## Back up and restore
+
+Turn on a nightly backup, or ask a bot that can use the computer to do it:
 
 ```bash
-umask 077
-docker exec bawthub-postgres pg_dump -U llm_bawt -Fc llm_bawt > bawthub-app.dump
-docker exec bawthub-postgres pg_dump -U llm_bawt -Fc bawthub_frontend > bawthub-frontend.dump
-cp ~/bawthub/deploy/.llm-bawt-secret-key bawthub-secret-key
+bh backup on --to alex@nas.local:bawthub-backups
 ```
 
-Those two databases hold chats, bots, tasks, settings and saved logins, but not files. A full erase also deletes these, so copy the ones you want to keep. BawtHub can keep running while you do:
+It makes the first backup right away and proves it can be read back. After that it runs every night at 03:30 and keeps the last 7 (`--at 02:00` and `--keep 14` change that). BawtHub keeps running meanwhile. The computer has to be on; if it was off at that time, the backup runs when it's back.
 
-| What | Where |
+**Only you can choose where the second copy goes.** Without one, a dead disk or a stolen computer takes the backups with it. `--to` takes a folder on another drive or network share (`/mnt/nas/bawthub`), or one on another computer you can reach with `ssh` without typing a password (`alex@nas.local:bawthub-backups`). The first copy is in `~/bawthub-backups` on this computer. Each backup is complete, so allow room for that many copies. BawtHub only ever deletes backups this installation made: after a reinstall, delete the old ones yourself.
+
+| To… | Run… |
 | --- | --- |
-| Files uploaded to chats and cards | volume `bawthub_frontend-storage` |
-| Images, sounds and videos bots made | volume `bawthub_app-media` |
-| Avatars you added | volume `bawthub_avatar-assets` |
-| Skills | volume `bawthub_skill-sources` |
-| Bots' work folders and session files | volumes `bawthub_bridge-dev` and `bawthub_bridge-claude` |
+| See when the last good backup was | `bh backup status` |
+| Make one now | `bh backup run` |
+| Prove the newest one can be read back | `bh backup check` |
+| Turn it off and keep the backups | `bh backup off` |
+
+While it's on, **Ops › System** has a **Nightly backup** row, and the bell tells you when a night fails or is missed.
+
+A backup holds your chats, bots, tasks, settings and saved logins, the key that unlocks those logins, uploaded files, images and other media, avatars, skills, and the bots' work folders. It can open every saved login, and it isn't encrypted: keep both places private. It leaves out logs, installed models and the program itself, which the installer downloads again.
+
+On Windows, run `bh backup` inside the `BawtHub` Linux system (`wsl -d BawtHub`). Another drive is `/mnt/d/...` there.
+
+If BawtHub uses your own PostgreSQL server, `bh backup` can't cover it. Back up both databases there, along with `~/bawthub/deploy/.llm-bawt-secret-key`.
+
+### Restore a backup
+
+Restoring puts everything back to the moment of the backup. **Anything newer is lost**, though it first saves how things are now. BawtHub stops for a few minutes.
 
 ```bash
-for v in frontend-storage app-media avatar-assets skill-sources bridge-dev bridge-claude; do
-  docker run --rm -v "bawthub_$v:/data:ro" alpine:3 tar -czf - -C /data . > "bawthub-$v.tar.gz"
-done
+bh backup list
+bh backup restore ~/bawthub-backups/bawthub/20260101T033000Z
 ```
 
-On Windows, run these inside the `BawtHub` Linux system (`wsl -d BawtHub`), and copy the files out of it before erasing. Keep the key private.
+On a new computer, install BawtHub first. Copy the backup folder over from the second place, then run `bh backup restore FOLDER`. You don't need to set anything up in the new BawtHub before that. Afterwards:
+
+- Sign in with your old password. Passkeys only work at the address they were made for.
+- The new install keeps its own address and port. Your old settings are in the backup's `tenant.env`.
+- If bots were allowed to use the old computer, they are allowed to use this one. Turn that off in BawtHub if you don't want it.
+
+If a restore fails before it switches over, BawtHub starts again unchanged. If it is cut off after that, BawtHub stays stopped, and `bh backup status` gives the command that finishes it. A backup from a newer BawtHub than the one installed is refused: run `bh update` first.
 
 ### Put back a copy of the databases
 
-This returns chats, bots, tasks and settings to the moment of the copy; anything newer is lost. Files you uploaded aren't in it and stay as they are. Set `copy` to the folder you want (or to a folder with your own two files, named `app.dump` and `frontend.dump`):
+The copies in `.update/databases` hold only the databases. This returns chats, bots, tasks and settings to the moment of the copy; files you uploaded stay as they are. Set `copy` to the folder you want:
 
 ```bash
 copy=~/bawthub/deploy/.update/databases/bawthub/20260101T120000Z
@@ -149,10 +210,6 @@ bash ~/bawthub/deploy/install.sh install
 ```
 
 The last line starts BawtHub again, and updates the databases if the installed version is newer than the copy. `ls` has to list both files before you go on.
-
-Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone. It also gives back the free HTTPS name; only a reinstall on the same computer can take that name again.
-
-If the installer stops, read the next step it shows and the log it points to under `~/.local/state/bawthub/`. Don't share setup links, credentials, or unredacted logs or configuration.
 
 ## Offline release bundles
 

@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   resolveChatScrollSnapshot,
   type ChatScrollSnapshot,
-} from "./useChatScrollLock";
+} from "./scrollSnapshot";
 
 const FOLLOWING: ChatScrollSnapshot = {
   mode: "following",

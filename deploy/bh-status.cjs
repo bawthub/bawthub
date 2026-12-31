@@ -32,10 +32,17 @@ function configuredAddress(env) {
   const url = sessions && vars.BAWTHUB_AUTH_URL ? vars.BAWTHUB_AUTH_URL : vars.AGENT_ORIGIN?.startsWith("https://") ? vars.AGENT_ORIGIN : "";
   return origin.test(url) ? url.replace(/\/$/, "") : null;
 }
+// True while there is no owner account yet; an unreadable answer says nothing.
+async function setupUnfinished(id) {
+  try {
+    const { state } = JSON.parse(await docker("exec", id, "curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://localhost:3000/api/setup/owner"));
+    return typeof state === "string" && state !== "done";
+  } catch { return false; } // sign-in is off, or the web UI is not answering
+}
 const line = (name, state, detail = "") => `  ${name.padEnd(27)} ${state}${detail ? ` · ${detail}` : ""}`;
 
 async function check([id, service, state, health, exit, ports, env], hasCpuStt) {
-  const r = { service, ports, address: service === "frontend" ? configuredAddress(env) : null, running: state === "running", status: "Running", detail: "No health check", children: [], attention: false, starting: false };
+  const r = { id, service, ports, address: service === "frontend" ? configuredAddress(env) : null, running: state === "running", status: "Running", detail: "No health check", children: [], attention: false, starting: false };
   const mark = (status, detail = "", attention = false) => Object.assign(r, { status, detail, attention });
   if (state === "created") return mark("Not started");
   if (state === "exited") return exit === 0 ? mark("Stopped") : mark("Exited", `Code ${exit}`, true);
@@ -101,6 +108,7 @@ async function main([project, context, ...ids]) {
     const port = web?.ports?.find((p) => /^\d+$/.test(p.HostPort))?.HostPort;
     if (web?.address) console.log(`${web.running ? "Open" : "Configured web address"}: ${web.address}`);
     else if (port) console.log(dockerHost.startsWith("unix://") ? `${web.running ? "Open" : "Configured web address"}: http://localhost:${port}` : `Web port on Docker host: ${port}`);
+    if (web?.running && await setupUnfinished(web.id)) console.log("Owner setup isn't finished. To finish it, run: bh open");
     for (const service of missing) results.push({ service, status: "Missing", detail: "Run bh install to repair", children: [] });
     for (const group of [...Object.keys(groups), "Other services"]) {
       const items = results.filter((r) => groupFor(r.service) === group)

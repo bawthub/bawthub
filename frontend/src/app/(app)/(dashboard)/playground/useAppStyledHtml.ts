@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { getAppStyles } from "@/lib/htmlCard/appStyles";
-import type { CardAppStyles } from "@/lib/htmlCard/document";
+import { appStylesFor, getAppStyles, getEmojiFont, type AppStyles } from "@/lib/htmlCard/appStyles";
+import { hasEmoji } from "@/lib/ui/emojiFont";
 import { fillAppStyles } from "@/app/mockupTags/expand";
 import { useMockupTags } from "@/app/mockupTags/useMockupTags";
 import { appStyleHead, rootVariables, wantsAppStyles, withAppStyles } from "./appStyled";
@@ -14,7 +14,18 @@ import { appStyleHead, rootVariables, wantsAppStyles, withAppStyles } from "./ap
  */
 export function useAppStyledHtml(html: string | null | undefined, phone = false): string | null {
   const wanted = !!html && wantsAppStyles(html);
-  const [app, setApp] = useState<CardAppStyles | null | "failed">(null);
+  const emoji = wanted && hasEmoji(html);
+  const [app, setApp] = useState<AppStyles | null | "failed">(null);
+  const [emojiCss, setEmojiCss] = useState<string | null>(null);
+  useEffect(() => {
+    if (!emoji) return;
+    let live = true;
+    getEmojiFont().then(
+      (font) => { if (live) setEmojiCss(font.css); },
+      () => { if (live) setEmojiCss(""); }, // the device's emoji
+    );
+    return () => { live = false; };
+  }, [emoji]);
   useEffect(() => {
     if (!wanted) return;
     let live = true;
@@ -31,9 +42,11 @@ export function useAppStyledHtml(html: string | null | undefined, phone = false)
   return useMemo(() => {
     if (html == null) return null;
     if (!wanted) return html;
-    if (!app || drawn === null) return null;
+    if (!app || drawn === null || (emoji && emojiCss === null)) return null;
     if (app === "failed") return fillAppStyles(drawn, "");
+    const used = appStylesFor(app, drawn);
+    const styles = emoji ? { ...used, css: `${emojiCss}\n${used.css}` } : used;
     const variables = rootVariables();
-    return withAppStyles(fillAppStyles(drawn, appStyleHead(app, variables)), app, variables);
-  }, [html, wanted, app, drawn]);
+    return withAppStyles(fillAppStyles(drawn, appStyleHead(styles, variables)), styles, variables);
+  }, [html, wanted, app, drawn, emoji, emojiCss]);
 }

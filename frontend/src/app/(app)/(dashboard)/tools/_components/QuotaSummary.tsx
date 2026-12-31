@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, X } from "lucide-react";
+import { AlertTriangle, Gauge, X } from "lucide-react";
 import clsx from "clsx";
 import Link from "@/lib/AppLink";
 import { onAppResync } from "@/lib/appResync";
@@ -10,15 +10,19 @@ import { mergeProviderBalance, mergeRecentBalanceUpdates } from "@/app/chat/usag
 import { useIsAdmin } from "@/lib/useIsAdmin";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import { useMinuteNow } from "@/lib/useMinuteNow";
-import { timeAgo } from "../settings/quotas/accounts";
+import { useHeldPlace, useLastKnown } from "@/lib/lastKnown";
+import { isApiCredit, timeAgo } from "../settings/quotas/accounts";
+import { HomeIdleLine } from "../../HomeIdleLine";
 import { AccountTiles } from "../settings/quotas/AccountTiles";
 import { quotaProviders } from "./quotaCards";
 import { lastKnownUsage, readCachedUsage, rememberUsage, writeCachedUsage, type AllUsage } from "./quotaSnapshotCache";
 import { onAppEvent } from "@/lib/appEvents";
 
 /** API credit and subscription limits, one tile per account, on Home and in the Limits popup. */
-export default function QuotaSummary({ className, onClose }: {
+export default function QuotaSummary({ className, idle = false, onClose }: {
   className?: string;
+  /** Says so when there are no limits, instead of taking no room. */
+  idle?: boolean;
   /**
    * Set in the Limits popup: the header gets a close button and stays in view,
    * the last known numbers show while new ones load, and there is always
@@ -26,7 +30,9 @@ export default function QuotaSummary({ className, onClose }: {
    */
   onClose?: () => void;
 }) {
-  const { inactive } = useInactiveUsageProviders();
+  const { inactive: hidden, isLoading: hiddenLoading, error: hiddenError } = useInactiveUsageProviders();
+  const lastHidden = useLastKnown("hidden-limits", hiddenLoading || hiddenError ? undefined : [...hidden].join("\n"));
+  const inactive = hiddenLoading && lastHidden !== undefined ? new Set(lastHidden.split("\n")) : hidden;
   const isAdmin = useIsAdmin();
   const now = useMinuteNow();
   const [data, setData] = useState<AllUsage | null>(() => {
@@ -34,6 +40,8 @@ export default function QuotaSummary({ className, onClose }: {
     const last = lastKnownUsage();
     return last && { ...last, providers: last.providers.map(mergeRecentBalanceUpdates) };
   });
+  /** Whether usage has been read since this opened. */
+  const [read, setRead] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,6 +59,7 @@ export default function QuotaSummary({ className, onClose }: {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to fetch usage");
     } finally {
+      setRead(true);
       setLoading(false);
     }
   }, []);
@@ -75,12 +84,20 @@ export default function QuotaSummary({ className, onClose }: {
     });
   }, []);
 
-  const shown = quotaProviders(data?.providers ?? [], inactive);
+  const ready = read && !hiddenLoading;
+  const known = hiddenLoading && lastHidden === undefined ? [] : quotaProviders(data?.providers ?? [], inactive);
+  // On Home, what isn't read yet keeps the room it had last time (TASK-4753).
+  // API credit is never remembered and sits among the subscriptions, so with
+  // any, all the accounts wait and are drawn together.
+  const hadCredit = useLastKnown("limits-credit", ready && !error ? known.some((provider) => isApiCredit({ provider })) : undefined);
+  const shown = !onClose && !ready && hadCredit ? [] : known;
+  const [placeRef, held] = useHeldPlace<HTMLElement>(onClose ? null : "limits", { ready, present: shown.length > 0 });
 
-  if (!onClose && !error && shown.length === 0) return null;
+  if (!onClose && !error && shown.length === 0 && !held) return idle
+    ? <HomeIdleLine icon={Gauge} title="Limits" text={ready ? "No accounts report a limit yet" : null} /> : null;
 
   return (
-    <section className={className}>
+    <section ref={placeRef} className={className}>
       <header className={clsx("flex items-center gap-1", onClose ? "sticky top-0 z-10 min-h-12 bg-slate-900" : "mb-1.5 min-h-9")}>
         <h2 className="text-caption font-semibold uppercase tracking-[0.14em] text-white/55">
           <Link href="/ops/limits" onClick={onClose} className="rounded-sm transition-colors hover:text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-300" title="All limits and account settings">Limits</Link>

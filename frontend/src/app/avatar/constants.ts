@@ -167,15 +167,34 @@ export function poseBodyView({ body, toCam, centre, reach, apart, fov, aspect, c
   return { pos: tgt.clone().addScaledVector(toCam, front + distance).toArray(), tgt: tgt.toArray() };
 }
 
+/** Height of the one-line hint over the message box, with its gap. Fixed, so a spoken reply there never resizes her. */
+const HINT_PX = 28;
+
+/**
+ * What the bars cover, from their sizes in px. `clipBar` is how far down the
+ * clip bar reaches over the model while it stays on screen, else 0. `hint` is
+ * set when Upper must make room too (see clearOfBars).
+ */
+export function coveredShare({ height, toolbar, clipBar, box, typing }: {
+  height: number; toolbar: number; clipBar: number; box: number; typing: boolean;
+}): CoveredShare & { hint: number | null } {
+  return {
+    top: Math.max(toolbar, clipBar) / height,
+    bottom: box / height,
+    hint: typing || clipBar > toolbar ? HINT_PX / height : null,
+  };
+}
+
 /** Space between the bars and a head kept clear of them, as a share of the canvas height. */
 const HEAD_GAP = 0.025;
 /** The least share of the canvas her head gets, crown to chin. */
 const MIN_HEAD = 0.15;
 
 /**
- * TASK-4606: Upper while a phone's keyboard is open. She moves down until her
- * crown is just below the top bar, and gets smaller only when her chin would
- * then be behind the message box or the hint over it.
+ * Upper while a phone's keyboard is open (TASK-4606) or the clip bar stays on
+ * screen over her (TASK-4212). She moves down until her crown is just below the
+ * top bar, and gets smaller only when her chin would then be behind the message
+ * box or the hint over it.
  */
 function headBelowBar(view: Preset, { crown, chin, frontZ, fov }: HeadExtent, covered: CoveredShare): Preset {
   const top = covered.top + HEAD_GAP;
@@ -190,14 +209,15 @@ function headBelowBar(view: Preset, { crown, chin, frontZ, fov }: HeadExtent, co
 }
 
 /**
- * Full refitted between the bars, and automatic Upper too while typing on a
- * phone held upright, when `typingHint` is the share covered by the hint over
- * the message box. Every other view, saved or the user's own, comes back as it is.
+ * Full refitted between the bars, and automatic Upper too when `hint` is given:
+ * the share covered by the hint over the message box, while something besides
+ * the toolbar takes her room. Every other view, saved or the user's own, comes
+ * back as it is.
  */
-export function clearOfBars(preset: Preset, covered: CoveredShare, typingHint: number | null = null): Preset {
+export function clearOfBars(preset: Preset, covered: CoveredShare, hint: number | null = null): Preset {
   if (preset.body) return { ...preset, ...fullBodyView(preset.body, covered) };
-  return typingHint != null && preset.head
-    ? headBelowBar(preset, preset.head, { top: covered.top, bottom: covered.bottom + typingHint })
+  return hint != null && preset.head
+    ? headBelowBar(preset, preset.head, { top: covered.top, bottom: covered.bottom + hint })
     : preset;
 }
 

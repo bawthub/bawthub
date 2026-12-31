@@ -19,7 +19,7 @@ import { TASK_STATUSES, TASK_STATUS_INFO } from "@/lib/taskStatuses";
 import type { BotActionTasks } from "@/lib/botActionTasks";
 import type { FleetBotTask, FleetView, TaskRef } from "@/lib/wire/tasks";
 import { prisma } from "../lib/prisma";
-import { llmFetch } from "../lib/llmFetch";
+import { canonicalRef, fetchRunningTurns, fetchTurnTasks, runningTurnCard, SHORT_ID_RE, type TurnTask } from "../lib/turnTasks";
 import type { AppEnv } from "../lib/env";
 import { fetchHolders, pickHolder } from "../lib/monitorWakes";
 
@@ -32,21 +32,6 @@ export const FLEET_HOURS = 24;
  */
 export const STALE_HOURS = 4;
 const MAX_REFS = 500;
-const SHORT_ID_RE = /^TASK-(\d+)$/i;
-
-export interface TurnTask {
-  turn_id: string;
-  bot_id: string;
-  task_ref: string;
-  source: FleetBotTask["source"];
-  started_at: string | null;
-  ended_at: string | null;
-}
-
-function canonicalRef(ref: string): string {
-  const match = SHORT_ID_RE.exec(ref.trim());
-  return match ? `TASK-${Number(match[1])}` : ref.trim();
-}
 
 /** Each ref (shortId in any case, or cuid) to its task; unknown refs are absent. */
 export async function lookupTaskRefs(refs: readonly string[]): Promise<Map<string, TaskRef>> {
@@ -66,43 +51,6 @@ export async function lookupTaskRefs(refs: readonly string[]): Promise<Map<strin
     if (row) found.set(ref, { id: row.id, shortId: row.shortId, title: row.title, status: String(row.status) });
   }
   return found;
-}
-
-async function fetchTurnTasks(hours: number, bot?: string): Promise<TurnTask[] | null> {
-  try {
-    const query = new URLSearchParams({ hours: String(hours) });
-    if (bot) query.set("bot", bot);
-    const res = await llmFetch(null, `/v1/turn-tasks?${query}`, {
-      timeoutMs: 5000,
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { turns?: unknown };
-    return Array.isArray(body.turns) ? (body.turns as TurnTask[]) : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Bots with an executing turn, task-attributed or not (TASK-1597): the task
- * feed drops turns whose task couldn't be resolved, so it can't say a bot is
- * idle. null when unknown (unreadable or more rows than one page).
- */
-async function fetchRunningTurns(bot?: string): Promise<{ id?: string; bot_id?: string }[] | null> {
-  try {
-    const query = new URLSearchParams({ active_only: "true", limit: bot ? "16" : "200" });
-    if (bot) query.set("bot_id", bot);
-    const res = await llmFetch(null, `/v1/turn-logs?${query}`, {
-      timeoutMs: 5000,
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { turns?: unknown; total_count?: unknown };
-    if (!Array.isArray(body.turns)) return null;
-    if (typeof body.total_count === "number" && body.total_count > body.turns.length) return null;
-    return body.turns as { id?: string; bot_id?: string }[];
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -162,23 +110,16 @@ async function getBotActionTasks(bot: string): Promise<BotActionTasks> {
   } satisfies Prisma.AgentTaskFindManyArgs;
   // Take a bounded slice of Doing first, even if newer parked cards exist.
   // Read both groups through the same task table and assignee field as Tasks.
-  const [turns, running, doing, other] = await Promise.all([
-    // The resolver includes all open turns regardless of the historical window.
-    fetchTurnTasks(1, bot),
-    fetchRunningTurns(bot),
+  const [turnCard, doing, other] = await Promise.all([
+    runningTurnCard(bot),
     prisma.agentTask.findMany({ ...assignedRead, where: { ...openActionTask, agentBotId: bot, status: "IN_PROGRESS" } }),
     prisma.agentTask.findMany({ ...assignedRead, where: {
       ...openActionTask, agentBotId: bot, status: { ...openActionTask.status, not: "IN_PROGRESS" },
     } }),
   ]);
-  // The fleet strip can use a mutation as historical attribution. In the
-  // popup, only an explicit link or a delivery counts as current work.
-  const runningIds = new Set(running?.filter((row) => row.bot_id === bot).map((row) => row.id));
-  const turn = turns?.find((row) => row.bot_id === bot && row.ended_at === null && runningIds.has(row.turn_id) &&
-    (row.source === "association" || row.source === "delivery"));
+  const { ref } = turnCard;
   let current = null;
-  if (turn?.task_ref) {
-    const ref = canonicalRef(turn.task_ref);
+  if (ref) {
     current = await prisma.agentTask.findFirst({
       where: {
         ...openActionTask,
@@ -196,7 +137,7 @@ async function getBotActionTasks(bot: string): Promise<BotActionTasks> {
     assigned.push(row);
     if (assigned.length === ACTION_TASK_LIMIT - Number(current !== null)) break;
   }
-  return { current, turnLinkAvailable: turns !== null && running !== null, assigned };
+  return { current, turnLinkAvailable: turnCard.known, assigned };
 }
 
 export function registerTaskFleetRoutes(routes: Hono<AppEnv>): void {

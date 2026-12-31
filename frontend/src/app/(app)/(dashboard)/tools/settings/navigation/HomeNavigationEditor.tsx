@@ -8,11 +8,12 @@ import { ArrowDown, ArrowUp, GripVertical, LayoutGrid, Pencil, Plus, RotateCcw, 
 import { useMemo, useState, type CSSProperties } from "react";
 import HomeNavTileCard from "@/app/(app)/(dashboard)/HomeNavTileCard";
 import { Badge, Button, FormSheet, Input, Select, Textarea } from "@/lib/ui";
-import { launcherColumns, resolveHomeTile } from "@/lib/navigation/home";
+import { useHomeWidgets } from "@/lib/homeWidgets";
+import { launcherLayout, resolveHomeTile } from "@/lib/navigation/home";
 import { launcherStyleFor } from "@/lib/navigation/styles";
 import type { HomeRowConfig, HomeTileConfig, NavCustomDestination, NavigationPayload, ResolvedHomeTile } from "@/lib/navigation/types";
+import { useRouter } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
-import { HOME_WIDGETS, useHomeWidgets } from "@/lib/homeWidgets";
 import { Notice } from "@/lib/ui/Notice";
 import SectionHeader from "../_components/SectionHeader";
 import {
@@ -47,13 +48,13 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
   const editor = useMenuDraft("home");
   const { navigation, draft, setDraft, draftPayload } = editor;
   const { bots } = useBots();
+  const router = useRouter();
   const [selectedTileId, setSelectedTileId] = useState<string | null>(null);
   const [targetRowId, setTargetRowId] = useState<string>(() => navigation.data.home.rows[0]?.id ?? "home-primary");
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
   const sensors = useEditorSensors();
-  const homeWidgets = useHomeWidgets();
 
   const rows = draft.home.rows;
   const setRows = (update: (rows: HomeRowConfig[]) => HomeRowConfig[]) => setDraft((current) => ({ ...current, home: { rows: update(current.home.rows) } }));
@@ -89,7 +90,7 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
   };
 
   const addRow = () => {
-    const row: HomeRowConfig = { id: uniqueId("row"), label: `Row ${rows.length + 1}`, columns: 4, tileSize: "standard", items: [] };
+    const row: HomeRowConfig = { id: uniqueId("row"), label: `Row ${rows.length + 1}`, columns: 4, items: [] };
     setRows((current) => [...current, row]);
     setTargetRowId(row.id);
     setEditingRowId(row.id);
@@ -159,7 +160,7 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
 
       <div className="mb-4">
         <Notice tone="info" size="sm">
-          This preview uses the same tiles and responsive layout as Home. On phones, rows automatically collapse to two columns.
+          This preview uses the same tiles and responsive layout as Home. On phones, rows use up to three columns.
         </Notice>
       </div>
       <EditorAlerts editor={editor} />
@@ -203,20 +204,12 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
         </PreviewSection>
       </EditorWorkspace>
 
-      <section aria-labelledby="home-sections-title" className="@container mt-6">
-        <h3 id="home-sections-title" className="text-reading font-semibold text-[var(--text-primary)]">Home sections</h3>
-        <p className="mt-1 text-caption text-[var(--text-muted)]">Show or hide each section below the launcher. Applies immediately; no Save needed.</p>
-        <div className="mt-3 grid gap-2 @[36rem]:grid-cols-2">
-          {HOME_WIDGETS.map((widget) => (
-            <ToggleRow
-              key={widget.id}
-              checked={homeWidgets.isOn(widget.id)}
-              label={widget.label}
-              hint={widget.description}
-              onChange={(on) => homeWidgets.setOn(widget.id, on)}
-            />
-          ))}
+      <section aria-labelledby="home-sections-title" className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-5">
+        <div>
+          <h3 id="home-sections-title" className="text-reading font-semibold text-[var(--text-primary)]">Home sections</h3>
+          <p className="mt-1 text-label text-[var(--text-muted)]">Drag, hide or resize widgets and choose the tile size right on Home.</p>
         </div>
+        <Button variant="secondary" onClick={() => router.push("/?edit=1")}><Pencil className="h-4 w-4" aria-hidden /> Edit Home</Button>
       </section>
 
       {mobileSheet === "library" ? (
@@ -281,15 +274,12 @@ function HomeEditorRow({
   onDeleteRow: () => void;
   onDeleteTile: (id: string, label: string) => void;
 }) {
+  const { tileSize } = useHomeWidgets();
   const { setNodeRef, isOver } = useDroppable({ id: `row:${row.id}` });
   const tiles = row.items
     .map((item) => ({ item, resolved: resolveHomeTile(item, payload) }))
     .filter((entry): entry is { item: HomeTileConfig; resolved: ResolvedHomeTile } => Boolean(entry.resolved));
   const columnOptions = [1, 2, 3, 4].map((columns) => ({ value: String(columns), label: String(columns) }));
-  const sizeOptions = [
-    { value: "standard", label: "Standard" },
-    { value: "compact", label: "Compact" },
-  ];
 
   return (
     <section ref={setNodeRef} className={clsx("home-launcher-shell overflow-hidden rounded-xl border border-sky-200/[0.14] bg-slate-950/25 transition-colors", isOver && "bg-sky-400/[0.055]")}>
@@ -298,7 +288,7 @@ function HomeEditorRow({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 className="truncate text-body font-semibold text-[var(--text-primary)]">{row.label}</h3>
-              <p className="mt-0.5 text-caption text-[var(--text-muted)]">{tiles.length} {tiles.length === 1 ? "tile" : "tiles"} · {row.columns} desktop columns · {row.tileSize}</p>
+              <p className="mt-0.5 text-caption text-[var(--text-muted)]">{tiles.length} {tiles.length === 1 ? "tile" : "tiles"} · {row.columns} desktop columns</p>
             </div>
             <IconButton label={`Edit ${row.label} settings`} onClick={onOpenSettings}><Settings2 className="h-4 w-4" /></IconButton>
           </div>
@@ -311,10 +301,9 @@ function HomeEditorRow({
           ) : null}
         </div>
 
-        <div className="hidden grid-cols-[minmax(150px,1fr)_92px_130px_auto] items-end gap-2 md:grid">
+        <div className="hidden grid-cols-[minmax(150px,1fr)_92px_auto] items-end gap-2 md:grid">
           <Field label="Row name"><Input value={row.label} onChange={(event) => onPatchRow({ label: event.target.value })} /></Field>
           <Field label="Columns"><Select value={String(row.columns)} onChange={(value) => onPatchRow({ columns: Number(value) as HomeRowConfig["columns"] })} options={columnOptions} className="w-full" /></Field>
-          <Field label="Tile size"><Select value={row.tileSize} onChange={(value) => onPatchRow({ tileSize: value as HomeRowConfig["tileSize"] })} options={sizeOptions} className="w-full" /></Field>
           {rowCount > 1 ? (
             <div className="flex gap-1 pb-0.5">
               <IconButton label="Move row up" disabled={rowIndex === 0} onClick={() => onMoveRow(-1)}><ArrowUp className="h-4 w-4" /></IconButton>
@@ -326,13 +315,12 @@ function HomeEditorRow({
       </div>
 
       <SortableContext items={tiles.map(({ item }) => item.id)} strategy={rectSortingStrategy}>
-        <div className="home-launcher p-3 sm:p-4" data-columns={launcherColumns(row.columns, tiles.map((t) => t.resolved))} data-tile-size={row.tileSize} style={{ "--home-columns": row.columns } as RowStyle}>
+        <div className="home-launcher p-3 sm:p-4" {...launcherLayout(row.columns, tiles.map((t) => t.resolved))} data-tile-size={tileSize} style={{ "--home-columns": row.columns } as RowStyle}>
           {tiles.map(({ item, resolved }) => (
             <SortableTile
               key={item.id}
               item={item}
               resolved={resolved}
-              compact={row.tileSize === "compact"}
               selected={item.id === selectedTileId}
               onSelect={() => onSelectTile(item.id)}
               onOpen={() => onOpenTile(item.id)}
@@ -352,10 +340,9 @@ function HomeEditorRow({
   );
 }
 
-function SortableTile({ item, resolved, compact, selected, onSelect, onOpen, onDelete }: {
+function SortableTile({ item, resolved, selected, onSelect, onOpen, onDelete }: {
   item: HomeTileConfig;
   resolved: ResolvedHomeTile;
-  compact: boolean;
   selected: boolean;
   onSelect: () => void;
   onOpen: () => void;
@@ -363,8 +350,8 @@ function SortableTile({ item, resolved, compact, selected, onSelect, onOpen, onD
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id });
   return (
-    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={clsx("relative min-w-0", resolved.wide && "home-launcher__item--wide", isDragging && "z-20 opacity-60")}>
-      <HomeNavTileCard mode="edit" tile={resolved} compact={compact} selected={selected} onSelect={onSelect} />
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={clsx("home-launcher__item relative min-w-0", resolved.wide && "home-launcher__item--wide", isDragging && "z-20 opacity-60")}>
+      <HomeNavTileCard mode="edit" tile={resolved} selected={selected} onSelect={onSelect} />
       <button type="button" aria-label={`Move ${resolved.label}`} {...attributes} {...listeners} className="absolute left-1 top-1 flex h-11 w-11 touch-none items-center justify-center rounded-xl border border-white/[0.08] bg-slate-950/80 text-white/55 transition hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
         <GripVertical className="h-4 w-4" />
       </button>
@@ -455,18 +442,11 @@ function InspectorPanel({ selected, resolved, styles, onPatch, onReset, roomy = 
 
 function RowSettingsPanel({ row, onPatch }: { row: HomeRowConfig; onPatch: (patch: Partial<HomeRowConfig>) => void }) {
   const columnOptions = [1, 2, 3, 4].map((columns) => ({ value: String(columns), label: `${columns} ${columns === 1 ? "column" : "columns"}` }));
-  const sizeOptions = [
-    { value: "standard", label: "Standard tiles" },
-    { value: "compact", label: "Compact tiles" },
-  ];
   return (
     <div className="mx-auto max-w-xl space-y-4">
       <Field label="Row name"><Input value={row.label} onChange={(event) => onPatch({ label: event.target.value })} /></Field>
-      <Field label="Desktop columns" hint="Phones automatically use two columns so every tile remains tappable.">
+      <Field label="Desktop columns" hint="Phones use up to three columns so every tile stays easy to tap.">
         <Select value={String(row.columns)} onChange={(value) => onPatch({ columns: Number(value) as HomeRowConfig["columns"] })} options={columnOptions} className="w-full" />
-      </Field>
-      <Field label="Tile size">
-        <Select value={row.tileSize} onChange={(value) => onPatch({ tileSize: value as HomeRowConfig["tileSize"] })} options={sizeOptions} className="w-full" />
       </Field>
     </div>
   );

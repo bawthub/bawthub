@@ -205,7 +205,7 @@ test("a hands-free call asks for its mic behind the phone call, keeps what it he
   gate.resolve();
   await turn();
   assert.deepEqual(asked, ["phone call", "callMicStart"], "asked for before iOS put the phone call on, and before the page's audio is built");
-  const micNodes = () => Worklet.instances.slice(first).filter((w) => w.sent.some((m) => m instanceof Float32Array));
+  const micNodes = () => Worklet.instances.slice(first).filter((w) => w.sent.some((m) => "samples" in m));
   onMic({ pcm: btoa("\0\0\0\0") });
   onMic({ pcm: btoa("\0\0\0\0\0\0") });
   await turn();
@@ -214,7 +214,8 @@ test("a hands-free call asks for its mic behind the phone call, keeps what it he
   loaded.resolve();
   const processor = await pending;
   onMic({ pcm: btoa("\0\0") });
-  assert.deepEqual(micNodes().map((w) => w.sent.map((m) => (m as unknown as Float32Array).length)), [[4, 6, 2]], "the first words come first");
+  const sent = micNodes().map((w) => w.sent.map((m) => { const { samples, early } = m as unknown as { samples: Float32Array; early: boolean }; return [samples.length, early]; }));
+  assert.deepEqual(sent, [[[4, true], [6, true], [2, false]]], "the first words come first, marked so none are dropped");
   assert.equal(processor.audioContext.state, "running");
   const paused = t.mock.method(processor.audioContext, "suspend");
   const start = Date.now();
@@ -498,5 +499,48 @@ test("a call whose app went to the background starts once the page's audio runs 
   t.mock.timers.tick(1_000);
   await frame();
   assert.equal(context.state, "running", "mid-call as well");
+  api.shutdownAudio();
+});
+
+test("the phone's mic sends sound but the page's audio stays stopped: that attempt ends in 3 s on screen, and new audio can start (TASK-4862)", async (t) => {
+  const before = ["window", "document"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  t.after(() => {
+    Context.failResume = false;
+    for (const [k, d] of before) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
+  });
+  const { PageAudioStopped } = await import("./nativeShell/handsFree");
+  let onMic: (d: unknown) => void = () => {};
+  const page = { visibilityState: "hidden" };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { Capacitor: {
+    nativePromise: async () => ({ ok: true }),
+    addListener: (_: string, event: string, f: typeof onMic) => { if (event === "callMic") onMic = f; return { remove() {} }; },
+  } } });
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 100_000 });
+  Context.failResume = true;
+  const api = setup();
+  const errors: unknown[] = [];
+  const failed = api.setupAudio(true).catch((e: unknown) => { errors.push(e); });
+  await turn();
+  const second = async () => { onMic({ pcm: btoa("\0\0") }); t.mock.timers.tick(1_000); await turn(); };
+  for (let i = 0; i < 4; i++) await second();
+  assert.equal(errors.length, 0, "off screen it waits");
+  page.visibilityState = "visible";
+  await second();
+  await second();
+  assert.equal(errors.length, 0);
+  await second();
+  await failed;
+  const [error] = errors;
+  assert.ok(error instanceof PageAudioStopped);
+  assert.deepEqual(error.details, { state: "suspended", frames: 7, resume: "Error: Audio blocked" });
+  assert.equal(Context.instances.at(-1)!.state, "closed");
+
+  Context.failResume = false;
+  const again = api.setupAudio(true);
+  await turn();
+  await second();
+  await second();
+  assert.ok(await again);
   api.shutdownAudio();
 });

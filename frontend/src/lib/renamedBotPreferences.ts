@@ -5,7 +5,7 @@ import { ACCOUNT_PREF_KEYS, timelineRangePrefKey } from "./prefKeys";
 const BOT_IDS = [
   ACCOUNT_PREF_KEYS.selectedBot, ACCOUNT_PREF_KEYS.hiddenBots, ACCOUNT_PREF_KEYS.botOrder,
   ACCOUNT_PREF_KEYS.homePinnedBots, ACCOUNT_PREF_KEYS.voiceOverrides, ACCOUNT_PREF_KEYS.voiceSpeeds,
-  ACCOUNT_PREF_KEYS.streamingVoice, ACCOUNT_PREF_KEYS.shownTestBots,
+  ACCOUNT_PREF_KEYS.streamingVoice, ACCOUNT_PREF_KEYS.shownTestBots, ACCOUNT_PREF_KEYS.avatarPins,
 ] as const;
 /** Saved task filters: only `bot` is a bot ID. */
 const BOT_FILTERS = [ACCOUNT_PREF_KEYS.allTasksView, ACCOUNT_PREF_KEYS.boardView] as const;

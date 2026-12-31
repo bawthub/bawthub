@@ -1,6 +1,7 @@
 import type { Message } from "../messageTypes";
 import { isLiveVoiceLine } from "../narrator/narratorLine";
-import { mergeMessageAuthor } from "../messageAuthor";
+import { mergeStoredMessageAuthor } from "../messageAuthor";
+import { isGrownFrom } from "../turns/joinedText";
 import { toEpochSeconds } from "@/lib/dates";
 
 /** Role priority for tiebreaking: user messages sort before assistant/system
@@ -93,6 +94,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       let imageDataUrls = kept.imageDataUrls;
       let tokenUsage = kept.tokenUsage;
       let completedAt = kept.completedAt;
+      let sentAt = kept.sentAt;
       let interruptSourceMessageId = kept.interruptSourceMessageId;
       let interruptContentOffset = kept.interruptContentOffset;
       let author = kept.author;
@@ -105,9 +107,16 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       let reasoning = kept.reasoning;
       let reasoningSegments = kept.reasoningSegments;
       let stopped = kept.stopped;
+      // TASK-4901: the saved copy doesn't know which bubble it is drawn in.
+      let joinedTo = kept.joinedTo;
       for (const src of sources) {
         if (kept.role === "assistant" && src.content?.trim() && !sameWords(content, src.content)) {
           content = src.content;
+        }
+        // TASK-4901: whichever copy has more joined to it is the newer one.
+        if (kept.role === "user" && isGrownFrom(src.content ?? "", content ?? "")) {
+          content = src.content;
+          if ((src.attachments?.length ?? 0) > (attachments?.length ?? 0)) attachments = src.attachments;
         }
         if ((!attachments || attachments.length === 0) && src.attachments && src.attachments.length > 0) {
           attachments = src.attachments;
@@ -121,13 +130,15 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         if (!completedAt && src.completedAt) {
           completedAt = src.completedAt;
         }
+        sentAt ??= src.sentAt;
+        joinedTo ??= src.joinedTo;
         if (!interruptSourceMessageId && src.interruptSourceMessageId) {
           interruptSourceMessageId = src.interruptSourceMessageId;
         }
         if (interruptContentOffset === undefined && src.interruptContentOffset !== undefined) {
           interruptContentOffset = src.interruptContentOffset;
         }
-        author = mergeMessageAuthor(author, src.author);
+        author = mergeStoredMessageAuthor(author, src.author);
         // A fresh explicit null (different owner / no longer linked) clears it.
         if (kept.role === "user" && src.scheduler !== undefined) {
           scheduler = sameValue(scheduler, src.scheduler) ? scheduler : src.scheduler;
@@ -157,6 +168,8 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         imageDataUrls !== kept.imageDataUrls ||
         tokenUsage !== kept.tokenUsage ||
         completedAt !== kept.completedAt ||
+        sentAt !== kept.sentAt ||
+        joinedTo !== kept.joinedTo ||
         interruptSourceMessageId !== kept.interruptSourceMessageId ||
         interruptContentOffset !== kept.interruptContentOffset ||
         author !== kept.author ||
@@ -175,6 +188,8 @@ export function deduplicateMessages(messages: Message[]): Message[] {
           imageDataUrls,
           tokenUsage,
           completedAt,
+          ...(sentAt ? { sentAt } : {}),
+          ...(joinedTo ? { joinedTo } : {}),
           interruptSourceMessageId,
           interruptContentOffset,
           author,

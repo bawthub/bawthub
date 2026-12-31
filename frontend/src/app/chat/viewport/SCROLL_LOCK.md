@@ -37,18 +37,31 @@ unfinished scope setup on a live-stream remount.
   growth changes `scrollHeight`. Re-anchor when movement matches the gesture
   direction; do not re-anchor on terminal shrink/clamp. Keep touch direction
   through the momentum window so its final position becomes the held anchor.
-- With messages queued below the running reply (TASK-4269), "the bottom" a
-  follower rests at is the end of that reply plus at most a third of the pane of
-  queue (`followedEnd.ts`), never the foot of a tall queue. A queue that fits is
-  shown whole. Room only the navigation bar adds under the last message is never
-  part of that end, or the bar would move the line that decides whether it shows. A queued message whose turn has begun still counts as queue until
-  its reply shows something, so starting moves nothing. Scrolling past the
-  followed end parks the reader in the queue (locked); one parked at its foot
-  follows again once the queue has drained. While the reader edits a queued
+- With messages queued below the running reply (TASK-4824), "the bottom" a
+  follower rests at is the end of that reply plus a short strip of queue
+  (`followedEnd.ts`): the first two messages, folded (one in a chat shorter than
+  395px), and "Show N more". What that button opens is always past the end. A strip
+  made tall by an attachment or an opened message shows up to half the pane.
+  Room only the navigation bar adds under the last message is never part of that
+  end, or the bar would move the line that decides whether it shows. A queued
+  message whose turn has begun still counts as queue until its reply shows
+  something, so starting moves nothing (TASK-4269). While the reader edits a queued
   message or is in a call, that sits below the queue and the true bottom wins.
   A send that failed isn't queue (TASK-4423): the followed end includes it, so
-  its Retry shows whole, and only what waits below it counts towards the third.
-- A queued message the reader opened and scrolled past the peek is the locked
+  its Retry shows whole, and only what waits below it counts as strip.
+- Past the followed end the reader is in the queue: locked, held by the first
+  queued message in view, with no history bar because this isn't history. The
+  foot of the queue is no different: nothing follows it. Up into the reply is
+  history again; Latest and a send go to the end of the reply. Once the queue is
+  empty and they are at the end of what is left, new content follows. Whether they
+  are is noted as the queue goes (`queueWentAround`), since a reply can grow past
+  them before their gesture ends (TASK-4800). A reader who was at its foot is at the
+  end however tall the reply first shows (TASK-4929).
+- When the held message leaves the queue, whichever moved less holds next: that
+  message if its own turn began (it stays where it waited), otherwise the queued
+  message below it (`anchorAfterQueueChange`). A message sent into the running
+  reply must never take the reader up there with it.
+- A queued message the reader opened and scrolled past the followed end is the locked
   anchor, not the reply text still in view above it (TASK-4283): that reply is
   growing, and holding it would push the opened message off screen.
 - The 100px bottom threshold is re-follow stickiness only. A verified move up
@@ -64,11 +77,21 @@ unfinished scope setup on a live-stream remount.
   out a gesture (TASK-4734): the tap on "Load older messages" usually follows a
   swipe. `restoreLockedAnchor(true)` moves by what was inserted, in the commit that
   inserts it, and keeps the same message as the anchor, not a new unmeasured row.
+- Corrections wait out a gesture, so a row first measured while the reader scrolls
+  up moves the page by its estimate's error (TASK-4762). `knownRowHeights.ts` keeps
+  that from happening: measured heights are remembered per bot, width and row, and put
+  back when the chat is reopened with its messages still loaded. An older page
+  (10 rows) fits in the overscan (16), so it is measured on arrival. Do not fix a shift there by writing scrollTop mid-gesture.
 - iOS momentum can outlast any intent window. Controller writes are tracked by
   value, and automatic pins check for pending reader movement before writing
   again. Neither a queued pin nor a coalesced scroll event can consume that move.
 - The reply text fold uses its action button as the locked anchor. It does not
   hide the tool rows and resets the streaming height floor deliberately.
+- Opening or closing a tool card at the latest keeps following (TASK-4483): the
+  card shows whole above the composer and no history bar appears. A running card
+  always works that way. A finished one is held at its header only when following
+  its own growth would push that header off the top, or when it is closed from
+  under its stuck header (`openedToolCard.ts`). In history the tapped header holds.
 - StreamingHeightLock owns one stable natural-size child containing *all* of
   its children, including optional upstream banners. Never measure a banner as
   if it were the answer.

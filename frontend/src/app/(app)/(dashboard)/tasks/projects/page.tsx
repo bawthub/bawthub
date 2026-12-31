@@ -16,7 +16,9 @@ import { useTaskTextMatches } from "../_components/useTasksGrid";
 import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
-import { filterProjects, filterTasks, filterTasksByStatus, projectMatchesStatusFilter } from "./projectFilters";
+import { useLabelFilter } from "@/app/tasks/TaskLabels";
+import { normalizeLabels, parseLabelQuery } from "@/lib/taskLabels";
+import { filterProjects, filterTasks, filterTasksByStatus, projectMatchesStatusFilter, tasksWithLabels, withLabels } from "./projectFilters";
 import { ProjectCard } from "./ProjectCard";
 import { QuickAddTask } from "./QuickAddTask";
 import { TaskSendMenu, type TaskSendMenuState } from "./TaskSendMenu";
@@ -69,7 +71,13 @@ export default function AgentsPage() {
   const textSearch = useTaskTextMatches(debouncedSearch);
   const { projects, unassigned, isLoading, isFetching, error, refresh } = useProjectTasks(textSearch.matches);
   const unassignedTasks = useMemo(() => unassigned.slice(0, UNASSIGNED_LIMIT), [unassigned]);
-  const hasSearch = debouncedSearch.length > 0;
+  // The label filter and the search's `label:` terms narrow alike; the rest of the search is words.
+  const { label } = useLabelFilter();
+  const { labels, text: searchText } = useMemo(() => {
+    const parsed = parseLabelQuery(debouncedSearch);
+    return label ? { ...parsed, labels: normalizeLabels([...parsed.labels, label]) } : parsed;
+  }, [debouncedSearch, label]);
+  const hasSearch = searchText.trim().length > 0 || labels.length > 0;
   // A linked task stays visible whatever the status filter says, until it has been shown.
   const { targetTaskId, exemptTaskId, handleTargetReached } = useTaskDeepLinks({ projects, unassignedTasks, setExpandedProject });
 
@@ -85,17 +93,17 @@ export default function AgentsPage() {
 
   const filteredProjects = useMemo(
     () =>
-      filterProjects(statusFilteredProjects, debouncedSearch),
-    [statusFilteredProjects, debouncedSearch]
+      filterProjects(withLabels(statusFilteredProjects, labels), searchText),
+    [statusFilteredProjects, labels, searchText]
   );
 
   const filteredUnassignedTasks = useMemo(() => {
-    const base = filterTasks(filterTasksByStatus(unassignedTasks, statusFilter, exemptTaskId), debouncedSearch);
+    const base = filterTasks(tasksWithLabels(filterTasksByStatus(unassignedTasks, statusFilter, exemptTaskId), labels), searchText);
     if (taskSortMode === "recent") {
       return [...base].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     }
     return base;
-  }, [unassignedTasks, statusFilter, exemptTaskId, debouncedSearch, taskSortMode]);
+  }, [unassignedTasks, statusFilter, exemptTaskId, labels, searchText, taskSortMode]);
 
   const openProject = projects.find((project) => project.id === expandedProjectId) ?? null;
   const noVisibleTasks = !isLoading && !error && filteredProjects.length === 0 && filteredUnassignedTasks.length === 0;
@@ -150,7 +158,7 @@ export default function AgentsPage() {
                 onOpenTaskContextMenu={handleOpenTaskContextMenu}
                 targetTaskId={targetTaskId}
                 onTargetReached={handleTargetReached}
-                searchQuery={debouncedSearch}
+                searchQuery={searchText}
                 statusFilterActive={statusFilter !== "all"}
                 sortMode={taskSortMode}
                 viewMode={viewMode}
@@ -168,8 +176,14 @@ export default function AgentsPage() {
 
         {hasSearch && textSearch.state !== "pending" && filteredProjects.length === 0 && filteredUnassignedTasks.length === 0 && (
           <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-6 text-center">
-            <p className="text-body font-medium text-white/70">No results for &quot;{searchQuery}&quot;</p>
-            <p className="mt-1 text-caption text-white/40">Try searching by project name, task title, short id, description, or status.</p>
+            <p className="text-body font-medium text-white/70">
+              {searchText.trim() ? <>No results for &quot;{searchQuery}&quot;</> : <>No {statusFilter === "all" ? "" : `${statusFilter} `}tasks labeled {labels.map((l) => `“${l}”`).join(" and ")}</>}
+            </p>
+            <p className="mt-1 text-caption text-white/40">
+              {searchText.trim()
+                ? "Try searching by project name, task title, short id, description, label, or status."
+                : "Try switching to All, or pick another label."}
+            </p>
           </div>
         )}
 
@@ -237,10 +251,10 @@ export default function AgentsPage() {
               </div>
               <QuickAddTask />
               {viewMode === "grid" && filteredUnassignedTasks.length > 0 ? (
-                <TaskDataGrid tasks={filteredUnassignedTasks} searchQuery={debouncedSearch} maxHeightClass="max-h-[60vh]" />
+                <TaskDataGrid tasks={filteredUnassignedTasks} searchQuery={searchText} maxHeightClass="max-h-[60vh]" />
               ) : (
                 filteredUnassignedTasks.map((task) => (
-                  <TaskRow key={task.id} task={task} targetTaskId={targetTaskId} onTargetReached={handleTargetReached} searchQuery={debouncedSearch} onOpenAppContextMenu={handleOpenTaskContextMenu} />
+                  <TaskRow key={task.id} task={task} targetTaskId={targetTaskId} onTargetReached={handleTargetReached} searchQuery={searchText} onOpenAppContextMenu={handleOpenTaskContextMenu} />
                 ))
               )}
             </div>

@@ -65,15 +65,13 @@ CHAT_SIZES = {
 }
 AVATAR_SIZES = {
     "10px",
+    "10.2px",
     "11px",
-    "14px",
-    "16px",
-    "22px",
-    "26px",
-    "28px",
-    "30px",
-    "38px",
-    "46px",
+    "11.9px",
+    "17.1px",
+    "20.5px",
+    "23.9px",
+    "30.7px",
 }
 SIZE_UTILITY = re.compile(r"(?<![\w-])text-(\[[^\]\n]+\]|\([^\)\n]+\))")
 DECL = re.compile(
@@ -172,7 +170,7 @@ def scan(path: str, text: str) -> list[TypographyRecord]:
         elif (
             path == AVATAR
             and re.search(r"hero: \{[^\n]*$", text[: m.start()])
-            and value in {"28px", "46px"}
+            and value in {"28px", "37.5px"}
         ):
             exception = "decorative hero avatar glyph geometry"
         elif path == CHAT and m.start() < text.index(

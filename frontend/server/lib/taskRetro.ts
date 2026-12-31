@@ -8,6 +8,7 @@ import {
   RETRO_NOTES, byCost, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, withLinks,
   type RetroFilter, type QuotaRead, type RetroTurn, type TaskRetro, type WeeklyRetro,
 } from "../../src/lib/taskRetro";
+import { usageTimeline } from "../../src/lib/usageTimeline";
 import { spendRows, withBilling, type UsageCharges } from "../../src/lib/usageSpend";
 
 const LIMIT = 20_000;
@@ -187,7 +188,7 @@ async function readCharges({ start, end }: Window): Promise<UsageCharges> {
 }
 
 export async function loadWeeklyRetro(
-  start: string, end: string, filter: RetroFilter = { bots: [], roles: [] },
+  start: string, end: string, filter: RetroFilter = { bots: [], roles: [] }, timeZone = "UTC",
 ): Promise<WeeklyRetro> {
   const [{ data, tags, tasks }, charges] = await Promise.all([
     readUsage(undefined, { start, end }), readCharges({ start, end })]);
@@ -213,6 +214,7 @@ export async function loadWeeklyRetro(
       totals: retroTotals(byTask.get(t.shortId) ?? []) }))
       .filter((t) => t.totals.turns > 0)
       .sort(byCost),
+    timeline: usageTimeline(assigned, start, end, timeZone),
     unattributed: retroTotals(unassigned), warnings: warnings(data),
     // Every matching turn, linked to a task or not.
     spend: spendRows(turns, charges, (bot) => match({ bot_id: bot, message_kind: null }),

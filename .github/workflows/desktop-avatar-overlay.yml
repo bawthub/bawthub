@@ -66,7 +66,7 @@ jobs:
             cp src-tauri/target/release/bundle/nsis/*-setup.exe "$dir/v$n/setup.exe"
             bash sign-update.sh "99.0.$n" "$dir/v$n/setup.exe"
           done
-          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -keyout "$dir/key.pem" -out "$dir/cert.pem"
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$dir/key.pem" -out "$dir/cert.pem"
           curl -fsSL -o "$dir/released.exe" https://github.com/bawthub/bawthub/releases/latest/download/BawtHub-Avatar-Setup.exe
       - name: Install, update and uninstall
         shell: pwsh

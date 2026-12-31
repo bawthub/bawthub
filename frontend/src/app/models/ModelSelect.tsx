@@ -67,8 +67,14 @@ export interface EndpointModelSelectProps extends ModelSelectCommonProps {
   error?: string | null;
   /** Picker header line naming the runtime. */
   subtitle?: string;
+  /** What a pick leads to, shown in full above the list. */
+  headerNote?: string;
+  /** The account an access path uses, when it has a name; shown beside the picked model instead of its route. */
+  accountOf?: (accessPathKey: string) => string | undefined;
   /** Label for a saved endpoint missing from `endpoints` (e.g. the bot's default_model). */
   currentLabel?: string | null;
+  /** Report picking the model that is already set too, where that confirms it. */
+  confirmsCurrent?: boolean;
 }
 
 export type ModelSelectProps = AliasModelSelectProps | EndpointModelSelectProps;
@@ -83,7 +89,7 @@ function triggerParts(props: ModelSelectProps): { text: string; provider: ModelP
     const selected = props.value === null ? undefined : props.endpoints?.find((e) => e.id === props.value);
     if (selected) {
       const parts = endpointTriggerParts(selected);
-      return { text: parts.name, provider: parts.provider, route: parts.route };
+      return { text: parts.name, provider: parts.provider, route: props.accountOf?.(selected.access_path_key) ?? parts.route };
     }
     return { text: props.value === null ? props.noneLabel ?? "" : props.currentLabel ?? "", provider: null, route: null };
   }
@@ -154,7 +160,7 @@ export function ModelSelect(props: ModelSelectProps) {
         )}
       >
         {text || placeholder}
-        {route ? <span className="ml-1.5 text-[var(--text-muted)]">· {route}</span> : null}
+        {route ? <span className="ml-1.5 text-[var(--text-secondary)]">· {route}</span> : null}
       </span>
       <ChevronRight className={clsx("shrink-0 text-[var(--text-muted)]", s.chevron)} />
     </button>
@@ -182,6 +188,8 @@ export function ModelSelect(props: ModelSelectProps) {
           loading={props.loading}
           error={props.error}
           subtitle={props.subtitle}
+          headerNote={props.headerNote}
+          confirmsCurrent={props.confirmsCurrent}
           currentLabel={props.currentLabel}
         />
       ) : (

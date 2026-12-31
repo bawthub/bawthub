@@ -4,9 +4,12 @@ import type { Prisma } from "@prisma/client";
  * Single source of truth for task substring search: which text fields a query
  * matches. Shared by GET /api/tasks/tasks `?q=` and the semantic-search keyword
  * fallback so the two can never drift (TASK-1010 added `outcome`).
+ * `labelsWithIt`: the labels in use that contain the query, looked up first by
+ * taskSearchWhere because Prisma only matches a whole list entry.
  */
-export function taskTextSearchOr(query: string): Prisma.AgentTaskWhereInput[] {
+export function taskTextSearchOr(query: string, labelsWithIt: string[] = []): Prisma.AgentTaskWhereInput[] {
   return [
+    ...(labelsWithIt.length ? [{ labels: { hasSome: labelsWithIt } }] : []),
     { title: { contains: query, mode: "insensitive" } },
     { description: { contains: query, mode: "insensitive" } },
     { outcome: { contains: query, mode: "insensitive" } },

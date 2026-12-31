@@ -119,6 +119,7 @@ export type FrameBridgeConfig = {
   bars: string;
   reach: string;
   screen: string;
+  screenEscape: string;
   capture: string;
   link: string;
 };
@@ -247,9 +248,8 @@ export function frameBridge(
   const within = (top: number) => { inner = top; report(); };
   watchInner(within, false);
   watchReaching(window, (what) => parent.postMessage({ type: config.reach, what }, "*"));
-  addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage({ type: config.reach, what: "escape" }, "*");
-  });
+  const escape = () => parent.postMessage({ type: config.reach, what: "escape" }, "*");
+  addEventListener("keydown", (event) => { if (event.key === "Escape" && !event.defaultPrevented) escape(); });
   addEventListener("message", (event) => {
     const data = event.data;
     if (!data) return;
@@ -257,8 +257,10 @@ export function frameBridge(
       if (data.type === config.bars && typeof data.pad === "number" && typeof data.cover === "number") makeRoom(data.pad, data.cover);
       // A picture of the page shows the page alone; the viewer asks for its room again afterwards.
       else if (data.type === config.capture) makeRoom(0, 0);
-    } else if (data.type === config.screen && typeof data.y === "number"
-      && Array.from(document.querySelectorAll("iframe")).some((frame) => frame.contentWindow === event.source)) within(data.y);
+    } else if (Array.from(document.querySelectorAll("iframe")).some((frame) => frame.contentWindow === event.source)) {
+      if (data.type === config.screen && typeof data.y === "number") within(data.y);
+      else if (data.type === config.screenEscape) escape();
+    }
   });
   // The sandbox can open neither the app nor a new tab, so the viewer follows links (TASK-4276).
   // On the window, so the page's own handlers and same-page jumps come first.

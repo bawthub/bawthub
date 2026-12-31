@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Fragment, useState } from "react";
 import { toolsApi, type SummaryItem } from "@/app/tools/api";
 import type { DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { Notice } from "@/lib/ui/Notice";
+import { BELOW_NAV, useHashScroll } from "../../_components/useHashScroll";
 import { memoryKeys } from "../_lib/memoryKeys";
 import { formatTimeRange, msgCount, SUMMARIES_ANCHOR, visibleSummaries } from "../_lib/summaryList";
 import { Btn, HighlightText, inp, panel } from "./memoryUi";
@@ -26,11 +26,7 @@ export default function SummaryList({ botId, botName }: { botId: string; botName
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<DeleteNotice | null>(null);
 
-  const section = useRef<HTMLElement>(null);
-  const { hash, key } = useLocation();
-  useEffect(() => {
-    if (hash === `#${SUMMARIES_ANCHOR}`) section.current?.scrollIntoView({ block: "start" });
-  }, [hash, key]);
+  const section = useHashScroll(SUMMARIES_ANCHOR);
 
   const all = query.data?.summaries ?? [];
   const shown = visibleSummaries(all, filter, direction);
@@ -67,7 +63,7 @@ export default function SummaryList({ botId, botName }: { botId: string; botName
     <section
       ref={section}
       id={SUMMARIES_ANCHOR}
-      className={`scroll-mt-[calc(var(--app-nav-height,56px)+var(--ops-strip-offset,0px)+0.5rem)] ${panel}`}
+      className={`${BELOW_NAV} ${panel}`}
     >
       <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:justify-between">
         <div className="min-w-0">

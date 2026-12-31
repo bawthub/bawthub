@@ -30,4 +30,3 @@ jobs:
       name: moshi-server
       context: services/moshi-server
       dockerfile: services/moshi-server/prebuilt.Dockerfile
-      cache_scope: moshi-server-runtime-amd64

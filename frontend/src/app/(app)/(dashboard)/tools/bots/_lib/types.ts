@@ -8,10 +8,16 @@ export interface BotEditorForm {
   default_voice: string;
   /** The live speech model that answers this bot's calls; empty = calls use the normal voice (TASK-4655). */
   live_voice_model: string;
-  /** The voice that model speaks with; empty = its own default. Kept while the model is off. */
+  /** Calls say a short version of what the bot writes, in its own voice (TASK-4751). Only without a live model. */
+  narrates_calls: boolean;
+  /** The model that writes that short version, as model@account path; empty = the inherited one. */
+  narrator_model: string;
+  /** The voice the live model speaks with; empty = its own default. Kept while the model is off. */
   live_voice_name: string;
   /** "answer" lets Narrator answer what it can itself; empty = it waits for the bot (TASK-4696). */
   live_voice_answers: string;
+  /** "he", "she" or "they": what a Narrator calls this bot after its name; empty = by its voice (TASK-4872). */
+  pronoun: string;
   system_prompt: string;
   default_model: string;
   harness: string;
@@ -46,7 +52,11 @@ export interface BotEditorForm {
   // A present row of any value (even null or "") shadows global, so presence
   // is kept separately from the value.
   agent_prompt_cache_ttl: StoredSettingRow;
+  /** Which model does its background jobs. */
+  job_model_source: JobModelSource;
 }
+
+export type JobModelSource = "shared" | "own";
 
 export interface PromptRevision {
   id: string;

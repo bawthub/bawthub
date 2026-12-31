@@ -28,6 +28,7 @@ import websockets
 from fastapi import WebSocket
 
 import bawthub.main_websocket as ws
+from bawthub.bot_profile import call_bot_profile
 from bawthub.constants import SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.stt.speech_to_text import SpeechToText
 from bawthub.tts import registry as tts_registry
@@ -49,6 +50,7 @@ _LOUD = (
 _FAR = _LOUD // 12  # 21 dB down: a TV across the room
 
 Event = dict[str, Any]
+Piece = str | asyncio.Event | dict[str, Any]
 
 
 class FakeRecognizer:
@@ -130,21 +132,62 @@ class FakeBots:
     """llm-bawt: answers each message with the next scripted reply."""
 
     def __init__(self) -> None:
-        #: Each reply is its text pieces (an Event holds the stream until it is
-        #: set) or an HTTP status that refuses the message.
-        self.replies: collections.deque[list[str | asyncio.Event] | int] = (
-            collections.deque()
-        )
-        self.usual: list[str | asyncio.Event] = ["Okay."]
+        #: Each reply is its text pieces (an asyncio.Event holds the stream until it
+        #: is set; a dict is one of llm-bawt's own frames) or an HTTP status that
+        #: refuses the message.
+        self.replies: collections.deque[list[Piece] | int] = collections.deque()
+        self.usual: list[Piece] = ["Okay."]
         self.heard: list[str] = []
+        self.settings: dict[str, Any] = {}  # the bot's own
+        self.asked: list[dict[str, Any]] = []  # each message's whole request
+        self.saved: list[dict[str, Any]] = []  # call lines kept in the chat
+        # What Narrator says for text that waited; None: the model fails.
+        self.retells: str | None = None
+        self.retold: list[dict[str, Any]] = []
+        self.screen: dict[str, Any] | None = None  # what words ask the screen to do
+        self.shown: list[dict[str, Any]] = []  # what the call did there by itself
+        self.shown_after: asyncio.Event | None = None  # holds that until it is set
+        self.acted = 0  # those finished
+        self.refuses_screen = False
+        self.decides_after: asyncio.Event | None = None
+        self.decided = 0
+        self.cuts: list[str] = []  # replies shortened to what was heard
         self.open_streams = 0
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/profile"):
-            return httpx.Response(200, json={"slug": "fixture"})
+            return httpx.Response(
+                200, json={"slug": "fixture", "settings": self.settings}
+            )
+        if request.url.path.endswith("/live-voice/lines"):
+            self.saved.append(json.loads(request.content))
+            return httpx.Response(200, json={})
+        if request.url.path.endswith("/live-voice/retell"):
+            self.retold.append(json.loads(request.content))
+            if self.retells is None:
+                return httpx.Response(503, json={"detail": "fixture failure"})
+            return httpx.Response(200, json={"say": self.retells})
+        if request.url.path.endswith("/screen/decide"):
+            self.decided += 1
+            choice = self.screen
+            if self.decides_after is not None:
+                await self.decides_after.wait()
+            return httpx.Response(200, json={"choice": choice})
+        if request.url.path.endswith("/screen/act"):
+            if self.refuses_screen:
+                return httpx.Response(503, json={})
+            self.shown.append(json.loads(request.content))
+            if self.shown_after is not None:
+                await self.shown_after.wait()
+            self.acted += 1
+            return httpx.Response(200, json={"say": "It's open."})
+        if request.url.path.endswith("/heard"):
+            self.cuts.append(request.url.path)
+            return httpx.Response(200, json={})
         if not request.url.path.endswith("/chat/completions"):
             return httpx.Response(404, json={})
         body = json.loads(request.content)
+        self.asked.append(body)
         self.heard.append(body["messages"][-1]["content"])
         reply = self.replies.popleft() if self.replies else self.usual
         if isinstance(reply, int):
@@ -155,7 +198,7 @@ class FakeBots:
 class _ReplyStream(httpx.AsyncByteStream):
     """One streamed answer, open until the call closes the connection."""
 
-    def __init__(self, bots: FakeBots, reply: list[str | asyncio.Event]) -> None:
+    def __init__(self, bots: FakeBots, reply: list[Piece]) -> None:
         self._bots = bots
         self._reply = reply
         bots.open_streams += 1
@@ -164,6 +207,9 @@ class _ReplyStream(httpx.AsyncByteStream):
         for piece in self._reply:
             if isinstance(piece, asyncio.Event):
                 await piece.wait()
+                continue
+            if isinstance(piece, dict):
+                yield f": llm-bawt-event {json.dumps(piece)}\n\n".encode()
                 continue
             chunk = {"choices": [{"delta": {"content": piece}}]}
             yield f"data: {json.dumps(chunk)}\n\n".encode()
@@ -174,10 +220,14 @@ class _ReplyStream(httpx.AsyncByteStream):
 
 
 class FakeSpeech(BaseTTSProvider):
-    """Speaks every word as ``word_s`` seconds of audio, as soon as it can."""
+    """Speaks every word as ``word_s`` seconds of audio, as soon as it can.
+
+    A sentence's last word is timed ``overrun_s`` past that, as Moshi does.
+    """
 
     up = True
     word_s = 0.1
+    overrun_s = 0.0
 
     def __init__(self) -> None:
         self._words: asyncio.Queue[str | None] = asyncio.Queue()
@@ -195,7 +245,7 @@ class FakeSpeech(BaseTTSProvider):
 
     def new_session(self, *, voice: str | None = None, **_: Any) -> FakeSpeech:
         session = FakeSpeech()
-        session.word_s = self.word_s
+        session.word_s, session.overrun_s = self.word_s, self.overrun_s
         return session
 
     async def _connect(self) -> None:
@@ -214,7 +264,8 @@ class FakeSpeech(BaseTTSProvider):
         at = 0.0
         while (word := await self._words.get()) is not None:
             pcm = [0.1] * int(self.word_s * SAMPLE_RATE)
-            yield TTSWordTiming(text=word, start_s=at, stop_s=at + self.word_s)
+            stop = at + self.word_s + (self.overrun_s if word.endswith(".") else 0.0)
+            yield TTSWordTiming(text=word, start_s=at, stop_s=stop)
             yield TTSAudioChunk(pcm=pcm, sample_rate=SAMPLE_RATE)
             at += self.word_s
 
@@ -354,6 +405,7 @@ async def voice_call(
         return SimpleNamespace(realtime_ready=True, stt_up=True)
 
     monkeypatch.setattr(ws, "get_health", healthy)
+    monkeypatch.setattr(ws, "call_bot_profile", call_bot_profile)
 
     async with websockets.serve(call.recognizer.serve, "127.0.0.1", 0) as server:
         port = next(iter(server.sockets)).getsockname()[1]

@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import AwayFromHomeLink from "../_components/AwayFromHomeLink";
+import AddressServiceNote from "../_components/AddressServiceNote";
 import PhoneAccessSetup from "../_components/PhoneAccessSetup";
 import SectionHeader from "../_components/SectionHeader";
 import LoadError from "../../_components/LoadError";
@@ -104,6 +105,9 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
       <CopyLine command={panel.origin} label="Copy address" large />
       {panel.thisComputerOnly ? (
         <div className="mt-3"><PhoneAccessSetup /></div>
+      ) : null}
+      {view.address?.managed && /^\.bawthub\.net(:|$)/.test(suffix) ? (
+        <p className="mt-2 text-caption text-white/60"><AddressServiceNote /></p>
       ) : null}
       {phoneAddress(view, window.location.origin) ? <AwayFromHomeLink /> : null}
       {panel.renaming ? (

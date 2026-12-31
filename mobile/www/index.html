@@ -7,11 +7,26 @@ form{display:none;flex-direction:column;gap:12px;margin-top:16px}
 input{min-height:48px;border-radius:10px;border:1px solid #334155;background:#020617;color:#e2e8f0;padding:0 12px;font:inherit}
 button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff;font:inherit;font-weight:600}
 #signIn{width:100%}
+#away{max-width:26rem;margin:0 auto;text-align:left;line-height:1.5}
+#away summary{min-height:44px;display:flex;align-items:center;justify-content:center;color:#7dd3fc;cursor:pointer}
+#away h3{font-size:1em;margin:12px 0 0}
+#away p{margin:4px 0 0;color:#cbd5e1}
 #error{color:#fca5a5;min-height:1.2em;margin:0}
 </style>
 </head><body><div>
 <h2>BawtHub</h2>
 <p id="message">Can't reach the server. Check your connection. BawtHub opens as soon as it's back.</p>
+<!-- TASK-4777: the server is known but doesn't answer, as it does away from home without a VPN. -->
+<div id="away" hidden>
+  <p style="text-align:center">Away from home? Connect your home VPN. At home, check that the computer is awake.</p>
+  <details>
+    <summary>How to connect away from home</summary>
+    <h3>Already have a VPN?</h3>
+    <p>Connect in WireGuard, Tailscale or your router’s VPN app, then come back. You don’t need a new address.</p>
+    <h3>Not set up yet?</h3>
+    <p>On home Wi-Fi, open <b>Settings › Phone app › Away from home</b>. Ask your bot to help connect both devices with Tailscale, free for personal use. Your bot can’t receive a setup request from this phone until it reconnects.</p>
+  </details>
+</div>
 <button id="signIn" type="button" hidden>Sign in</button>
 <!-- TASK-3057: the published general app asks for its server here. novalidate:
      the app accepts an address without https://, the browser's own check doesn't. -->
@@ -69,7 +84,10 @@ button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff
       };
       look(0);
     };
-    if (info.current) setTimeout(probe, 3000);
+    if (info.current) {
+      document.getElementById("away").hidden = false;
+      setTimeout(probe, 3000);
+    }
     if (!info.general) return;
     document.getElementById("message").textContent = info.current
       ? "Can't reach " + info.current + ". BawtHub opens as soon as it's back, or enter a different address."

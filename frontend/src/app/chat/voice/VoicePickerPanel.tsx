@@ -15,6 +15,7 @@ import React, { useMemo, useState } from "react";
 import { Check, ChevronRight, Plus, Search, Square, Star, Volume2, X } from "lucide-react";
 import VoiceRow, { previewPlay, useVoicePanels } from "./VoiceRow";
 import { voiceActions, type VoiceManagement } from "./useRenameVoice";
+import { VolumeSlider } from "./VolumeSlider";
 import { favoritesFirst, useVoiceFavorites, voiceFavoriteKey, voiceGender, voiceTagLine, type VoiceGender } from "./voiceTags";
 export { voiceGender } from "./voiceTags";
 import type { VoicePreview } from "@/app/voiceCatalog/VoicePreviewButton";
@@ -347,26 +348,8 @@ export default function VoicePickerPanel({
               </button>
             )}
           </div>
-          {/* Output volume — user multiplier over the server's makeup gain
-              (clamped server-side to 0.5–4× the base gain). Muting is the
-              switch's job; this trims loudness within the audible band. */}
           <div className="w-72 max-w-full min-w-0">
-            <label className="flex min-h-11 items-center gap-2">
-              <span className="min-w-[3.25rem] text-label text-white/90">Volume</span>
-              <input
-                type="range"
-                min={0.25}
-                max={1.5}
-                step={0.05}
-                value={volume}
-                onChange={(e) => onVolumeChange(Number(e.target.value))}
-                aria-label="Voice output volume"
-                className="min-w-0 flex-1 cursor-pointer accent-cyan-400"
-              />
-              <span className="w-10 text-right text-caption tabular-nums text-white/50">
-                {Math.round(volume * 100)}%
-              </span>
-            </label>
+            <VolumeSlider volume={volume} onChange={onVolumeChange} />
             {speedControl}
           </div>
           {!embedded && !collapsible && search}

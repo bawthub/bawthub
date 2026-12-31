@@ -55,7 +55,7 @@ test("normal browser flow starts once under StrictMode, masks callback and compl
   const ui = await mount();
   try {
     assert.equal(start.mock.callCount(), 1);
-    assert.equal(ui.input().type, "password");
+    assert.ok(ui.input().hasAttribute("data-secret-field"));
     assert.equal(ui.input().autocomplete, "off");
     assert.equal(ui.host.querySelector("a")?.getAttribute("rel"), "noreferrer noopener");
     assert.match(ui.host.textContent!, /other connections and model selections stay unchanged/);

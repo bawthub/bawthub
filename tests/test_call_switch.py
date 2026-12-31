@@ -129,6 +129,7 @@ async def call(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LiveCall]:
             self.user_message_id = f"m{len(bots.sent) + 1}"
             self.assistant_message_id = f"a{len(bots.sent) + 1}"
             self.call_handover_ticket: str | None = None
+            self.call_pickup_said: str | None = None
             self.request_sent = False
             self.on_sent: Any = None
 
@@ -141,6 +142,7 @@ async def call(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LiveCall]:
                     "bot": self.bot,
                     "text": last_user_text(messages),
                     "ticket": self.call_handover_ticket,
+                    "call_said": self.call_pickup_said,
                     "session": self.session_id,
                 }
             )
@@ -165,9 +167,13 @@ async def call(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LiveCall]:
     async def no_prepare() -> None:
         return None
 
+    async def pickup(bot_id: str) -> str:
+        return f"{bot_id} picks up. "
+
     monkeypatch.setattr(handler_mod, "StatelessLLMStream", FakeLLM)
     monkeypatch.setattr(call_switch, "call_bot_profile", profile)
     monkeypatch.setattr(sessions_module, "call_bot_profile", profile)
+    monkeypatch.setattr(call_switch, "pickup_line", pickup)
     monkeypatch.setattr(call_switch, "PAGE_ANSWER_SEC", 0.2)
     handler = BawtHubHandler("page")
     monkeypatch.setattr(handler, "start_up_tts", no_voice)
@@ -200,16 +206,12 @@ async def call(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LiveCall]:
 
 
 @pytest.mark.asyncio
-async def test_the_call_moves_and_the_new_bot_speaks_first(call: LiveCall) -> None:
+async def test_the_call_moves_and_the_new_bot_is_heard_unasked(call: LiveCall) -> None:
+    """TASK-4754: it may be busy, so the call speaks and the bot is sent nothing."""
     await call.say("Put beta on.")
-    await call.until(lambda: len(call.bots.sent) == 2)
-    assert call.bots.sent[1] == {
-        "bot": "beta",
-        "text": "",
-        "ticket": "to-beta",
-        "session": None,
-    }
-    await call.until(lambda: "Hello" in call.page.spoken())
+    await call.until(lambda: "beta picks up." in call.page.spoken())
+    await call.until(lambda: not call.handler.turn_in_flight)
+    assert call.sent_to("beta") == []
     # The old bot's turn ran to its end, and what it wrote afterwards was not said.
     await call.until(lambda: "alpha" in call.bots.finished)
     assert "Nobody" not in call.page.spoken()
@@ -236,27 +238,96 @@ async def test_a_bot_that_only_hands_over_sends_no_sound(call: LiveCall) -> None
 
     call.bots.answers["alpha"] = only_moves
     await call.say("Put beta on.")
-    await call.until(lambda: "beta" in call.bots.finished)
+    await call.until(lambda: "beta picks up." in call.page.spoken())
     await call.until(lambda: not call.handler.turn_in_flight)
     assert call.page.moves() == ["beta"]
     assert not [e for e in call.page.told if isinstance(e, tuple)]
 
 
 @pytest.mark.asyncio
-async def test_later_words_go_to_the_new_bot_without_the_ticket(call: LiveCall) -> None:
+async def test_only_the_first_words_to_the_new_bot_carry_the_ticket(
+    call: LiveCall,
+) -> None:
     await call.say("Put beta on.")
-    await call.until(lambda: "beta" in call.bots.finished)
+    await call.until(lambda: "beta picks up." in call.page.spoken())
     await call.until(lambda: not call.handler.turn_in_flight)
     await call.say("What's new?")
+    await call.until(lambda: "beta" in call.bots.finished)
+    await call.until(lambda: not call.handler.turn_in_flight)
+    await call.say("And then?")
     await call.until(lambda: len(call.bots.sent) == 3)
-    assert call.sent_to("beta") == ["", "What's new?"]
-    assert call.bots.sent[2]["ticket"] is None
+    assert call.sent_to("beta") == ["What's new?", "And then?"]
+    assert [sent["ticket"] for sent in call.bots.sent[1:]] == ["to-beta", None]
+    assert call.bots.sent[1]["call_said"] == "beta picks up. "
+
+
+@pytest.mark.asyncio
+async def test_a_caller_who_talks_first_is_not_talked_over(
+    call: LiveCall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def talks_meanwhile(bot_id: str) -> str:
+        await call.handler.add_chat_message_delta("Beta, are you", "user")
+        return f"{bot_id} picks up. "
+
+    monkeypatch.setattr(call_switch, "pickup_line", talks_meanwhile)
+    await call.say("Put beta on.")
+    await call.until(lambda: call.page.moves() == ["beta"])
+    await asyncio.sleep(0.05)
+    assert "picks up" not in call.page.spoken()
+    await call.handler.generate_response()
+    await call.until(lambda: len(call.bots.sent) == 2)
+    assert call.bots.sent[1]["call_said"] is None  # nobody heard it
+
+
+@pytest.mark.asyncio
+async def test_a_late_line_never_names_a_bot_the_call_has_left(
+    call: LiveCall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The call goes on to gamma, and settles there, while beta's line is fetched."""
+    asked, late = asyncio.Event(), asyncio.Event()
+
+    async def slow_for_beta(bot_id: str) -> str:
+        if bot_id == "beta":
+            asked.set()
+            await late.wait()
+            return "beta picks up. "
+        return ""
+
+    monkeypatch.setattr(call_switch, "pickup_line", slow_for_beta)
+    call.handler.switch.pick("beta")
+    await asyncio.wait_for(asked.wait(), 3)
+    call.handler.switch.pick("gamma")
+    await call.until(lambda: call.page.moves() == ["beta", "gamma"])
+    await call.until(lambda: not call.handler.switch.pending)
+    late.set()
+    await asyncio.sleep(0.05)
+    assert call.page.spoken() == "" and not call.handler.turn_in_flight
+    # Back on beta, that is a move of its own: its line plays once.
+    call.handler.switch.pick("beta")
+    await call.until(lambda: "beta picks up." in call.page.spoken())
+    assert call.page.spoken().count("picks up") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_call_goes_on_without_a_line(
+    call: LiveCall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def none(_bot_id: str) -> str:
+        return ""
+
+    monkeypatch.setattr(call_switch, "pickup_line", none)
+    await call.say("Put beta on.")
+    await call.until(lambda: call.page.moves() == ["beta"])
+    await asyncio.sleep(0.05)
+    assert not call.handler.turn_in_flight
+    await call.say("Hello?")
+    await call.until(lambda: call.sent_to("beta") == ["Hello?"])
 
 
 @pytest.mark.asyncio
 async def test_there_and_back(call: LiveCall) -> None:
     await call.say("Put beta on.")
-    await call.until(lambda: "beta" in call.bots.finished)
+    await call.until(lambda: "beta picks up." in call.page.spoken())
     await call.until(lambda: not call.handler.turn_in_flight)
 
     async def back(bots: Bots, message_id: str) -> AsyncIterator[str]:
@@ -266,7 +337,7 @@ async def test_there_and_back(call: LiveCall) -> None:
 
     call.bots.answers = {"alpha": _plain, "beta": back}
     await call.say("Give me alpha again.")
-    await call.until(lambda: call.sent_to("alpha") == ["Put beta on.", ""])
+    await call.until(lambda: "alpha picks up." in call.page.spoken())
     assert call.page.moves() == ["beta", "alpha"]
     assert call.handler.speech_rate is None, "beta's speed stays with beta"
     # A request from before the first move is no reason for another one.
@@ -330,7 +401,7 @@ async def test_a_page_that_never_answers_leaves_the_call_alone(call: LiveCall) -
 
 
 @pytest.mark.asyncio
-async def test_a_bot_picked_by_hand_gets_the_call_and_only_listens(
+async def test_a_bot_picked_by_hand_gets_the_call_and_says_so(
     call: LiveCall,
 ) -> None:
     async def long_story(_bots: Bots, _message_id: str) -> AsyncIterator[str]:
@@ -348,7 +419,9 @@ async def test_a_bot_picked_by_hand_gets_the_call_and_only_listens(
     await call.until(lambda: "alpha" in call.bots.finished)
     assert "The end" not in call.page.spoken()
     assert call.handler.tts_voice == "voice-beta"
-    assert call.sent_to("beta") == [], "nobody asked it to speak"
+    await call.until(lambda: "beta picks up." in call.page.spoken())
+    await call.until(lambda: not call.handler.turn_in_flight)
+    assert call.sent_to("beta") == []
     await call.say("Hello beta.")
     await call.until(lambda: call.sent_to("beta") == ["Hello beta."])
     assert call.bots.sent[-1]["ticket"] is None
@@ -452,13 +525,15 @@ async def test_a_bot_not_known_to_be_open_by_the_move_gets_no_words(
     connection.open_bots_only = call.handler.open_bots_only = not admin
     call.bots.later["beta"] = later
     await call.say("Put beta on.")
-    await call.until(lambda: connection.ended.is_set() or bool(call.sent_to("beta")))
+    await call.until(
+        lambda: connection.ended.is_set() or "beta picks" in call.page.spoken()
+    )
     await call.until(lambda: not call.handler.switch.pending)
     assert call.bots.moves == [{"moved": True}]  # it was open when they asked
     await asyncio.sleep(0.05)  # a move that went on anyway would show by now
     assert connection.ended.is_set() is not admin
     assert call.page.moves() == (["beta"] if admin else [])
-    assert call.sent_to("beta") == ([""] if admin else [])
+    assert ("beta picks up." in call.page.spoken()) is admin
 
 
 @pytest.mark.asyncio
@@ -478,6 +553,9 @@ async def test_a_private_conversation_passes_no_note(
     else:
         call.page.session_id = "thread-b"
     await call.say("Put beta on.")
+    await call.until(lambda: "beta picks up." in call.page.spoken())
+    await call.until(lambda: not call.handler.turn_in_flight)
+    await call.say("Hi beta.")
     await call.until(lambda: len(call.bots.sent) == 2)
     assert call.bots.sent[1]["ticket"] == "bare-beta"
     assert call.bots.sent[1]["session"] == (None if private == "old" else "thread-b")
@@ -525,7 +603,7 @@ async def test_waiting_replies_of_the_old_bot_are_left_to_its_chat(
 
     call.bots.answers["alpha"] = busy
     await call.say("Put beta on.")
-    await call.until(lambda: "beta" in call.bots.finished)
+    await call.until(lambda: "beta picks up." in call.page.spoken())
     await asyncio.sleep(0.3)
     assert "news" not in call.page.spoken()
 

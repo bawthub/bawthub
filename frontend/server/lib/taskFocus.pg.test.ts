@@ -387,15 +387,15 @@ test("concurrent joins and moves leave a dense order with no duplicate ranks", {
 });
 
 test("empty focused lists still echo the applied filter; every row's focusRank matches it", { skip }, async () => {
-  type ListBody = { tasks: Array<Record<string, unknown>>; total: number; focusFilter: boolean | null; archiveFilter: boolean | null };
+  type ListBody = { tasks: Array<Record<string, unknown>>; total: number; focusFilter: boolean | null; archiveFilter: boolean | null; labelFilter: string | null };
   const list = async (query: string) => {
     const response = await request("GET", query);
     assert.equal(response.status, 200);
     return (await response.json()) as ListBody;
   };
   assert.deepEqual(await order(), []);
-  assert.deepEqual(await list("?focused=true&sort=focus"), { tasks: [], total: 0, focusFilter: true, archiveFilter: null });
-  assert.deepEqual(await list("?focused=false&sort=updated&q=no-task-matches-this"), { tasks: [], total: 0, focusFilter: false, archiveFilter: null });
+  assert.deepEqual(await list("?focused=true&sort=focus"), { tasks: [], total: 0, focusFilter: true, archiveFilter: null, labelFilter: null });
+  assert.deepEqual(await list("?focused=false&sort=updated&q=no-task-matches-this"), { tasks: [], total: 0, focusFilter: false, archiveFilter: null, labelFilter: null });
 
   const [a, b] = [await task(), await task()];
   await focusAll([a]);

@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useVoiceCallControls } from "../../voiceCallControls";
+import { canonicalMessageAuthor } from "../messageAuthor";
 import type { Message } from "../messageTypes";
+import { isAppNarrator } from "./narratorLine";
 import { placeNarration } from "./placeNarration";
 
 /** The transcript with Narrator's words placed, the line being said included.
@@ -14,7 +16,7 @@ export function useNarration(bot: string, viewer: string, { all, rows, inFlight,
 }) {
   const { line, afterCaller } = useLiveNarration(bot, all);
   const live = afterCaller || hasMoreNewer ? null : line;
-  const placed = useMemo(() => placeNarration(rows, { inFlight, viewer, live }), [rows, inFlight, viewer, live]);
+  const placed = useMemo(() => placeNarration(rows, { loaded: all, inFlight, viewer, live }), [rows, all, inFlight, viewer, live]);
   // Narrator lights its own words in its bubble, so no reply's are lit.
   const narrating = useVoiceCallControls((s) => !!s.voiceLine && !s.voiceLine.over);
   return { ...placed, narrating, afterCaller: live ? null : line };
@@ -30,7 +32,8 @@ export function useLiveNarration(bot: string, messages: readonly Message[]): { l
   const afterCaller = useVoiceCallControls((s) => s.heardItems.some(({ item }) => s.voiceLine?.answers.includes(item)));
   const saved = !!id && messages.some((message) => message.id === id);
   return useMemo(() => ({
-    line: id && !saved ? { id, role: "assistant" as const, content: "", timestamp: at, ...(tells ? { tellsMessageId: tells } : {}) } : null,
+    line: id && !saved ? { id, role: "assistant" as const, content: "", timestamp: at, ...(tells ? { tellsMessageId: tells } : {}),
+      ...(isAppNarrator(id) ? { author: canonicalMessageAuthor("system", "narrator") } : {}) } : null,
     afterCaller,
   }), [id, saved, at, tells, afterCaller]);
 }

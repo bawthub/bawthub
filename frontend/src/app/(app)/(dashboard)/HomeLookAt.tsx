@@ -12,15 +12,16 @@
  * Undo. Reply (TASK-4278) opens the chat of the bot that added the row, with
  * the row in the message box.
  *
- * Home shows six at a time and "Full list" opens them all over it (TASK-4469).
+ * Home shows a few at a time, as many as the user picked (TASK-4953), and
+ * "Full list" opens them all over it (TASK-4469).
  * One line per item, two on a phone; home-clock.css lays it out, and shows only
  * the question or only the subject where there is no room for both.
  */
 import { requestJson } from "@/lib/apiClient";
 import { failureShownByCaller } from "@/lib/backgroundRequest";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronLeft, ChevronRight, Eye, Maximize2, Reply, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Maximize2, Reply, X } from "lucide-react";
 import { TaskLink } from "@/app/tasks/TaskLink";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import Link from "@/lib/AppLink";
@@ -29,9 +30,11 @@ import { BotChip, type BotChipProps } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { timeAgo } from "@/lib/dates";
 import { useAppStore } from "@/lib/useAppStore";
-import { useBots } from "@/lib/useBots";
+import { useBotsToDraw } from "@/lib/useBots";
+import { keptQuery, startFromLastKnown, useLastKnown } from "@/lib/lastKnown";
 import { useMinuteNow } from "@/lib/useMinuteNow";
-import { usePreferences } from "@/lib/preferences";
+import { usePreference, usePreferences } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
 import { isReviewItemId, lookAtFullText, lookAtTaskRef, type LookAtItem } from "@/lib/lookAt";
 import { parseLookAtChanged } from "@/lib/lookAtLive";
@@ -39,6 +42,7 @@ import { onAppEvent } from "@/lib/appEvents";
 import { useRouter } from "@/lib/routing";
 import { busyClick } from "@/lib/pressFeedback";
 import { EditorDialog } from "@/lib/ui/EditorDialog";
+import { Select } from "@/lib/ui/Select";
 import { HomeIdleLine } from "./HomeIdleLine";
 import { lookAtReference } from "./lookAtReply";
 import { getArtifact } from "./playground/api";
@@ -77,6 +81,8 @@ interface ListProps {
   now: number;
   /** Home has room for both columns; an empty list then keeps its place with one line. */
   wide?: boolean;
+  /** Says "Nothing to look at" when empty, instead of taking no room; so does a wide Home. */
+  idle?: boolean;
   /** The list has been read, so empty means empty. */
   loaded?: boolean;
 }
@@ -85,10 +91,12 @@ const ACT = "home-look-at__act inline-flex items-center justify-center rounded-x
 const PAGE = "h-11 w-11 text-cyan-200 disabled:pointer-events-none disabled:text-slate-500";
 const MAIN = "home-look-at__main text-body text-white/90";
 
-/** Rows on one page of Home; the full list shows them all. */
-export const LOOK_AT_PAGE = 6;
+/** How many rows one page of Home can show; the full list shows them all. */
+const PAGE_ROWS = [3, 6, 10, 20];
+const DEFAULT_ROWS = 6;
+const ROW_OPTIONS = PAGE_ROWS.map((rows) => ({ value: String(rows), label: `Show ${rows}` }));
 
-type RowProps = Omit<ListProps, "items" | "onUndo" | "error" | "wide" | "loaded"> & { item: LookAtItem; number: number };
+type RowProps = Omit<ListProps, "items" | "onUndo" | "error" | "wide" | "idle" | "loaded"> & { item: LookAtItem; number: number };
 
 function LookAtRow({ item, number, botOf, onReply, onDismiss, onOpenTask, now }: RowProps) {
   // A plain click opens the card's popup here; modified clicks keep the link (new tab).
@@ -210,22 +218,26 @@ function FullList({ items, onUndo, error, onClose, ...row }: ListProps & { onClo
   );
 }
 
-/** Six items at a time. With no items and nothing to undo it is one quiet line on a wide Home, and nothing elsewhere. */
+/** A page of items, sized from the menu on its range and saved to the account. With no items and nothing to undo it is one quiet line on a wide or arranged Home, and nothing elsewhere. */
 export function HomeLookAtPanel(props: ListProps) {
-  const { items, onUndo, error, wide = false, loaded = true, ...row } = props;
-  const [page, setPage] = useState(0);
+  const { items, onUndo, error, wide = false, idle = wide, loaded = true, ...row } = props;
+  const [savedRows, saveRows] = usePreference<unknown>(ACCOUNT_PREF_KEYS.homeLookAtRows, null);
+  const rows = PAGE_ROWS.find((option) => option === savedRows) ?? DEFAULT_ROWS;
+  // The item at the top when the page or its size was last changed, so another size still shows it.
+  const [first, setFirst] = useState(0);
   const [full, setFull] = useState(false);
-  const pages = Math.max(1, Math.ceil(items.length / LOOK_AT_PAGE));
+  const pages = Math.max(1, Math.ceil(items.length / rows));
   // Items leave the list by themselves, so the page asked for may be gone.
-  const shown = Math.min(page, pages - 1);
-  const start = shown * LOOK_AT_PAGE;
+  const shown = Math.min(Math.floor(first / rows), pages - 1);
+  const start = shown * rows;
+  const range = `${start + 1}–${Math.min(start + rows, items.length)} of ${items.length}`;
   if (items.length === 0 && !onUndo && !error && !full) {
-    return wide ? <HomeIdleLine icon={Eye} title="Look at" text={loaded ? "Nothing to look at" : null} /> : null;
+    return idle ? <HomeIdleLine icon={Eye} title="Look at" text={loaded ? "Nothing to look at" : null} /> : null;
   }
   return (
     <section aria-labelledby="home-look-at-title"
       className="home-content-grid__lookat home-look-at home-look-at--preview min-w-0 rounded-2xl border border-cyan-300/[0.18] px-3 pb-1.5 pt-1.5">
-      <header className="home-look-at__head">
+      <header className={`home-look-at__head ${pages > 1 ? "home-look-at__head--arrows" : ""}`}>
         <h2 id="home-look-at-title" className="flex items-center gap-2 px-1 text-label font-semibold uppercase tracking-[0.16em] text-cyan-100/90">
           <Eye className="h-4 w-4 text-cyan-300" aria-hidden /> Look at
         </h2>
@@ -234,15 +246,23 @@ export function HomeLookAtPanel(props: ListProps) {
           <>
             <div role="group" aria-label="Look at pages" className="home-look-at__pages text-label">
               {pages > 1 ? (
-                <button type="button" disabled={shown === 0} onClick={() => setPage(shown - 1)} aria-label="Previous six" title="Previous six" className={`${ACT} ${PAGE}`}>
+                <button type="button" disabled={shown === 0} onClick={() => setFirst(start - rows)} aria-label={`Previous ${rows}`} title={`Previous ${rows}`} className={`${ACT} ${PAGE}`}>
                   <ChevronLeft className="h-4 w-4" aria-hidden />
                 </button>
               ) : null}
-              <output aria-live="polite" className="home-look-at__range tabular-nums text-slate-200">
-                {start + 1}–{Math.min(start + LOOK_AT_PAGE, items.length)} of {items.length}
-              </output>
+              {/* Says the new range when a page turns; the button only says it when reached. */}
+              <output aria-live="polite" className="sr-only">{range}</output>
+              <Select value={String(rows)} onChange={(value) => { setFirst(start); saveRows(Number(value)); }} options={ROW_OPTIONS} align="end"
+                ariaLabel={`${range}, how many to show`}
+                triggerClassName="min-h-11 items-center rounded-lg transition-colors hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-300"
+                renderTrigger={({ open }) => (
+                  <span title="How many to show" className="home-look-at__range tabular-nums text-slate-200">
+                    {range}
+                    <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+                  </span>
+                )} />
               {pages > 1 ? (
-                <button type="button" disabled={shown === pages - 1} onClick={() => setPage(shown + 1)} aria-label="Next six" title="Next six" className={`${ACT} ${PAGE}`}>
+                <button type="button" disabled={shown === pages - 1} onClick={() => setFirst(start + rows)} aria-label={`Next ${rows}`} title={`Next ${rows}`} className={`${ACT} ${PAGE}`}>
                   <ChevronRight className="h-4 w-4" aria-hidden />
                 </button>
               ) : null}
@@ -258,8 +278,9 @@ export function HomeLookAtPanel(props: ListProps) {
         <>
           <ColumnNames />
           {/* A short last page keeps the height of a full one, so nothing below moves. */}
-          <ol className={`divide-y divide-white/[0.06] ${pages > 1 ? "home-look-at__list--paged" : ""}`}>
-            {items.slice(start, start + LOOK_AT_PAGE).map((item, index) => <LookAtRow key={item.id} {...row} item={item} number={start + index + 1} />)}
+          <ol className={`divide-y divide-white/[0.06] ${pages > 1 ? "home-look-at__list--paged" : ""}`}
+            style={{ "--rows": rows } as CSSProperties}>
+            {items.slice(start, start + rows).map((item, index) => <LookAtRow key={item.id} {...row} item={item} number={start + index + 1} />)}
           </ol>
         </>
       ) : null}
@@ -269,14 +290,17 @@ export function HomeLookAtPanel(props: ListProps) {
   );
 }
 
-export default function HomeLookAt({ wide = false }: { wide?: boolean }) {
+export default function HomeLookAt({ wide, idle }: Pick<ListProps, "wide" | "idle">) {
   const user = useAppStore((state) => state.selectedUser);
   // The server's name for this user; the event is addressed to it.
   const { owner } = usePreferences();
   const qc = useQueryClient();
   const key = useMemo(() => queryKey(user), [user]);
-  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchLookAt(signal), staleTime: 30_000, retry: false });
-  const { bots } = useBots();
+  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchLookAt(signal), staleTime: 30_000, retry: false,
+    ...startFromLastKnown<LookAtReply>(user, "look-at") });
+  const { data, loaded } = keptQuery(query);
+  useLastKnown("look-at", loaded ? data : undefined);
+  const { bots } = useBotsToDraw();
   const colors = useBotColors();
   const now = useMinuteNow();
   const botOf = (slug: string): LookAtBot | null => {
@@ -337,6 +361,6 @@ export default function HomeLookAt({ wide = false }: { wide?: boolean }) {
     void write(item.id, false, (items) => items.some((i) => i.id === item.id) ? items : [...items, item]);
   }, [undo, write]);
 
-  return <HomeLookAtPanel items={query.data?.items ?? []} botOf={botOf} onReply={onReply} onDismiss={onDismiss} onOpenTask={openTask}
-    onUndo={undo ? onUndo : null} error={error} now={now} wide={wide} loaded={query.isSuccess} />;
+  return <HomeLookAtPanel items={data?.items ?? []} botOf={botOf} onReply={onReply} onDismiss={onDismiss} onOpenTask={openTask}
+    onUndo={undo ? onUndo : null} error={error} now={now} wide={wide} idle={idle} loaded={!!data} />;
 }

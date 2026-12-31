@@ -17,12 +17,13 @@
 
 import React, { useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { composeJoined } from "./turns/joinedMessages";
 import { completionRows } from "./viewport/completionRows";
 import { useAnchorLanding } from "./viewport/useAnchorLanding";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
 import { useOlderRowsLanded } from "./viewport/olderRowsHold";
 import { TranscriptTopBars, virtualRowStyle } from "./viewport/transcriptRows";
-import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
+import { useKnownRowHeights, useRestoreRowHeights } from "./viewport/knownRowHeights";
 import { useHeardReplies, wholeReply } from "./heard/heardReply";
 import { NATURAL_CONTENT_STYLE } from "./viewport/contentFloor";
 import { turnScrollKeys, type TurnScrollKey } from "./viewport/turnScrollKeys";
@@ -52,6 +53,7 @@ import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { DeferredToolCards } from "./deferredToolCards";
 import { useChatStore, type Message, type MessageAttachment } from "./useChatStore";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
+import { QueuedTail } from "./QueuedTail";
 import { useHeldRows } from "./turns/useHeldRows"; import { QueuedRunsContext, useQueuedFolds } from "./turns/queuedRuns"; import { isSystemNotice } from "./turns/systemNotice";
 import { getMessageStreamState, useStreamPhases, type MessageStreamState } from "./useMessageStreamState";
 import { formatMessageTimestamp } from "./chatTimestamps";
@@ -62,8 +64,7 @@ import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
 import { isHiddenPrompt } from "./hiddenPrompt";
 import { SessionDivider } from "./threads/SessionDivider";
-import { sessionDividers } from "./threads/sessionDividers";
-import { liveMessageSession, useMessageSessions } from "./threads/messageSessions";
+import { useSessionDividers } from "./threads/sessionDividers";
 import { useSideTimeline } from "./sideChat/useSideTimeline";
 import { SideChatRow } from "./sideChat/SideChatRow";
 import { DreamLine } from "./dreams/DreamLine";
@@ -408,7 +409,10 @@ function MessageList(props: MessageListProps): React.ReactElement {
   const editedHere = queuedEdit && queuedEdit.phase !== "holding" && (queuedEdit.sessionId || null) === (sessionId || null) ? queuedEdit : null;
   const editedId = editedHere?.messageId;
   const rawMessages = useMemo(
-    () => (editedId && allMessages.some((m) => m.id === editedId) ? allMessages.filter((m) => m.id !== editedId) : allMessages),
+    () => {
+      const drawn = composeJoined(allMessages);
+      return editedId && drawn.some((m) => m.id === editedId) ? drawn.filter((m) => m.id !== editedId) : drawn;
+    },
     [allMessages, editedId],
   );
   // A send outside a call paints its own bubble while it is on its way.
@@ -594,17 +598,16 @@ function MessageList(props: MessageListProps): React.ReactElement {
     const p = chatAuthorPresentation(author ?? viewerAuthor, undefined, presentationState);
     return p ? { ...p, isOutgoing: isMessageAuthorOutgoing(p.author, selectedUser, selectedBot) } : null;
   }, [presentsLive, messages, viewerAuthor, presentationState, selectedUser, selectedBot]);
-  // TASK-2749: computed on the post-fold transcript, never on the live reply
-  // placeholder, so a streaming tail can't flash a divider that then vanishes.
-  const liveSessions = useMessageSessions((store) => store.byKey);
   // TASK-3888: which rows belong to a side chat, and where it started and ended.
   const sideRows = useSideTimeline(messages, selectedBot, selectedUser, { hasOlder: hasMore, hasNewer: hasMoreNewer, inThread: !!sessionId });
   const dreamsById = useDreams((s) => s.byId);
   const dreams = useMemo(() => placeDreams(dreamsById, rawMessages, messages, hasMoreNewer), [dreamsById, rawMessages, messages, hasMoreNewer]);
-  const dividerSessions = useMemo(
-    () => sessionDividers(messages, (message) => liveMessageSession(liveSessions, selectedBot, message.id), (_, index) => !!sideRows.sessions[index]),
-    [messages, liveSessions, selectedBot, sideRows],
-  );
+  // TASK-4951: the live reply and waiting messages too: each keeps the divider it was first drawn with.
+  const dividerRows = useMemo(() => [
+    ...rows.map(({ key, message, livePrompt }, index) => ({ key, message, side: !!sideRows.sessions[livePrompt ? messages.indexOf(livePrompt) : index] })),
+    ...completionRows(heldTail, -1).map(({ key, message }) => ({ key, message, held: true })),
+  ], [rows, messages, sideRows, heldTail]);
+  const { starts: dividerSessions, placeWaiting } = useSessionDividers(selectedBot, sessionId, dividerRows);
   const rowMessages = useMemo(() => rows.map(row => row.message), [rows]);
   const scrollKeys = useMemo(() => turnScrollKeys(rowMessages), [rowMessages]);
   const liveRowIndex = rows.at(-1)?.livePrompt ? rows.length - 1 : -1;
@@ -645,14 +648,14 @@ function MessageList(props: MessageListProps): React.ReactElement {
 
   // A committed row's resize must reach the box height before paint, or the
   // followed bottom flashes flush against the composer (TASK-2813).
-  const sameFrameRowResize = useSameFrameRowResize(liveRowIndex >= 0);
+  // Rows above the view keep their real height, so scrolling up moves nothing (TASK-4762).
+  const { sizing, widthRef, heightKeys } = useKnownRowHeights(selectedBot, rows, messages, activityForMessage, liveRowIndex >= 0);
 
   // TanStack Virtual's mutable methods cannot be React Compiler memoized; this instance stays imperative.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rows.length,
-    measureElement: sameFrameRowResize.measureElement,
-    onChange: sameFrameRowResize.onChange,
+    ...sizing,
     // The live tail stays mounted in normal flow even when the reader is far
     // above it. At commit the same keyed row becomes virtual/absolute.
     rangeExtractor: useCallback((range) => {
@@ -677,6 +680,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
 
   // Assign before row refs measure; passing this as an option does nothing.
   configureChatVirtualizer(virtualizer);
+  useRestoreRowHeights(virtualizer, selectedBot, messageRenderKeys, heightKeys, widthRef);
 
   // In-phase scroll correction — the real fix for "moves then snaps back up".
   // Virtual rows sit at an offset from the virtualizer's React state, so a
@@ -699,6 +703,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
   useLayoutEffect(() => {
     restoreLockedAnchor(olderRowsLanded(messages));
   }, [virtualTotalSize, terminalGeometryKey, restoreLockedAnchor, olderRowsLanded, messages]);
+  // Every render (scrolling renders too), and only once the scroll place is right.
+  useLayoutEffect(() => placeWaiting(scrollContainerRef.current));
 
   const hostIndexOf = (id: string) => {
     const hostId = hostMessageIdByInterruptId[id] ?? narrationHosts.get(id) ?? id;
@@ -990,7 +996,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                     {!livePrompt && sideRows.before[index]?.map((marker) => (
                       <SideChatRow key={`${marker.kind}:${marker.sessionId}`} marker={marker} />
                     ))}
-                    {!livePrompt && dividerSessions[index] && (
+                    {typeof dividerSessions[index] === "string" && (
                       <SessionDivider botId={selectedBot} userId={selectedUser || null} sessionId={dividerSessions[index]!} />
                     )}
                     {/* TASK-3888: the author tab reads this to mark a side chat's rows, the live reply included. */}
@@ -1066,29 +1072,21 @@ function MessageList(props: MessageListProps): React.ReactElement {
           {dreams.after.map((dream) => <DreamLine key={dream.id} dream={dream} />)}
           {/* TASK-3660: sends held for the next turn, below the running turn. */}
           {heldTail.length > 0 && (
-            <div data-held-sends
-              // Following shows the reply and the start of this queue, unless the
-              // reader is writing or speaking below it (followedEnd.ts).
-              data-queue-below-reply={presentsLive ? undefined : ""}
-              style={{ paddingTop: messages.length > 0 ? "22px" : 0 }}>
-              {heldTail.map((message, i) => (
-                <div key={message.id} data-msg-id={message.id}
-                  style={{ paddingBottom: i === heldTail.length - 1 ? 0 : "22px" }}>
-                  <MessageItem
-                    message={message}
-                    streamState={getMessageStreamState(streamPhases, message.id)}
-                    presentationState={presentationState}
-                    selectedBot={selectedBot}
-                    selectedBotAuthor={selectedBotAuthor}
-                    selectedUser={selectedUser}
-                    onDelete={handleDeleteMessage}
-                    onLinkToTask={handleLinkToTask}
-                    onOpenLightbox={openLightbox}
-                    renderInterrupt={renderInterrupt}
-                  />
-                </div>
-              ))}
-            </div>
+            <QueuedTail key={selectedBot} messages={heldTail} belowReply={!presentsLive} spaced={messages.length > 0}
+              renderMessage={(message) => (
+                <MessageItem
+                  message={message}
+                  streamState={getMessageStreamState(streamPhases, message.id)}
+                  presentationState={presentationState}
+                  selectedBot={selectedBot}
+                  selectedBotAuthor={selectedBotAuthor}
+                  selectedUser={selectedUser}
+                  onDelete={handleDeleteMessage}
+                  onLinkToTask={handleLinkToTask}
+                  onOpenLightbox={openLightbox}
+                  renderInterrupt={renderInterrupt}
+                />
+              )} />
           )}
           {sideRows.after.length > 0 && (
             <div data-side-chat-after>

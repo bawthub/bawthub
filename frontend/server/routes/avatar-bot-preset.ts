@@ -32,7 +32,7 @@ internalAvatarBotPresetRoutes.get("/internal/avatar-preset", async (c) => {
   const who = caller(c);
   if (!who) return c.json({ error: "user and bot are required" }, 400);
   try {
-    return c.json(await listBotPresets(who.user));
+    return c.json(await listBotPresets(who.user, who.bot));
   } catch (err) {
     const { body, status } = failure(err);
     return c.json(body, status);

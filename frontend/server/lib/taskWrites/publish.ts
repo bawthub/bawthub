@@ -117,10 +117,13 @@ export async function publishAvatarPresetChanged(body: { _type: "avatar_preset_c
 
 /**
  * TASK-3889: a user picked another avatar; their open windows on every device
- * follow it. Never rejects.
+ * follow it. With `only`, it's one bot's: its pin (null: unpinned), or what it
+ * wears just for now (TASK-4741). Never rejects.
  */
-export async function publishAvatarModelChanged(userId: string, modelPath: string): Promise<void> {
-  await publishEvent("avatar-model-changed", { _type: "avatar_model_changed", user_id: userId, at: Date.now(), modelPath });
+export async function publishAvatarModelChanged(
+  userId: string, modelPath: string | null, only?: { scope: "pin" | "now"; bot: string },
+): Promise<void> {
+  await publishEvent("avatar-model-changed", { _type: "avatar_model_changed", user_id: userId, at: Date.now(), modelPath, ...only });
 }
 
 /**

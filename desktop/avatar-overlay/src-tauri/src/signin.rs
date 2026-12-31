@@ -72,15 +72,18 @@ fn wait_for_code(listener: TcpListener, this_try: u64) -> Result<Option<String>,
     Err("Nobody signed in for a while, so this stopped waiting. Try again.".into())
 }
 
-/// Trade the code for the app's session cookies.
-async fn claim(origin: &str, code: &str, verifier: &str) -> Result<Vec<Cookie<'static>>, String> {
+/// For asking the server something outside the web view. It follows no
+/// redirect, so cookies sent along stay with that server.
+pub fn client(timeout: Duration) -> reqwest::Result<reqwest::Client> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let reply = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
-        .build()
+    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(timeout).build()
+}
+
+/// Trade the code for the app's session cookies.
+async fn claim(origin: &str, code: &str, verifier: &str) -> Result<Vec<Cookie<'static>>, String> {
+    let reply = client(Duration::from_secs(20))
         .map_err(|e| e.to_string())?
         .post(format!("{origin}/api/shell/handoff/claim"))
         .header("Content-Type", "application/x-www-form-urlencoded")

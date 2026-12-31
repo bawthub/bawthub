@@ -2,9 +2,10 @@
  * TASK-3460: a bot lists or applies saved presets (outfits) for its avatar.
  * TASK-4510: it also changes which avatar is shown.
  *
- * The avatar is the one the user shows (the `avatar-model-path` preference);
- * every bot shares it. Changing it saves and publishes what the avatar menu
- * does, so open viewers on every device follow. Applying a preset stores what a
+ * The avatar is the one pinned to the bot, else the user's default (the
+ * `avatar-model-path` preference). Changing the default saves and publishes what
+ * the avatar menu does, so open viewers on every device follow; a pinned bot
+ * wears another one just for now, with nothing saved (TASK-4741). Applying a preset stores what a
  * Presets-panel pick stores and publishes `avatar_preset_changed` so an open
  * viewer applies it live; the viewer keeps the user's locked settings (locks
  * live on the device) and saves the result.
@@ -12,7 +13,10 @@
 import type { AvatarSettingsPreset, Prisma } from "@prisma/client";
 import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
 import type { MaterialOverrides } from "@/lib/avatarSettings";
+import { pinnedAvatar } from "@/lib/avatarPins";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { listAvatarModels } from "./avatarAssets";
+import { parsePins } from "./avatarPins";
 import { saveAvatarSettings } from "./avatarSettingsStore";
 import { writeInOrder } from "./preferenceOrder";
 import { prisma } from "./prisma";
@@ -34,8 +38,15 @@ function parsePref(raw: string | null | undefined): string | null {
   }
 }
 
-/** The model the user shows, or null when they haven't picked one. */
-export async function shownAvatarModel(db: Db, user: string): Promise<string | null> {
+/** The avatar pinned to `bot`, or null. One this install no longer has doesn't count. */
+async function pinnedModel(db: Db, user: string, bot: string, models: readonly { path: string }[]): Promise<string | null> {
+  const row = await db.userPreference.findUnique({ where: { entityId_key: { entityId: user, key: ACCOUNT_PREF_KEYS.avatarPins } } });
+  const pin = pinnedAvatar(parsePins(row?.value), bot);
+  return models.some((m) => m.path === pin) ? pin : null;
+}
+
+/** The user's default avatar, or null when they haven't picked one. */
+async function defaultModel(db: Db, user: string): Promise<string | null> {
   const pref = await db.userPreference.findUnique({ where: { entityId_key: { entityId: user, key: AVATAR_MODEL_PREF_KEY } } });
   return parsePref(pref?.value);
 }
@@ -71,10 +82,10 @@ function presetRow(p: AvatarSettingsPreset) {
 const avatarName = (models: readonly { name: string; path: string }[], path: string | null) =>
   models.find((m) => m.path === path)?.name ?? null;
 
-export async function listBotPresets(user: string, db: Db = prisma, listModels = listAvatarModels) {
+export async function listBotPresets(user: string, bot: string, db: Db = prisma, listModels = listAvatarModels) {
   const models = listModels();
   const avatars = models.map((m) => m.name);
-  const modelPath = await shownAvatarModel(db, user);
+  const modelPath = await pinnedModel(db, user, bot, models) ?? await defaultModel(db, user);
   if (!modelPath) return { avatar: null, avatars, presets: [], active: null };
   const [presets, settings] = await Promise.all([
     db.avatarSettingsPreset.findMany({ where: { modelPath }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, description: true } }),
@@ -96,12 +107,15 @@ export async function changeBotAvatar(
   if (avatar === undefined && presetName === undefined) throw new AvatarPresetError("avatar or preset (a name) is required", 400);
   const models = listModels();
   const chosen = avatar === undefined ? null : pickByName(models, avatar, "avatar");
-  const modelPath = chosen?.path ?? await shownAvatarModel(db, user);
+  const pin = await pinnedModel(db, user, bot, models);
+  const modelPath = chosen?.path ?? pin ?? await defaultModel(db, user);
   if (!modelPath) throw new AvatarPresetError("The user hasn't picked an avatar yet: pass avatar=<name> too.", 404);
   const presets = await db.avatarSettingsPreset.findMany({ where: { modelPath }, orderBy: { sortOrder: "asc" } });
   const preset = presetName === undefined ? null : pickByName(presets, presetName, "preset");
 
-  if (chosen) {
+  if (chosen && pin) {
+    await publish.model(user, modelPath, { scope: "now", bot });
+  } else if (chosen) {
     const value = JSON.stringify(modelPath);
     await writeInOrder(user, undefined, [AVATAR_MODEL_PREF_KEY], async () => {
       await db.userPreference.upsert({
@@ -127,6 +141,7 @@ export async function changeBotAvatar(
   }
   return {
     avatar: chosen?.name ?? avatarName(models, modelPath),
+    ...(pin && modelPath !== pin ? { just_for_now: true } : {}),
     ...(preset ? { applied: preset.name } : {}),
     presets: presets.map((p) => p.name),
   };

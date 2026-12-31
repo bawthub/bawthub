@@ -20,6 +20,7 @@ import { isStoppedTurn } from "../turns/settleTurn";
 import { addStoppedThoughtRows, type FetchTurnReasoning } from "./stoppedThoughtRows";
 import { missingTurnLogs } from "./missingTurnLogs";
 import { normalizePersistedUsage } from "./normalize";
+import { isLiveVoiceLine } from "../narrator/narratorLine";
 import { toEpochSeconds } from "@/lib/dates";
 
 export interface TurnLogBackfillArgs {
@@ -138,7 +139,7 @@ export async function backfillFromTurnLogs(
           const legacy = legacyInfoByTriggerId.get(user.id);
           if (!legacy) continue;
           const assistantIndex = mappedMessages.findIndex(
-            (candidate, candidateIndex) => candidateIndex > index && candidate.role === "assistant",
+            (candidate, candidateIndex) => candidateIndex > index && candidate.role === "assistant" && !isLiveVoiceLine(candidate.id),
           );
           if (assistantIndex < 0) continue;
           const assistant = mappedMessages[assistantIndex];

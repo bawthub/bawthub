@@ -5,6 +5,8 @@ import { NOT_SENT, outcomeHeadline, type DeliveryOutcome, type FanoutResult } fr
 
 /** The Message bots result: what happened to each bot, read back from the stored rows. */
 const OUTCOME_TONE: Record<DeliveryOutcome["kind"], string> = {
+  interrupted: "text-emerald-300/90",
+  uninterruptible: "text-sky-300/90",
   steered: "text-emerald-300/90",
   started: "text-emerald-300/90",
   waiting: "text-sky-300/90",

@@ -18,8 +18,8 @@ test("events reach their listeners until they unsubscribe, and a listener can cl
   emitAppEvent("app:sse-error", { attempt: 3 });
   assert.deepEqual(seen, [["app:sse-error", { attempt: 2 }], ["app:health-changed", { status: "ok" }]]);
 
-  const release = onAppEvent("app:open-thread-switcher", (_detail, event) => event.preventDefault());
-  assert.equal(emitAppEvent("app:open-thread-switcher", {}), true);
+  const release = onAppEvent("app:bots-updated", (_detail, event) => event.preventDefault());
+  assert.equal(emitAppEvent("app:bots-updated"), true);
   release();
-  assert.equal(emitAppEvent("app:open-thread-switcher", {}), false);
+  assert.equal(emitAppEvent("app:bots-updated"), false);
 });

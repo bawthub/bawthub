@@ -112,9 +112,11 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
     let bots = tick("bots", LET_BOTS)?;
     let stop = item("stop", "Stop bots now")?;
     let autostart = tick("autostart", if MAC { "Open at login" } else { "Start with Windows" })?;
+    let about = item("about", "About BawtHub Avatar")?;
+    let check = item("check", "Check for updates")?;
     let quit = item("quit", "Quit BawtHub Avatar")?;
     let line = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&avatar, &open, &line()?, &bots, &stop, &line()?, &autostart, &line()?, &quit])?;
+    let menu = Menu::with_items(app, &[&avatar, &open, &line()?, &bots, &stop, &line()?, &autostart, &line()?, &about, &check, &line()?, &quit])?;
     let icon = TrayIconBuilder::with_id("tray")
         .icon_templated(ICONS.0)
         .tooltip("BawtHub Avatar")
@@ -154,6 +156,8 @@ fn chosen(app: &AppHandle, id: &str) {
                 crate::diag_line(&format!("autostart: {e}"));
             }
         }
+        "about" => crate::about::open(app, false),
+        "check" => crate::about::open(app, true),
         "quit" => app.exit(0),
         _ => return,
     }

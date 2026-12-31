@@ -7,7 +7,7 @@
  */
 import { timeAgo } from "@/lib/dates";
 import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
-import { SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
+import { SCREEN_ESCAPE, SCREEN_SCROLL, WATCH_INNER_SCROLL } from "@/app/mockupTags/innerScroll";
 import { CAPTURE_REQUEST } from "@/lib/pageCapture/listener";
 import type { PlaygroundCardState } from "@/lib/playgroundCardState";
 import { failureInWords, RequestError } from "@/lib/requestError";
@@ -49,6 +49,8 @@ export type PlaygroundArtifact = {
   card_state?: PlaygroundCardState;
   /** Revisions the user approved (TASK-3801), or a card carries as its design spec. Older servers omit it. */
   approved_revisions?: number[];
+  /** Who approved each and when (TASK-4946); `by` is `user` or a bot's slug. Older approvals have no entry. */
+  approvals?: { revision: number; by: string; at: string }[];
   /** Whether this account may approve it; only `getArtifact` says. */
   can_approve?: boolean;
 };
@@ -229,7 +231,7 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
   const at = (value: number | undefined) => (value && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
   const config: FrameBridgeConfig = {
     x: at(scroll?.x), y: at(scroll?.y), picked: scroll?.picked ?? [],
-    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, capture: CAPTURE_REQUEST, link: LINK_MESSAGE,
+    report: SCROLL_MESSAGE, bars: BARS_MESSAGE, reach: REACH_MESSAGE, screen: SCREEN_SCROLL, screenEscape: SCREEN_ESCAPE, capture: CAPTURE_REQUEST, link: LINK_MESSAGE,
   };
   const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach});})();`;
   const first = `<script>(${watchHistory})(function(){parent.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});</script>`;

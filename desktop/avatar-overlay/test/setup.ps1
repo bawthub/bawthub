@@ -128,8 +128,8 @@ function Ticked([string]$Label) { [Native.Win]::IsChecked((Control "$Name Uninst
 function CheckAvatarStays {
   Check 'avatar still open and on top' ((Running) -and ([Native.Win]::GetWindowLong((Window $Name), -20) -band 8))
 }
-function Offer([string]$Setup, [string]$Signature) {
-  @{ version = '99.0.2'; platforms = @{ 'windows-x86_64' = @{ url = "http://localhost:8377/$Setup"; signature = (Get-Content -Raw "$Dir\$Signature").Trim() } } } |
+function Offer([string]$Setup, [string]$Signature, [string]$Version = '99.0.2') {
+  @{ version = $Version; platforms = @{ 'windows-x86_64' = @{ url = "http://localhost:8377/$Setup"; signature = (Get-Content -Raw "$Dir\$Signature").Trim() } } } |
     ConvertTo-Json -Depth 5 | Set-Content "$Dir\avatar-update.json"
 }
 # TASK-3790: ask as the server's page would for a bot.
@@ -164,7 +164,8 @@ function Seen { [Native.Win]::IsWindowVisible([Native.Win]::FindWindowW([NullStr
 function BannerWindow { [Native.Win]::FindWindowW([NullString]::Value, 'A bot can use this computer') }
 function BannerSeen { [Native.Win]::IsWindowVisible((BannerWindow)) }
 # The icon's own menu, opened as Windows does on a right click: 1 Show or Hide,
-# 2 Open BawtHub, 3 Let bots, 4 Stop, 5 Start with Windows, 6 Quit.
+# 2 Open BawtHub, 3 Let bots, 4 Stop, 5 Start with Windows, 6 About,
+# 7 Check for updates, 8 Quit.
 function TrayMenu([int]$Choice, [string]$File = '') {
   $h = [Native.Win]::FindWindowW('tray_icon_app', [NullString]::Value)
   Check 'the icon by the clock is there' ($h -ne [IntPtr]::Zero)
@@ -174,6 +175,28 @@ function TrayMenu([int]$Choice, [string]$File = '') {
   if ($File) { Shot $File }
   Press (@(0x28) * $Choice + 0x0D)
   Start-Sleep 1
+}
+function AboutSays([string]$Id) { Page "return document.getElementById('$Id').textContent" 'about' }
+function CloseAbout {
+  Page 'dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); return 1' 'about' | Out-Null
+  WaitFor 'Esc closes About' { -not (PageOpen 'about') } 5
+}
+# About, then a check that can't get an answer, both from the menu.
+function CheckAbout([string]$When) {
+  TrayMenu 6
+  WaitFor "About opens with the avatar $When" { (AboutSays 'version') -eq '99.0.1' -and (AboutSays 'server') -eq 'localhost:8443' }
+  WaitFor "and has the server's version" { (AboutSays 'server-version') -eq '88.0.7' }
+  Check 'without looking for updates' (-not (AboutSays 'status'))
+  Check 'all of it fits' (Page 'return document.documentElement.scrollHeight <= innerHeight && document.getElementById("go").getBoundingClientRect().bottom <= innerHeight' 'about')
+  Check 'it can be seen' ([Native.Win]::IsWindowVisible([Native.Win]::FindWindowW([NullString]::Value, 'About BawtHub Avatar')))
+  Shot "about-$When"
+  TrayMenu 7
+  WaitFor 'an open About checks too' { (AboutSays 'status') -match "^Couldn't check" } 30
+  CloseAbout
+  TrayMenu 7
+  WaitFor "the menu's check answers with the avatar $When" { (AboutSays 'status') -match "^Couldn't check" } 30
+  Shot "check-$When"
+  CloseAbout
 }
 function Restart {
   Stop-Process -Name bawthub-avatar-overlay -Force
@@ -235,6 +258,8 @@ function CheckGone([bool]$Settings) {
   if (-not $Settings) { Check 'no app folders left' (-not (Test-Path $Config) -and -not (Test-Path $Data)) }
 }
 
+# The app itself, unlike its web view, wants a certificate this PC trusts.
+Import-Certificate "$Dir\cert.pem" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 $server = Start-Process node -ArgumentList "`"$Helper`"", 'serve', "`"$Dir`"" -PassThru -NoNewWindow
 try {
   Write-Host '--- first install, by hand'
@@ -271,7 +296,7 @@ try {
   Write-Host '--- a bot uses this computer, only while allowed'
   Check 'off at first' (BotControl $false)
   Check 'refused while off' ((Act '{ kind: "screenshot" }').status -eq 'refused')
-  foreach ($c in 'control_start', 'control_stop', 'control_shown', 'control_fit') {
+  foreach ($c in 'control_start', 'control_stop', 'control_shown', 'control_fit', 'about_shown', 'about_server_version', 'about_notes') {
     $no = Page "return invoke('$c', { minutes: 60, by: 0 }).then(() => null, String)"
     Check "a server's page can't call $c ($no)" $no
   }
@@ -408,6 +433,7 @@ try {
   $r = Act '{ kind: "screenshot" }'
   Check 'the mouse interrupts it without turning it off' ($r.status -eq 'refused' -and (BotControl $true))
 
+  CheckAbout 'shown'
   TrayMenu 1 'tray-menu'
   WaitFor 'the menu hides the avatar' { -not (Seen) } 5
   WaitFor 'and its page knows' { Page 'return window.wasHidden === true' } 5
@@ -458,6 +484,8 @@ try {
   Restart
   Start-Sleep 8
   Check 'a restart leaves it off, and hidden' ((BotControl $false) -and -not (Seen))
+  CheckAbout 'hidden'
+  Check 'About leaves the avatar hidden' (-not (Seen))
   TrayMenu 1
   WaitFor 'Show brings the avatar back' { Seen } 5
   Page 'return invoke("hide_avatar")' | Out-Null
@@ -520,6 +548,33 @@ try {
   Check 'Later hides it' ($null -eq (Page 'return invoke("check_update", { manual: false })'))
   Check 'Check now still finds it' ((Page 'return invoke("check_update", { manual: true })') -eq '99.0.2')
 
+  Write-Host '--- both windows offer the same version'
+  function AboutOffers([string]$V) { (AboutSays 'status') -eq "Version $V is out. You have 99.0.1." -and (AboutSays 'notes') -eq "What's new in $V" -and (AboutSays 'go') -eq 'Update' }
+  function AvatarTold([string]$V, [bool]$About) { $o = Page 'return window.offer'; $o.version -eq $V -and $o.about -eq $About }
+  TrayMenu 6
+  WaitFor 'About shows what the avatar window found' { AboutOffers '99.0.2' }
+  Check 'and the avatar window knows it does' (AvatarTold '99.0.2' $true)
+  Offer 'new.exe' 'v2\setup.exe.sig' '99.0.3'
+  Page 'return invoke("check_update", { manual: true })' | Out-Null
+  WaitFor 'About follows a check in the avatar window' { AboutOffers '99.0.3' }
+  Shot 'about-follows'
+  Offer 'new.exe' 'v2\setup.exe.sig' '99.0.4'
+  TrayMenu 7
+  WaitFor 'a check from the menu moves About on' { AboutOffers '99.0.4' }
+  Check 'and the avatar window' (AvatarTold '99.0.4' $true)
+  $instead = Page 'return invoke("install_update", { version: "99.0.2" })'
+  Check "a yes to an older offer installs nothing and names the new one ($instead)" ($instead -eq '99.0.4' -and (Running) -and (Version) -eq '99.0.1')
+  CloseAbout
+  WaitFor 'closing About hands the offer back' { AvatarTold '99.0.4' $false } 5
+  # Servers up to v0.1.228: their page still shows 99.0.3, and doesn't say so.
+  $why = Page 'return invoke("install_update").then(() => null, String)'
+  Check "an older page's yes to an older offer installs nothing ($why)" ($why -and (Running) -and (Version) -eq '99.0.1')
+  WaitFor 'and About asks about the new one' { AboutOffers '99.0.4' }
+  Shot 'about-asks-again'
+  CloseAbout
+  Offer 'new.exe' 'v2\setup.exe.sig'
+  Page 'return invoke("check_update", { manual: true })' | Out-Null
+
   Write-Host '--- an install that cannot finish'
   icacls $App /deny "$($env:USERNAME):(W,D)" | Out-Null
   Page 'invoke("install_update"); return 1' | Out-Null
@@ -541,7 +596,10 @@ try {
 
   Write-Host '--- update from inside the app'
   Remove-Item $Desktop -ErrorAction SilentlyContinue
-  Page 'invoke("install_update"); return 1' | Out-Null
+  TrayMenu 7
+  WaitFor 'the menu finds the new version' { (AboutSays 'status') -eq 'Version 99.0.2 is out. You have 99.0.1.' -and (AboutSays 'go') -eq 'Update' }
+  Shot 'about-update'
+  Page 'document.getElementById("go").click(); return 1' 'about' | Out-Null
   WaitFor 'new version installed' { (Version) -eq '99.0.2' } 120
   WaitFor 'app reopened at the new version' { (PageVersion) -eq '99.0.2' }
   Check 'same BawtHub' ((Page 'return invoke("get_servers")') -contains 'https://localhost:8443')

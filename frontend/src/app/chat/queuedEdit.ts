@@ -18,7 +18,7 @@ import { takeEndKeyword } from "../spokenKeyword";
 import { routeTypedTextToCall, useVoiceCallControls } from "../voiceCallControls";
 import { useAppStore } from "@/lib/useAppStore";
 import { appendToDraft } from "./appendToDraft";
-import { cancelQueuedSteer, type TakeBackOutcome } from "./cancelQueuedSteer";
+import { cancelQueuedSteer, type TakenBack } from "./cancelQueuedSteer";
 import { requestDeliveryCancel } from "./cancelQueuedDelivery";
 import { deleteChatMessage } from "./history/useDeleteMessage";
 import { makeMessageId } from "./makeMessageId";
@@ -28,6 +28,7 @@ import { AppStillDownError, holdSend, type HeldSend } from "./stream/appDownHold
 import { showHeldSend } from "./stream/useResendRegistrations";
 import { getCurrentDisplayedThread } from "./threads/currentDisplayedThread";
 import { useChatStore } from "./useChatStore";
+import { joinsSettled } from "./stream/sendJoin";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 
 /** Where the message waits: in a running turn, or as its own next turn. */
@@ -141,20 +142,36 @@ export async function startQueuedEdit(message: Message, botId: string, userId: s
   await takeBack(key);
 }
 
+/** TASK-4901: messages sent right before Edit, here or on another device, joined
+ * this one or not. It is edited as it was when taken back, which this window may
+ * not have heard yet; what was said since stays. */
+function takeWhole(key: string, taken?: TakenBack): void {
+  const edit = read(key);
+  if (!edit) return;
+  const row = useChatStore.getState().bots[edit.botId]?.messages.find((message) => message.id === edit.messageId);
+  const original = taken?.text ?? row?.content ?? edit.original;
+  const attachments = taken?.attachments ?? (row ? row.attachments ?? [] : edit.attachments);
+  useQueuedEdits.getState().patch(key, { original, text: original + edit.text.slice(edit.original.length), attachments });
+}
+
 async function takeBack(key: string): Promise<void> {
   const edit = read(key);
   if (!edit) return;
   const { messageId, botId, userId, place } = edit;
-  let outcome: TakeBackOutcome;
-  if (place.kind === "steer") outcome = await cancelQueuedSteer({ messageId, botId, userId, turnId: place.turnId });
-  else {
-    useOrdinaryQueuedDeliveries.getState().cancelling(messageId, place.deliveryId);
-    outcome = (await requestDeliveryCancel(place.deliveryId)).outcome;
-    if (outcome === "uncertain") useOrdinaryQueuedDeliveries.getState().retryCancel(messageId, place.deliveryId);
+  const joining = joinsSettled(messageId);
+  if (joining) {
+    await joining;
+    takeWhole(key);
   }
+  if (place.kind === "delivery") useOrdinaryQueuedDeliveries.getState().cancelling(messageId, place.deliveryId);
+  const { outcome, taken } = place.kind === "steer"
+    ? await cancelQueuedSteer({ messageId, botId, userId, turnId: place.turnId })
+    : await requestDeliveryCancel(place.deliveryId);
+  if (place.kind === "delivery" && outcome === "uncertain") useOrdinaryQueuedDeliveries.getState().retryCancel(messageId, place.deliveryId);
   const now = read(key); // speech may have joined it meanwhile
   if (now?.messageId !== messageId || now.phase !== "holding") return;
   if (outcome === "cancelled") {
+    takeWhole(key, taken);
     useQueuedEdits.getState().patch(key, { phase: "editing" });
     void deleteChatMessage(botId, messageId);
     if (now.finishWhenOpen) void finishQueuedEdit(key);

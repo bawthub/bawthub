@@ -102,7 +102,9 @@ import { opsServiceRoutes } from "./routes/ops-services";
 import { createSystemFreezeRoutes } from "./routes/system-freeze";
 import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
+import { awayRoutes } from "./routes/away";
 import { computerAccessRoutes } from "./routes/computer-access";
+import { pageHandoffRoutes } from "./routes/page-handoffs";
 import { adminAccessRoutes } from "./routes/admin-access";
 import { createDeletedBotRoutes, llmProfileExists } from "./routes/deleted-bot";
 import { createRenamedBotRoutes } from "./routes/renamed-bot";
@@ -199,8 +201,8 @@ const authRuntime = createProcessAuthRuntime(prisma);
 // enroll (TASK-2426) runs the sign-in service for passkey enrollment but keeps
 // request identity as with sessions off; only "on" makes sessions the identity.
 const sessionsOn = sessionsEnforced(authRuntime.deployment);
-// TASK-2663: sign-in accepts only its configured HTTPS origin, so a page
-// opened at localhost would offer a sign-in that always fails. Send it there.
+// TASK-2663: passkeys and Google work only at the HTTPS address, so a page opened
+// at localhost moves there, but only when it answers (TASK-4900).
 app.use("*", canonicalOriginRedirect(authRuntime.deployment.sessions ? authRuntime.deployment.baseURL : null));
 const inspection = sessionsOn && process.env.BAWTHUB_INSPECTION_KEY_FILE?.trim() ? {
   sessions: createInspectionSessions(prisma, authRuntime.deployment),
@@ -258,6 +260,7 @@ app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSig
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
 app.route("/", computerAccessRoutes);
+app.route("/", pageHandoffRoutes);
 app.route("/", adminAccessRoutes);
 // TASK-3403: llm-bawt reports a purged bot; BawtHub removes its rows naming it.
 app.route("/", createDeletedBotRoutes({ profileExists: llmProfileExists(), db: () => prisma }));
@@ -322,6 +325,7 @@ app.route("/", homeLookAtRoutes);
 
 // TASK-2532: Settings › Updates (release feed status, channel, skill bundles).
 app.route("/", updatesRoutes);
+app.route("/", awayRoutes);
 // TASK-3041: Settings › Name service (install names issued under the operator's domain).
 app.route("/", installCapabilitiesRoutes);
 app.route("/", nameServiceRoutes);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toolsApi } from "@/app/tools/api";
+import { refreshJobModel } from "@/app/tools/jobModel";
 import type { ModelAccessPath } from "@/lib/api-types";
 import { useModelEndpoints } from "@/app/models/useModelEndpoints";
 import { getConnection, type ReadyConnection } from "./connection";
@@ -107,6 +108,8 @@ export function useSetupConnections({ adminReady, mainStep, draft, setDraft }: S
     }
     applyConnection(next);
     void queryClient.invalidateQueries({ queryKey: ["model-catalog"] });
+    // The server may have picked a background model on this connection too.
+    void refreshJobModel(queryClient);
     void refreshProviders(true);
   }
 

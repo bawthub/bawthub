@@ -63,6 +63,20 @@ test("hosts a settled interrupt in the source turn's assistant row", () => {
   assert.deepEqual(projected.hostMessageIdByInterruptId, { "user-2": "assistant-1" });
 });
 
+test("a loaded reply hosts its interrupts while its source is on an older page (TASK-4863)", () => {
+  const interrupt = message({
+    id: "user-2", role: "user", content: "change direction",
+    interruptSourceMessageId: "user-1", interruptContentOffset: 7,
+  });
+  const assistant = message({ id: "assistant-1", role: "assistant", content: "working", replyToMessageId: "user-1" });
+
+  const projected = projectInterruptTimeline([interrupt, assistant]);
+
+  assert.deepEqual(projected.visibleMessages, [assistant]);
+  assert.deepEqual(projected.interruptsBySourceMessageId["user-1"], [{ message: interrupt, offset: 7 }]);
+  assert.deepEqual(projected.hostMessageIdByInterruptId, { "user-2": "assistant-1" });
+});
+
 test("keeps an interrupt visible when its source is outside the loaded window", () => {
   const interrupt = message({
     id: "user-2",

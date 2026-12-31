@@ -31,6 +31,7 @@
 import { createContext, useCallback, useContext } from "react";
 import { create } from "zustand";
 import { persist, createJSONStorage, type StateStorage } from "zustand/middleware";
+import { bindingHolds, messageUnder, type DraftBinding } from "@/lib/slashCommands";
 import type { ImageAttachment } from "./useImageAttachments";
 import type { TimelineRange } from "./timeline/timelineRange";
 
@@ -43,6 +44,10 @@ type Bot = string;
 
 interface BotUiState {
   draft: string;
+  /** The action the draft's "/name" was typed for; dropped once that name is gone from it. */
+  binding?: DraftBinding | null;
+  /** The message already in the box when the slash button put a command over it. */
+  under?: string | null;
   images: ImageAttachment[];
   scrollOffset: number;
   stickToBottom: boolean;
@@ -55,6 +60,10 @@ interface ChatUiStore {
 
   // Draft text -------------------------------------------------------------
   setDraft(bot: Bot, draft: string): void;
+  /** Tie the draft's "/name" to an action, whatever happens to the command list. */
+  bindDraft(bot: Bot, binding: DraftBinding): void;
+  /** Mark `under` as a message the draft's command must not take as its words. */
+  keepUnder(bot: Bot, under: string | null): void;
 
   // Image attachments ------------------------------------------------------
   setImages(bot: Bot, updater: (prev: ImageAttachment[]) => ImageAttachment[]): void;
@@ -144,7 +153,18 @@ export const useChatUiStore = create<ChatUiStore>()(
     (set) => ({
       byBot: {},
 
-      setDraft: (bot, draft) => set((s) => withBot(s, bot, { draft })),
+      setDraft: (bot, draft) => set((s) => {
+        const { binding, under, draft: before } = s.byBot[bot] ?? DEFAULT_BOT_UI;
+        return withBot(s, bot, { draft, binding: binding && bindingHolds(draft, binding) ? binding : null, under: messageUnder(draft, under, before) });
+      }),
+
+      keepUnder: (bot, under) => set((s) => withBot(s, bot, { under: messageUnder(s.byBot[bot]?.draft ?? "", under) })),
+
+      bindDraft: (bot, binding) => set((s) => {
+        const current = s.byBot[bot];
+        const same = current?.binding?.name === binding.name && current.binding.actionId === binding.actionId;
+        return same || !bindingHolds(current?.draft ?? "", binding) ? s : withBot(s, bot, { binding });
+      }),
 
       setImages: (bot, updater) =>
         set((s) => {
@@ -174,6 +194,8 @@ export const useChatUiStore = create<ChatUiStore>()(
             bot,
             {
               draft: s.draft,
+              binding: s.binding,
+              under: s.under,
               images: [] as ImageAttachment[],
               scrollOffset: s.scrollOffset,
               stickToBottom: s.stickToBottom,

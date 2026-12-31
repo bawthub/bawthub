@@ -17,6 +17,8 @@
  * A token with no value (`from:` while typing) is dropped. Repeats: last wins.
  */
 
+import { parseLabelQuery } from "@/lib/taskLabels";
+
 export interface MessageQueryContext {
   botSlugs: readonly string[];
   /** Selected user's entity id, for `from:me`. */
@@ -84,7 +86,7 @@ export function stripMessageFilters(query: string): string {
 /** Where to highlight `query` inside `text` (case-insensitive, first hit).
  *  Filter tokens are prefilters, not match text, so they never highlight. */
 export function highlightRange(text: string, query: string): [start: number, end: number] | null {
-  const term = stripMessageFilters(query);
+  const term = stripMessageFilters(parseLabelQuery(query).text);
   const index = term ? text.toLowerCase().indexOf(term.toLowerCase()) : -1;
   return index < 0 ? null : [index, index + term.length];
 }

@@ -88,3 +88,10 @@ test("focus appears once; live refresh replaces that task, and the shared modal/
     });
   }
 });
+
+test("only a task that came after opening fades in (TASK-4753)", () => {
+  assert.doesNotMatch(render({ data }), /activity__latest/);
+  assert.doesNotMatch(render({ data, openedWith: "t1" }), /activity__latest/);
+  assert.match(render({ data, openedWith: "t0" }), /activity__latest/);
+  assert.match(render({ data, openedWith: null }), /activity__latest/);
+});

@@ -1,9 +1,12 @@
 "use client";
 import { keepUnsentCallWords } from "./callUnsentWords";
 import { startCallComposer } from "./callComposer";
-import { useEffect, useMemo, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { engineVoiceArg, getVoiceDisplayName, realtimeVoiceArgs } from "./BawtHubConfigurator";
+import { saveCallSpeaker } from "./saveCallSpeaker";
 import { useVoiceCallEngine } from "./useVoiceCallEngine";
+import type { Speaker } from "@/lib/wire/voice";
 import { consumeStartRequest, SPEED_PROVIDERS, useVoiceCallControls } from "./voiceCallControls";
 import { useBackendServerUrl } from "./useBackendServerUrl";
 import { useBots } from "@/lib/useBots";
@@ -57,8 +60,13 @@ export default function VoiceCallHost() {
   const {
     callDuration, shouldConnect, isStartingCall, reconnecting, isPaused, setIsPaused, isMuted, setIsMuted,
     conversationPhase, transportReady, startCall, hangUp, silence, sendNow, sendText, sendAttachment,
-    cancelPending, startOver, stopTalking, switchBot, micLevel, setNarrator,
+    cancelPending, startOver, stopTalking, switchBot, micLevel, setSpeaker: speakAs,
   } = engine;
+  const queryClient = useQueryClient();
+  const setSpeaker = useCallback(async (speaker: Speaker) => {
+    await speakAs(speaker);
+    return saveCallSpeaker(queryClient, activeCallBot, speaker);
+  }, [speakAs, queryClient, activeCallBot]);
   // TASK-2785: the bar's voice picker; changing it re-voices the live call.
   const voiceChoices = useMemo(
     () => callVoice.voices.map((v) => ({
@@ -132,9 +140,9 @@ export default function VoiceCallHost() {
       setVoice: (voiceId) => setVoiceRef.current(voiceId),
       speed: callVoice.speed,
       setSpeed: (speed) => setSpeedRef.current(speed),
-      setNarrator,
+      setSpeaker,
     });
-  }, [setCallControls, setNarrator, silence, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId, callVoice.speed]);
+  }, [setCallControls, setSpeaker, silence, callSession, activeCallBot, shouldConnect, isStartingCall, reconnecting, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId, callVoice.speed]);
   useEffect(() => () => setCallControls(null), [setCallControls]);
   // TASK-2990: the caller's words go into the call bot's composer.
   useEffect(() => startCallComposer(), []);

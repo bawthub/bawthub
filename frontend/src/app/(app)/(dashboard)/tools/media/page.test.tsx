@@ -49,7 +49,7 @@ async function mount(t: TestContext) {
   const { default: MediaPage } = await import("./page");
   const { NavigationGuards } = await import("@/lib/navigationGuard");
   window.history.replaceState({ idx: 0, key: "one", usr: null }, "", "/before");
-  window.history.pushState({ idx: 1, key: "two", usr: null }, "", "/studio/media");
+  window.history.pushState({ idx: 1, key: "two", usr: null }, "", "/media/saved");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   t.after(() => client.clear());
   await mountTest(<QueryClientProvider client={client}><BrowserRouter><NavigationGuards><MediaPage /></NavigationGuards></BrowserRouter></QueryClientProvider>);
@@ -74,7 +74,7 @@ test("Back closes an open file and stays on the page", async (t) => {
   assert.ok(button("Next item"));
   await back();
   assert.equal(button("Next item") === undefined, true);
-  assert.equal(window.location.pathname, "/studio/media");
+  assert.equal(window.location.pathname, "/media/saved");
 });
 
 test("when the next page fails, the open file keeps its place and Next tries again", async (t) => {

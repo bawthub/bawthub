@@ -8,6 +8,7 @@ recordings/
 .venv-bridge/
 # only ignore voices/ in the root directory
 /voices/
+/deploy/vm/walled/node_modules/
 
 # env files (can opt-in for committing if needed)
 .env*

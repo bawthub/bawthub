@@ -13,6 +13,7 @@ import { SegmentedControl } from "@/lib/ui/SegmentedControl";
 import { BotSelect } from "@/lib/bots/BotSelect";
 import type { BotRecord } from "@/lib/useBots";
 import type { NavCustomDestination, NavigationPayload } from "@/lib/navigation/types";
+import { pagesMatching } from "@/lib/navigation/homePages";
 import { navigationTargetIdentity, normalizeSiteHref } from "@/lib/navigation/targets";
 import { useSaveSection } from "@/lib/ui/SaveBar";
 import { busyClick } from "@/lib/pressFeedback";
@@ -188,10 +189,8 @@ export function LibraryPanel({
   const [search, setSearch] = useState("");
   const [selectedBot, setSelectedBot] = useState("");
   const [linkForm, setLinkForm] = useState<CustomLinkForm>(EMPTY_LINK_FORM);
-  const term = search.trim().toLowerCase();
-  const available = catalog.filter((entry) => !entry.params
-    && !usedTargets.has(navigationTargetIdentity({ kind: "DESTINATION", destinationKey: entry.key }))
-    && (!term || [entry.label, entry.description, entry.key, ...entry.keywords].some((value) => value.toLowerCase().includes(term))));
+  const available = pagesMatching(catalog, search)
+    .filter((entry) => !usedTargets.has(navigationTargetIdentity({ kind: "DESTINATION", destinationKey: entry.key })));
   const searchId = `${idPrefix}-search-${roomy ? "sheet" : "panel"}`;
   const linkReady = onAddPath ? Boolean(normalizeSiteHref(linkForm.href, typeof window !== "undefined" ? window.location.origin : undefined))
     : Boolean(linkForm.label.trim()) && isCustomHref(linkForm.href);
@@ -254,7 +253,7 @@ export function LibraryPanel({
             ))}
             {available.length === 0 ? (
               <p className="rounded-xl border border-dashed border-[var(--border-default)] px-3 py-6 text-center text-body text-[var(--text-secondary)]">
-                {term ? "No available pages match that search." : emptyText}
+                {search.trim() ? "No available pages match that search." : emptyText}
               </p>
             ) : null}
           </div>
@@ -281,7 +280,7 @@ export function LibraryPanel({
             </button>)}
           </div> : null}
           <Field label={onAddPath ? "Label (optional)" : "Label"}><Input value={linkForm.label} onChange={(event) => setLinkForm({ ...linkForm, label: event.target.value })} placeholder={onAddPath ? "Use the page name" : "Grafana"} /></Field>
-          <Field label="Path or URL" hint={onAddPath ? "Use a site path or a URL on this site." : "Use / for BawtHub pages or a full https:// URL."}><Input value={linkForm.href} onChange={(event) => setLinkForm({ ...linkForm, href: event.target.value })} placeholder={onAddPath ? "/tasks/all?status=REVIEW" : "/studio/media or https://…"} inputMode="url" /></Field>
+          <Field label="Path or URL" hint={onAddPath ? "Use a site path or a URL on this site." : "Use / for BawtHub pages or a full https:// URL."}><Input value={linkForm.href} onChange={(event) => setLinkForm({ ...linkForm, href: event.target.value })} placeholder={onAddPath ? "/tasks/all?status=REVIEW" : "/media/saved or https://…"} inputMode="url" /></Field>
           {!onAddPath ? <EmojiField label="Emoji" value={linkForm.emoji} onChange={(emoji) => setLinkForm({ ...linkForm, emoji })} /> : null}
           <Button type="button" variant="accent" size="lg" disabled={!linkReady} onClick={addLink} className="w-full">
             {!onAddPath && isExternalHref(linkForm.href) ? <ExternalLink className="h-4 w-4" /> : <Link2 className="h-4 w-4" />} Add link

@@ -16,8 +16,9 @@ export interface InterruptTimelineProjection {
  * assistant turn they interrupted. The source user row remains visible; only
  * the interrupt row is projected into the turn renderer.
  *
- * Messages whose source is outside the loaded window remain top-level. Hiding
- * those would make a deep-link/paginated window silently drop visible history.
+ * The loaded reply hosts them even when its source is on an older page. With
+ * neither loaded they remain top-level: hiding those would make a
+ * deep-link/paginated window silently drop visible history.
  */
 export function projectInterruptTimeline(
   messages: readonly Message[],
@@ -45,7 +46,7 @@ export function projectInterruptTimeline(
       message.role === "user" &&
       !ranOwnTurn &&
       Boolean(sourceId) &&
-      loadedIds.has(sourceId as string) &&
+      (loadedIds.has(sourceId as string) || assistantIdBySourceMessageId.has(sourceId as string)) &&
       typeof rawOffset === "number" &&
       Number.isFinite(rawOffset);
 

@@ -35,7 +35,7 @@ async function mount(status: CloningStatus) {
 async function submitToken(host: HTMLElement, result: string, status: number) {
   const calls: string[] = [];
   globalThis.fetch = (async (url: string) => { calls.push(url); return new Response(JSON.stringify({ result }), { status }); }) as unknown as typeof fetch;
-  const input = host.querySelector('input[name="hf-token"]') as HTMLInputElement;
+  const input = host.querySelector('input[data-secret-field]') as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!;
   await act(async () => { setter.call(input, TOKEN); input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event); });
   const form = host.querySelector("form") as HTMLFormElement;
@@ -51,7 +51,7 @@ test("no token: the four parts, each linked to its exact page", async () => {
     "https://huggingface.co/kyutai/pocket-tts", "https://huggingface.co/settings/tokens/new?tokenType=read",
   ]);
   assert.equal(host.querySelectorAll("ol > li").length, 4);
-  const input = host.querySelector('input[name="hf-token"]');
+  const input = host.querySelector('input[data-secret-field]');
   assert.equal(input?.getAttribute("type"), "password");
   assert.equal(input?.getAttribute("autocomplete"), "off");
   await act(async () => { root.unmount(); });
@@ -70,7 +70,7 @@ test("each failure shows its own message; terms links back to the terms page", a
     assert.match(alert!.textContent ?? "", pattern);
     if (result === "terms_not_accepted") assert.equal(alert!.querySelector("a")?.getAttribute("href"), "https://huggingface.co/kyutai/pocket-tts");
     assert.equal(changed(), 0, "nothing saved on failure");
-    assert.equal((host.querySelector('input[name="hf-token"]') as HTMLInputElement).value, "", "rejected token cleared");
+    assert.equal((host.querySelector('input[data-secret-field]') as HTMLInputElement).value, "", "rejected token cleared");
     await act(async () => { root.unmount(); });
   }
 });
@@ -80,7 +80,7 @@ test("success clears the field and reports the change", async () => {
   const calls = await submitToken(host, "ok", 200);
   assert.deepEqual(calls, ["/api/v1/tts/admin/pocket/cloning/token"]);
   assert.equal(changed(), 1);
-  assert.equal((host.querySelector('input[name="hf-token"]') as HTMLInputElement).value, "");
+  assert.equal((host.querySelector('input[data-secret-field]') as HTMLInputElement).value, "");
   await act(async () => { root.unmount(); });
 });
 
@@ -89,7 +89,7 @@ test("download progress, then ready with the Alba preview and settings replace/r
   let m = await mount(downloading);
   assert.match(m.host.textContent ?? "", /Downloading the voice-cloning model/);
   assert.match(m.host.textContent ?? "", /250 MB of 1\.0 GB \(25%\)/);
-  assert.ok(m.host.querySelector('input[name="hf-token"]') === null, "no token field while downloading");
+  assert.ok(m.host.querySelector('input[data-secret-field]') === null, "no token field while downloading");
   await act(async () => { m.root.unmount(); });
 
   const ready = { ...downloading, cloning_available: true, alba_ready: true, download: { state: "ready" as const, bytes: 1e9, total: 1e9, error: null } };
@@ -107,7 +107,7 @@ test("cloning already on without a saved token shows it as on, with no token for
   const on = { ...base, mode: "cloning" as const, cloning_available: true, alba_ready: true, download: { state: "ready" as const, bytes: 0, total: null, error: null } };
   const m = await mount(on);
   assert.match(m.host.textContent ?? "", /Voice cloning is on/);
-  assert.ok(m.host.querySelector('input[name="hf-token"]') === null, "no token field");
+  assert.ok(m.host.querySelector('input[data-secret-field]') === null, "no token field");
   assert.ok(![...m.host.querySelectorAll("button")].some((b) => /Remove token/.test(b.textContent ?? "")));
   await act(async () => { m.root.unmount(); });
 });
@@ -116,7 +116,7 @@ test("a failed download keeps the token and offers the form again to retry", asy
   const failed = { ...base, token_present: true, mode: "cloning" as const, download: { state: "error" as const, bytes: 10, total: 100, error: "disk full" } };
   const m = await mount(failed);
   assert.match(m.host.textContent ?? "", /couldn't download: disk full/);
-  assert.ok(m.host.querySelector('input[name="hf-token"]') !== null, "retry form shown");
+  assert.ok(m.host.querySelector('input[data-secret-field]') !== null, "retry form shown");
   const calls = await submitToken(m.host, "ok", 200);
   assert.deepEqual(calls, ["/api/v1/tts/admin/pocket/cloning/token"]);
   assert.equal(m.changed(), 1);
