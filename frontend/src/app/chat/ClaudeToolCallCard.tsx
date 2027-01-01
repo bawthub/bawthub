@@ -23,7 +23,7 @@ import { usePreference } from "@/lib/preferences";
 import { displayToolName, normalizeToolName } from "./toolPresentation";
 import { getToolMeta } from "./toolRegistry";
 import { TOOL_FOOTERS, TOOL_RESULT_BODIES, toolFooterId, toolResultRendererId } from "./toolResults/registry";
-import { findToolResultEntry, holdsOnlyPictures, type ToolResultSummaryEntry } from "./toolResults/summaries";
+import { findToolResultEntry, holdsOnlyPictures, type HoldsPictures, type ToolResultSummaryEntry } from "./toolResults/summaries";
 import { useCompleteResultCall, useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteResultCall";
 import { isWorkingMemoryWriteName } from "./toolResults/workingMemoryResults";
 import { PlaygroundSendBody } from "./toolResults/ControlBodies";
@@ -245,7 +245,7 @@ function DeferredToolCallCard({ secret, ...props }: ClaudeToolCallCardProps & { 
   const page = useMemo(() => handedPage(props.call), [props.call]);
   const pictures = useMemo(() => holdsOnlyPictures(props.call), [props.call]);
   const box = useDeferredToolCard(cardShapeKey(props.call, props.groupViewLevel), props.call.status === "pending" || !!landedName || !!page,
-    () => findableText(props.call.name, props.call.arguments, props.call.result), pictures);
+    () => findableText(props.call.name, props.call.arguments, props.call.result), pictures === true);
   if (box) return box;
   return isWorkingMemoryWriteName(props.call.name)
     ? <CompleteWorkingMemoryWriteCard {...props} landedName={landedName} />
@@ -278,7 +278,7 @@ function ClaudeToolCallCardImpl({
   /** Something is drawn after this card in the reply. */
   followed?: boolean;
   /** `holdsOnlyPictures`: the card takes a picture column of its group. */
-  pictures?: boolean;
+  pictures?: HoldsPictures;
   /** The reader jumped here from the running-jobs list (BackgroundJobList). */
   landedName?: string;
   /** Records user interaction without changing sibling density. */
@@ -388,7 +388,7 @@ function ClaudeToolCallCardImpl({
         ref={cardRef}
         data-tool-arriving={arriving || undefined}
         // A picture card keeps its column through its own running preview (TASK-4809).
-        data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={(ownsRow && !(pictures && autoPreview)) || !!page}
+        data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={(ownsRow && !(pictures === true && autoPreview)) || !!page}
         data-tool-pictures={pictures || undefined}
         data-tool-full-view={fullView || undefined}
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}

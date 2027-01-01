@@ -120,11 +120,12 @@ async function proxyToLlmBawt(c: Context): Promise<Response> {
     && normalisedParams.get("raw_template") === "true";
   normalisedParams.delete("raw_template");
   const targetUrl = new URL(`${llmUrl}${targetPath}`);
-  // This broker is bridge-only: never return its bearer through a browser
-  // proxy alias. Check the URL after normalization and percent-decoding, too.
+  // The app token broker is bridge-only, and the backup keys leave only through
+  // routes/backup-key.ts: never return either through a browser proxy alias.
+  // Check the URL after normalization and percent-decoding, too.
   const backend = backendPath(targetPath);
   if (backend === null) return c.json({ error: "Invalid proxy path" }, 400);
-  if (backend === "/v1/providers/chatgpt-app/token") {
+  if (backend === "/v1/providers/chatgpt-app/token" || `${backend}/`.startsWith("/v1/internal/backup-key/")) {
     return c.json({ error: "Not found" }, 404);
   }
   normalisedParams.forEach((value, key) => {

@@ -13,6 +13,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
 import { HOME_PINNED_BOTS_KEY, toggleHomePin } from "./homeBotGroups";
 import { usePreferences } from "@/lib/preferences";
+import { useRowInUse, useRowSlide } from "@/lib/rowMotion";
 import { useMouseDragScroll } from "@/lib/toolbarScroll";
 import { useLongPress } from "@/app/(app)/longPress";
 import { Pin } from "lucide-react";
@@ -21,11 +22,15 @@ import { isContextMenuKey } from "./homeBotMenuPlacement";
 
 /** Home's direct-to-chat roster: the same tiles, order and live-turn signal as the bot surfaces. */
 export default function HomeBotBand() {
-  const { bots, isLoading, visibleBots, sortedBots, pins, busyIds } = useHomeRowOrder();
+  const [menu, setMenu] = useState<{ slug: string; anchor: HTMLElement } | null>(null);
+  const { inUse, watch } = useRowInUse();
+  const { bots, isLoading, visibleBots, sortedBots, pins, busyIds } = useHomeRowOrder(inUse || menu !== null);
   const prefs = usePreferences();
   const colors = useBotColors();
   const navigateToBot = useNavigateToBot();
   const stripRef = useRef<HTMLDivElement>(null);
+  const tilesRef = useRef<HTMLDivElement>(null);
+  useRowSlide(tilesRef);
   const dragScroll = useMouseDragScroll();
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   useEffect(() => {
@@ -77,7 +82,6 @@ export default function HomeBotBand() {
         : undefined;
 
   const pinSet = useMemo(() => new Set(pins), [pins]);
-  const [menu, setMenu] = useState<{ slug: string; anchor: HTMLElement } | null>(null);
   const openMenu = useCallback((slug: string, anchor: HTMLElement) => setMenu({ slug, anchor }), []);
   const menuAnchor = menu?.anchor ?? null;
   const closeMenu = useCallback((opts?: { restoreFocus?: boolean }) => {
@@ -104,10 +108,11 @@ export default function HomeBotBand() {
         tabIndex={0}
         onKeyDown={onStripKeyDown}
         {...dragScroll}
+        {...watch}
         style={{ maskImage: edgeMask }}
         className="min-w-0 cursor-grab overflow-x-auto overscroll-x-contain rounded-lg scrollbar-hide touch-pan-x focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-cyan-300 data-dragging:cursor-grabbing data-dragging:select-none"
       >
-        <div className="flex min-h-[119px] w-max min-w-full items-stretch gap-3 px-0.5 py-2">
+        <div ref={tilesRef} className="flex min-h-[119px] w-max min-w-full items-stretch gap-3 px-0.5 py-2">
           {visibleBots.length > 0 ? (
             sortedBots.map((bot) => (
               <HomeBotSlot

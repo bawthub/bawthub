@@ -32,6 +32,7 @@ import {
   type DrawerInsets,
   type ElementBounds,
 } from "./reasoning/topDrawerWidth";
+import { BELOW_BARS_ON_PAGE, DRAWER_TEXT_ROOM } from "./viewport/chatBars";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 const REASONING_DOCK_EXPANDED_KEY = ACCOUNT_PREF_KEYS.reasoningDockExpanded;
@@ -281,9 +282,10 @@ export default function ReasoningTopDrawer({
     <div
       ref={hostRef}
       className={`pointer-events-none ${portalToViewport ? "fixed" : "absolute"} inset-x-0 z-40 transition-opacity duration-200 ease-out motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}
+      data-top-drawer=""
       style={{
         top: portalToViewport
-          ? "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) - 0.25rem + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px))"
+          ? BELOW_BARS_ON_PAGE
           : `calc(${top}px + var(--event-row-offset, 0px) + var(--chat-strip-offset, 0px))`,
         paddingLeft: `calc(env(safe-area-inset-left, 0px) + ${insets.left}px)`,
         paddingRight: `calc(env(safe-area-inset-right, 0px) + ${insets.right}px)`,
@@ -364,7 +366,7 @@ export default function ReasoningTopDrawer({
                 // One line + py-2/pb-4 + border; never let the 44px handle overlap the header.
                 // Resolve lh with the same local text metrics as the reasoning, not global defaults.
                 minHeight: "max(2.75rem, calc(1lh + 1.5rem + 1px))",
-                maxHeight: `min(${effectiveMaxHeightVh}vh, calc(100dvh - var(--app-content-top-inset, var(--app-nav-height, 56px)) - 2rem))`,
+                maxHeight: `min(${effectiveMaxHeightVh}vh, ${DRAWER_TEXT_ROOM})`,
               }}
               className={`select-text overflow-y-auto border-t border-white/10 bg-black/[0.04] px-3 py-2 pb-4 shadow-inner shadow-black/10 scrollbar-hide ${bubbleSize.reasoningBody}`}
             >

@@ -74,7 +74,7 @@ function internal(rt: AuthRuntime) {
   return app;
 }
 
-const BROWSER_CHECK = { status: "user", user: { entityId: "browser-check", email: null, role: "user" } };
+const BROWSER_CHECK = { status: "user", user: { entityId: "browser-check", email: null, role: "user", short: true } };
 const link = async (bot = "loopy", now?: () => Date) => (await BC.issueBrowserCheckLink(await runtime.getAuth(), prisma, bot, now)).path;
 const setCookies = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
 /** What a browser gets when it opens a link on the public port. */
@@ -88,7 +88,7 @@ const mint = (bot = "loopy") => runtime.getAuth().then((auth) => BC.mintBrowserC
 
 test("a minted session signs in as the non-admin browser-check account, attributed to the bot", { skip }, async () => {
   const minted = await mint("loopy");
-  assert.deepEqual(await whoIs(cookieHeader(minted)), { status: "user", user: { entityId: "browser-check", email: null, role: "user" } });
+  assert.deepEqual(await whoIs(cookieHeader(minted)), { status: "user", user: { entityId: "browser-check", email: null, role: "user", short: true } });
   const { rows } = await db!.raw.query(
     `SELECT u.role, s."userAgent", extract(epoch FROM s."expiresAt" - now())::int AS ttl,
             (SELECT count(*)::int FROM "AuthAccount" a WHERE a."userId" = u.id) AS accounts
@@ -238,6 +238,6 @@ test("the browser-check account can hold sessions but never a credential", { ski
   );
   assert.deepEqual(rows[0], { bc_passkeys: 0, bc_accounts: 0, owner_passkeys: 1 });
   // Minting more sessions and signing in with them still works.
-  assert.deepEqual(await whoIs(cookieHeader(await mint("codex"))), { status: "user", user: { entityId: "browser-check", email: null, role: "user" } });
-  assert.deepEqual(await whoIs(cookieHeader(minted)), { status: "user", user: { entityId: "browser-check", email: null, role: "user" } });
+  assert.deepEqual(await whoIs(cookieHeader(await mint("codex"))), { status: "user", user: { entityId: "browser-check", email: null, role: "user", short: true } });
+  assert.deepEqual(await whoIs(cookieHeader(minted)), { status: "user", user: { entityId: "browser-check", email: null, role: "user", short: true } });
 });

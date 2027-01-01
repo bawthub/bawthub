@@ -279,6 +279,12 @@ case "$*" in
       case "$a" in *:/var/lib/registry) mkdir -p "${a%:/var/lib/registry}/docker/registry/v2" ;; esac
     done
     echo fake-registry ;;
+  # FAKE_NO_VOLUME: the app's settings volume is gone. FAKE_KEY_SAVED: the
+  # recovery keys the owner confirmed saving, as recorded in that volume.
+  'volume inspect '*_app-config) [ "${FAKE_NO_VOLUME:-0}" != 1 ] ;;
+  'run --rm '*' /data/backup-key-saved')
+    [ -n "${FAKE_KEY_SAVED:-}" ] || exit 1
+    printf '%s\\n' "$FAKE_KEY_SAVED" ;;
   'run --rm '*crane*)
     # The containerised crane: drop docker's arguments up to the image.
     while [ "$#" -gt 0 ]; do
@@ -387,7 +393,15 @@ esac
             k: v
             for k, v in os.environ.items()
             # TASK-3319: no desktop session, so no browser opens.
-            if k not in ("GH_TOKEN", "DOCKER_HOST", "DISPLAY", "WAYLAND_DISPLAY")
+            # XDG_CONFIG_HOME would put the config outside the test's home.
+            if k
+            not in (
+                "GH_TOKEN",
+                "DOCKER_HOST",
+                "DISPLAY",
+                "WAYLAND_DISPLAY",
+                "XDG_CONFIG_HOME",
+            )
         }
         env.update(
             PATH=f"{self.bin}{os.pathsep}{env['PATH']}",
@@ -605,6 +619,16 @@ esac
         )
         self.assertTrue((self.dir / "deploy/install.sh").is_file())
         self.assertEqual(self.broker_calls().count("--request POST"), 1)
+        # TASK-5036: a refused retry also prints the end of its log.
+        again = self.run_install(
+            "configure",
+            "--retry-address",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            TZ="America/New_York",
+        )
+        self.assertNotEqual(again.returncode, 0)
+        self.assertRegex(again.stderr, rf"Try again after {when}\.")
+        self.assertNotRegex(again.stderr, r"@\d{9}")
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
@@ -2598,6 +2622,15 @@ esac
         self.run_install("open", "--facts", FAKE_UP="Up 2 hours", **env)
         self.assertEqual((self.root / "home/asked").read_text().count("x"), 3)
 
+    @unittest.skipUnless(os.path.exists("/proc/uptime"), "needs /proc/uptime")
+    def test_a_clock_jump_does_not_end_the_wait_for_a_starting_bawthub(self):
+        # TASK-5036: WSL can correct its clock by hours while the menu waits.
+        env = self.starting(self.installed("pending"), silent=8)
+        jump = self.root / "clock-jump.sh"
+        jump.write_text("sleep() { SECONDS=$((SECONDS + 10800)); }\n")
+        facts = self.run_install("open", "--facts", BASH_ENV=str(jump), **env).stdout
+        self.assertIn("SETUP=needed\n", facts)
+
     def test_one_slow_answer_does_not_turn_the_address_into_localhost(self):
         env = self.installed("pending", FAKE_ORIGIN="https://hub.example.test")
         curl = self.bin / "curl"
@@ -3501,6 +3534,129 @@ esac
         self.assertIn("Left on: the SSH server", result.stderr)
         self.assertTrue(backups.is_dir())
         self.assertIn(f"your backups in {backups}", result.stderr)
+
+    # Encrypted backups stay after a full erase, but their keys don't (TASK-5096).
+    WIPE = ("uninstall", "--wipe", "--confirm", "sample")
+    CURRENT, KEPT = "a" * 64, "b" * 64
+
+    def seal_backup(
+        self, digest: str, *, where: str = "", install: str = "0123456789abcdef"
+    ) -> Path:
+        state = self.dir / "deploy/.backup"
+        state.mkdir(exist_ok=True)
+        (state / "id").write_text("0123456789abcdef")
+        parent = Path(where) if where else self.root / "home/bawthub-backups/sample"
+        folder = parent / f"2026-12-31_0330.{digest[:4]}{install[:2]}"
+        folder.mkdir(parents=True)
+        (folder / "backup.json").write_text(
+            f'{{"schema":"bawthub.backup/v2","install":"{install}","key":"{digest}"}}\n'
+        )
+        return folder
+
+    def keep_pair(self, digest: str) -> Path:
+        keys = self.dir / "deploy/.backup/keys"
+        keys.mkdir(parents=True, exist_ok=True)
+        (keys / digest).write_text("BawtHub recovery v1\nsample-secret-line\n")
+        return keys / digest
+
+    def assert_nothing_erased(self):
+        self.assertTrue(self.env_file.exists())
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertNotIn("volume rm", calls)
+        self.assertNotIn("rm -f sample-container", calls)
+
+    def test_wipe_warns_and_goes_on_when_the_backup_key_is_saved(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        backup = self.seal_backup(self.CURRENT)
+        result = self.run_install(*self.WIPE, FAKE_KEY_SAVED=self.CURRENT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("erases the recovery keys", result.stderr)
+        self.assertIn("including those for copies made before", result.stderr)
+        self.assertIn("bh backup key FILE", result.stderr)
+        self.assertIn("open only with your recovery file", result.stderr)
+        self.assertFalse(self.dir.exists())
+        self.assertTrue(backup.is_dir())
+
+    def test_unattended_wipe_refuses_to_lose_an_unsaved_backup_key(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.seal_backup(self.CURRENT)
+        # Never confirmed, and confirmed for keys that have since changed.
+        for saved in ({}, {"FAKE_KEY_SAVED": self.KEPT}):
+            with self.subTest(saved=saved):
+                result = self.run_install(*self.WIPE, **saved)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nothing was erased", result.stderr)
+                self.assertIn("--lose-backup-keys", result.stderr)
+                self.assertIn("bh backup key FILE", result.stderr)
+                self.assert_nothing_erased()
+        result = self.run_install(*self.WIPE, "--lose-backup-keys")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_wipe_names_the_kept_key_of_a_copy_made_before_a_restore(self):
+        """bh backup key saves only the keys in use now, not this older pair."""
+        self.assertEqual(self.run_install().returncode, 0)
+        backups = self.root / "home/bawthub-backups/sample"
+        self.seal_backup(self.CURRENT)
+        self.seal_backup(self.KEPT, where=str(backups / "before-restore"))
+        kept = self.keep_pair(self.KEPT)
+        result = self.run_install(*self.WIPE, FAKE_KEY_SAVED=self.CURRENT)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"cp -p {kept.resolve()} FILE", result.stderr)
+        self.assertNotIn("must be installed and running", result.stderr)
+        self.assertNotIn("sample-secret-line", result.stdout + result.stderr)
+        self.assert_nothing_erased()
+
+    def test_wipe_finds_unsaved_keys_only_a_second_copy_needs(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        nas = self.root / "my nas"
+        self.seal_backup(self.CURRENT, where=str(nas))
+        (self.dir / "deploy/.backup/config").write_text(
+            f"FOLDER={self.root}/gone\nTO={nas}\n"
+        )
+        result = self.run_install(*self.WIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_nothing_erased()
+
+    def test_wipe_ignores_encrypted_backups_of_another_install(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.seal_backup(self.CURRENT, install="fedcba9876543210")
+        result = self.run_install(*self.WIPE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("recovery keys", result.stderr)
+
+    def test_finishing_a_cut_off_wipe_does_not_ask_about_keys_again(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.seal_backup(self.CURRENT)
+        cut_off = self.run_install(
+            *self.WIPE, FAKE_KEY_SAVED=self.CURRENT, FAKE_STUCK_CONTAINER="1"
+        )
+        self.assertNotEqual(cut_off.returncode, 0)
+        self.assertTrue(self.dir.exists())
+        # The approval counts only once the volume is really gone.
+        self.assertNotEqual(self.run_install(*self.WIPE).returncode, 0)
+        result = self.run_install(*self.WIPE, FAKE_NO_VOLUME="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_interactive_wipe_defaults_to_keeping_unsaved_keys(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.seal_backup(self.CURRENT)
+        start = [("Choose [1]:", "3"), ("Choice [1]:", "2")]
+        question = "can never be opened again? [y/N]:"
+        status, output = self.run_terminal([*start, (question, "")])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("Nothing was erased", output)
+        self.assert_nothing_erased()
+        status, output = self.run_terminal(
+            [
+                *start,
+                (question, "y"),
+                ("Type sample to erase this tenant:", "sample"),
+            ]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertFalse(self.dir.exists())
 
     def test_wipe_rejects_custom_shared_secrets(self):
         self.assertEqual(self.run_install().returncode, 0)

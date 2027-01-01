@@ -9,7 +9,7 @@
  *   navigation control removed (an empty sandbox still lets a clicked link
  *   navigate its own frame). No network: resources are CSP-limited to
  *   data:/blob: images and inline styles.
- * - `run`: the user's explicit per-card consent. `sandbox="allow-scripts"`
+ * - `run`: the user's explicit per-card consent. `sandbox="allow-scripts allow-forms"`
  *   and inline scripts allowed. The CSP still denies fetch/XHR/WebSocket and
  *   external resources, but script-capable frames can self-navigate or open
  *   WebRTC, so Run is NOT a no-network guarantee (see DESIGN.md §3).
@@ -64,9 +64,10 @@ export function cardCsp(mode: HtmlCardMode, options: CardCspOptions = {}): strin
 }
 
 /** The iframe `sandbox` attribute for a mode. Never same-origin, top-navigation,
- * popups, forms, modals or downloads. */
+ * popups, modals or downloads. Forms only reach a running card's own submit code
+ * (TASK-5099): the CSP's `form-action 'none'` stops them being sent anywhere. */
 export function cardSandbox(mode: HtmlCardMode): string {
-  return mode === "run" ? "allow-scripts" : "";
+  return mode === "run" ? "allow-scripts allow-forms" : "";
 }
 
 /** Permissions-policy for the frame: deny powerful features outright. */

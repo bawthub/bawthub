@@ -25,6 +25,8 @@ export interface RequestUserInfo {
   via: UserVia;
   /** The signed-in account's role (sessions on); absent for proxy/picker users. */
   role?: string | null;
+  /** Their session came from a link or the home network, not a password or passkey. */
+  short?: true;
 }
 
 /** authMiddleware's output: what a trusted identity proxy asserted. */
@@ -103,6 +105,12 @@ export function requestUser(c: Context): string | null {
 /** How the request's user was established, or null when it has none. */
 export function requestUserVia(c: Context): UserVia | null {
   return userInfo(c)?.via ?? null;
+}
+
+/** Whether they signed in with a password or passkey, not a link or the home network. */
+export function requestUserSignedInThemselves(c: Context): boolean {
+  const user = userInfo(c);
+  return user?.via === "session" && !user.short;
 }
 
 /** The user on a route that is only reached with one (a guard has already refused the rest). */

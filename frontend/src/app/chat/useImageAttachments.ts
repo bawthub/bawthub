@@ -34,10 +34,22 @@ export interface ImageAttachment {
   previewUrl: string;
   /** data:image/…;base64,… ready to send to API; empty for files. */
   dataUrl: string;
+  /** Shown instead of the file's own size: 0 (hidden) or the stored size, for one already uploaded. */
+  sizeBytes?: number;
   /** Error message if the most recent upload attempt failed. */
   uploadError?: string;
   /** Cache key of the OS share this came from; dropped from the cache on remove/send. */
   shareKey?: string;
+}
+
+/** Rules of the message these files join, when that isn't an ordinary draft. Keep it stable. */
+export interface AttachmentHost {
+  /** Why it takes no files now ("" to refuse silently), or null when it does. */
+  refusal: () => string | null;
+  /** Attachments it holds outside this box; they count toward the limit. */
+  alreadyAttached: () => number;
+  /** +1 when files start being read, -1 once they are in the box or dropped. */
+  onReading: (change: 1 | -1) => void;
 }
 
 // ----- Constants ------------------------------------------------------------
@@ -310,10 +322,12 @@ export function useImageAttachments(
      * Chat turns this on; image-only forms (tasks, studio) leave it off.
      */
     allowFiles?: boolean;
+    host?: AttachmentHost;
   },
 ) {
   const maxImages = opts?.maxImages ?? DEFAULT_MAX_IMAGES;
   const allowFiles = opts?.allowFiles ?? false;
+  const host = opts?.host;
   const { images, setImages } = useChatImages(bot);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
@@ -325,7 +339,7 @@ export function useImageAttachments(
   }, [images]);
 
   /** Process an array of Files, validate & convert, append to state */
-  const addFiles = useCallback(async (files: File[], shareKeys?: string[]) => {
+  const readInto = useCallback(async (files: File[], shareKeys?: string[]) => {
     const attached = new Set(imagesRef.current.map((i) => i.shareKey).filter(Boolean));
     const skipped: File[] = [];
     let overLimit = 0;
@@ -377,6 +391,8 @@ export function useImageAttachments(
     if (unreadable) notify.error(UNREADABLE_IMAGE_MESSAGE, { dedupeKey: "unreadable-image" });
     const results = processed.filter((r): r is ImageAttachment => r !== null);
     if (results.length === 0) return reportSkipped();
+    // Its message was sent or closed while these were read.
+    if (host && host.refusal() !== null) return results.forEach(revokePreview);
 
     setImages((prev) => {
       // Single-slot mode: a new attach REPLACES the current one. Revoke the
@@ -391,18 +407,30 @@ export function useImageAttachments(
       const isRepeat = (i: ImageAttachment) => !!i.shareKey && inBox.has(i.shareKey);
       results.filter(isRepeat).forEach(revokePreview);
       const combined = [...prev, ...results.filter((i) => !isRepeat(i))];
-      if (combined.length > maxImages) {
-        overLimit = combined.length - maxImages;
+      const room = Math.max(prev.length, maxImages - (host?.alreadyAttached() ?? 0));
+      if (combined.length > room) {
+        overLimit = combined.length - room;
         // Release surplus previews
-        combined.slice(maxImages).forEach(revokePreview);
-        const dropped = combined.slice(maxImages).flatMap((i) => (i.shareKey ? [i.shareKey] : []));
+        combined.slice(room).forEach(revokePreview);
+        const dropped = combined.slice(room).flatMap((i) => (i.shareKey ? [i.shareKey] : []));
         if (dropped.length > 0) void forgetSharedFiles(dropped);
-        return combined.slice(0, maxImages);
+        return combined.slice(0, room);
       }
       return combined;
     });
     reportSkipped();
-  }, [allowFiles, maxImages, setImages]);
+  }, [allowFiles, host, maxImages, setImages]);
+
+  const addFiles = useCallback(async (files: File[], shareKeys?: string[]) => {
+    if (!host) return readInto(files, shareKeys);
+    const refusal = host.refusal();
+    if (refusal !== null) {
+      if (refusal) notify.warning(refusal, { dedupeKey: "attachments-refused" });
+      return;
+    }
+    host.onReading(1);
+    try { await readInto(files, shareKeys); } finally { host.onReading(-1); }
+  }, [host, readInto]);
 
   /** Remove a single attachment by id */
   const removeImage = useCallback((id: string) => {

@@ -153,15 +153,20 @@ async def test_talking_on_takes_the_message_back(by_word: bool) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_voice_at_the_last_moment_gets_the_grace_to_stop_it() -> None:
+async def test_a_voice_at_the_last_moment_gets_the_grace_to_stop_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Long enough that a busy machine can't run out the grace before the look.
+    monkeypatch.setattr(dictation_auto, "DICTATION_REVIEW_SEC", 0.3)
+    monkeypatch.setattr(dictation_auto, "REVIEW_RESUME_GRACE_SEC", 0.5)
     mic = Mic()
     await mic.say("Move", "the", "panel.")
     await mic.hear(QUIET, 1.5, 1.0)
     await mic.hear(VOICE, 0.1, 1.0)
-    await asyncio.sleep(0.04)
+    await asyncio.sleep(0.4)
     assert not mic.sent
     await mic.hear(VOICE, 0.1, 0.2)
-    await asyncio.sleep(0.06)
+    await asyncio.sleep(0.6)
     assert mic.shown == ["checking", "review", "listening"]
     assert not mic.sent
 

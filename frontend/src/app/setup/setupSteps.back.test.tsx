@@ -74,7 +74,10 @@ test("Back and Forward move one step at a time, and Back on the first step leave
   const page = await mount(t);
   assert.equal(page.text(), "connect");
   await step(() => setup.goToStep("bots"));
+  await step(() => setup.goToStep("backup-key"));
   await step(() => setup.goToStep("first-job"));
+  await back();
+  assert.equal(page.text(), "backup-key");
   await back();
   assert.equal(page.text(), "bots");
   assert.equal(window.localStorage.getItem(KEY), "bots");
@@ -84,6 +87,7 @@ test("Back and Forward move one step at a time, and Back on the first step leave
   assert.equal(page.text(), "bots");
   await page.reload();
   assert.equal(page.text(), "bots", "a reload stays on the step");
+  await forward();
   await forward();
   assert.equal(page.text(), "first-job");
   await step(() => setup.goToStep("connect"));
@@ -105,6 +109,8 @@ test("pressing Continue or Back twice moves one step", async (t) => {
 test("a Setup picked up again in a new tab still goes back through its steps", async (t) => {
   const page = await mount(t, { stored: "bots", startAt: "first-job", first: true });
   assert.equal(page.text(), "first-job");
+  await back();
+  assert.equal(page.text(), "backup-key");
   await back();
   assert.equal(page.text(), "bots");
   await back();

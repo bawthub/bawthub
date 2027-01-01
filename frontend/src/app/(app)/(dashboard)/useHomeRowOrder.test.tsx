@@ -10,6 +10,7 @@ import { saveLastKnown } from "@/lib/lastKnown";
 import { useRunningTurnsKnown } from "@/lib/runningTurnsKnown";
 import { until } from "@/lib/testing/until";
 import { useAppStore } from "@/lib/useAppStore";
+import { GATHER_MS } from "@/lib/useSteadyOrder";
 
 const BOTS = ["pinned", "ada", "ben", "cy"].map((slug) => ({ slug, name: slug }));
 const useBusy = create(() => ({ ids: new Set<string>() }));
@@ -32,10 +33,15 @@ let answers: Array<(body: unknown) => void> = [];
 let client: QueryClient;
 /** The activity read the row was last drawn with. */
 let drawnRead = 0;
+/** Every order the row was drawn in. */
+let drawn: string[] = [];
+const useHeld = create(() => ({ held: false }));
 const Row = () => {
-  const { sortedBots, activityReadAt } = useHomeRowOrder();
+  const { sortedBots, activityReadAt } = useHomeRowOrder(useHeld((s) => s.held));
+  const order = sortedBots.map((bot) => bot.slug).join(" ");
+  useEffect(() => { drawn.push(order); }, [order]);
   useEffect(() => { drawnRead = activityReadAt; }, [activityReadAt]);
-  return <p>{sortedBots.map((bot) => bot.slug).join(" ")}</p>;
+  return <p>{order}</p>;
 };
 const activityAsked = () => until(() => answers.length > 0);
 const open = async () => {
@@ -56,7 +62,13 @@ const turnsArrive = async (...working: string[]) => {
 };
 const working = (...slugs: string[]) => act(async () => { useBusy.setState({ ids: new Set(slugs) }); });
 
+/** Longer than the wait that gathers starts into one move. */
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, GATHER_MS + 100)); });
+const hold = (held: boolean) => act(async () => { useHeld.setState({ held }); });
+
 beforeEach(() => {
+  drawn = [];
+  useHeld.setState({ held: false });
   localStorage.clear();
   answers = [];
   drawnRead = 0;
@@ -86,15 +98,67 @@ test("running turns read first wait for the activity", async () => {
   assert.equal(row(), "pinned cy ben ada");
 });
 
-test("tiles stay put as bots start and finish, and a return sorts them once more", async () => {
+/** Home open and sorted, nobody working: pinned ada ben cy. */
+const openSorted = async () => {
   const row = await open();
   await activityArrives("ada", "ben", "cy");
   await turnsArrive();
+  return row;
+};
+
+test("a bot that starts while Home is open moves up behind the pins and those already working", async () => {
+  const row = await openSorted();
   await working("cy");
-  assert.equal(row(), "pinned ada ben cy");
-  await act(async () => { emitAppEvent("app:returned", { rereading: false }); });
+  await until(() => row() === "pinned cy ada ben");
   assert.equal(row(), "pinned cy ada ben");
+  await working("cy", "ben");
+  await until(() => row() === "pinned cy ben ada");
+  assert.equal(row(), "pinned cy ben ada");
+});
+
+test("finishing moves nothing, until a starting bot takes a place ahead", async () => {
+  const row = await openSorted();
+  await working("cy");
+  await until(() => row() === "pinned cy ada ben");
+  await working();
+  await settle();
+  assert.equal(row(), "pinned cy ada ben");
+  await working("cy");
+  await settle();
+  assert.equal(row(), "pinned cy ada ben", "already in front, so starting again moves nothing");
+  await working();
   await working("ben");
+  await until(() => row() === "pinned ben cy ada");
+  assert.equal(row(), "pinned ben cy ada");
+});
+
+test("starts close together become one move", async () => {
+  const row = await openSorted();
+  drawn = [];
+  await working("cy");
+  await working("cy", "ben");
+  await until(() => row() === "pinned ben cy ada");
+  await settle();
+  assert.deepEqual(drawn, ["pinned ben cy ada"]);
+});
+
+test("a start waits while the row is in use, and one that ended meanwhile never moves", async () => {
+  const row = await openSorted();
+  await hold(true);
+  await working("cy", "ben");
+  await settle();
+  assert.equal(row(), "pinned ada ben cy");
+  await working("cy");
+  await hold(false);
+  await until(() => row() === "pinned cy ada ben");
+  assert.equal(row(), "pinned cy ada ben");
+});
+
+test("a return sorts the row at once", async () => {
+  const row = await openSorted();
+  await hold(true);
+  await working("cy");
+  await act(async () => { emitAppEvent("app:returned", { rereading: false }); });
   assert.equal(row(), "pinned cy ada ben");
 });
 
@@ -108,7 +172,8 @@ test("a return that reads the lists again waits for both", async () => {
   });
   await activityAsked();
   await turnsArrive("ben");
-  assert.equal(row(), "pinned ada ben cy");
+  await settle();
+  assert.equal(row(), "pinned ada ben cy", "not moved twice: the sort is still coming");
   await activityArrives("cy", "ada", "ben");
   assert.equal(row(), "pinned ben cy ada");
 });

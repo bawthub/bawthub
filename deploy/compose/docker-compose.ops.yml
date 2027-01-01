@@ -76,7 +76,7 @@ services:
         bind:
           create_host_path: false
       # The app's config volume, read-only: the secret.key file fallback.
-      - app-config:/root/.config/llm-bawt:ro
+      - app-config:/root/.config/llm-bawt:ro,nocopy
       - /var/run/docker.sock:/var/run/docker.sock
       - ops-receipts:/var/lib/llm-bawt-ops
     depends_on:

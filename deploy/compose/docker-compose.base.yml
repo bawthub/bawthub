@@ -174,7 +174,10 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - app-config:/root/.config/llm-bawt
+      # nocopy: each new container on a still-empty volume would otherwise hand
+      # the folder back to root, and the running app could no longer write its
+      # backup key (TASK-5133).
+      - app-config:/root/.config/llm-bawt:nocopy
       - app-storage:/app/storage
       # Installed skill sources and the effective skill tree (TASK-2534).
       - skill-sources:/var/lib/bawthub/skill-sources
@@ -321,7 +324,13 @@ services:
     # The bots' own host, over SSH (TASK-2895). Docker Desktop provides this
     # name already; on Linux it maps to the host's gateway address.
     extra_hosts: ["host.docker.internal:host-gateway"]
-    command: ["python", "-m", "claude_code_bridge"]
+    # Root only until start-bridge.py has read the broker secret (TASK-4897): in the
+    # environment, a bot could read it from a health check. Bots can write to the
+    # folder PATH starts with, so whatever starts here as root, or gets that secret,
+    # is named by its full path; `docker exec` needs `-u bridge` for the same reason.
+    user: "0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "/usr/local/libexec/start-bridge.py"]
+    command: ["/app/.venv/bin/python", "-m", "claude_code_bridge"]
     environment:
       - LLM_BAWT_API_URL=http://app:8642
       - CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills
@@ -331,7 +340,6 @@ services:
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - CLAUDE_CODE_BAWTHUB_MCP_URL=http://app:8001/mcp
       - OPENAI_API_BASE_URL=${OPENAI_API_BASE_URL:-}
-      - BRIDGE_CLAUDE_TOKEN_SECRET=${BRIDGE_CLAUDE_TOKEN_SECRET:-}
       - ENABLE_TOOL_SEARCH=true
       # This caller's llm-bawt API key (TASK-2380).
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
@@ -356,6 +364,12 @@ services:
       - BAWT_WORKSPACE_SECRET_FILE=/run/bawt-workspace/secret
     networks: [default, workspace]
     volumes:
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/BRIDGE_CLAUDE_TOKEN_SECRET
+        target: /run/bawt-root/bridge-token-secret
+        read_only: true
+        bind:
+          create_host_path: false
       - workspace-link:/run/bawt-workspace
       # What the bots make there, for turns with computer access.
       - workspace-files:/workspace
@@ -388,7 +402,7 @@ services:
       app:
         condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8681/health"]
+      test: ["CMD", "/usr/bin/setpriv", "--reuid=bridge", "--regid=bridge", "--clear-groups", "/usr/bin/curl", "-q", "-fsS", "http://localhost:8681/health"]
       interval: 15s
       timeout: 5s
       retries: 3

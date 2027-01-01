@@ -1173,7 +1173,9 @@ async def receive_loop(
             ):
                 await handler.prepare_voice()
         elif isinstance(message, ora.BawtHubTextPrompt):
-            await handler.receive_text_prompt(message.text, message.attachments)
+            await handler.receive_text_prompt(
+                message.text, message.attachments, message.prompt_id
+            )
 
         elif isinstance(message, ora.BawtHubAttachment):
             handler.attachments.update(message)

@@ -62,6 +62,8 @@ INTERACTIVE=0
 ACTION=install
 WIPE=0
 CONFIRM=""
+# 1: a full erase may lose the only keys to encrypted backups (TASK-5096).
+LOSE_BACKUP_KEYS=0
 # 1: install only the bh command, for a BawtHub on another computer (TASK-3367).
 CLI_ONLY=0
 # open: empty for people, or facts / link for install.ps1.
@@ -464,6 +466,7 @@ usage() {
   printf '%s\n' '             --https-credentials FILE (the DNS host API keys as KEY=VALUE lines)'
   printf '%s\n' '             --https-port NUMBER (default 443; 8443 when Docker Desktop cannot publish 443)'
   printf '%s\n' '  uninstall: --wipe --confirm TENANT (otherwise keeps all data)'
+  printf '%s\n' '             --lose-backup-keys (erase even if encrypted backups can never be opened again)'
   printf '%s\n' '  open: show the address and open it in the browser; until the owner account exists,'
   printf '%s\n' '             with the setup link and code'
   printf '%s\n' '  install|update|uninstall --cli-only: only the bh command, for a BawtHub on another'
@@ -1677,6 +1680,17 @@ first_up() {
 
 step_note() { printf '  %s\n' "$*" >&2; }
 
+# Seconds that only count up. Bash's SECONDS follows the computer's clock, so a
+# jump (WSL correcting its time, a PC waking up) ended waits early (TASK-5036).
+# macOS has no /proc/uptime and keeps SECONDS.
+ticks() {
+  local up=""
+  { read -r up _ < /proc/uptime; } 2>/dev/null || true
+  up="${up%%.*}"
+  [[ "$up" =~ ^[0-9]+$ ]] || up=$SECONDS
+  printf '%s' "$up"
+}
+
 # TASK-2893: bootstrap's @progress lines say a long step is still moving. On a
 # terminal one line is redrawn in place; otherwise a line at most every 30 s.
 # Docker's own output still goes only to the log.
@@ -1695,9 +1709,9 @@ progress_show() {
     text="  $text"; (( ${#text} < width )) || text="${text:0:$((width - 2))}…"
     printf '\r\033[K%s' "$text" >&2
     PROGRESS_SHOWN=1
-  elif (( SECONDS - PROGRESS_LAST >= 30 )); then
+  elif (( $(ticks) - PROGRESS_LAST >= 30 )); then
     printf '  %s\n' "$text" >&2
-    PROGRESS_LAST=$SECONDS
+    PROGRESS_LAST="$(ticks)"
   fi
 }
 
@@ -2056,8 +2070,71 @@ remove_host_setup() {
   fi
 }
 
+# Encrypted backups outlive a full erase; the keys that open them don't
+# (TASK-5096). Reads $1 (this installation's backup state folder) and $2 (its
+# backup folder) without changing anything. Sets
+#   SEALED_BACKUPS  1 when erasing loses keys that encrypted backups need
+#   UNSAVED_KEYS    digests of key pairs nobody is known to have saved elsewhere
+# Digests name a key pair; they don't reveal it.
+check_backup_keys() {
+  local state="$1" folder="$2" id="" to="" place file digest found="" saved="" image volume
+  SEALED_BACKUPS=0 UNSAVED_KEYS=""
+  [[ ! -e "$state/encryption-required" ]] || SEALED_BACKUPS=1
+  # Each pair kept for a before-restore copy, which may be the only one left.
+  for file in "$state/keys"/*; do
+    digest="${file##*/}"
+    [[ -f "$file" && "$digest" =~ ^[0-9a-f]{64}$ ]] || continue
+    found+="$digest"$'\n'
+  done
+  id="$(cat "$state/id" 2>/dev/null || true)"
+  to="$(sed -n 's/^TO=//p' "$state/config" 2>/dev/null || true)"
+  if [[ "$id" =~ ^[0-9a-f]{16}$ ]]; then
+    for place in "$folder" "$to"; do
+      # A second copy on another computer holds the same backups; not read here.
+      [[ "$place" == /* && -d "$place" ]] || continue
+      while IFS= read -r file; do
+        grep -q '"schema":"bawthub.backup/v2"' "$file" 2>/dev/null && grep -q "\"install\":\"$id\"" "$file" || continue
+        digest="$(sed -n 's/.*"key":"\([0-9a-f]\{64\}\)".*/\1/p' "$file")"
+        # A damaged index still marks a backup whose key can't be ruled out.
+        found+="${digest:-unknown}"$'\n'
+      done < <(find "$place" -maxdepth 3 -name backup.json -type f ! -path '*.part/*' 2>/dev/null)
+    done
+  fi
+  [[ -n "$found" ]] || return 0
+  SEALED_BACKUPS=1
+  volume="${TENANT_NAME}_app-config"
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    # Works with the containers already removed. Unreadable counts as not saved.
+    image="$(env_file="$MANIFEST" manifest_value APP_IMAGE_REF)"
+    [[ -z "$image" ]] || saved="$(docker run --rm --pull never --network none -v "$volume:/data:ro" \
+      --entrypoint cat "$image" /data/backup-key-saved </dev/null 2>/dev/null || true)"
+  elif [[ -f "$state/erase-approved" ]]; then
+    # An erase that was already agreed to stopped after removing the volume.
+    return 0
+  fi
+  while IFS= read -r digest; do
+    [[ -z "$digest" || "$digest" == "$saved" ]] || UNSAVED_KEYS+="$digest"$'\n'
+  done < <(printf '%s' "$found" | sort -u)
+}
+
+# How to save each unsaved pair. bh backup key writes the pair in use now; a
+# pair kept for a before-restore copy is a whole recovery file already.
+unsaved_key_steps() { # STATE
+  local digest current=0
+  while IFS= read -r digest; do
+    [[ -n "$digest" ]] || continue
+    if [[ -f "$1/keys/$digest" ]]; then
+      printf '  cp -p %q FILE   (for a copy made before a restore)\n' "$1/keys/$digest"
+    else
+      current=1
+    fi
+  done <<< "$UNSAVED_KEYS"
+  (( ! current )) || printf '  bh backup key FILE   (BawtHub must be installed and running)\n'
+}
+
 uninstall() {
-  local paths key value target secret_target deploy_target refs ref state_dir left backups=""
+  local paths key value target secret_target deploy_target refs ref state_dir left backups="" backup_state steps=""
+  local SEALED_BACKUPS=0 UNSAVED_KEYS=""
   local TENANT_NAME="" PROJECT="" SECRETS_DIR="" MANIFEST="" DEPLOY_DIR=""
   choose_install || return 0
   env_file="$DIR/deploy/tenant.env" recover_source stopped
@@ -2111,8 +2188,26 @@ uninstall() {
   refs="$(env_file="$MANIFEST" manifest_images)"
   printf '\nErase tenant: %s\nProject containers, volumes and networks: %s\nInstallation: %s\nSecrets: %s\nImages: these pins and older versions from past updates (never one another installation or container uses):\n%s\nExternal databases are NOT erased. This cannot be undone.\n' \
     "$TENANT_NAME" "$PROJECT" "$target" "$secret_target" "$refs" >&2
+  backup_state="$target/deploy/.backup"
+  backups="$(sed -n 's/^FOLDER=//p' "$backup_state/config" 2>/dev/null || true)"
+  [[ -n "$backups" ]] || backups="$HOME/bawthub-backups/$TENANT_NAME"
+  check_backup_keys "$backup_state" "$backups"
+  if (( SEALED_BACKUPS )); then
+    printf '\nThis also erases the recovery keys on this computer, including those for copies made before a restore. Your encrypted backups stay, but without a recovery file saved somewhere else nobody can open them, chats included. To save one first: bh backup key FILE\n' >&2
+  fi
+  if [[ -n "$UNSAVED_KEYS" ]]; then
+    steps="$(unsaved_key_steps "$backup_state")"
+    printf '\nSome encrypted backups need keys that may not be saved anywhere else. Save them outside %s, with a new file name for each:\n%s\n' "$target" "$steps" >&2
+    if (( INTERACTIVE && ! LOSE_BACKUP_KEYS )); then
+      ask_fresh "Erase even if those backups can never be opened again? [y/N]: "
+      [[ "$REPLY" =~ ^[Yy] ]] || die "Nothing was erased. Save the keys, then run Uninstall again."
+    fi
+  fi
   if (( INTERACTIVE )); then ask_fresh "Type $TENANT_NAME to erase this tenant: "; CONFIRM="$REPLY"; fi
   [[ "$CONFIRM" == "$TENANT_NAME" ]] || die "Confirmation did not match. No data was removed."
+  if [[ -n "$UNSAVED_KEYS" ]] && (( ! INTERACTIVE && ! LOSE_BACKUP_KEYS )); then
+    die "Encrypted backups need keys that may not be saved anywhere else; nothing was erased. Save them as shown above, then add --lose-backup-keys to erase."
+  fi
   remove_managed_https_job "$TENANT_NAME"
   # The free HTTPS name's credential is in the secrets erased below: give the
   # name back first, or its DNS records stay up with nobody able to remove them.
@@ -2125,8 +2220,8 @@ uninstall() {
       die "The free HTTPS name could not be given back (see $LOG_FILE); nothing was erased. Try again later."
     fi
   fi
-  backups="$(sed -n 's/^FOLDER=//p' "$target/deploy/.backup/config" 2>/dev/null || true)"
-  [[ -n "$backups" ]] || backups="$HOME/bawthub-backups/$TENANT_NAME"
+  # So that finishing a cut-off erase doesn't ask about the keys again.
+  (( ! SEALED_BACKUPS )) || : > "$backup_state/erase-approved"
   remove_native_stt purge "$TENANT_NAME"
   remove_host_setup "$TENANT_NAME"
   remove_away "$TENANT_NAME" 1
@@ -2149,7 +2244,12 @@ uninstall() {
   value="$(cli_launcher_root "$HOME/.local/bin/bh" || true)"
   [[ -z "$value" || ( "$value" != "$target" && "$value" != "$DIR" ) ]] || rm -f -- "$HOME/.local/bin/bh"
   log "Removed $TENANT_NAME completely: containers, data, folder, secrets and its images. Other installations were left alone."
-  [[ ! -d "$backups" ]] || log "Left where they are: your backups in $backups. They can open your saved logins; delete them yourself if you don't need them."
+  [[ -d "$backups" ]] || return 0
+  if (( SEALED_BACKUPS )); then
+    log "Left where they are: your backups in $backups. Encrypted ones open only with your recovery file. Older ones contain the key and can open your saved logins; delete them yourself if you don't need them."
+  else
+    log "Left where they are: your backups in $backups. They can open your saved logins; delete them yourself if you don't need them."
+  fi
 }
 
 # ── Open an installed BawtHub (TASK-4900) ──────────────────────────────────
@@ -2208,14 +2308,14 @@ just_started() {
 # when BawtHub doesn't say: no answer is not "done". With $1 at 6 it has only
 # just started, as after the PC turns on, so give it up to three minutes.
 owner_state() {
-  local reply state try=1 until=$(( SECONDS + 180 ))
+  local reply state try=1 until=$(( $(ticks) + 180 ))
   while :; do
     reply="$(curl --noproxy '*' -sS --max-time 5 --write-out '\n%{http_code}' "http://localhost:$OPEN_PORT/api/setup/owner" 2>/dev/null)" || true
     state="$(sed -n -E 's/.*"state":"([a-z]+)".*/\1/p' <<< "$reply")"
     # 404: a BawtHub from before this question.
     [[ -z "$state" && "${reply##*$'\n'}" != 404 ]] || break
     if (( $1 < 6 )); then (( try < $1 )) || break
-    else (( SECONDS < until && try < 60 )) || break; fi
+    else (( $(ticks) < until && try < 60 )) || break; fi
     if (( try == 1 && $1 == 6 )); then
       case "$OPEN_PRINT" in
         facts) printf 'WAIT=starting\n' >&4 ;;
@@ -2466,6 +2566,7 @@ main() {
     case "$option" in
       --help|-h) usage; return 0 ;;
       --wipe) WIPE=1; continue ;;
+      --lose-backup-keys) LOSE_BACKUP_KEYS=1; continue ;;
       --core-only) CORE_ONLY=1; continue ;;
       --allow-older) ALLOW_OLDER=1; continue ;;
       --cli-only) CLI_ONLY=1; continue ;;
@@ -2577,6 +2678,7 @@ main() {
     return 0
   fi
   (( WIPE == 0 )) || [[ "$ACTION" == uninstall ]] || die "--wipe is only for uninstall."
+  (( LOSE_BACKUP_KEYS == 0 )) || [[ "$ACTION" == uninstall ]] || die "--lose-backup-keys is only for uninstall."
   (( ALLOW_OLDER == 0 )) || [[ "$ACTION" == install || "$ACTION" == update ]] || die "--allow-older is only for install or update."
   (( CORE_ONLY == 0 )) || [[ "$ACTION" == install ]] || die "--core-only is only for install."
   (( MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install || "$ACTION" == configure ]] || die "--managed-https requires install or configure."
@@ -2748,7 +2850,7 @@ request_managed_name() {
   local out="$TEMP_DIR/managed-name.err" status=0
   managed_why=""
   managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$@" 2> "$out")" || status=$?
-  cat "$out" >> "$LOG_FILE"
+  detail "$(say_times "$(cat "$out")")"  # a failure shows the end of the log
   if (( status )); then
     managed_why="$(tail -n 1 "$out" | sed 's/^managed HTTPS: //')"
     sed '$d' "$out" > "$out.advice"

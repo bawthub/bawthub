@@ -161,7 +161,9 @@ Bots run most actions without asking. On a new install they stop and ask before 
 
 Requests wait in **Ops › Approvals**. Change what needs your OK under **Rules** there: each rule allows an action, blocks it or asks you first.
 
-Rules are a safety net, not a wall. If you [let bots use the computer](INSTALL.md#what-bots-can-reach) BawtHub runs on, agent bots can change anything there that you can, so only give them work you'd trust them with. New installs keep this off until an admin allows it in **Settings › Computer access**. [How BawtHub protects your computer and your keys](SECURITY_DESIGN.md) explains the rest.
+BawtHub is built for bots that can [use your computer](INSTALL.md#what-bots-can-reach), and we prefer it that way. These rules help keep them in check while they do. A new install starts with computer access off until an admin turns it on in **Settings › Computer access**.
+
+Rules are a safety net, not a wall. With access on, agent bots can change anything on the computer that you can, so only give them work you'd trust them with. [How BawtHub protects your computer and your keys](SECURITY_DESIGN.md) says what works with access on and off, how it has gone for us, and what isn't protected.
 
 ## Schedules
 
@@ -199,7 +201,7 @@ For a heartbeat, save it, then press the key button beside it to get its address
 - **Email:** ask a bot to *"connect my email"*. It shows a form for an app password, which you make at your mail provider, and checks that it works. You can also use **Settings › Integrations**. Only an admin can connect a mailbox.
 - **Search accounts:** **Settings › Search**.
 - **GitHub:** **Settings › Integrations**, under **Code hosting**.
-- **This computer:** **Settings › Computer access** lets bots sign in to the computer BawtHub runs on, or stops them.
+- **This computer:** **Settings › Computer access** lets bots work on the computer BawtHub runs on, or stops them. Much of what BawtHub is for [needs it on](SECURITY_DESIGN.md#on-or-off).
 - **Other computers:** **Settings › Host access** lets bots work on another computer over SSH.
 
 ## On your phone

@@ -474,6 +474,7 @@ if ($Uninstall) {
       Write-Host ''
       Write-Host "Erase BawtHub's Linux system ""$Distro"" too? That deletes everything BawtHub kept on this PC" -ForegroundColor Yellow
       Write-Host '(chats, bots, settings, databases and its Docker images). It cannot be undone.' -ForegroundColor Yellow
+      Write-Host 'This deletes local recovery keys and the default backup folder. Save your backups and recovery file separately outside this Linux system first.' -ForegroundColor Yellow
       $EraseDistro = (Read-Fresh 'Type ERASE to erase it, or press Enter to keep it') -ceq 'ERASE'
       $unrecorded = Get-UnrecordedWslLines
       if ($EraseDistro -and $unrecorded) {

@@ -1,0 +1,213 @@
+name: Release tests
+
+# The full app and backend tests, run on exactly what a release ships: this
+# repository at the release's tag, and bawthub/llm-bawt at the commit its images
+# were built from. Started on the tag once the release is out. The result goes on
+# this run's page and in the release's notes, whether it passed or not.
+run-name: Tests for ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      llm_bawt_sha:
+        description: Full commit SHA in bawthub/llm-bawt that the release's images were built from
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tests-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  frontend:
+    name: App and API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - &dependencies
+        name: Install locked dependencies
+        working-directory: frontend
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund corepack@0.36.0
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          pnpm db:generate
+      - name: Check types
+        working-directory: frontend
+        run: |
+          NODE_OPTIONS=--max-old-space-size=4096 pnpm exec tsc --noEmit
+          pnpm run build:server
+      # The test runner refuses to start without a memory limit it can read.
+      - name: Test
+        working-directory: frontend
+        run: |
+          find src server scripts vite.config.test.ts ../services ../deploy \
+            -name node_modules -prune -o -type f \
+            \( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' -o -name '*.test.mjs' \) \
+            ! -name '*.pg.test.*' -print0 > "$RUNNER_TEMP/files"
+          mapfile -d '' files < "$RUNNER_TEMP/files"
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=8G -p MemorySwapMax=0 -- \
+            env PATH="$PATH" HOME="$HOME" CI=true \
+            node scripts/run-strict-node-tests.mjs --file-linger-ms=10000 \
+            --node-arg=--experimental-test-module-mocks --node-arg=--import --node-arg=tsx "${files[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/${{ github.job }}.log"
+      - &log
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ github.job }}
+          path: ${{ runner.temp }}/${{ github.job }}.log
+
+  database:
+    name: App database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: ci-throwaway
+          POSTGRES_DB: tenant_migrations
+        ports:
+          - "127.0.0.1:5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tenant_migrations"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      DATABASE_URL: postgresql://postgres:ci-throwaway@127.0.0.1:5432/tenant_migrations
+      TENANT_PG_TEST_URL: postgresql://postgres:ci-throwaway@127.0.0.1:5432/postgres
+    steps:
+      - *checkout
+      - *node
+      - *dependencies
+      - name: Test
+        working-directory: frontend
+        run: |
+          {
+            node scripts/check-tenant-migrations.mjs
+            sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+              -p MemoryMax=8G -p MemorySwapMax=0 -- \
+              env PATH="$PATH" HOME="$HOME" CI=true TENANT_PG_TEST_URL="$TENANT_PG_TEST_URL" \
+              node scripts/run-strict-node-tests.mjs \
+              scripts/tenant-db-update.pg.test.mjs scripts/tenant-db-preview-role.pg.test.mjs
+            pnpm run test:pg
+          } 2>&1 | tee "$RUNNER_TEMP/${{ github.job }}.log"
+      - *log
+
+  browser:
+    name: App in a browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *node
+      - *dependencies
+      - name: Test
+        working-directory: frontend
+        run: |
+          {
+            node scripts/keystroke-budget/run.mjs
+            node scripts/tool-card-line/run.mjs
+            node scripts/browser-checks/run.mjs
+          } 2>&1 | tee "$RUNNER_TEMP/${{ github.job }}.log"
+      - *log
+
+  python:
+    name: Voice services and installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *node
+      # The backup tests run a frontend script.
+      - *dependencies
+      - &uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.10.8"
+          enable-cache: false
+      - name: Test
+        run: |
+          uv sync --frozen --group dev
+          uv run --frozen python -m pytest -q -p scripts.pytest_fail_on_skip -p no:cacheprovider \
+            2>&1 | tee "$RUNNER_TEMP/${{ github.job }}.log"
+      - *log
+
+  backend:
+    name: Backend (llm-bawt)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # The released image is the one tagged with this commit, so a wrong SHA can't pass.
+      - name: The release ships this backend commit
+        env:
+          SHA: ${{ inputs.llm_bawt_sha }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::llm_bawt_sha must be a full commit SHA"; exit 1; }
+          digest=$(docker buildx imagetools inspect "ghcr.io/bawthub/public-app:sha-$SHA" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          commit=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/release.txt" | sed -n 's/^SOURCE_COMMIT=//p')
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$commit/deploy/tenant.env.example" -o release.env
+          grep -Fx "APP_IMAGE_REF=ghcr.io/bawthub/public-app@$digest" release.env || {
+            echo "::error::$TAG doesn't ship the backend built from $SHA"
+            exit 1
+          }
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: bawthub/llm-bawt
+          ref: ${{ inputs.llm_bawt_sha }}
+          persist-credentials: false
+      - *uv
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+      # As in that repository's own tests.yml, which names the database image.
+      - name: Test
+        env:
+          GENERAL_USE_DENYLIST_JSON: '{"version":1,"mode":"public","hmac_key_file":"","operator_identities":[],"personal_domains":[],"container_names":[],"bot_slugs":[]}'
+          LLM_BAWT_TEST_WORKERS: "2"
+        run: |
+          grep -oE 'pgvector/pgvector@sha256:[0-9a-f]{64}' .github/workflows/tests.yml | head -1 | xargs -r docker pull
+          make test-all 2>&1 | tee "$RUNNER_TEMP/${{ github.job }}.log"
+      - *log
+
+  results:
+    name: Results
+    if: always()
+    needs: [frontend, database, browser, python, backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release's notes
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: logs
+      - name: Write the results on this page and in the release's notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LLM_BAWT_SHA: ${{ inputs.llm_bawt_sha }}
+          NEEDS: ${{ toJSON(needs) }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
+          python3 scripts/release_tests_report.py logs report.md notes.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md

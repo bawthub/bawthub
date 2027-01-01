@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { applyBotPresets, getBotPresets, saveBotPresetSelection, type BotPresetRow, type BotPresetsState, type PresetEndpoints } from "./api";
+import { applyBotPresets, getBotPresets, saveBotPresetSelection, SetupRequestError, type BotPresetRow, type BotPresetsState, type PresetEndpoints } from "./api";
 import { TEAM_ENDPOINTS_STORAGE_KEY, TEAM_PURPOSE_STORAGE_KEY, TEAM_SIZE_STORAGE_KEY, presetsByRef, readPurpose, readTeamEndpoints, readTeamSize, type SetupPurpose } from "./TeamPanel";
 import { proposeTeam, startingCoordinator, suggestedEndpoints, withCoordinator, type TeamSize } from "./teamPlan";
 import { addLineup, cleanEndpoints, cleanIdentities, type TeamModelOption, PENDING_LINEUP_STORAGE_KEY, PRESET_IDENTITIES_STORAGE_KEY, type PresetIdentity, planIssue, planWithNames, readPendingLineup, readPresetIdentities, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
+import { BACKUP_KEY_NOT_SAVED } from "@/app/backupKey/useBackupKey";
 import { emitAppEvent } from "@/lib/appEvents";
 import type { FirstJob } from "./firstJob";
 
@@ -13,10 +14,12 @@ interface SetupLineupInput {
   seeded: boolean;
   teamModels: TeamModelOption[];
   openBot: (slug: string, start: boolean) => Promise<void>;
+  /** The server made no bot, because the recovery file isn't saved yet. */
+  onKeyNeeded: () => void;
 }
 
 /** The starter team: what is offered, what is chosen, and creating it. */
-export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels, openBot }: SetupLineupInput) {
+export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels, openBot, onKeyNeeded }: SetupLineupInput) {
   const [lineupPending, setLineupPending] = useState(pendingLineup !== null);
   const [lineupTarget, setLineupTarget] = useState(pendingLineup?.slug ?? null);
   const [coordinatorMissing, setCoordinatorMissing] = useState(false);
@@ -168,7 +171,10 @@ export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels,
         writePendingLineup(window.localStorage, { ...snapshot, slug });
       }
     } catch (error) {
-      setPresetError(error instanceof Error ? error.message : "Creating the selected bots failed");
+      if (error instanceof SetupRequestError && error.code === BACKUP_KEY_NOT_SAVED) {
+        changeSelection();
+        onKeyNeeded();
+      } else setPresetError(error instanceof Error ? error.message : "Creating the selected bots failed");
     } finally {
       setLineupApplying(false);
       emitAppEvent("app:bots-updated");

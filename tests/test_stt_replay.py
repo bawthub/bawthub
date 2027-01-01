@@ -463,11 +463,16 @@ async def test_a_silent_stretch_nobody_can_read_still_ends_the_turn(
         call.say(HEARD)
         await call.until(lambda: call.transcript() == HEARD, "the first words")
         call.recognizer.go_silent()
-        call.say(MISSED)
+        for _ in range(4):
+            call.say(MISSED)
         del call.recognizer.words[len(HEARD.split()) :]  # it was music
+        # One try mid-turn, and one by the deaf watch after six more seconds. Sound
+        # that comes in during a reconnect counts for neither, and on a busy
+        # machine that is seconds of it, so it goes on until both were made.
+        await call.until(lambda: call.recognizer.calls == 3, "the second try")
+        call.stop_talking()
         await call.event("response.audio.done")
         assert call.bots.heard == [HEARD]
-        # One try mid-turn, and one by the deaf watch after six more seconds.
         assert call.recognizer.calls == 3
 
 

@@ -31,7 +31,7 @@ import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
   FIT_MESSAGE, LINK_MESSAGE, MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, STORAGE_CHANGED, STORAGE_READY, STORAGE_SAVE, checkArtifactFile, fetchArtifactText, fetchUploadBlob, folderOf, formatWhen, getArtifact,
   isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withFrameStorage, withMediaBridge,
-  withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
+  withFormsKeptInPage, withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
 import { approvalOf, approverName, useApprovals } from "./approveArtifact";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
@@ -603,7 +603,7 @@ function StyledHtmlFrame({ html, title, ...data }: { html: string; title: string
 
 function frameDocument(html: string, scroll: FrameScroll | null, saved: SavedPage | null): { doc: string; paths: Set<string> } {
   const bridged = withMediaBridge(html);
-  const page = withFrameStorage(withScrollBridge(bridged.html, scroll), [...saved?.values ?? []], MAX_SAVED_CHARS);
+  const page = withFormsKeptInPage(withFrameStorage(withScrollBridge(bridged.html, scroll), [...saved?.values ?? []], MAX_SAVED_CHARS));
   return { doc: page + CAPTURE_LISTENER, paths: bridged.paths };
 }
 
@@ -694,7 +694,9 @@ function HtmlFrame({ html, title, saved = null, earlier = false }: { html: strin
   // A new frame each time: reloading the old one would add a step to the browser's Back (TASK-4273).
   // Native print() targets just this document. Browsers group it with other dialogs;
   // neither that permission nor blob downloads need access to the app's origin.
-  return <iframe key={framed.load} ref={frame} srcDoc={framed.doc} sandbox="allow-scripts allow-downloads allow-modals" title={title} className="h-full w-full border-0 bg-white" />;
+  // Without allow-forms a page's Save button is dropped before its own submit code runs;
+  // withFormsKeptInPage stops a form from going anywhere else (TASK-5099).
+  return <iframe key={framed.load} ref={frame} srcDoc={framed.doc} sandbox="allow-scripts allow-forms allow-downloads allow-modals" title={title} className="h-full w-full border-0 bg-white" />;
 }
 
 /** The description: up to three lines, then Read all opens the rest over the viewer. */

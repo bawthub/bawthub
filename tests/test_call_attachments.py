@@ -12,7 +12,7 @@ import bawthub.llm.llm_utils as llm_mod
 import bawthub.openai_realtime_api_events as ora
 from bawthub.call_attachments import CallAttachments, with_attachments
 from bawthub.call_windows import CallWindows
-from bawthub.carried_attachments import CarriedAttachments
+from bawthub.carried_attachments import CarriedAttachments, Typed
 from bawthub.handler import BawtHubHandler
 from bawthub.llm import llm_utils
 from bawthub.llm.llm_utils import USER_SILENCE_MARKER, StatelessLLMStream
@@ -66,7 +66,9 @@ def call(monkeypatch: pytest.MonkeyPatch):
             sent.append(self.attachments.ids if self.attachments else [])
             if failures:
                 failure = failures.pop()
-                self.request_sent = isinstance(failure, httpx.HTTPStatusError)
+                self.request_sent = not isinstance(
+                    failure, (httpx.ConnectTimeout, httpx.ConnectError)
+                )
                 raise failure
             self.request_sent = True
             self.on_sent()
@@ -96,9 +98,11 @@ def call(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(handler, "_end_turn", finalize)
     monkeypatch.setattr(handler_mod, "answer_spoken", answer_spoken)
 
-    async def say(words: str) -> list[Any]:
+    async def say(words: str, *typed: Typed) -> list[Any]:
         handler.chatbot.chat_history = [{"role": "user", "content": words}]
-        await handler._generate_response_task(start_reply(handler))  # pyright: ignore[reportPrivateUsage]
+        reply = start_reply(handler)
+        reply.typed = list(typed)
+        await handler._generate_response_task(reply)  # pyright: ignore[reportPrivateUsage]
         events = []
         while not handler.output_queue.empty():
             events.append(handler.output_queue.get_nowait())
@@ -486,8 +490,7 @@ async def test_silence_nudge_and_plain_typed_text_leave_the_box_alone(call: Any)
     handler, say, sent, _, _ = call
     handler.attachments.update(item("a"))
     await say(USER_SILENCE_MARKER)
-    handler._leave_attachments = True  # pyright: ignore[reportPrivateUsage]
-    await say("typed")
+    await say("typed", Typed("typed", False))
     await say("spoken")
     assert sent == [[], [], ["asset-a"]]
 
@@ -577,3 +580,128 @@ def test_removed_items_are_forgotten():
     held.update(item("a"))
     held.update(item("a", "removed"))
     assert not held
+
+
+@pytest.fixture
+def settled(call: Any) -> list[tuple[str, str, str]]:
+    """What the page heard of each text it typed."""
+    heard: list[tuple[str, str, str]] = []
+    put = call[0].output_queue.put_nowait
+
+    def record(event: Any) -> None:
+        if isinstance(event, ora.BawtHubPromptSettled):
+            heard.append((event.prompt_id, event.outcome, event.text))
+        put(event)
+
+    call[0].output_queue.put_nowait = record
+    return heard
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("own", [["asset-mine"], []])
+async def test_a_typed_text_takes_its_own_attachments_and_leaves_the_box(
+    call: Any, settled: Any, own: list[str]
+):
+    handler, say, sent, _, _ = call
+    handler.attachments.update(item("draft"))
+    handler.attachments.update(item("slow", "uploading"))
+    await asyncio.wait_for(say("edited", Typed("edited", own, "p1")), 1)
+    handler.attachments.update(item("slow", "removed"))
+    await say("spoken")
+    assert sent == [own, ["asset-draft"]]
+    assert settled == [("p1", "admitted", "edited")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", [httpx.ConnectTimeout("slow"), _refused(503), _refused(422)]
+)
+async def test_a_refused_typed_text_goes_back_and_nothing_takes_its_attachments(
+    call: Any, settled: Any, failure: BaseException
+):
+    _, say, sent, failures, _ = call
+    failures += [failure] * 3
+    await say("edited", Typed("edited", ["asset-mine"], "p1"))
+    failures.clear()
+    await say("spoken")
+    assert settled == [("p1", "refused", "edited")]
+    assert sent[0] == ["asset-mine"]
+    assert sent[-1] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        _refused(500),
+        _refused(502),
+        httpx.RemoteProtocolError("cut"),
+        httpx.ReadTimeout("slow"),
+        ValueError("receipt"),
+    ],
+)
+async def test_a_typed_text_that_may_have_got_in_is_unsure(
+    call: Any, settled: Any, failure: BaseException
+):
+    _, say, sent, failures, _ = call
+    failures.append(failure)
+    await say("edited", Typed("edited", ["asset-mine"], "p1"))
+    await say("spoken")
+    assert settled == [("p1", "unsure", "edited")]
+    assert sent == [["asset-mine"], []]
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_gives_back_only_the_spoken_words(
+    call: Any, monkeypatch: pytest.MonkeyPatch
+):
+    handler, say, _, failures, _ = call
+    notices: list[Any] = []
+
+    async def notice(_text: str, **kw: Any) -> None:
+        notices.append((kw["refused"], kw["unsent_text"]))
+
+    monkeypatch.setattr(handler, "_voice_notice", notice)
+    failures += [_refused(503)]
+    await say("wait buy milk please", Typed("buy milk", [], "p1"))
+    assert notices == [(True, "wait please")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent_first", [False, True])
+async def test_typed_text_cut_off_before_it_goes_out_joins_the_next_message(
+    call: Any, sent_first: bool
+):
+    handler, _, _, _, _ = call
+    handler.test_answer.clear()  # "two" stays on its way
+    handler.chatbot.chat_history = [{"role": "user", "content": "one"}]
+    reply = start_reply(handler)
+    reply.typed = [Typed("one", ["asset-1"], "p1")]
+    if sent_first:
+        reply.unsent_words = ""
+    handler.chatbot.chat_history.append({"role": "assistant", "content": ""})
+    async with handler.quest_manager:
+        await handler.interrupt_bot()
+        await handler.receive_text_prompt("two", ["asset-2"], "p2")
+        going = [t.prompt_id for t in handler.reply.typed]
+        # An interruption replaces the queue, so read the one it left.
+        settled = [
+            (e.prompt_id, e.outcome)
+            for e in handler.output_queue._queue
+            if isinstance(e, ora.BawtHubPromptSettled)
+        ]
+    assert going == (["p2"] if sent_first else ["p1", "p2"])
+    assert settled == ([("p1", "unsure")] if sent_first else [])
+
+
+@pytest.mark.asyncio
+async def test_typed_text_that_is_dropped_goes_back_to_the_page(call: Any):
+    handler, _, _, _, _ = call
+    handler._typed = [Typed("one", [], "p1")]  # pyright: ignore[reportPrivateUsage]
+    await handler.discard_user_turn()
+    [event] = [
+        e
+        for e in handler.output_queue._queue
+        if isinstance(e, ora.BawtHubPromptSettled)
+    ]
+    assert (event.prompt_id, event.outcome) == ("p1", "refused")

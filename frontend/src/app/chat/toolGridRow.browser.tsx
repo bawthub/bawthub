@@ -82,17 +82,24 @@ const drawing = (width: number, height: number) => {
   for (let y = 16; y < height - 16; y += 28) paint.fillRect(16, y, (width - 32) * (y % 3 ? 0.9 : 0.5), 10);
   return canvas.toDataURL();
 };
-const picture = (id: number) => call(`pic-${id}`, PICTURES, { arguments: { ref: `ma_sample${id}` },
-  result: JSON.stringify({ ref: `ma_sample${id}`, images: 1, items: [{ ref: `ma_sample${id}`, bytes: 15524 }] }) });
-const waiting = (done: ToolActivityCall): ToolActivityCall => ({ ...done, status: 'pending', result: null, createdAt: new Date().toISOString() });
+const SIZES = [[400, 250], [200, 400], [200, 400], [400, 250]];
+const picture = (id: number, name = PICTURES): ToolActivityCall => name === PICTURES
+  ? call(`pic-${id}`, name, { arguments: { ref: `ma_sample${id}` },
+    result: JSON.stringify({ ref: `ma_sample${id}`, images: 1, items: [{ ref: `ma_sample${id}`, bytes: 15524 }] }) })
+  : call(`pic-${id}`, name, { arguments: { [name === 'Read' ? 'file_path' : 'path']: `/work/captures/sample${id}.png` }, result: '[image]',
+    attachments: [{ assetId: `ma_sample${id}`, kind: 'image', mimeType: 'image/png', width: SIZES[id - 1][0], height: SIZES[id - 1][1], urls: { original: `/sample${id}.png` } }] });
+const waiting = (done: ToolActivityCall): ToolActivityCall => ({ ...done, status: 'pending', result: null, attachments: undefined, createdAt: new Date().toISOString() });
+/** Still being written: no arguments yet, or a file name cut short. */
+const writing = (done: ToolActivityCall, args: Record<string, unknown> = {}): ToolActivityCall => ({ ...waiting(done), arguments: args, argsSeq: 1 });
 
 /** TASK-4809: picture cards share a row sooner than text cards, and a call that
  *  arrives or finishes, in any order, moves none of the cards already placed. */
 export async function runPictureCardsBrowserTests() {
   const results: { name: string; ok: boolean; detail: unknown }[] = [];
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
-  const drawings = [drawing(400, 250), drawing(200, 400), drawing(200, 400), drawing(400, 250)];
-  const [p1, p2, p3, p4] = [1, 2, 3, 4].map(picture);
+  const drawings = SIZES.map(([width, height]) => drawing(width, height));
+  for (const tool of [PICTURES, 'Read', 'image_view']) {
+  const [p1, p2, p3, p4] = [1, 2, 3, 4].map(id => picture(id, tool));
   const arrivals: [string, ToolActivityCall[]][] = [
     ['first running', [waiting(p1)]],
     ['second running', [waiting(p1), waiting(p2)]],
@@ -108,7 +115,7 @@ export async function runPictureCardsBrowserTests() {
       host.style.cssText = `position:fixed;top:0;left:0;width:${width}px;z-index:2147483647;background:#0f172a;color:white;`;
       document.body.append(host);
       const root = createRoot(host);
-      const record = (name: string, ok: boolean, detail: unknown = null) => results.push({ name: `${width}px ${density}: ${name}`, ok, detail });
+      const record = (name: string, ok: boolean, detail: unknown = null) => results.push({ name: `${tool} ${width}px ${density}: ${name}`, ok, detail });
       const show = async (calls: ToolActivityCall[]) => {
         flushSync(() => root.render(<QueryClientProvider client={client}>
           <GroupedToolCards items={calls} getName={item => item.name} getKey={item => item.key}
@@ -147,24 +154,45 @@ export async function runPictureCardsBrowserTests() {
           before = now;
         }
         if (density === 'preview') {
-          await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(`four-${width}`);
+          await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(`${tool}-four-${width}`);
           host.querySelectorAll<HTMLElement>('.tool-card-head')[1].click();
           const opened = await show([p1, p2, p3, p4]);
           record('an opened card takes the full row', near(opened[1].width, width) && near(opened[0].width, share(columns)), opened);
-          await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(`opened-${width}`);
+          await (window as { __shot?: (label: string) => Promise<void> }).__shot?.(`${tool}-opened-${width}`);
           host.querySelectorAll<HTMLElement>('.tool-card-head')[1].click();
           await frames(4);
         }
 
         // Anything but pictures takes what a text card takes.
         const textWidth = width >= 1000 ? share(2) : width;
-        const mixed = call('mixed', PICTURES, { arguments: { ref: 'TASK-1' }, result: JSON.stringify({ ref: 'TASK-1', images: 2,
+        const mixed = tool !== PICTURES ? call('mixed', tool, { arguments: { file_path: '/work/notes.md' }, result: 'plain words' }) : call('mixed', PICTURES, { arguments: { ref: 'TASK-1' }, result: JSON.stringify({ ref: 'TASK-1', images: 2,
           items: [{ ref: 'ma_sample1', bytes: 1 }, { ref: 'ma_gone', error: 'not found' }] }) });
         const withMixed = await show([p1, mixed, p2]);
         record('a mixed card is as wide as a text card', near(withMixed[0].width, share(columns)) && near(withMixed[1].width, textWidth)
           && near(withMixed[2].width, share(columns)), withMixed);
-        const withFailed = await show([p1, call('broken', PICTURES, failed), p2]);
+        const withFailed = await show([p1, call('broken', tool, { ...failed, arguments: p1.arguments }), p2]);
         record('a failed card takes the full row', near(withFailed[0].width, share(columns)) && near(withFailed[1].width, width), withFailed);
+        if (tool !== PICTURES) {
+          // Beside a picture a call takes its place before its file name is whole; alone it starts as any Read.
+          const cut = writing(p2, { file_path: '/work/captures/sam' });
+          const wrote: boolean[] = [];
+          for (const next of [writing(p2), cut, waiting(p2), p2]) {
+            const [first, second] = await show([p1, next]);
+            wrote.push(near(first.top, 0) && near(second.width, share(columns)) && near(second.left, columns > 1 ? share(columns) + 10 : 0));
+          }
+          record('written beside a picture, it never moves', wrote.every(Boolean), wrote);
+          await show([p1, cut]);
+          for (const start = performance.now(); performance.now() - start < 1200;) await frames(1);
+          const slow = await show([p1, cut]);
+          record('nor when it is written slowly', near(slow[1].width, share(columns)), slow);
+          const notes = { ...mixed, key: 'notes' };
+          const texts: boolean[] = [];
+          for (const next of [writing(notes), writing(notes, { file_path: '/work/no' }), waiting(notes), notes]) {
+            texts.push(near((await show([next]))[0].width, width));
+            texts.push((await show([mixed, next])).every(card => near(card.width, textWidth)));
+          }
+          record('a text Read keeps its width throughout', texts.every(Boolean), texts);
+        }
         const text = [1, 2].map(id => call(`text-${id}`, 'mcp__bawthub__messages_context'));
         const oneText = await show([text[0]]);
         const twoText = await show(text);
@@ -174,6 +202,7 @@ export async function runPictureCardsBrowserTests() {
         host.remove();
       }
     }
+  }
   }
   client.clear();
   return results;

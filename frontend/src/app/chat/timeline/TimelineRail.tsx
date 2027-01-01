@@ -19,6 +19,7 @@ import { CalendarDays } from "lucide-react";
 import { useRouter } from "@/lib/routing";
 import type { Message } from "../messageTypes";
 import { useTimelineRangePreference } from "./useTimelineRangePreference";
+import { BELOW_BARS_IN_SHELL } from "../viewport/chatBars";
 import { useTouchDevice } from "../viewport/useTouchDevice";
 import TimelineDetailCard from "./TimelineDetailCard";
 import TimelineRangePicker from "./TimelineRangePicker";
@@ -177,10 +178,9 @@ export default function TimelineRail({
       // Keep the rail accessible to keyboard/touch and while its range picker is in use.
       // Spans the pane as an inline-size container so labels and the card size to the pane (cqw).
       className={`pointer-events-none absolute inset-x-0 z-20 select-none [container-type:inline-size] transition-opacity duration-150 motion-reduce:transition-none hover:opacity-100 has-[:focus-visible]:opacity-100 ${engaged || pickerToday ? "opacity-100" : "opacity-0"}`}
-      // Same top inset MessageList pads its content by, so the rail clears the floating nav.
       // The card sits just past the widest label, pulled left when the pane is too narrow for both.
       style={{
-        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--chat-strip-offset, 0px) + var(--event-row-offset, 0px) + 0.75rem)",
+        top: `calc(${BELOW_BARS_IN_SHELL} + 0.75rem)`,
         bottom: bottomOffset + 16,
         "--timeline-card-left": "min(28rem, max(0.5rem, calc(100cqw - 21rem)))",
       } as CSSProperties}

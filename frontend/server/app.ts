@@ -104,6 +104,7 @@ import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
 import { awayRoutes } from "./routes/away";
 import { computerAccessRoutes } from "./routes/computer-access";
+import { createBackupKeyRoutes, createBackupKeySetupGuard } from "./routes/backup-key";
 import { pageHandoffRoutes } from "./routes/page-handoffs";
 import { adminAccessRoutes } from "./routes/admin-access";
 import { createDeletedBotRoutes, llmProfileExists } from "./routes/deleted-bot";
@@ -238,6 +239,7 @@ const identifyCaller = [
 const callerGuards = [...identifyCaller, routeGuard];
 for (const guard of callerGuards) app.use("/api/*", guard);
 app.use("/api/*", hiddenBots());
+app.use("/api/*", createBackupKeySetupGuard({ signIn: sessionsOn }));
 
 if (inspection) app.use("/api/chat", createInspectionChatAdmission(authRuntime, inspection.sessions));
 
@@ -260,6 +262,8 @@ app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSig
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
 app.route("/", computerAccessRoutes);
+// The recovery file for encrypted backups: an admin's own sign-in only (TASK-5096)
+app.route("/", createBackupKeyRoutes({ signIn: sessionsOn }));
 app.route("/", pageHandoffRoutes);
 app.route("/", adminAccessRoutes);
 // TASK-3403: llm-bawt reports a purged bot; BawtHub removes its rows naming it.

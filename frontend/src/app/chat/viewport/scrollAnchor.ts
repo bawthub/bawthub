@@ -34,6 +34,10 @@ import { captureContentAnchor, captureToolCardAnchor, contentAnchorTop, type Con
 
 export interface ScrollAnchor {
   content?: ContentAnchor;
+  /** The queued message the reader opened. Its arrow, the content held, goes when
+   *  its turn comes: its own row in the transcript holds then, not the row above,
+   *  whose reply gets its last lines at that moment (TASK-5038). */
+  opened?: RowTop;
   /** `data-msg-id` of the anchored row. */
   msgId: string;
   /** Pixel offset of that row's top from the scroll container's top edge at
@@ -50,6 +54,7 @@ export interface RowTop {
 }
 
 const ROW_SELECTOR = "[data-msg-id]";
+const queuedRowSelector = "[data-held-sends] > [data-msg-id]";
 
 /**
  * Pure core: choose the row to anchor to.
@@ -123,7 +128,17 @@ export function captureScrollAnchor(container: HTMLElement, preferred?: HTMLElem
   const row = pickAnchorRow(readRowTops(container), containerTop, containerTop + container.clientHeight);
   const content = preferred?.matches(".tool-card")
     ? captureToolCardAnchor(container, preferred) : captureContentAnchor(container, preferred);
-  return content ? { msgId: row?.msgId ?? "", offset: row?.offset ?? 0, content } : row;
+  if (!content) return row;
+  const opened = preferred?.closest<HTMLElement>(queuedRowSelector);
+  return { msgId: row?.msgId ?? "", offset: row?.offset ?? 0, content,
+    ...(opened && { opened: { msgId: opened.dataset.msgId!, top: opened.getBoundingClientRect().top - containerTop } }) };
+}
+
+/** The opened message's own row, once it has left the queue for one. Sent into the
+ *  running reply or cancelled, it has none (only transcript rows carry a key). */
+function openedRowTop(container: HTMLElement, { opened }: ScrollAnchor): number | null {
+  const row = opened && container.querySelector<HTMLElement>(`[data-msg-key][data-msg-id="${escapeAttr(opened.msgId)}"]`);
+  return row ? row.getBoundingClientRect().top : null;
 }
 
 /** DOM wrapper: how far scrollTop must move to restore `anchor`. 0 if the row
@@ -133,6 +148,8 @@ export function measureAnchorDelta(container: HTMLElement, anchor: ScrollAnchor)
     const top = contentAnchorTop(container, anchor.content);
     if (top !== null) return top - container.getBoundingClientRect().top - anchor.content.offset;
   }
+  const openedTop = openedRowTop(container, anchor);
+  if (openedTop !== null) return openedTop - container.getBoundingClientRect().top - anchor.opened!.top;
   const row = container.querySelector<HTMLElement>(rowSelectorFor(anchor.msgId));
   const currentTop = row ? row.getBoundingClientRect().top : null;
   return anchorDelta(currentTop, container.getBoundingClientRect().top, anchor);
@@ -142,6 +159,7 @@ export function measureAnchorDelta(container: HTMLElement, anchor: ScrollAnchor)
 export function moveAnchor(anchor: ScrollAnchor, by: number): void {
   anchor.offset += by;
   if (anchor.content) anchor.content.offset += by;
+  if (anchor.opened) anchor.opened.top += by;
 }
 
 /** After a hold: note where the row sits now, so if the content block goes (a
@@ -152,6 +170,8 @@ export function refreshRowFallback(container: HTMLElement, anchor: ScrollAnchor)
   if (contentAnchorTop(container, anchor.content) === null) return;
   const row = container.querySelector<HTMLElement>(rowSelectorFor(anchor.msgId));
   if (row) anchor.offset = row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  const opened = anchor.opened && anchor.content.root.closest<HTMLElement>(queuedRowSelector);
+  if (opened) anchor.opened!.top = opened.getBoundingClientRect().top - container.getBoundingClientRect().top;
 }
 
 /** Row-only anchor (no content block). Follow-room accounting needs one fixed
@@ -173,10 +193,9 @@ export function rowAnchorContentTop(container: HTMLElement, anchor: ScrollAnchor
 /** DOM wrapper: is the anchored row still in the DOM? */
 export function anchorRowPresent(container: HTMLElement, anchor: ScrollAnchor): boolean {
   return (anchor.content && contentAnchorTop(container, anchor.content) !== null)
+    || openedRowTop(container, anchor) !== null
     || !!container.querySelector(rowSelectorFor(anchor.msgId));
 }
-
-const queuedRowSelector = "[data-held-sends] > [data-msg-id]";
 
 /** TASK-4824: where the messages queued below the held one sit now, for the
  *  moment it leaves the queue. Empty when the reader isn't held by a queued row. */

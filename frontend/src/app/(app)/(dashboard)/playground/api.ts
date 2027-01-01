@@ -224,7 +224,7 @@ export const LINK_MESSAGE = "playground:link";
 export type FrameScroll = { x: number; y: number; picked?: string[] };
 
 /** Everything up to where a page's head begins, whichever of its tags are written out. */
-const PAGE_START = /^(?:\s|<!--[\s\S]*?-->|<(?:!doctype|html|head)\b(?:"[^"]*"|'[^']*'|[^"'>])*>)*/i;
+const PAGE_START = /^(?:\s|<!--[\s\S]*?-->|<(?:!doctype|html|head)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>)*/i;
 
 /**
  * An HTML artifact with `frameBridge` appended: it reports the scroll position
@@ -244,6 +244,21 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
   const script = `(function(){${WATCH_INNER_SCROLL}(${frameBridge})(${JSON.stringify(config).replace(/</g, "\\u003c")},watchInner,${watchReach},${watchPinch},${frameZoom});})();`;
   const first = `<script>${REMEMBER_VIEWER}(${watchHistory})(function(){window.__bhViewer.postMessage({type:"${REACH_MESSAGE}",what:"escape"},"*")});(${focusAfterPress})();</script>`;
   return `${html.replace(PAGE_START, (start) => start + first)}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
+}
+
+/** A doctype the browser would heed: only spaces and whole comments come before it. */
+const DOCTYPE = /^(?:[\t\n\f\r ]|<!--(?:-?>|(?!-?>)(?:(?!--!?>)[\s\S])*--!?>))*<!doctype[^>]*>/i;
+
+/**
+ * The page with its forms kept in it (TASK-5099): the frame allows forms so the
+ * page's own submit code runs, and this stops one no code handles from loading
+ * another page over what was typed, or sending it to another site. A browser
+ * ignores the policy outside the head, so it goes first, after only a doctype:
+ * there it always opens the head, whatever tags the page starts with.
+ */
+export function withFormsKeptInPage(html: string): string {
+  const start = DOCTYPE.exec(html)?.[0] ?? "";
+  return `${start}<meta http-equiv="Content-Security-Policy" content="form-action 'none'">${html.slice(start.length)}`;
 }
 
 /** Frame to viewer: it is listening for what changes in its saved data. */

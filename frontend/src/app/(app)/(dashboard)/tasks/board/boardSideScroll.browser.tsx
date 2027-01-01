@@ -34,6 +34,15 @@ export async function verifyBoardSideScroll() {
     ["fleet", () => document.querySelector<HTMLElement>("[aria-label='Agent fleet, filter by owner']")!],
     ["toolbar", () => document.querySelector<HTMLElement>("[data-page-header-row]")!],
   ];
+  // A glide takes as long as the machine makes it: wait until the row has stood still.
+  const settled = async (row: () => HTMLElement) => {
+    const start = performance.now();
+    for (let at = row().scrollLeft, still = 0; still < 20 && performance.now() - start < 15_000;) {
+      await new Promise(requestAnimationFrame);
+      still = row().scrollLeft === at ? still + 1 : 0;
+      at = row().scrollLeft;
+    }
+  };
   const over = (row: HTMLElement) => row.scrollWidth - row.clientWidth > 1;
   try {
     window.history.pushState({}, "", "/tasks/board?priority=MEDIUM");
@@ -59,7 +68,7 @@ export async function verifyBoardSideScroll() {
       for (; arrow(what, "right") && clicks < 20; clicks++) {
         arrow(what, "right")!.focus();
         arrow(what, "right")!.click();
-        await wait(700);
+        await settled(row);
         const box = row();
         const lined = [...box.children].some((el) => Math.abs(el.getBoundingClientRect().left - box.getBoundingClientRect().left) < 2);
         if (what === "columns" && arrow(what, "right")) checks[`click ${clicks + 1} lines a column up`] = lined;
@@ -69,16 +78,16 @@ export async function verifyBoardSideScroll() {
       checks[`${what}: right clicks reach the end (${clicks})`] = Math.abs(end.scrollLeft + end.clientWidth - end.scrollWidth) < 2;
       checks[`${what}: only a left arrow at the end, and it has the focus`] = !!arrow(what, "left") && document.activeElement === arrow(what, "left");
       await shot(`${what}-end`);
-      while (arrow(what, "left") && clicks-- > -20) { arrow(what, "left")!.click(); await wait(700); }
+      while (arrow(what, "left") && clicks-- > -20) { arrow(what, "left")!.click(); await settled(row); }
       checks[`${what}: left clicks return to the start`] = row().scrollLeft < 2;
     }
 
     // Two quick clicks go two columns, not one and a bit.
     const starts = [...strip().children].map((el) => el.getBoundingClientRect().left - strip().getBoundingClientRect().left);
+    // No pause between them: on a slow machine it outlasts the time a second click counts on.
     arrow("columns", "right")!.click();
-    await wait(80);
     arrow("columns", "right")!.click();
-    await wait(900);
+    await settled(strip);
     checks["two quick clicks count twice"] = Math.abs(strip().scrollLeft - Math.min(starts[2], strip().scrollWidth - strip().clientWidth)) < 2;
     strip().scrollTo({ left: 0, behavior: "instant" });
     await wait(200);

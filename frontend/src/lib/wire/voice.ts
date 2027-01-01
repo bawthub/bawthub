@@ -66,6 +66,8 @@ export type ServerVoiceEvent =
   | { type: "bawthub.transcription_partial"; text: string }
   | { type: "bawthub.attachments_claimed"; keys: string[] }
   | { type: "bawthub.attachments_sent"; keys: string[]; unsent: string[]; rejected: string[]; user_message_id: string; text: string }
+  /** What became of a `bawthub.text_prompt`. `refused`: it never got in. `unsure`: it went out and nothing said which. */
+  | { type: "bawthub.prompt_settled"; prompt_id: string; outcome: "admitted" | "refused" | "unsure"; text: string }
   | { type: "bawthub.call_switch_prepare"; switch_id: string; bot_id: string }
   | { type: "bawthub.call_switched"; switch_id: string; bot_id: string }
   | { type: "bawthub.call_switch_refused"; bot_id: string; reason: string };
@@ -74,7 +76,7 @@ export type ServerVoiceEvent =
 export type ClientVoiceEvent =
   | { type: "session.update"; session: VoiceSessionConfig }
   | { type: "input_audio_buffer.append"; audio: string }
-  | { type: "bawthub.text_prompt"; text: string; attachments?: unknown }
+  | { type: "bawthub.text_prompt"; text: string; attachments?: boolean | string[]; prompt_id?: string }
   | { type: "bawthub.attachment"; key: string; status: "uploading" | "ready" | "failed" | "removed"; attachment_id?: string | null; part?: unknown }
   | { type: "bawthub.force_response" }
   | { type: "bawthub.cancel_pending" }

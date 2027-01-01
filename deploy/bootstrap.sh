@@ -307,7 +307,7 @@ local_model_relays() {
 # HOST_ACCESS=0 on a rerun takes the bots' key back out of authorized_keys.
 revoke_host_access() {
   local keys="$HOME/.ssh/authorized_keys" pub body
-  pub="$(compose exec -T agent-bridge cat /home/bridge/.ssh/id_ed25519.pub 2>/dev/null | head -1 || true)"
+  pub="$(compose exec -T -u bridge agent-bridge cat /home/bridge/.ssh/id_ed25519.pub 2>/dev/null | head -1 || true)"
   body="$(awk '{print $2}' <<< "$pub")"
   if [[ -n "$body" && -f "$keys" ]] && grep -qF "$body" "$keys"; then
     grep -vF "$body" "$keys" > "$keys.bawthub-tmp" || true
@@ -377,7 +377,7 @@ provision_host_access() {
   hostkey="$(awk '{print $1" "$2}' /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null || true)"
   [[ "$hostkey" == ssh-ed25519\ * ]] || { log "host access: WARNING /etc/ssh/ssh_host_ed25519_key.pub is missing; skipped"; return 0; }
   for _ in $(seq 1 30); do
-    pub="$(compose exec -T agent-bridge cat /home/bridge/.ssh/id_ed25519.pub 2>/dev/null | head -1 || true)"
+    pub="$(compose exec -T -u bridge agent-bridge cat /home/bridge/.ssh/id_ed25519.pub 2>/dev/null | head -1 || true)"
     [[ "$pub" == ssh-ed25519\ * ]] && break
     pub=""; sleep 2
   done
@@ -413,12 +413,12 @@ provision_host_access() {
   host_id="$(grep -o '"host_id": [0-9]*' <<< "$reg" | grep -o '[0-9]*$' || true)"
   [[ -n "$host_id" ]] || { log "host access: WARNING unexpected registration reply: $reg"; return 0; }
   alias="bawthub-host-$host_id"
-  printf '%s' "$reg" | compose exec -T agent-bridge python -c '
+  printf '%s' "$reg" | compose exec -T -u bridge agent-bridge python -c '
 import json, subprocess, sys
 r = json.load(sys.stdin)
 sys.exit(subprocess.run(["sh", "-c", r["install_script"], "sh", r["trust_dir"], r["known_hosts"], r["stem"], r["conf"]]).returncode)
 ' >/dev/null || { log "host access: WARNING could not write the bots' ssh settings"; return 0; }
-  if out="$(compose exec -T agent-bridge ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" 'ids="$(docker ps -q)" && echo "HA_DOCKER_OK $(printf "%s\n" "$ids" | grep -c . || true)"' 2>&1)" && [[ "$out" == *HA_DOCKER_OK* ]]; then
+  if out="$(compose exec -T -u bridge agent-bridge ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" 'ids="$(docker ps -q)" && echo "HA_DOCKER_OK $(printf "%s\n" "$ids" | grep -c . || true)"' 2>&1)" && [[ "$out" == *HA_DOCKER_OK* ]]; then
     compose exec -T app python -m llm_bawt.ops.host_access_local verified --host-id "$host_id" >/dev/null 2>&1 || \
       log "host access: WARNING the check passed but could not be recorded in Settings > Host access"
     log "host access: the bots' login works and can run Docker on this host as $me (ssh $alias; ${out##*HA_DOCKER_OK } containers)"
@@ -1682,10 +1682,11 @@ write_secret_files() {
   # what a bot can read there opens no preview, its own included.
   local i gates=()
   for ((i = 1; i <= HOUSES; i++)); do gates+=("PREVIEW_GATE_h$i"); done
-  for name in LLM_BAWT_SECRET_KEY APP_DB_PASSWORD DATABASE_URL \
+  for name in LLM_BAWT_SECRET_KEY BRIDGE_CLAUDE_TOKEN_SECRET APP_DB_PASSWORD DATABASE_URL \
       PREVIEW_TOKEN PREVIEW_DATABASE_PASSWORD PREVIEW_DATABASE_URL ${gates[@]+"${gates[@]}"}; do
     case "$name" in
       LLM_BAWT_SECRET_KEY) value="${LLM_BAWT_SECRET_KEY:-}" ;;
+      BRIDGE_CLAUDE_TOKEN_SECRET) value="${BRIDGE_CLAUDE_TOKEN_SECRET:-}" ;;
       APP_DB_PASSWORD) value="$TENANT_APP_DB_PASSWORD" ;;
       DATABASE_URL) value="$FRONTEND_DATABASE_URL" ;;
       PREVIEW_TOKEN) preview_secret "$name"; value="$REPLY" ;;
@@ -2064,7 +2065,10 @@ render_houses() {
     dns_search: ["."]$tools_network
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     extra_hosts: ["host.docker.internal:host-gateway"]
-    command: ["python", "-m", "claude_code_bridge"]
+    # As in the main bridge: root only until the broker secret is read (TASK-4897).
+    user: "0"
+    entrypoint: ["/usr/local/bin/python3", "-I", "/usr/local/libexec/start-bridge.py"]
+    command: ["/app/.venv/bin/python", "-m", "claude_code_bridge"]
     init: true
     mem_limit: $mem
     # Read-only root: a restart empties every container-local write (TASK-2080).
@@ -2082,7 +2086,6 @@ render_houses() {
       - LLM_BAWT_SERVICE_HOST=app
       - REDIS_URL=\${REDIS_URL:-redis://redis:6379/0}
       - CLAUDE_CODE_BAWTHUB_MCP_URL=http://app:8001/mcp
-      - BRIDGE_CLAUDE_TOKEN_SECRET=\${BRIDGE_CLAUDE_TOKEN_SECRET:-}
       - ENABLE_TOOL_SEARCH=true
       - CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills
       - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current$tools_env
@@ -2118,6 +2121,12 @@ render_houses() {
       # The bridge's llm-bawt API key (TASK-2380); a house is a bridge caller.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
     volumes:${preview_mounts//@HOUSE@/$id}
+      - type: bind
+        source: $TENANT_SECRET_FILES_DIR/BRIDGE_CLAUDE_TOKEN_SECRET
+        target: /run/bawt-root/bridge-token-secret
+        read_only: true
+        bind:
+          create_host_path: false
       - bridge-claude:/home/bridge/.claude
       - bridge-dev:/home/bridge/dev
       # TASK-2902: the system's source, as in the main bridge.
@@ -2160,7 +2169,7 @@ EOF
       app:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8681/health"]
+      test: ["CMD", "/usr/bin/setpriv", "--reuid=bridge", "--regid=bridge", "--clear-groups", "/usr/bin/curl", "-q", "-fsS", "http://localhost:8681/health"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -2669,6 +2678,17 @@ for finding in scan_env_text(sys.stdin.read(), "tenant.env"):
 # step TEXT: a progress marker the installer shows; every other line is detail.
 step() { log "@step $*"; }
 
+# Seconds that only count up. Bash's SECONDS follows the computer's clock, so a
+# jump (WSL correcting its time, a PC waking up) ended waits early (TASK-5036).
+# macOS has no /proc/uptime and keeps SECONDS.
+ticks() {
+  local up=""
+  { read -r up _ < /proc/uptime; } 2>/dev/null || true
+  up="${up%%.*}"
+  [[ "$up" =~ ^[0-9]+$ ]] || up=$SECONDS
+  printf '%s' "$up"
+}
+
 # TASK-2893: long silent waits say what they wait on. @progress TEXT is a
 # transient line the installer draws in place (an empty TEXT clears it). The
 # installer sets BAWTHUB_PROGRESS_INTERVAL=2; a direct run reports every 30 s.
@@ -2681,12 +2701,12 @@ elapsed_text() { local s="$1"; if (( s >= 60 )); then printf '%dm%02ds' $((s / 6
 # DETAIL_FUNCTION may print a short progress phrase.
 heartbeat_start() {
   heartbeat_stop
-  local label="$1" detail_fn="${2:-}" parent=$$ start=$SECONDS
+  local label="$1" detail_fn="${2:-}" parent=$$ start; start="$(ticks)"
   (
     last=""
     while sleep 1; do
       kill -0 "$parent" 2>/dev/null || exit 0
-      now=$((SECONDS - start))
+      now=$(($(ticks) - start))
       [[ -z "$last" ]] || (( now - last >= PROGRESS_INTERVAL )) || continue
       last=$now; extra=""
       [[ -z "$detail_fn" ]] || extra="$("$detail_fn" 2>/dev/null || true)"
@@ -2835,6 +2855,9 @@ announce_setup() {
 }
 reconcile_houses() {
   local settings="$HOUSES_SCRATCH/settings.json"
+  # The driver starts houses itself, past the compose wrapper that writes the
+  # files they mount. A plan writes nothing.
+  [[ "${1:-}" != "--apply" ]] || write_secret_files
   # With previews off nothing listens on a house's preview port, so the
   # reconciler checks health and lease only.
   local preview
@@ -3002,8 +3025,8 @@ case "$ACTION" in
     # Needs the app image (it reads the app-config volume) and must run before
     # the app first starts with these values.
     provision_app_secret_key
-    write_secret_files  # TASK-2842: now with the provisioned key
     provision_bridge_token_secret
+    write_secret_files  # TASK-2842: now with the provisioned secrets
     if [[ "$MODE" == "dev" ]]; then
       # A fresh dev venv starts with the pinned image's dependencies. Reconcile
       # the worktree lock before starting either process; subsequent code-only
@@ -3388,8 +3411,8 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
         fi
         [[ "$code" =~ ^($want)$ ]] && { [[ -z "$marker" ]] || grep -Eq "$marker" "$probe_body"; } && return 0
         [[ "${code:-000}" == "000" ]] || break
-        : "${probe_deadline:=$((SECONDS + (10#$timeout < 60 ? 10#$timeout : 60)))}"
-        (( SECONDS < probe_deadline )) || break
+        : "${probe_deadline:=$(($(ticks) + (10#$timeout < 60 ? 10#$timeout : 60)))}"
+        (( $(ticks) < probe_deadline )) || break
         sleep 1
       done
       if [[ "${code:-000}" == "000" ]]; then
@@ -3504,7 +3527,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
         done
       done <<<"$rows"
     }
-    deadline=$((SECONDS + 10#$timeout))
+    deadline=$(($(ticks) + 10#$timeout))
     app_ok=0; frontend_ok=0; storage_ok=0; voice_ok=0; agent_ok=0; houses_ok=0; tools_ok=0; https_ok=1
     [[ "$HTTPS" != "1" ]] || https_ok=0
     modes_ok=1; modes_final=0
@@ -3523,7 +3546,7 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
         grep -qx "house-h$i healthy" <<<"$states" || return 1
       done
     }
-    while (( SECONDS < deadline )); do
+    while (( $(ticks) < deadline )); do
       if (( ! app_ok )) && curl -fsS --max-time 5 "http://localhost:${app_port}/health" >/dev/null 2>&1; then
         app_ok=1; log "app /health : OK"
       fi

@@ -86,6 +86,10 @@ COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-catalog.mjs ./scr
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-init.mjs ./scripts/tenant-db-init.mjs
 COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-preview-role.mjs ./scripts/tenant-db-preview-role.mjs
 
+# bh-crypt encrypts and opens backups; deploy/backup.sh runs it from this image (TASK-5096).
+COPY --from=builder --chmod=755 /app/scripts/bh-crypt.mjs ./scripts/bh-crypt.mjs
+RUN ln -s /app/scripts/bh-crypt.mjs /usr/local/bin/bh-crypt
+
 # Copy package.json + tsconfig for tsx resolution. tsconfig.json is REQUIRED:
 # tsx auto-discovers ./tsconfig.json from cwd to resolve the "@/*" -> "./src/*"
 # path alias the server uses (@/lib/ttsText, @/lib/storage, etc.). Without it

@@ -11,7 +11,7 @@
 import type { Context, Next } from "hono";
 import { BROWSER_CHECK_ENTITY_ID } from "../lib/auth/browserCheck";
 import { backendPath, llmTarget, ruleFor, type RouteRule } from "../lib/auth/routeRules";
-import { requestUser, requestUserIsAdmin, requestUserVia, userRequired } from "../lib/identity/requestUser";
+import { requestUser, requestUserIsAdmin, requestUserSignedInThemselves, requestUserVia, userRequired } from "../lib/identity/requestUser";
 import { serviceCaller } from "../lib/identity/serviceCaller";
 import { llmFetch } from "../lib/llmFetch";
 
@@ -29,6 +29,7 @@ const CHECK_ACCOUNT: Refusal = {
 };
 const NOT_ADMIN: Refusal = { code: "admin_required", error: "Only an admin can do this" };
 const NOT_PROVEN: Refusal = { code: "sign_in_required", error: "Turn on sign-in and sign in to do this" };
+const NOT_THEIR_SIGN_IN: Refusal = { code: "sign_in_required", error: "Sign in with your password or passkey to do this" };
 
 /** Why this caller may not use a route with `rule`, or null when they may. */
 export function refusal(c: Context, rule: RouteRule): Refusal | null {
@@ -49,6 +50,7 @@ export function refusal(c: Context, rule: RouteRule): Refusal | null {
   }
   if (rule.who === "admin" && !requestUserIsAdmin(c)) return NOT_ADMIN;
   if (rule.via && !(via && rule.via.includes(via))) return via === "bot" ? NOT_A_PERSON : NOT_PROVEN;
+  if (rule.ownSignIn && !requestUserSignedInThemselves(c)) return NOT_THEIR_SIGN_IN;
   return null;
 }
 

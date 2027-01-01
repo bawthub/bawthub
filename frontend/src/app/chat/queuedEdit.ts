@@ -52,7 +52,9 @@ export interface QueuedEdit {
   /** The last send. Outside a call the same words keep its id, so the server
    *  drops the second copy of one that got through. `before`: messages with the
    *  same words that were there already. */
-  attempt?: { id?: string; text: string; before: string[] };
+  attempt?: { id?: string; text: string; before: string[]; assetIds?: string[] };
+  originalAttachments?: MessageAttachment[];
+  uploadBlocked?: boolean;
   /** That send, or one through a call, may have arrived. */
   unsure?: boolean;
 }
@@ -81,6 +83,8 @@ export const useQueuedEdits = create<QueuedEditsState>()(persist((set) => ({
 export const queuedEditKey = (botId: string, userId: string): string => `${userId}:${botId}`;
 const read = (key: string): QueuedEdit | undefined => useQueuedEdits.getState().edits[key];
 const isSameText = (m: Message, text: string) => m.role === "user" && m.content.trim() === text;
+const sameFiles = (files: readonly MessageAttachment[] = [], ids: string[] = []) =>
+  files.length === ids.length && files.every((file, i) => file.assetId === ids[i]);
 const sameThread = (a: string | null | undefined, b: string | null | undefined) => (a || null) === (b || null);
 
 export function useQueuedEdit(botId: string, userId: string): QueuedEdit | undefined {
@@ -152,7 +156,7 @@ function takeWhole(key: string, taken?: TakenBack): void {
   const row = useChatStore.getState().bots[edit.botId]?.messages.find((message) => message.id === edit.messageId);
   const original = taken?.text ?? row?.content ?? edit.original;
   const attachments = taken?.attachments ?? (row ? row.attachments ?? [] : edit.attachments);
-  useQueuedEdits.getState().patch(key, { original, text: original + edit.text.slice(edit.original.length), attachments });
+  useQueuedEdits.getState().patch(key, { original, text: original + edit.text.slice(edit.original.length), attachments, originalAttachments: attachments });
 }
 
 async function takeBack(key: string): Promise<void> {
@@ -183,7 +187,7 @@ async function takeBack(key: string): Promise<void> {
     notify.info(added ? "The bot already picked that message up, so what you added goes as a new message."
       : "The bot already picked that message up. What you add now goes as a new message.", { source: "chat" });
     if (!added) return useQueuedEdits.getState().close(key);
-    useQueuedEdits.getState().put({ ...now, original: "", text: added, attachments: [], phase: "editing" });
+    useQueuedEdits.getState().put({ ...now, original: "", text: added, attachments: [], originalAttachments: [], phase: "editing" });
     void finishQueuedEdit(key);
     return;
   }
@@ -215,11 +219,17 @@ export function queuedEditHearsDropped(bot: string, spoken: string): boolean {
 }
 
 /** Queue the edited message again. It closes only once the new message is accepted. */
-export async function finishQueuedEdit(key: string): Promise<void> {
+export async function finishQueuedEdit(key: string, delivery: Pick<import("./stream/sendOptions").SendMessageOptions, "afterTurn" | "steerPriority"> = {}): Promise<void> {
   const edit = read(key);
   const text = edit?.text.trim() ?? "";
-  if (!edit || edit.phase !== "editing" || (!text && !edit.attachments.length)) return;
+  if (!edit || edit.phase !== "editing") return;
+  if (edit.uploadBlocked) {
+    notify.warning("Finish or remove the pending attachments before sending.", { source: "chat", dedupeKey: `queued-edit:${key}` });
+    return;
+  }
+  if (!text && !edit.attachments.length) return;
   const { botId, userId, sessionId, attachments } = edit;
+  const assetIds = attachments.map(a => a.assetId);
   const store = useQueuedEdits.getState();
   const mine = () => { const now = read(key); return now?.messageId === edit.messageId && now.phase === "sending"; };
   const reopen = (reason: string, unsure: boolean) => {
@@ -230,36 +240,29 @@ export async function finishQueuedEdit(key: string): Promise<void> {
   // A window opened meanwhile may have reopened it as unsure; it did arrive.
   const accepted = () => {
     const now = read(key);
-    if (mine() || (now?.messageId === edit.messageId && now.unsure && now.text.trim() === text)) store.close(key);
+    if (now?.messageId === edit.messageId && (mine() || now.unsure) && now.text.trim() === text && sameFiles(now.attachments, assetIds) && !now.uploadBlocked) store.close(key);
   };
 
   const before = [edit.messageId, ...(useChatStore.getState().bots[botId]?.messages ?? []).filter((m) => isSameText(m, text)).map((m) => m.id!)];
-  store.patch(key, { phase: "sending", attempt: { text, before }, unsure: undefined });
-  let offCall = () => {};
-  const viaCall = routeTypedTextToCall(botId, text, {
-    sessionId, assetIds: attachments.map((a) => a.assetId),
-    restore: () => { offCall(); reopen("The call didn't take that message.", false); },
-    admitted: () => { offCall(); accepted(); },
-  });
-  if (viaCall) {
-    offCall = useVoiceCallControls.subscribe(({ controls }) => {
-      if (controls?.inCall && controls.callBot === botId) return;
-      offCall();
-      reopen("The call ended before that message was confirmed.", true);
-    });
-    return;
-  }
+  store.patch(key, { phase: "sending", attempt: { text, before, assetIds }, unsure: undefined });
+  if (routeTypedTextToCall(botId, text, {
+    sessionId, assetIds,
+    restore: () => reopen("The call didn't take that message.", false),
+    admitted: accepted,
+    unsure: () => reopen("The call couldn't confirm that message.", true),
+  })) return;
 
   const send = senders.get(botId);
   if (!send) return reopen("Open this bot's chat to send it.", false);
-  const id = (edit.attempt?.text === text && edit.attempt.id) || makeMessageId();
-  store.patch(key, { attempt: { id, text, before } });
+  const id = (edit.attempt?.text === text && sameFiles(attachments, edit.attempt.assetIds) && edit.attempt.id) || makeMessageId();
+  store.patch(key, { attempt: { id, text, before, assetIds } });
   const held: HeldSend = {
     messageId: id, userId, botId, sessionId, text, timestamp: new Date().toISOString(), images: [], attachments, heldAt: Date.now(),
   };
   let refused = false;
   try {
-    await send(text, { held, onNotSent: (reason, definite) => { refused = true; reopen(reason, !definite); } });
+    const result = await send(text, { ...delivery, held, onNotSent: (reason, definite) => { refused = true; reopen(reason, !definite); } });
+    if (result === false && !refused) return reopen("The message wasn't sent.", false);
   } catch (error) {
     if (error instanceof AppStillDownError) {
       // The app is restarting: it waits with the other held sends, saved.
@@ -270,28 +273,25 @@ export async function finishQueuedEdit(key: string): Promise<void> {
   if (!refused) accepted();
 }
 
-/** Back out: the original goes back in the queue and the changes to the message box. */
+/** Cancel requeues only the original and leaves the existing composer draft alone. */
 export function keepOriginalQueued(key: string): void {
   const edit = read(key);
   if (!edit || edit.phase !== "editing") return;
-  const changed = edit.text.trim() === edit.original.trim() ? "" : addition(edit);
-  if (changed) {
-    appendToDraft(chatBoxKey(edit.botId, edit.sessionId), changed);
-    notify.info("Your changes are in the message box.", { source: "chat" });
-  }
-  if (!edit.original.trim() && !edit.attachments.length) return useQueuedEdits.getState().close(key);
-  useQueuedEdits.getState().patch(key, { text: edit.original });
+  const attachments = edit.originalAttachments ?? edit.attachments;
+  if (!edit.original.trim() && !attachments.length) return useQueuedEdits.getState().close(key);
+  useQueuedEdits.getState().patch(key, { text: edit.original, attachments, uploadBlocked: false });
   void finishQueuedEdit(key);
 }
 
 /** Close an edit whose message is in the chat. A call confirms typed text only
  * once the bot answers, which a busy bot may not do for minutes. */
 export function settleArrivedEdits(): void {
-  for (const [key, { phase, attempt, unsure, text, botId }] of Object.entries(useQueuedEdits.getState().edits)) {
+  for (const [key, { phase, attempt, unsure, text, botId, attachments, uploadBlocked }] of Object.entries(useQueuedEdits.getState().edits)) {
+    if (!attempt || uploadBlocked || text.trim() !== attempt.text || !sameFiles(attachments, attempt.assetIds)) continue;
     // A chat's own send shows its bubble before the server has it, and withdraws it if it fails.
-    const waiting = phase === "sending" ? !attempt?.id : phase === "editing" && unsure && text.trim() === attempt?.text;
-    if (waiting && attempt && useChatStore.getState().bots[botId]?.messages.some((m) => m.id === attempt.id
-      || (isSameText(m, attempt.text) && !attempt.before.includes(m.id!)))) useQueuedEdits.getState().close(key);
+    const waiting = phase === "sending" ? !attempt.id : phase === "editing" && unsure;
+    if (waiting && useChatStore.getState().bots[botId]?.messages.some((m) => m.id === attempt.id
+      || (isSameText(m, attempt.text) && sameFiles(m.attachments, attempt.assetIds) && !attempt.before.includes(m.id!)))) useQueuedEdits.getState().close(key);
   }
 }
 

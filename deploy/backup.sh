@@ -38,18 +38,19 @@ usage() {
     '  on [--to PLACE] [--at HH:MM] [--keep N] [--folder DIR]' \
     '                      Back up every night, and make the first backup now' \
     '  off                 Stop the nightly backup (saved backups stay)' \
+    '  key FILE            Save your recovery file outside the backup folders' \
     '  run                 Make one backup now' \
     '  status [--json]     When the last good backup was, and what went wrong' \
     '  list                The backups on this computer' \
     '  check [FOLDER]      Prove a backup can be read back (default: the newest)' \
-    '  restore FOLDER [--yes] [--skip-safety-copy]' \
+    '  restore FOLDER [--key-file FILE] [--yes] [--skip-safety-copy]' \
     '                      Put a backup back. Anything newer than it is lost' \
     '' \
     'PLACE is where the second copy goes, off this computer:' \
     '  /mnt/nas/bawthub           a folder on a network share or another drive' \
     '  alex@nas.local:backups     a folder on another computer, over SSH' \
     'Use --to none for no second copy. The defaults are 03:30, 7 backups and' \
-    '~/bawthub-backups. A backup can open every saved login: keep it private.'
+    '~/bawthub-backups. Keep your recovery file separate from your backups.'
 }
 
 say() { printf '%s\n' "$*"; }
@@ -223,11 +224,23 @@ take_lock() {
   fi
   trap cleanup EXIT
   trap 'exit 1' INT TERM HUP
+  # A check or an interactive restore may still be using its own snapshot.
+  local tmp owner
+  for tmp in "$STATE"/.current-recovery.*; do
+    [[ -f "$tmp" ]] || continue
+    owner="${tmp##*/.current-recovery.}"
+    owner="${owner%%.*}"
+    if [[ "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null; then continue; fi
+    rm -f -- "$tmp"
+  done
 }
 RESTORE_UNDO=0
+PAIR=''
+clear_pair() { [[ -z "$PAIR" ]] || rm -f -- "$PAIR"; }
 cleanup() {
   (( ! RUNNING_BACKUP )) || { RUNNING_BACKUP=0; write_status failed "The backup stopped before it finished. Details are in $LOG"; }
   [[ -z "$WORK" ]] || rm -rf -- "$WORK"
+  clear_pair
   (( ! RESTORE_UNDO )) || undo_restore
   rm -f -- "$STATE/.running/$$"
 }
@@ -282,6 +295,28 @@ prune_script() {
     | tail -n +$((KEEP + 1)) | while read -r old; do rm -rf \"./\$old\"; done"
 }
 
+# Pin the helper to the installed image, even during an interrupted restore
+# where the frontend is stopped. Never pass key material via argv or env.
+find_crypt() {
+  local web
+  web="$(container frontend -a)" || no_docker
+  [[ -n "$web" ]] || die "no installed BawtHub image to open encrypted backups. Run bh update first."
+  CRYPT_IMAGE="$(docker inspect --format '{{.Image}}' "$web")" || no_docker
+}
+
+valid_key() {
+  [[ -f "$1" && -r "$1" ]] &&
+    awk 'NR != 1 || length != 44 || !/^[A-Za-z0-9_-]+=$/ {exit 1} END {if (!NR) exit 1}' "$1"
+}
+
+crypt_stream() { # encrypt|decrypt KEY_FILE; input and output are binary
+  # Read exactly the key, not its optional newline. A short key must fail
+  # rather than consuming part of the stream and producing unusable data.
+  { awk 'NR==5 && length($0)==44 {printf "%s", $0; ok=1} END {exit !ok}' "$2" && cat; } | docker run --rm -i --network none \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --log-driver none \
+    --entrypoint /usr/local/bin/bh-crypt "$CRYPT_IMAGE" "$1"
+}
+
 # ── Making a backup ───────────────────────────────────────────────────────
 backups_in() { # newest first
   find "$1" -mindepth 1 -maxdepth 1 -type d -name "$STAMP_GLOB" 2>/dev/null | sort -r
@@ -313,9 +348,126 @@ need_room() { # needs $1 (a folder); the last backup's size, or the size of the 
   (( free >= need )) || die "there isn't enough room in $1: this backup needs up to $((need / 1024 + 1)) MB, and $((free / 1024)) MB is free"
 }
 
+key_digest() { sed -n '4,5p' "$1" | hash_files | cut -d ' ' -f1; }
+current_pair() { # under take_lock; app-config is deliberately not archived
+  local generate="$1"
+  valid_key "$KEY_FILE" || die 'cannot read the encryption key'
+  PAIR="$(mktemp "$STATE/.current-recovery.$$.XXXXXXXX")"
+  if (( generate )); then
+    in_volume app-config rw sh -ec '
+      umask 077
+      if ! test -e /data/backup.key; then
+        tmp=$(mktemp /data/.key.XXXXXXXX)
+        head -c 32 /dev/urandom | base64 | tr "+/" "-_" > "$tmp"
+        chown --reference=/data "$tmp"
+        ln "$tmp" /data/backup.key || test -f /data/backup.key
+        rm -f "$tmp"
+      fi' </dev/null || die 'could not create a backup key'
+  fi
+  {
+    printf 'BawtHub recovery v1\nInstallation: %s\nCreated: %s\n' "$TENANT" "$(date -u +%F)"
+    head -c 44 < "$KEY_FILE"
+    printf '\n'
+    in_volume app-config ro sh -ec 'if test -e /data/backup.key; then cat /data/backup.key; fi' </dev/null || die 'could not read the backup key'
+  } > "$PAIR"
+  if [[ "$(wc -l < "$PAIR")" -eq 4 && -n "$(sed -n '5p' "$PAIR")" ]]; then printf '\n' >> "$PAIR"; fi
+}
+valid_pair() {
+  # Ubuntu 22.04 and Debian 12 mawk do not support interval expressions.
+  [[ -f "$1" && -r "$1" ]] && awk '
+    NR==1 && $0!="BawtHub recovery v1" {bad=1}
+    NR==2 && !/^Installation: .+/ {bad=1}
+    NR==3 && !/^Created: .+/ {bad=1}
+    NR>=4 && (length != 44 || !/^[A-Za-z0-9_-]+=$/) {bad=1}
+    END {exit (bad || NR!=5)}' "$1"
+}
+saved_digest() {
+  in_volume app-config ro sh -c 'if test -e /data/backup-key-saved; then cat /data/backup-key-saved; fi' </dev/null
+}
+key_saved() {
+  local saved
+  saved="$(saved_digest)" || die 'could not check whether the key was saved'
+  if valid_pair "$PAIR" && [[ "$saved" == "$(key_digest "$PAIR")" ]]; then
+    : > "$STATE/encryption-required"
+    return 0
+  fi
+  [[ ! -e "$STATE/encryption-required" && -z "$saved" ]] || die 'the recovery keys changed. Save a new recovery file in Settings before backing up.'
+  return 1
+}
+mark_saved() {
+  key_digest "$1" | in_volume app-config rw sh -ec '
+    umask 077
+    tmp=$(mktemp /data/.saved.XXXXXXXX)
+    cat > "$tmp"
+    chown --reference=/data "$tmp"
+    mv -f "$tmp" /data/backup-key-saved'
+}
+cmd_key() {
+  [[ $# == 1 && -n "$1" ]] || die 'usage: bh backup key FILE'
+  local target="$1" dir
+  [[ "$target" == /* ]] || target="$PWD/$target"
+  dir="$(cd "$(dirname "$target")" && pwd -P)" || die 'choose an existing private folder'
+  [[ ! -e "$target" && ! -L "$target" ]] || die 'choose a new file for the key'
+  local place
+  for place in "$FOLDER" "$TO"; do
+    [[ -d "$place" ]] || continue
+    place="$(cd "$place" && pwd -P)"
+    [[ "$dir/" != "$place/"* ]] || die 'keep the key outside your backup folders'
+  done
+  find_postgres -a
+  take_lock
+  current_pair 1
+  valid_pair "$PAIR" || die 'could not read both recovery keys'
+  ( set -C; cat "$PAIR" > "$target" ) && cmp -s "$PAIR" "$target" || die 'could not save the key'
+  sync
+  mark_saved "$PAIR" || die 'key saved but could not enable encryption; try again with a new filename'
+  : > "$STATE/encryption-required"
+  say 'Key saved. Store it apart from this computer and your backups. Without either copy, nobody can recover your chats or saved logins.'
+  say 'Older backups, including second copies, still contain the key. Protect them until you delete them or they expire.'
+}
+
+save_stream() { # NAME; never stage plaintext in the backup destination
+  if (( encrypted )); then
+    crypt_stream encrypt "$PAIR" > "$WORK/$1.age"
+  else
+    cat > "$WORK/$1"
+  fi
+}
+
+read_stream() {
+  if (( encrypted )); then
+    crypt_stream decrypt "$PAIR" < "$WORK/$1.age"
+  else
+    cat "$WORK/$1"
+  fi
+}
+
+archive_volume() {
+  local rc=0
+  # tar 1 = a file changed while it was read, normal while bots work.
+  # Accept that only here: an encryptor exiting 1 is always a failure.
+  in_volume "$1" ro tar --numeric-owner --exclude=./.bawthub-restore --exclude='./.sent/private-*' -C /data -czf - . </dev/null || rc=$?
+  (( rc <= 1 ))
+}
+
 make_backup() { # PARENT; sets NAME and KIB
-  local parent="$1" volume rc which version kept="" file
+  local parent="$1" volume which version kept="" file encrypted=0
+  valid_key "$KEY_FILE" || die "the key that opens saved logins isn't valid ($KEY_FILE)"
   find_postgres
+  if [[ "$parent" == "$FOLDER/before-restore" ]]; then
+    current_pair 1
+    valid_pair "$PAIR" || die 'cannot save the keys for the safety copy'
+    retain_pair "$PAIR"
+    encrypted=1
+  else
+    current_pair 0
+    if key_saved; then encrypted=1; fi
+  fi
+  if (( encrypted )); then
+    find_crypt
+  else
+    say 'Warning: this backup includes the key. Save your key separately in Settings to encrypt future backups.'
+  fi
   mkdir -p "$parent" || die "could not make the folder $parent"
   chmod 700 "$parent"
   find "$parent" -mindepth 1 -maxdepth 1 -type d -name "$STAMP_GLOB.$ID.part" -exec rm -rf -- {} +
@@ -326,37 +478,49 @@ make_backup() { # PARENT; sets NAME and KIB
   mkdir "$WORK"
 
   say "Saving the databases"
-  pg pg_dump -U "$DB_USER" -Fc -x "$DB_APP" </dev/null > "$WORK/app.dump" || die "could not save the $DB_APP database"
-  pg pg_dump -U "$DB_USER" -Fc -x "$DB_FRONTEND" </dev/null > "$WORK/frontend.dump" || die "could not save the $DB_FRONTEND database"
+  pg pg_dump -U "$DB_USER" -Fc -x "$DB_APP" </dev/null | save_stream app.dump || die "could not save the $DB_APP database"
+  pg pg_dump -U "$DB_USER" -Fc -x "$DB_FRONTEND" </dev/null | save_stream frontend.dump || die "could not save the $DB_FRONTEND database"
 
   for volume in $VOLUMES; do
     volume_exists "$volume" || { say "No $volume here, skipped"; continue; }
     say "Saving $volume"
-    rc=0
-    # 1 = a file changed while it was read, normal while bots work.
-    # .sent/private-*: what was attached in a private chat, deleted when that chat ends.
-    in_volume "$volume" ro tar --numeric-owner --exclude=./.bawthub-restore --exclude='./.sent/private-*' -C /data -czf - . </dev/null > "$WORK/volume-$volume.tar.gz" || rc=$?
-    (( rc <= 1 )) || die "could not save $volume"
-    gzip -t "$WORK/volume-$volume.tar.gz" || die "could not save $volume"
+    archive_volume "$volume" | save_stream "volume-$volume.tar.gz" || die "could not save $volume"
+    read_stream "volume-$volume.tar.gz" | gzip -t || die "could not save $volume"
     kept="$kept${kept:+,}\"$volume\""
   done
 
-  say "Saving the key and settings"
-  cp "$KEY_FILE" "$WORK/llm-bawt-secret-key" || die "could not save the key that opens the saved logins ($KEY_FILE)"
-  grep -Eq "$KEY_RE" "$WORK/llm-bawt-secret-key" || die "the key that opens the saved logins isn't valid ($KEY_FILE)"
-  cp "$MANIFEST" "$WORK/tenant.env" || die "could not save the settings"
+  say "Saving settings"
+  if (( ! encrypted )); then
+    cp "$KEY_FILE" "$WORK/llm-bawt-secret-key" || die "could not save the key that opens the saved logins ($KEY_FILE)"
+  fi
+  # Older manifests can also contain an inline copy of the root key.
+  sed -E '/^[[:space:]]*(export[[:space:]]+)?LLM_BAWT_SECRET_KEY[[:space:]]*=/d' "$MANIFEST" | save_stream tenant.env || die "could not save the settings"
   for file in .lan-name https-dns.env; do
-    [[ ! -f "$SECRETS_DIR/$file" ]] || cp "$SECRETS_DIR/$file" "$WORK/${file#.}" || die "could not save $SECRETS_DIR/$file"
+    [[ ! -f "$SECRETS_DIR/$file" ]] || save_stream "${file#.}" < "$SECRETS_DIR/$file" || die "could not save $SECRETS_DIR/$file"
   done
   chmod 600 "$WORK"/*
 
   # Reading a dump's table of contents fails on a cut-off file.
   for which in app frontend; do
-    pg pg_restore --list < "$WORK/$which.dump" > /dev/null || die "the saved $which database can't be read back"
+    read_stream "$which.dump" | { pg pg_restore --list >/dev/null && cat >/dev/null; } || die "the saved $which database can't be read back"
   done
   version="$(installed_version)"
-  printf '{"schema":"%s","tenant":"%s","install":"%s","created_at":"%s","version":%s,"volumes":[%s]}\n' \
-    "$SCHEMA" "$TENANT" "$ID" "$(now)" "$(json_str "$version")" "$kept" > "$WORK/backup.json"
+  if (( encrypted )); then
+    printf '{"schema":"bawthub.backup/v2","install":"%s","key":"%s"}\n' "$ID" "$(key_digest "$PAIR")" > "$WORK/backup.json"
+    # Authenticate the public index and all ciphertext names and hashes.
+    # SHA256SUMS remains for the second destination's independent read-back.
+    (
+      cd "$WORK" || exit 1
+      printf '{"schema":"bawthub.backup/v2","tenant":"%s","created_at":"%s","version":%s,"volumes":[%s]}\n' \
+        "$TENANT" "$(now)" "$(json_str "$version")" "$kept" &&
+        hash_files -- backup.json *.age
+    ) | crypt_stream encrypt "$PAIR" > "$WORK/.sealed" || die 'could not seal the backup'
+    mv "$WORK/.sealed" "$WORK/manifest.age"
+    crypt_stream decrypt "$PAIR" < "$WORK/manifest.age" >/dev/null || die 'could not verify the encrypted manifest'
+  else
+    printf '{"schema":"%s","tenant":"%s","install":"%s","created_at":"%s","version":%s,"volumes":[%s]}\n' \
+      "$SCHEMA" "$TENANT" "$ID" "$(now)" "$(json_str "$version")" "$kept" > "$WORK/backup.json"
+  fi
   ( cd "$WORK" && hash_files -- * > .sums && mv .sums SHA256SUMS ) || die "could not finish the backup"
   sync
   mv "$WORK" "$parent/$NAME" || die "could not finish the backup"
@@ -507,7 +671,7 @@ cmd_on() {
     say "There is no second copy: a dead disk or a stolen computer takes these backups with it."
     (( to_given )) || say "Choose a place for one with: bh backup on --to PLACE"
   fi
-  say "The folder can open every saved login. Keep it private."
+  say 'Keep backups private and store the recovery file separately.'
 }
 cmd_off() {
   unschedule
@@ -538,10 +702,83 @@ cmd_list() {
 }
 
 # ── Checking and restoring ────────────────────────────────────────────────
+retain_pair() {
+  local digest tmp
+  digest="$(key_digest "$1")"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die 'could not identify recovery file'
+  mkdir -p "$STATE/keys"
+  tmp="$(mktemp "$STATE/keys/.pair.XXXXXXXX")"
+  cat "$1" > "$tmp"
+  mv -f "$tmp" "$STATE/keys/$digest"
+  # Keeping a safety copy locally does not mean the owner saved it elsewhere.
+  # Remember previous confirmation across the swap, including interrupted undo.
+  if [[ "${2:-}" == supplied ]] || [[ "$(saved_digest)" == "$digest" ]]; then
+    : > "$STATE/keys/$digest.confirmed"
+  fi
+  sync
+}
+
+RECOVERY='' INPUT_PAIR='' HEADER='' SEALED=0
+open_index() {
+  local digest index expected actual candidate
+  digest="$(sed -n 's/^.*"key":"\([0-9a-f]*\)"}$/\1/p' "$SOURCE/backup.json")"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die 'damaged backup index'
+  candidate="$RECOVERY"
+  if [[ -z "$candidate" ]]; then
+    if [[ -f "$STATE/keys/$digest" ]]; then
+      candidate="$STATE/keys/$digest"
+    else
+      current_pair 0
+      candidate="$PAIR"
+    fi
+    if ! valid_pair "$candidate" || [[ "$(key_digest "$candidate")" != "$digest" ]]; then
+      [[ -t 0 ]] || die 'this backup needs its recovery file. Add --key-file FILE.'
+      read -r -p 'Path to the recovery file saved when you set up backups: ' RECOVERY
+    fi
+  fi
+  if [[ -n "$RECOVERY" ]]; then
+    case "$RECOVERY" in '~/'*) RECOVERY="$HOME/${RECOVERY:2}" ;; esac
+    [[ -f "$RECOVERY" && -r "$RECOVERY" ]] || die 'cannot read the recovery file. Check its path.'
+    clear_pair
+    PAIR="$(mktemp "$STATE/.current-recovery.$$.XXXXXXXX")"
+    awk '{ sub(/\r$/, ""); if (NR <= 5) print; else if (NF) exit 1 }' < "$RECOVERY" > "$PAIR" || die 'invalid recovery file format'
+    candidate="$PAIR"
+  fi
+  valid_pair "$candidate" || die 'invalid recovery file format. Use the complete file from Settings.'
+  [[ "$(key_digest "$candidate")" == "$digest" ]] || die 'this recovery file does not match the backup. Nothing changed.'
+  INPUT_PAIR="$candidate"
+  find_crypt
+  index="$(crypt_stream decrypt "$candidate" < "$SOURCE/manifest.age")" || die 'could not open the backup manifest'
+  HEADER="${index%%$'\n'*}"
+  expected="${index#*$'\n'}"
+  actual="$(cd "$SOURCE" && hash_files -- backup.json *.age | grep -v '  manifest.age$')" || die 'could not check the backup'
+  [[ "$HEADER" == '{"schema":"bawthub.backup/v2",'* && "$actual" == "$expected" ]] || die 'the backup is damaged or files have been replaced'
+}
+
+source_stream() {
+  if (( SEALED )); then
+    crypt_stream decrypt "$INPUT_PAIR" < "$SOURCE/$1.age"
+  else
+    cat "$SOURCE/$1"
+  fi
+}
+
 verify_folder() { # sets SOURCE
   local file
   [[ -d "$1" ]] || die "there is no backup folder $1"
   SOURCE="$(cd "$1" && pwd -P)"
+  [[ -f "$SOURCE/backup.json" ]] || die "$SOURCE isn't a whole backup: backup.json is missing"
+  if [[ -f "$SOURCE/manifest.age" ]] || grep -q 'bawthub.backup/v2' "$SOURCE/backup.json"; then
+    SEALED=1
+    open_index
+    for file in "$SOURCE"/*.age; do
+      [[ -f "$file" && ! -L "$file" ]] || die 'not a regular backup file'
+      crypt_stream decrypt "$INPUT_PAIR" < "$file" >/dev/null || die 'damaged encrypted backup'
+    done
+    return
+  fi
+  [[ -z "$RECOVERY" ]] || die 'this backup is not encrypted. For an older backup you trust, leave out --key-file.'
+  HEADER="$(cat "$SOURCE/backup.json")"
   for file in backup.json SHA256SUMS app.dump frontend.dump llm-bawt-secret-key; do
     [[ -f "$SOURCE/$file" ]] || die "$SOURCE isn't a whole backup: $file is missing"
   done
@@ -557,7 +794,7 @@ verify_folder() { # sets SOURCE
 source_volumes() { # those the backup lists, of the ones this release knows
   local volume
   for volume in $VOLUMES; do
-    if grep -q "\"volumes\":\[[^]]*\"$volume\"" "$SOURCE/backup.json"; then printf '%s\n' "$volume"; fi
+    if grep -q "\"volumes\":\[[^]]*\"$volume\"" <<< "$HEADER"; then printf '%s\n' "$volume"; fi
   done
 }
 SIDE=""
@@ -567,7 +804,7 @@ load_dumps() { # each dump into its own new database beside the live ones
   for which in app frontend; do
     say "Reading the $which database back"
     pg createdb -U "$DB_USER" "restore_${which}_$SIDE" </dev/null || die "could not make a database to restore into"
-    pg pg_restore -U "$DB_USER" --exit-on-error -d "restore_${which}_$SIDE" < "$SOURCE/$which.dump" || die "the $which database in $SOURCE can't be restored"
+    source_stream "$which.dump" | { pg pg_restore -U "$DB_USER" --exit-on-error -d "restore_${which}_$SIDE" && cat >/dev/null; } || die "the $which database in $SOURCE can't be restored"
     tables="$(pg psql -U "$DB_USER" -d "restore_${which}_$SIDE" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'" </dev/null)"
     [[ "$tables" =~ ^[1-9][0-9]*$ ]] || die "the $which database in $SOURCE is empty"
   done
@@ -583,10 +820,12 @@ cmd_check() {
   local folder="${1:-$(backups_in "$FOLDER" | head -n 1)}"
   [[ -n "$folder" ]] || die "there is no backup in $FOLDER yet"
   find_postgres
+  trap clear_pair EXIT
   verify_folder "$folder"
-  trap drop_side EXIT
+  trap 'drop_side; clear_pair' EXIT
   load_dumps
   drop_side
+  clear_pair
   trap - EXIT
   say "This backup can be read back."
 }
@@ -602,6 +841,7 @@ cmd_restore() {
   while (( $# )); do
     case "$1" in
       --yes) yes=1 ;; --skip-safety-copy) safety=0 ;;
+      --key-file) shift; RECOVERY="${1:?supply a recovery file path}" ;;
       -*) die "unknown option: $1 (see bh backup --help)" ;;
       *) [[ -z "$folder" ]] || die "restore takes one folder"; folder="$1" ;;
     esac
@@ -612,8 +852,9 @@ cmd_restore() {
     die "$MANIFEST sets LLM_BAWT_SECRET_KEY itself. Remove that line (the key is also in $KEY_FILE), then run this again."
   fi
   find_postgres -a
+  trap clear_pair EXIT
   verify_folder "$folder"
-  backup_version="$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$SOURCE/backup.json")"
+  backup_version="$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' <<< "$HEADER")"
   installed="$(installed_version)"
   if older_version "$installed" "$backup_version"; then
     die "this backup is from BawtHub $backup_version, and $installed is installed. Run bh update first, then restore."
@@ -629,7 +870,8 @@ cmd_restore() {
   : > "$LOG"
   rm -f -- "$STATE/restore-rc"
   say "Restoring. This goes on if the connection drops; the log is $LOG"
-  nohup bash "$SELF" _restore "$SOURCE" "$safety" >> "$LOG" 2>&1 </dev/null &
+  if (( SEALED )); then retain_pair "$INPUT_PAIR" "${RECOVERY:+supplied}"; fi
+  nohup bash "$SELF" _restore "$SOURCE" "$safety" "$SEALED" >> "$LOG" 2>&1 </dev/null &
   pid=$!
   tail -n +1 -f "$LOG" & tail_pid=$!
   wait "$pid" || true
@@ -672,6 +914,12 @@ restore_worker() { # SOURCE SAFETY
   trap 'rc=$?; cleanup; printf "%s" "$rc" > "$STATE/restore-rc"' EXIT
   find_postgres -a
   SOURCE="$1"
+  if [[ "$3" == 1 ]]; then
+    SEALED=1
+    open_index
+  else
+    HEADER="$(cat "$SOURCE/backup.json")"
+  fi
   wait_for_update
   if [[ -f "$HALF" ]]; then
     # What is here now is a mix, not worth a copy. The first try saved one.
@@ -700,8 +948,7 @@ restore_worker() { # SOURCE SAFETY
   for volume in $(source_volumes); do
     volume_exists "$volume" || die "this installation has no $volume yet. Start BawtHub once with bh start, then restore"
     say "Reading $volume back"
-    in_volume "$volume" rw sh -c 'rm -rf /data/.bawthub-restore && mkdir /data/.bawthub-restore && tar --numeric-owner -C /data/.bawthub-restore -xpzf -' \
-      < "$SOURCE/volume-$volume.tar.gz" || die "could not restore $volume (is the disk full?)"
+    source_stream "volume-$volume.tar.gz" | in_volume "$volume" rw sh -c 'rm -rf /data/.bawthub-restore && mkdir /data/.bawthub-restore && tar --numeric-owner -C /data/.bawthub-restore -xpzf - && cat >/dev/null' || die "could not restore $volume (is the disk full?)"
   done
 
   # From here on it is the backup that counts. All four renames are one step.
@@ -738,7 +985,15 @@ restore_worker() { # SOURCE SAFETY
   BAWTHUB_DIR="$DIR" TENANT_ENV="$MANIFEST" BAWTHUB_NONINTERACTIVE=1 bash "$DIR/deploy/install.sh" install </dev/null \
     || die "the backup is back, but BawtHub did not start. Run bh update, or bash $DIR/deploy/install.sh install, to try again."
   say "BawtHub is back to $(basename "$SOURCE")."
-  say "On another computer, or at another address: sign in with your password, since passkeys belong to the old address. This installation keeps its own port and HTTPS name; the old settings are in $SOURCE/tenant.env."
+  say 'At a new address, sign in with your password. This installation keeps its own port and HTTPS name.'
+  if (( SEALED )); then
+    if [[ -f "$INPUT_PAIR.confirmed" ]]; then
+      say 'Keep the recovery file for the restored backup. It now opens future backups too.'
+    else
+      say 'This recovery file is only on this computer. Download it in Settings and confirm you saved it.'
+    fi
+  fi
+  [[ -z "${SAFETY_COPY:-}" ]] || say 'The recovery file for the safety copy is on this computer in the backup state directory, under keys.'
   [[ -z "${SAFETY_COPY:-}" ]] || say "How it was before is in $SAFETY_COPY. Delete that once you're happy."
 }
 wait_postgres() {
@@ -749,7 +1004,29 @@ wait_postgres() {
   done
 }
 put_key() { # the key file, and the app's own copy, which must match it
-  cp "$SOURCE/llm-bawt-secret-key" "$KEY_FILE.tmp" && chmod 600 "$KEY_FILE.tmp" && mv -f "$KEY_FILE.tmp" "$KEY_FILE" || return 1
+  if (( SEALED )); then
+    valid_pair "$INPUT_PAIR" || return 1
+    sed -n '4p' "$INPUT_PAIR" > "$KEY_FILE.tmp" || return 1
+    sed -n '5p' "$INPUT_PAIR" | in_volume app-config rw sh -ec '
+      umask 077
+      tmp=$(mktemp /data/.key.XXXXXXXX)
+      cat > "$tmp"
+      chown --reference=/data "$tmp"
+      mv -f "$tmp" /data/backup.key' || return 1
+    if [[ -f "$INPUT_PAIR.confirmed" ]]; then
+      mark_saved "$INPUT_PAIR" || return 1
+      : > "$STATE/encryption-required" || return 1
+    else
+      # A never-confirmed install continues its legacy schedule. Once encrypted,
+      # key_saved refuses to downgrade and asks for a fresh confirmation.
+      in_volume app-config rw rm -f /data/backup-key-saved </dev/null || return 1
+    fi
+  else
+    cp "$SOURCE/llm-bawt-secret-key" "$KEY_FILE.tmp" || return 1
+    in_volume app-config rw rm -f /data/backup-key-saved </dev/null || return 1
+    say 'This older backup replaced your login key. Download a new recovery file in Settings.'
+  fi
+  chmod 600 "$KEY_FILE.tmp" && mv -f "$KEY_FILE.tmp" "$KEY_FILE" || return 1
   ! volume_exists app-config || in_volume app-config rw sh -c '[ ! -f /data/secret.key ] || cat > /data/secret.key' < "$KEY_FILE"
 }
 
@@ -759,6 +1036,7 @@ main() {
   shift
   load_install
   case "$cmd" in
+    key) cmd_key "$@" ;;
     on) cmd_on "$@" ;;
     off|run|list) (( $# == 0 )) || die "$cmd takes no options"
       case "$cmd" in off) cmd_off ;; run) run_backup ;; list) cmd_list ;; esac ;;

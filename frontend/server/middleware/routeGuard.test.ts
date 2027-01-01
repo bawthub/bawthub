@@ -90,6 +90,17 @@ test("running an operation, granting and allowing the computer need a proven adm
   }
 });
 
+test("the backup keys: only an admin's own password or passkey", async () => {
+  for (const path of ["/api/backup-key/download", "/api/backup-key/confirm"]) {
+    assert.deepEqual(await outcomes("POST", path), {
+      nobody: "user_required", picked: "sign_in_required", proxy: "sign_in_required", member: "admin_required", admin: "ok", check: "admin_required",
+      service: "operator_required", bot: "operator_required", forgedBot: "operator_required", admittedBot: "operator_required",
+    }, path);
+    const byLink: Who = { user: { ...user("session", "admin"), short: true }, signIn: true };
+    assert.equal(await ask(byLink, "POST", path), "sign_in_required", path);
+  }
+});
+
 test("the freeze: any proven person and an admitted bot, never the check account", async () => {
   assert.deepEqual(await outcomes("POST", "/api/system/freeze"), {
     nobody: "user_required", picked: "sign_in_required", proxy: "ok", member: "ok", admin: "ok", check: "person_required",
@@ -199,7 +210,7 @@ const WRITES: readonly (readonly [pattern: RegExp, allowed: readonly string[]])[
   // Their own phone's test; a bot can't say it passed.
   [/ \/api\/system\/away\/check$/, ["member", "admin"]],
   [/ \/api\/page-handoffs\/:id\/(input|end)$/, ["member", "admin"]],
-  [/ \/api\/(chat\/ops\/run|system\/bot-grants\/.*|computer-access)$/, ["admin"]],
+  [/ \/api\/(chat\/ops\/run|system\/bot-grants\/.*|computer-access|backup-key\/.*)$/, ["admin"]],
   // Shared work: tasks, projects, releases, and browser error reports.
   [/ \/api\/tasks\/tasks\/:taskRef\/conversation-context\//, PEOPLE_AND_ACTING_BOTS],
   [/ \/api\/tasks\//, EVERYONE],

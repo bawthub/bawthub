@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { callStartNote } from "./callAudioDiagnostics";
 import type { CallAttachmentReport } from "./callAttachments";
 import type { ConversationPhase, Speaker } from "@/lib/wire/voice";
+import { randomUuid } from "@/lib/randomUuid";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS, type DevicePrefKey } from "@/lib/prefKeys";
 import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
@@ -34,8 +35,9 @@ export interface VoiceCallControls {
   sendNow: () => boolean;
   /** Bot the call is pinned to; typed sends to it go through the call. */
   callBot: string | null;
-  /** `attachments: false` leaves the message box's attachments where they are. */
-  sendText: (text: string, options?: { attachments?: boolean }) => boolean;
+  /** `attachments`: true (the default) takes the message box's, false leaves them there, and a list is
+   *  the uploaded ones this text goes with, and only those. `promptId` names it for `settleTypedText`. */
+  sendText: (text: string, options?: { attachments?: boolean | string[]; promptId?: string }) => boolean;
   /** TASK-3867: tell the call about an attachment in its bot's message box. */
   sendAttachment?: (report: CallAttachmentReport) => boolean;
   /** This call's own id, once it can take attachments. */
@@ -535,17 +537,34 @@ export function consumeStartRequest(
     });
 }
 
+/** What the call did with typed text. `unsure`: it went out, and the call failed, ended or dropped before saying. */
+export type TypedTextOutcome = "admitted" | "refused" | "unsure";
+
+interface TypedText {
+  text: string;
+  restore?: (text: string) => void;
+  admitted?: () => void;
+  unsure?: () => void;
+}
+
+/** Typed text the call took but hasn't answered for yet, by its prompt id. */
+const typedTexts = new Map<string, TypedText & { session: string | null }>();
+
 /**
  * Route a typed chat message into the live call when it targets the call's
  * bot. True when the call took it; the caller then skips the normal send so
  * the reply arrives (and is spoken) once, through the call.
+ *
+ * Exactly one of the callbacks follows, once: `admitted`, `restore` when the
+ * message definitely never got in, or `unsure`. Pass both of the last two, or
+ * the text can be lost.
  */
 export function routeTypedTextToCall(
   botId: string,
   text: string,
-  { sessionId = null, restore, admitted, assetIds = [] }: {
-    sessionId?: string | null; restore?: (text: string) => void; admitted?: () => void;
-    /** Already-uploaded attachments that go with the text. */
+  { sessionId = null, assetIds = [], ...callbacks }: Omit<TypedText, "text"> & {
+    sessionId?: string | null;
+    /** Uploaded attachments that go with the text. It takes these and no others, even when there are none. */
     assetIds?: string[];
   } = {},
 ): boolean {
@@ -554,46 +573,34 @@ export function routeTypedTextToCall(
   // text typed in any other thread sends normally so its context is kept.
   if ((sessionId || null) !== callThread) return false;
   if (!c || !c.inCall || !c.callBot || c.callBot !== botId) return false;
-  if (assetIds.length && (!text.trim() || !c.callSession || !c.sendAttachment)) return false;
-  const report = (status: "ready" | "removed") => {
-    for (const id of assetIds) c.sendAttachment?.({ key: `sent-again:${id}`, status, ...(status === "ready" ? { attachment_id: id } : {}) });
-  };
-  report("ready");
-  if (!c.sendText(text, { attachments: assetIds.length > 0 })) {
-    report("removed");
-    return false;
-  }
-  pendingTypedText = { botId, text, restore: (t) => { report("removed"); restore?.(t); }, admitted };
+  if (assetIds.length && !text.trim()) return false;
+  const promptId = randomUuid();
+  if (!c.sendText(text, { attachments: assetIds, promptId })) return false;
+  trackTypedText(promptId, { text, ...callbacks });
   return true;
 }
 
-/**
- * Typed text the call took but has not yet admitted as a turn. The draft is
- * cleared on hand-off; only a definite pre-admission refusal (a voice notice
- * marked `refused`) puts it back in the composer. Queued, admitted or
- * uncertain turns settle it, so the text is never offered for a resend.
- */
-let pendingTypedText: { botId: string; text: string; restore?: (text: string) => void; admitted?: () => void } | null = null;
-
-/** Typed text another window sent through the call this one runs (TASK-3794). */
-export function trackTypedText(pending: NonNullable<typeof pendingTypedText>): void {
-  pendingTypedText = pending;
+/** Wait for the call's answer about typed text, sent from here or from another window (TASK-3794). */
+export function trackTypedText(promptId: string, typed: TypedText): void {
+  typedTexts.set(promptId, { ...typed, session: useVoiceCallControls.getState().controls?.callSession ?? null });
 }
 
-/** Engine: the call admitted a turn, so the typed text is now in the thread. */
-export function settleTypedTextAdmitted(): void {
-  const p = pendingTypedText;
-  pendingTypedText = null;
-  p?.admitted?.();
+/** The call answered for one typed text. False when nothing here can take a refused one back. */
+export function settleTypedText(promptId: string, outcome: TypedTextOutcome): boolean {
+  const typed = typedTexts.get(promptId);
+  typedTexts.delete(promptId);
+  if (outcome === "admitted") typed?.admitted?.();
+  else if (outcome === "unsure") typed?.unsure?.();
+  else typed?.restore?.(typed.text);
+  return !!typed?.restore;
 }
 
-/** Engine: the call refused before admission; return the text to the composer. */
-export function restoreTypedTextOnRefusal(): boolean {
-  const p = pendingTypedText;
-  pendingTypedText = null;
-  p?.restore?.(p.text);
-  return !!p?.restore;
-}
+// A call that ended, or came back on a new connection, never answers for older text.
+useVoiceCallControls.subscribe(({ controls }) => {
+  for (const [id, { session }] of typedTexts) {
+    if (!controls?.inCall || (session && controls.callSession !== session)) settleTypedText(id, "unsure");
+  }
+});
 
 /** App shell: once its committed in-call state is true, the request is done. */
 export function settleStartRequestInCall(shellInCall: boolean): void {

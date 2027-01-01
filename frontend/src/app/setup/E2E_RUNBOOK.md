@@ -38,9 +38,9 @@ Start clean
 1. Navigate to the setup URL.
 2. Run `browser_evaluate` with:
    `() => { ['bawthub-setup-step','bawthub-setup-first-bot','bawthub-setup-preferences','bawthub-setup-pending-bot','bawthub-setup-first-job'].forEach(k => localStorage.removeItem(k)); location.reload(); }`
-3. Snapshot. Expect "Set up BawtHub", "Step 1 of 3" and the heading "Which of
+3. Snapshot. Expect "Set up BawtHub", "Step 1 of 4" and the heading "Which of
    these do you already have?". An install without any user starts one step
-   earlier, at "Your account" (Step 1 of 4): fill Administrator ID `admin`,
+   earlier, at "Your account" (Step 1 of 5): fill Administrator ID `admin`,
    Display name `Admin` and click "Save and continue".
 
 Step 1 — Connect
@@ -54,7 +54,7 @@ Step 1 — Connect
 - "Change" lists a few models. Picking one sends it a test message first; one
   that fails leaves the old model in use and says so.
 - Reload: the connection must still show as connected.
-- Click "Continue". Expect heading "Choose your bots", "Step 2 of 3".
+- Click "Continue". Expect heading "Choose your bots", "Step 2 of 4".
 
 Step 2 — Bots
 - Click "Create a custom bot". The model from Connect is already selected.
@@ -71,7 +71,17 @@ Step 2 — Bots
   typing an empty string does NOT clear a controlled input), confirm blocker
   text "Give the bot a name." appears and Continue is disabled; retype
   `Setup E2E`.
-- Click "Continue". Expect "Step 3 of 3".
+- Click "Continue". Expect "Step 3 of 4".
+
+Step 3 — Recovery file
+- Expect the heading "Save your recovery file". Continue is disabled, with
+  "Save the recovery file to go on."
+- Click "Download the recovery file", then "I’ve saved it somewhere safe".
+  Expect "Saved on <today>" and an enabled Continue. Never open the file in the
+  browser or report what is in it.
+- With sign-in off there is no download: expect the terminal command instead,
+  and an enabled Continue.
+- Click "Continue". Expect "Step 4 of 4".
 
 Last step — First job (an install with no bots)
 - Expect the heading "What should <bot> keep an eye on?", nothing selected,
@@ -105,7 +115,7 @@ Last step — Review and finish (an install that already has bots)
 
 Checklist (report exactly this)
 - [ ] Gate redirect (fresh tenant only): root → ...
-- [ ] Start clean: Step 1 of 3 rendered
+- [ ] Start clean: Step 1 of 4 rendered
 - [ ] Connect: every answer shows its own way to connect
 - [ ] Connect: connected only after a reply; model = ...
 - [ ] Connect: still connected after a reload

@@ -3,7 +3,7 @@ import { useCallEditsQueued } from "./chat/queuedEdit";
 import useWebSocket, { ReadyState } from "react-use-websocket";
 import { setCallActive as setResponseAudioCallActive } from "./chat/responseAudio/responseAudioStore";
 import { stopPlaybackForCall } from "./chat/voice/stopPlaybackForCall";
-import { COMPOSER_REVIEW_SECONDS, forgetRefusal, refuseSwitch, restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "./voiceCallControls";
+import { COMPOSER_REVIEW_SECONDS, forgetRefusal, refuseSwitch, settleTypedText, useVoiceCallControls } from "./voiceCallControls";
 import type { ClientVoiceEvent, ConversationPhase, ServerVoiceEvent, Speaker } from "@/lib/wire/voice";
 import { emitCallAttachmentEvent, type CallAttachmentReport } from "./callAttachments";
 import { randomUuid } from "@/lib/randomUuid";
@@ -718,14 +718,16 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       // typed or to the call bot's box; a queued or uncertain turn may still answer.
       if (data.refused === true) {
         useVoiceCallControls.getState().clearLiveUserText(); // one copy: a hang-up would add them again
-        if (!restoreTypedTextOnRefusal() && activeCallBot) callComposerTakeBack(activeCallBot, String(data.unsent_text ?? ""));
-      } else settleTypedTextAdmitted();
+        if (activeCallBot && data.unsent_text) callComposerTakeBack(activeCallBot, String(data.unsent_text));
+      }
       if (data.failed === true) {
         failureTold = false;
         useVoiceCallControls.setState({ turnFailed: true });
         playEarcon("no-reply");
       }
       notify.warning(String(data.text), { source: "voice" });
+    } else if (data.type === "bawthub.prompt_settled") {
+      if (!settleTypedText(data.prompt_id, data.outcome) && data.outcome === "refused" && activeCallBot) callComposerTakeBack(activeCallBot, data.text);
     } else if (data.type === "bawthub.attachments_sent" || data.type === "bawthub.attachments_claimed") {
       emitCallAttachmentEvent(data);
     } else if (data.type === "bawthub.conversation_state") {
@@ -783,7 +785,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         notify.warning("Something you said couldn't be saved to the chat. It's in the message box.", { source: "voice" });
       }
     } else if (data.type === "response.text.delta") {
-      settleTypedTextAdmitted();
       if (typeof data.delta === "string") {
         if (data.line_id && activeCallBot) useVoiceCallControls.getState().voiceLineBegan(data.line_id, activeCallBot, data.tells);
         else if (!data.line_id) useVoiceCallControls.getState().voiceLineEnded(); // these words are the reply's own
@@ -1139,10 +1140,10 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // TASK-2428: a message typed during a call goes through the call's own
   // text-prompt path, so the server keeps one turn in flight and speaks the
   // reply once. False when no call socket is open (caller sends normally).
-  const sendText = useCallback((text: string, { attachments = true }: { attachments?: boolean } = {}) => {
+  const sendText = useCallback((text: string, { attachments = true, promptId }: { attachments?: boolean | string[]; promptId?: string } = {}) => {
     const prompt = text.trim();
     if (!prompt || !shouldConnect || readyState !== ReadyState.OPEN) return false;
-    sendMessage({ type: "bawthub.text_prompt", text: prompt, attachments });
+    sendMessage({ type: "bawthub.text_prompt", text: prompt, attachments, ...(promptId && { prompt_id: promptId }) });
     setConversationPhase("waiting_llm");
     return true;
   }, [shouldConnect, readyState, sendMessage]);

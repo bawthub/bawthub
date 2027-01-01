@@ -56,7 +56,7 @@ export const ROLE_COPY: Record<TeamRole, { label: string; plural: string; job: s
 
 /** Follows "<bot> can". True of every bot setup creates, whatever its role, connection
  *  or model: a new install starts with computer access off (TASK-4073). */
-export const NEW_BOT_ABILITIES = "search the web, and work with files and run commands in a workspace of their own. They can use your computer only if you allow it.";
+export const NEW_BOT_ABILITIES = "search the web, and work with files and run commands in a workspace of their own. To use your computer, they need your OK first.";
 
 /** What the plan does with a bot; no action when it isn't in the plan, so whether it exists isn't known. */
 interface PlannedBot { name: string; action?: string }

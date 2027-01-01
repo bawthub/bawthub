@@ -39,10 +39,10 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
     <section aria-labelledby="home-task-activity-title" className="home-task-activity min-w-0 overflow-hidden rounded-2xl border border-sky-200/[0.14] bg-slate-900/60">
       <header className="home-task-activity__head flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
         <div className="home-task-activity__title min-w-0">
-          <h2 id="home-task-activity-title" className="text-reading font-semibold text-white/90">Task activity</h2>
+          <h2 id="home-task-activity-title" className="whitespace-nowrap text-reading font-semibold text-white/90">Task activity</h2>
         </div>
         <Link href={HOME_BOARD_HREF} className={`home-task-activity__board inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-label text-sky-300 ${action}`}>
-          Board <ArrowRight className="h-4 w-4" aria-hidden />
+          <span>Board</span> <ArrowRight className="h-4 w-4" aria-hidden />
         </Link>
       </header>
       {pending && !data ? (
@@ -79,8 +79,8 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
                   className={`home-task-activity__row block min-h-11 w-full px-4 py-3 text-left ${action}`}>
                   <span className="home-task-activity__line grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
                     <TaskTag shortId={task.shortId} />
-                    <span className="home-task-activity__name col-span-2 row-start-2 min-w-0 text-body font-medium leading-snug text-white/90 [overflow-wrap:anywhere]">{task.title}</span>
-                    <span className="home-task-activity__meta col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                    <span className="home-task-activity__name col-span-2 row-start-2 min-w-0 truncate text-body font-medium leading-snug text-white/90">{task.title}</span>
+                    <span className="home-task-activity__meta col-start-2 row-start-1 flex items-center justify-end gap-x-2 whitespace-nowrap">
                       <TaskStatusBadge status={task.status} />
                       {task.focused ? <span className="text-amber-200" title="Pinned focus">
                         <Pin className="h-3.5 w-3.5" aria-hidden /><span className="sr-only">Focus</span>
@@ -89,7 +89,7 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
                         className="home-task-activity__time text-label tabular-nums text-slate-400">{timeAgo(task.updatedAt, now)}</time>
                     </span>
                   </span>
-                  <span className="home-task-activity__summary mt-1.5 block text-body leading-snug text-slate-300 [overflow-wrap:anywhere]">
+                  <span className="home-task-activity__summary mt-1.5 block truncate text-body leading-snug text-slate-300">
                     {task.summaryLabel ? <span className="text-slate-400">{task.summaryLabel}: </span> : null}{task.summary}
                   </span>
                 </button>

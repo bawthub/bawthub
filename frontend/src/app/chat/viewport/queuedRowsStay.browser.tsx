@@ -469,8 +469,7 @@ async function verify(cases: [Reader, number][]) {
         lineHoldsStill: inTheQueue.length > 0 && inTheQueue.every(top => Math.abs(top - inTheQueue[0]!) <= 1) }
       : reader === 'following' || reader === 'folded'
       ? { replyEndInView: grew && growing.every(s => s.replyEnd! > 0 && s.replyEnd! <= pane), onlyGrowthMoves: settled, stillFollowing: samples.every(s => s.mode === 'following') }
-      // TASK-5038: at phone width the opened message still jumps as the turn before it ends.
-      : { lineHoldsStill: reader === 'opening one' && window.innerWidth < 640 || watched.every(top => top !== null && Math.abs(top - watched[0]!) <= 1), stillLocked: samples.at(-1)!.mode === 'locked' };
+      : { lineHoldsStill: watched.every(top => top !== null && Math.abs(top - watched[0]!) <= 1), stillLocked: samples.at(-1)!.mode === 'locked' };
     checks.rowsInOrder = inOrder;
     Object.assign(checks, facts);
     results.push({ name: `${reader}, ${queuedLines}-line messages`, ok: Object.values(checks).every(Boolean), checks, series: changes(samples) });

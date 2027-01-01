@@ -5,6 +5,8 @@
 // At a phone's width and an unfolded foldable's.
 // And two fingers zoom it, in and out, until all of it is in view, without laying it out again.
 // Run: node scripts/browser-checks/run.mjs playground-scroll-out playground-pinch-zoom
+import { STORAGE_SAVE } from "./api";
+
 type Point = [x: number, y: number];
 const tools = window as unknown as { __finger: (points: Point[]) => Promise<void>; __pinch: (middle: Point, apart: number, to: number) => Promise<void>; __tap: (x: number, y: number) => Promise<void>; __shot: (label: string) => Promise<void> };
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,7 +44,7 @@ async function swipe(x: number, from: number, by: number) {
   await wait(700);
 }
 
-const frame = () => document.querySelector<HTMLElement>("[data-testid='playground-viewer'] iframe");
+const frame = () => document.querySelector<HTMLIFrameElement>("[data-testid='playground-viewer'] iframe");
 const bars = () => document.querySelector("[data-testid='playground-bars']")!.getBoundingClientRect();
 
 /** Opens each page in the viewer from a chat and runs `check` on it. */
@@ -145,3 +147,54 @@ export const verifyPinchZoom = () => eachPage({ ...SCENES, wide: WIDE }, async (
     console.warn(JSON.stringify({ name, before: brief(before), big: brief(big), small: brief(small), after: brief(now()) }));
   }
 });
+
+/**
+ * Presses each form's button once it is asked to, and tells the check what became
+ * of the page. It counts only the page's own policy: the app's, which the frame
+ * inherits, also reports a form for another site. Each save differs from the one
+ * before, as the viewer isn't told of one that changes nothing.
+ */
+const FORMS = `<!doctype html><html><head><title>Forms</title></head><body>
+<form id="handled"><input name="who" value="Handled text"><button>Save</button></form>
+<form id="unhandled" action="${window.location.origin}/form-sent"><input name="who"><button>Send</button></form>
+<form id="posted" method="post" action="https://other.example.com/form-sent"><input name="who" value="Posted text"><button>Send</button></form>
+<dialog open><form method="dialog"><button id="close">Close</button></form></dialog>
+<script>var load=Math.random(),stopped=0,$=function(id){return document.getElementById(id)};
+addEventListener("securitypolicyviolation",function(e){if(e.originalPolicy==="form-action 'none'")stopped++});
+$("handled").addEventListener("submit",function(e){e.preventDefault();localStorage.setItem("who",e.target.who.value);e.target.who.value+="!"});
+$("unhandled").who.value="Typed text";
+addEventListener("message",function(e){var id=e.data&&e.data.press;if(id==="script")$("posted").submit();else if(id)($(id).tagName==="FORM"?$(id).querySelector("button"):$(id)).click()});
+requestAnimationFrame(function tell(){requestAnimationFrame(tell);top.postMessage({probe:true,load:load,stopped:stopped,text:$("unhandled").who.value,dialog:document.querySelector("dialog").open},"*")})</script></body></html>`;
+
+/** TASK-5099: a form the page's own code handles saves; one it doesn't leaves the page, and what was typed, where they are. */
+export async function verifyForms() {
+  const saves: unknown[] = [];
+  const listen = ({ data }: MessageEvent) => { if (data?.type === STORAGE_SAVE) saves.push(data.value); };
+  window.addEventListener("message", listen);
+  try {
+    // The second starts with a tag that only looks like a head.
+    const pages = { page: FORMS, fragment: `<head-banner>Hi</head-banner>${FORMS.slice(FORMS.indexOf("<form"))}` };
+    return await eachPage(pages, async (name, seen, checks) => {
+      saves.length = 0;
+      const now = () => seen() as unknown as { load: number; stopped: number; text: string; dialog: boolean };
+      const press = async (id: string) => { frame()!.contentWindow!.postMessage({ press: id }, "*"); await wait(1_000); };
+      const { load } = now();
+      await press("handled");
+      checks[`${name}: a form the page handles saves`] = saves.includes("Handled text");
+      await press("close");
+      checks[`${name}: a form that closes a dialog closes it`] = !now().dialog;
+      for (const [index, id] of ["unhandled", "posted", "script"].entries()) {
+        await press(id);
+        checks[`${name}, ${id}: the form is stopped`] = now().stopped === index + 1;
+      }
+      // Still the same page and still running: it answers a press made after the last form.
+      saves.length = 0;
+      await press("handled");
+      checks[`${name}: the page is still there`] = now().load === load && saves.length === 1;
+      checks[`${name}: and so is what was typed`] = now().text === "Typed text";
+      await tools.__shot(`forms-${name}`);
+    });
+  } finally {
+    window.removeEventListener("message", listen);
+  }
+}

@@ -93,7 +93,6 @@ import { AutoNewChip, CompactionChip, messageAutoNewLabel, messageCompactionOutc
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
-import { QueuedMessageEditor } from "./QueuedMessageEditor";
 import { useQueuedEdit } from "./queuedEdit";
 import { CallLiveMessage, newestUserMessage } from "./CallLiveMessage";
 import { NarratorRow } from "./narrator/NarratorBubble";
@@ -1069,14 +1068,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
             </div>
           )}
 
-          {editorShown && livePresentation && (
-            <QueuedMessageEditor
-              edit={editorShown}
-              author={livePresentation.author}
-              palette={livePresentation.palette}
-              isOutgoing={livePresentation.isOutgoing}
-            />
-          )}
           {/* TASK-3691: below the rows, so it adds at the bottom instead of pushing them. */}
           {activityError && (
             <div className="mx-auto max-w-2xl rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-caption text-amber-100/90">

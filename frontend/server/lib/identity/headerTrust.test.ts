@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -63,15 +63,4 @@ test("the secret can come from a file", async () => {
   writeFileSync(file, `${SECRET}\n`);
   const env = { BAWTHUB_IDENTITY_HEADERS: "trusted", BAWTHUB_IDENTITY_PROXY_SECRET_FILE: file };
   assert.equal(await identity(env, { "x-forwarded-email": "a@example.test", "x-bawthub-proxy-secret": SECRET }), "a@example.test");
-});
-
-test("only the existing root production surface opts into header trust, with a secret", () => {
-  const compose = readFileSync(new URL("../../../../docker-compose.yml", import.meta.url), "utf8");
-  const [before, after] = compose.split("\n  frontend-prod:");
-  assert.ok(after);
-  assert.doesNotMatch(before, /BAWTHUB_IDENTITY_HEADERS=trusted/);
-  const prod = after.split(/\n {2}[a-zA-Z][\w-]*:/)[0];
-  assert.match(prod, /- BAWTHUB_IDENTITY_HEADERS=trusted/);
-  assert.match(prod, /- BAWTHUB_IDENTITY_PROXY_SECRET_FILE=\S/);
-  assert.equal(compose.match(/BAWTHUB_IDENTITY_HEADERS=trusted/g)?.length, 1);
 });

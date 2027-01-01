@@ -8,7 +8,8 @@ import { useFirstRun } from "./useFirstRun";
 
 /**
  * The question inside a bot's chat reply. Its text and layout are approved as
- * they are (TASK-4887); everywhere else shows app/computerAccess.
+ * they are, and Windows' own words must not make it taller (TASK-4887);
+ * everywhere else shows app/computerAccess.
  */
 export default function ComputerAccess({ turnIds }: {
   /** The turns whose questions "Not now" here answers; any other task's stays open. */
@@ -21,7 +22,8 @@ export default function ComputerAccess({ turnIds }: {
   const [error, setError] = useState<string | null>(null);
   if (!access) return failed ? <p className="text-body text-white/60">Couldn’t check whether bots can use this computer.</p> : null;
   const { allowed, canManage } = access;
-  const rank = `the same rights as ${account ? `${account}, the account that installed BawtHub` : "the account that installed BawtHub"}`;
+  const rank = access.host?.system === "windows" ? "full administrator rights on this Windows PC"
+    : `the same rights as ${account ? `${account}, the account that installed BawtHub` : "the account that installed BawtHub"}`;
   const locked = `If you allow it, they can run commands, open files and reach your network, with ${rank}. ${canManage ? "Nothing changes until you press this." : "Only an admin can allow it."}`;
   const save = async (run: () => Promise<void>) => {
     setSaving(true);

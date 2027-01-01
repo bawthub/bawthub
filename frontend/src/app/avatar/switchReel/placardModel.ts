@@ -29,11 +29,22 @@ const canDraw = (text: string) => [...text].every((c) => c === " " || c in outfi
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-/** Rim, letters and the letters' sides, readable on the dark panel whatever the bot's colour. */
-export function placardColors(hex: string): { rim: THREE.Color; face: THREE.Color; side: THREE.Color } {
+const PANEL = new THREE.Color(0x13265a);
+/** How much brighter than the panel the bot's colour is at least. */
+const CONTRAST = 3;
+const luminance = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+
+/**
+ * The one colour of the rim and the letters, and a darker one for the letters'
+ * sides. It is the bot's own, as on its chat bubble; one too dark to read on the
+ * panel is lightened just enough, in the same hue.
+ */
+export function placardColors(hex: string): { own: THREE.Color; side: THREE.Color } {
   const { h, s, l } = new THREE.Color(hex).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
   const make = (sat: number, light: number) => new THREE.Color().setHSL(h, sat, light, THREE.SRGBColorSpace);
-  return { rim: make(s, clamp(l, 0.5, 0.76)), face: make(s, clamp(l + 0.1, 0.68, 0.87)), side: make(s * 0.8, clamp(l * 0.58, 0.28, 0.46)) };
+  let light = l;
+  while (light < 1 && luminance(make(s, light)) + 0.05 < CONTRAST * (luminance(PANEL) + 0.05)) light += 0.01;
+  return { own: make(s, light), side: make(s, clamp(light * 0.52, 0.2, 0.42)) };
 }
 
 // ─── The stage: one for each canvas, kept so a later switch starts at once ───
@@ -63,13 +74,17 @@ function makeStage(gl: THREE.WebGLRenderer) {
   // Always see-through ones, so fading doesn't build a second shader for each.
   const metal = (metalness: number, roughness: number, envMapIntensity: number) =>
     new THREE.MeshStandardMaterial({ metalness, roughness, envMapIntensity, toneMapped: false, transparent: true });
-  const rim = metal(0.62, 0.23, 0.4);
+  // The bot's colour shows as it is: it glows by itself and the lights only add
+  // a shine. Lit like paint, it would turn paler and drift to another hue.
+  const own = (roughness: number, envMapIntensity: number) => {
+    const m = metal(0, roughness, envMapIntensity);
+    m.color.set(0);
+    return m;
+  };
+  const rim = own(0.3, 0.4), face = own(0.28, 0), side = own(0.36, 0.35);
   // All metal: a painted surface adds the lights' white to its own colour, which greys the navy.
   const enamel = metal(1, 0.78, 0.06);
-  enamel.color.set(0x13265a);
-  const side = metal(0.48, 0.3, 1);
-  const face = metal(0.15, 0.25, 0.18);
-  face.emissiveIntensity = 0.12;
+  enamel.color.copy(PANEL);
   /** Marks what is in front first, so a fading placard doesn't show its own inside. */
   const depth = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   return { scene, camera, sweep, rim, enamel, side, face, depth };
@@ -162,8 +177,7 @@ function cutOutName(name: string, face: THREE.Color, side: THREE.Color): Letters
     map.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: 0.35, toneMapped: false });
   };
-  // As bright as the lights make the solid letters.
-  const front = paint(face.clone().multiplyScalar(1.57)), behind = paint(side);
+  const front = paint(face), behind = paint(side);
   const w = canvas.width / px, h = Math.min(58, canvas.height / px), squeeze = h / (canvas.height / px);
   const geometry = new THREE.PlaneGeometry(w * squeeze, h);
   const tile = new THREE.Group();
@@ -197,10 +211,9 @@ export async function makePlacard(gl: THREE.WebGLRenderer, look: PlacardLook, si
   const stage = stageFor(gl);
   const { rim, enamel, side, face, scene, camera, sweep } = stage;
   const colors = placardColors(look.color);
-  rim.color.copy(colors.rim);
-  side.color.copy(colors.side);
-  face.color.copy(colors.face);
-  face.emissive.copy(colors.face);
+  rim.emissive.copy(colors.own);
+  face.emissive.copy(colors.own);
+  side.emissive.copy(colors.side);
 
   const root = new THREE.Group(), coin = new THREE.Group(), bar = new THREE.Group();
   root.add(coin, bar);
@@ -214,7 +227,7 @@ export async function makePlacard(gl: THREE.WebGLRenderer, look: PlacardLook, si
   };
 
   const name = look.name.trim();
-  const letters = canDraw(name) ? solidLetters(name, face, side) : cutOutName(name, colors.face, colors.side);
+  const letters = canDraw(name) ? solidLetters(name, face, side) : cutOutName(name, colors.own, colors.side);
   made.push(letters);
   const { length } = letters, left = -(length + 106) / 2;
   for (const l of letters.objects) l.position.x += left + 91;

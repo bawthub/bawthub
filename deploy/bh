@@ -364,7 +364,9 @@ case "$cmd" in
     elif [[ -t 0 && -t 1 ]]; then
       exec_flags+=(-t)
     fi
-    exec docker exec "${exec_flags[@]}" "$bridge" bh api "${api_args[@]+"${api_args[@]}"}" ;;
+    # As the bots' user: this container starts as root, and bots can write to the
+    # folder its PATH begins with.
+    exec docker exec -u bridge "${exec_flags[@]}" "$bridge" bh api "${api_args[@]+"${api_args[@]}"}" ;;
   reset-password)
     # Runs in the web app's container, which has the sign-in database. The
     # password goes in on stdin, never as an argument other processes can read.

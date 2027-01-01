@@ -17,6 +17,7 @@ import { handleTurnStart } from '../commitServerOriginatedTurn';
 import type { TurnStartEvent } from '../unifiedEventTypes';
 import { queuedEditKey, useQueuedEdits } from '../queuedEdit';
 import { Fixture, type Api } from './queuedRowsStay.browser';
+import StandaloneComposer from '../StandaloneComposer';
 
 const USER = 'fixture-user';
 const START = Date.parse('2026-11-01T15:00:00Z') / 1000;
@@ -53,7 +54,10 @@ async function edit(reader: Reader, fieldSizing: boolean) {
     let api!: Api;
     const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
     flushSync(() => root.render(<MemoryRouter><QueryClientProvider client={client}><PreferencesProvider><VoiceCallProvider><ChatStreamProvider>
-      <Fixture bot={bot} dock={false} expose={(v) => { api = v; }} /></ChatStreamProvider></VoiceCallProvider></PreferencesProvider></QueryClientProvider></MemoryRouter>));
+      <div className="flex h-full flex-col">
+        <div className="min-h-0 flex-1"><Fixture bot={bot} dock={false} expose={(v) => { api = v; }} /></div>
+        <StandaloneComposer selectedBot={bot} selectedUser={USER} showStreamingVoiceButton={false} />
+      </div></ChatStreamProvider></VoiceCallProvider></PreferencesProvider></QueryClientProvider></MemoryRouter>));
     await settle();
     const streams = reader === 'while a reply streams';
     let line = 12;
@@ -68,8 +72,11 @@ async function edit(reader: Reader, fieldSizing: boolean) {
       place: { kind: 'steer', turnId: `${bot}-turn` }, phase: 'editing' });
     await settle();
     const pane = api.container;
-    const editor = pane.querySelector<HTMLElement>('[data-testid="queued-message-editor"]')!;
+    const editor = host.querySelector<HTMLElement>('[data-composer-column]')!;
     const box = editor.querySelector('textarea')!;
+    if (box.value !== TEXT || document.activeElement !== box || box.selectionStart !== TEXT.length || pane.querySelector('textarea')) {
+      throw new Error('Edit must open only in the normal composer with the cursor at the end');
+    }
     if (reader === 'scrolled up a little') {
       pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, bubbles: true }));
       pane.scrollTop -= 30;
@@ -126,10 +133,10 @@ async function edit(reader: Reader, fieldSizing: boolean) {
       neverJumps: jumps.length === 0,
       emptied,
       boxStartsFull: Math.abs(startHeight - maxHeight) <= 1,
-      keepsTwoLines: Math.abs(smallest - (2 * lineHeight + 16)) <= 1.5,
+      keepsOneLine: Math.abs(smallest - (lineHeight + 10)) <= 1.5,
       growsAgain: Math.abs(grown - maxHeight) <= 1 && heights.size > 2,
       newestSpokenInView: box.scrollTop + box.clientHeight >= box.scrollHeight - 1 && box.scrollTop > 0,
-      sendInView: reader === 'scrolled up a little' || bottom <= pane.getBoundingClientRect().bottom + 1,
+      sendInView: bottom <= host.getBoundingClientRect().bottom + 1,
     };
     const failed = Object.entries(facts).filter(([, ok]) => !ok).map(([fact]) => fact);
     const why = failed.length ? ` (not ${failed.join(', ')}; ${jumps.length} jumps in ${keys} edits: ${jumps.slice(0, 3).join('; ')}; box ${startHeight}, ${smallest}, ${grown})` : '';

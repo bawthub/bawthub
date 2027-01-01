@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Window } from "happy-dom";
 import { SCREEN_SCRIPT } from "@/app/mockupTags/innerScroll";
-import { BARS_MESSAGE, LINK_MESSAGE, REACH_MESSAGE, SCROLL_MESSAGE, withScrollBridge, type FrameScroll } from "./api";
+import { BARS_MESSAGE, LINK_MESSAGE, REACH_MESSAGE, SCROLL_MESSAGE, withFormsKeptInPage, withScrollBridge, type FrameScroll } from "./api";
 
 type Message = { type: string; href?: string; what?: string; picked?: string[] };
 
@@ -132,6 +132,14 @@ test("steps are counted from before the page's own scripts, wherever its head st
     assert.equal(before(`${start}<title>Page</title><script>history.pushState(1, "")</script>`), start);
   }
   assert.equal(before("<header>Hi</header>"), "");
+});
+
+test("a page's forms can't go anywhere, and nothing comes before its doctype (TASK-5099)", () => {
+  const policy = `<meta http-equiv="Content-Security-Policy" content="form-action 'none'">`;
+  const rests = ["<html>\n<head><title>Page</title>", "<head-banner>Hi</head-banner>", '<html a=b"c><body><p title="d">', "\u00a0Hi", "<!--><p>Hi</p><!-- --><!doctype html>", "<!-- a --><p>Hi</p><!-- b --><!doctype html>"];
+  for (const start of ["<!doctype html>", "<!-- note -->\n<!DOCTYPE html>", "<!--><!doctype html>", ""]) {
+    for (const rest of rests) assert.equal(withFormsKeptInPage(start + rest), start + policy + rest);
+  }
 });
 
 test("the page never sees the mark on its steps, and its own back button leading nowhere claims no later Back (TASK-4290)", () => {

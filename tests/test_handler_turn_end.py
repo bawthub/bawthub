@@ -43,6 +43,8 @@ class FakeTTSQuest:
 
 def _fake_llm(chunks: list[str], exc: BaseException | None = None):
     class FakeLLM:
+        request_sent = True
+
         def __init__(self, **_: Any) -> None:
             pass
 
@@ -662,6 +664,7 @@ class _WorkingLLM:
 
     user_message_id = "second"
     settled = False
+    request_sent = True
 
     def __init__(self, **_: Any) -> None:
         self.done = asyncio.Event()

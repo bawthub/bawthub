@@ -36,6 +36,8 @@ mock.module("../VoiceCapability", { namedExports: { useVoiceConfigured: () => vo
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("@/lib/chatUtils", { namedExports: { emojiizeText: (s: string) => s } });
 mock.module("./sideChat/sideChatStore", { namedExports: { laneKey: (bot: string) => bot } });
+mock.module("./queuedEdit", { namedExports: { useQueuedEdit: () => undefined, queuedEditKey: () => "" } });
+mock.module("./useQueuedEditAttachments", { namedExports: { useQueuedEditAttachments: (_edit: unknown, ordinary: unknown) => ordinary } });
 mock.module("./useChatUiStore", { namedExports: { useChatDraft: () => { const [draft, setter] = useState("retained draft"); setDraft = setter; return [draft, setter]; } } });
 mock.module("./settings/useContinuitySetting", { namedExports: { useContinuitySetting: () => ({}) } });
 mock.module("@/lib/useAppStore", { namedExports: { useAppStore: (fn: (s: object) => unknown) => fn({ botBarHidden: false }) } });

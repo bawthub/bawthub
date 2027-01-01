@@ -9,7 +9,7 @@ import {
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useChatStore } from "./useChatStore";
 import { useAppStore } from "@/lib/useAppStore";
-import { restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "../voiceCallControls";
+import { settleTypedText, useVoiceCallControls } from "../voiceCallControls";
 import { callComposerFinal, callComposerKeepOnHangUp } from "../callComposer";
 import { absorbJoined } from "./turns/joinedMessages";
 import { useQueuedSteers } from "./turns/queuedSteers";
@@ -50,15 +50,13 @@ beforeEach(() => {
   });
 });
 
-let callSent: { text: string; attachments: boolean }[] = [];
-let reports: string[] = [];
+let callSent: { text: string; attachments: string[] }[] = [];
+let promptId = "";
 function inCall() {
   callSent = [];
-  reports = [];
   useVoiceCallControls.setState({ callThread: null, controls: {
     inCall: true, callBot: BOT, callSession: "call-1", cancelPending: () => true,
-    sendText: (text: string, o: { attachments: boolean }) => (callSent.push({ text, ...o }), true),
-    sendAttachment: (r: { status: string }) => void reports.push(r.status),
+    sendText: (text: string, o: { attachments: string[]; promptId: string }) => (callSent.push({ text, attachments: o.attachments }), promptId = o.promptId, true),
   } as never });
 }
 
@@ -91,10 +89,9 @@ test("in a call, speech joins the end and “send it” queues it again as one m
   assert.equal(callComposerFinal(BOT, "and bread. Send it."), true);
   assert.equal(callSent.length, 0, "the engine first cancels the server's copy of those words");
   await settle();
-  assert.deepEqual(callSent, [{ text: "buy milk and some eggs and bread.", attachments: true }]);
-  assert.deepEqual(reports, ["ready"]);
+  assert.deepEqual(callSent, [{ text: "buy milk and some eggs and bread.", attachments: ["asset-1"] }]);
   assert.equal(edit()?.phase, "sending", "kept until the call accepts it");
-  settleTypedTextAdmitted();
+  settleTypedText(promptId, "admitted");
   assert.equal(edit(), undefined);
   assert.equal(callComposerFinal(BOT, "next thing"), false, "the call is back to normal");
 });
@@ -150,10 +147,10 @@ test("a call that refuses or ends leaves the words open", async () => {
   await startQueuedEdit(message(), BOT, USER, steer);
   queuedEditHears(BOT, "and eggs. Send it.");
   await settle();
-  restoreTypedTextOnRefusal();
+  settleTypedText(promptId, "refused");
   assert.deepEqual([edit()?.phase, edit()?.text, edit()?.unsure], ["editing", "buy milk and eggs.", false]);
   void finishQueuedEdit(KEY);
-  useVoiceCallControls.setState({ controls: null });
+  settleTypedText(promptId, "unsure");
   assert.deepEqual([edit()?.phase, edit()?.text, edit()?.unsure], ["editing", "buy milk and eggs.", true]);
 });
 
@@ -166,14 +163,38 @@ test("speech in another bot's call, or another thread, is not taken", async () =
   assert.equal(edit()?.text, "buy milk");
 });
 
-test("backing out queues the original and keeps the changes in the message box", async () => {
-  await startQueuedEdit(message(), BOT, USER, steer);
+test("cancel restores the original text and files without merging into a waiting draft", async () => {
+  useChatUiStore.getState().setDraft(BOT, "separate draft");
+  await startQueuedEdit(message({ attachments: [photo] }), BOT, USER, steer);
   setQueuedEditText(KEY, "buy milk and eggs");
+  useQueuedEdits.getState().patch(KEY, { attachments: [] });
   keepOriginalQueued(KEY);
   await settle();
-  assert.deepEqual(sent.map((s) => s.text), ["buy milk"]);
-  assert.equal(getChatDraft(BOT), "and eggs");
+  assert.deepEqual(sent.map(s => [s.text, s.assets]), [["buy milk", ["asset-1"]]]);
+  assert.equal(getChatDraft(BOT), "separate draft");
   assert.equal(edit(), undefined);
+});
+
+test("an incomplete upload blocks send, and a refused sender keeps the edit", async () => {
+  await startQueuedEdit(message(), BOT, USER, steer);
+  useQueuedEdits.getState().patch(KEY, { uploadBlocked: true });
+  await finishQueuedEdit(KEY);
+  assert.equal(sent.length, 0);
+  useQueuedEdits.getState().patch(KEY, { uploadBlocked: false, attachments: [photo] });
+  registerQueuedEditSender(BOT, async () => false);
+  await finishQueuedEdit(KEY);
+  assert.equal(edit()?.phase, "editing");
+  assert.deepEqual(edit()?.attachments, [photo]);
+});
+
+test("a changed file set is not a retry of the same words", async () => {
+  await startQueuedEdit(message(), BOT, USER, steer);
+  sendResult = options => options.onNotSent("uncertain", false);
+  await finishQueuedEdit(KEY);
+  useQueuedEdits.getState().patch(KEY, { attachments: [photo] });
+  await finishQueuedEdit(KEY);
+  assert.notEqual(sent[0].id, sent[1].id);
+  assert.deepEqual(sent[1].assets, ["asset-1"]);
 });
 
 for (const [name, place, refusal] of [
@@ -186,10 +207,24 @@ for (const [name, place, refusal] of [
     const started = startQueuedEdit(message({ attachments: [photo] }), BOT, USER, place);
     queuedEditHears(BOT, "and eggs");
     await started;
-    assert.deepEqual(callSent, [{ text: "and eggs", attachments: false }]);
-    settleTypedTextAdmitted();
+    assert.deepEqual(callSent, [{ text: "and eggs", attachments: [] }]);
+    settleTypedText(promptId, "admitted");
     assert.equal(edit(), undefined);
     assert.ok(!calls.some((url) => url.includes("/history/")), "the original stays in the chat");
+  });
+  test(`already picked up (${name}): Cancel never queues newly added files`, async () => {
+    inCall();
+    answer = refusal;
+    const started = startQueuedEdit(message(), BOT, USER, place);
+    queuedEditHears(BOT, "follow up");
+    await started;
+    settleTypedText(promptId, "refused");
+    assert.equal(edit()?.phase, "editing");
+    useQueuedEdits.getState().patch(KEY, { attachments: [photo] });
+    keepOriginalQueued(KEY);
+    assert.equal(edit(), undefined);
+    assert.deepEqual(sent, []);
+    assert.equal(callSent.length, 1);
   });
   test(`already picked up (${name}) with nothing added sends nothing`, async () => {
     answer = refusal;

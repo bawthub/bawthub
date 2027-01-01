@@ -5,13 +5,17 @@ import { SwitchTrack } from "@/lib/ui/Switch";
 import type { UpdateChannel } from "@/lib/wire/settings";
 import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import clsx from "clsx";
+import { BackupKeyPanel } from "@/app/backupKey/BackupKeyPanel";
+import { BACKUP_KEY_ANCHOR, useBackupKey } from "@/app/backupKey/useBackupKey";
+import { useAdminCheck } from "@/lib/useIsAdmin";
 import AwayFromHomeLink from "../_components/AwayFromHomeLink";
 import AddressServiceNote from "../_components/AddressServiceNote";
 import PhoneAccessSetup from "../_components/PhoneAccessSetup";
 import SectionHeader from "../_components/SectionHeader";
 import LoadError from "../../_components/LoadError";
+import { BELOW_NAV, useHashScroll } from "../../_components/useHashScroll";
 import { useSaveSection } from "@/lib/ui/SaveBar";
 import { CopyLine } from "@/lib/ui/CopyLine";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
@@ -36,9 +40,9 @@ function errorText(err: unknown) {
   return failureText(err) ?? "Something went wrong.";
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
+function Card({ title, id, ref, children }: { title: string; id?: string; ref?: Ref<HTMLElement>; children: ReactNode }) {
   return (
-    <section className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+    <section id={id} ref={ref} className={clsx("rounded-xl border border-white/10 bg-white/[0.03] p-3", id && BELOW_NAV)}>
       <h2 className="mb-2 text-body font-semibold text-[var(--text-primary)]">{title}</h2>
       {children}
     </section>
@@ -310,6 +314,21 @@ function AutoCheckRow({ on, canManage, busy, onChange }: { on: boolean; canManag
   );
 }
 
+/** TASK-5096: saving the file that opens this install's backups, now or again. `settled`: nothing above it is still loading. */
+function RecoveryFileCard({ settled }: { settled: boolean }) {
+  const { isAdmin, checked } = useAdminCheck();
+  const query = useBackupKey(isAdmin && checked);
+  const section = useHashScroll(BACKUP_KEY_ANCHOR, settled && !query.isPending);
+  if (!isAdmin || !checked) return null;
+  return (
+    <Card title="Recovery file" id={BACKUP_KEY_ANCHOR} ref={section}>
+      <LoadError what="Recovery file details" kept="details" load={query} className="mb-3" />
+      {query.isPending ? <p className="text-caption text-white/50">Checking…</p> : null}
+      {query.data ? <BackupKeyPanel status={query.data} /> : null}
+    </Card>
+  );
+}
+
 export default function UpdatesPage() {
   const client = useQueryClient();
   const query = useUpdatesView();
@@ -469,6 +488,8 @@ export default function UpdatesPage() {
           </Card>
         </>
       ) : null}
+
+      <RecoveryFileCard settled={!query.isPending} />
     </div>
   );
 }

@@ -6,6 +6,8 @@
   container-name: home-shell;
   container-type: inline-size;
 }
+/* The page itself, for what a phone shows differently from a narrow column on a computer. */
+main.home-shell { container-name: home-shell home-page; }
 
 /* One ordered column, so a section with nothing to show leaves no gap. Not a
    grid that drops the row with :has(): when Coming up arrived after the page,
@@ -245,7 +247,11 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
   .home-look-at--preview .home-look-at__main .home-look-at__ask { display: none; }
   .home-look-at--preview .home-look-at__main { display: block; }
   .home-look-at--preview .home-look-at__main .home-look-at__subject { display: inline; font-weight: 500; }
+}
 
+/* TASK-5089: Task activity is one line per task in every column, however narrow. Only a
+   phone-width page has the three-line rows. */
+@container home-page (min-width: 440px) {
   .home-task-activity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
   .home-task-activity > * { grid-column: 1 / -1; }
   .home-task-activity__head { display: contents; }
@@ -256,15 +262,22 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
   .home-task-activity__row { padding-block: 0; }
   .home-task-activity__line { grid-template-columns: 95px minmax(0, 1fr) auto; min-height: 44px; }
   .home-task-activity__line > * { grid-row: 1; justify-self: start; }
-  .home-task-activity__name { grid-column: 2; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .home-task-activity__name { grid-column: 2; max-width: 100%; }
   .home-task-activity__meta { grid-column: 3; }
   .home-task-activity__time,
   .home-task-activity__summary { display: none; }
+
+  /* The title and counts keep one line in a narrow column: the gaps and the word Board give way. */
+  @container home-shell (max-width: 479px) {
+    .home-task-activity > .home-task-activity__lanes { gap: 2px; padding-inline: 8px; }
+    .home-task-activity__board { min-width: 44px; justify-content: center; }
+    .home-task-activity__board > span { position: absolute; clip-path: inset(50%); }
+  }
 }
 
 /* TASK-4712: Home as the person arranged it, and the editor on top of it. Each
-   section is a home-shell of its own, so it fits its own width; beside another, or
-   for Task activity's one-line rows, it is a home-column too. */
+   section is a home-shell of its own, so it fits its own width; beside another it
+   is a home-column too. */
 .home-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px; }
 .home-grid--wide { gap: 12px; }
 /* Two columns that stack on their own, so a long section leaves no hole beside it. */
@@ -272,8 +285,7 @@ a.home-look-at__main::after { content: ""; position: absolute; inset: 0; border-
 .home-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; border-radius: 16px; }
 .home-stack--hot { background: rgba(103, 232, 249, 0.043); outline: 1px dashed rgba(103, 232, 249, 0.47); outline-offset: 3px; }
 .home-unit { container: home-shell / inline-size; position: relative; min-width: 0; border-radius: 16px; }
-.home-unit--half,
-.home-unit--full[data-home-widget="taskActivity"] { container-name: home-shell home-column; }
+.home-unit--half { container-name: home-shell home-column; }
 .home-unit .home-content-grid__needs { max-width: none; padding: 0; }
 
 /* Limits across the page: cards side by side, each company as wide as its number of cards asks. */

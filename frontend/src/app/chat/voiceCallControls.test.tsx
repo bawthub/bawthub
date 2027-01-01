@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CallSettingRows } from "./callSettings";
 import { ComposerCallButtonView } from "./ComposerCallButton";
-import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, routeTypedTextToCall, settleStartRequestInCall, settleTypedText, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const base: VoiceCallControls = {
   inCall: true,
@@ -126,20 +126,36 @@ test("typed text joins a live call only for the call's bot", () => {
   assert.deepEqual(sent, ["hi"]);
 });
 
-test("typed call text: archived thread sends normally; refused text returns to the composer", () => {
+test("typed call text: archived thread sends normally; each text gets its own answer, once", () => {
   const store = useVoiceCallControls.getState();
-  store.setControls({ ...base });
+  const sent: { attachments?: boolean | string[]; promptId?: string }[] = [];
+  const session = (callSession: string | null) => store.setControls({ ...base, callSession, sendText: (_t, o) => { sent.push(o!); return true; } });
+  session("s1");
   assert.equal(routeTypedTextToCall("sample-bot", "old thread", { sessionId: "archived-1" }), false);
-  const restored: string[] = [];
-  assert.equal(routeTypedTextToCall("sample-bot", "busy", { restore: (t) => restored.push(t) }), true);
-  restoreTypedTextOnRefusal();
-  restoreTypedTextOnRefusal();
-  assert.deepEqual(restored, ["busy"], "restored once");
-  assert.equal(routeTypedTextToCall("sample-bot", "ok", { restore: (t) => restored.push(t) }), true);
-  settleTypedTextAdmitted();
-  restoreTypedTextOnRefusal();
-  assert.deepEqual(restored, ["busy"], "admitted text is not restored");
+  const heard: string[] = [];
+  const type = (text: string, assetIds?: string[]) => {
+    assert.equal(routeTypedTextToCall("sample-bot", text, {
+      assetIds, restore: (t) => heard.push(`back ${t}`), admitted: () => heard.push(`in ${text}`), unsure: () => heard.push(`unsure ${text}`),
+    }), true);
+    return sent.at(-1)!.promptId!;
+  };
+  const one = type("one", ["asset-1"]);
+  const two = type("two");
+  assert.deepEqual(sent.map((s) => s.attachments), [["asset-1"], []], "each takes its own attachments, never the box's");
+  settleTypedText(two, "admitted");
+  assert.deepEqual(heard, ["in two"], "a later text doesn't answer for an earlier one");
+  assert.equal(settleTypedText(one, "refused"), true);
+  assert.equal(settleTypedText(one, "refused"), false);
+  assert.deepEqual(heard, ["in two", "back one"]);
+
+  type("three");
+  session("s1");
+  assert.equal(heard.length, 2, "still the same call");
+  session("s2");
+  assert.equal(heard.at(-1), "unsure three", "the call redialled");
+  type("four");
   store.setControls(null);
+  assert.equal(heard.at(-1), "unsure four", "the call ended");
 });
 
 /* TASK-2428 parity: the caller's words show while they speak, then clear. */

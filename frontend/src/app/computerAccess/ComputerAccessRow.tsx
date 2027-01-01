@@ -40,7 +40,7 @@ export default function ComputerAccessRow({ canTurnOff = false, notNow = false, 
     : kind === "legacy" ? `All bots can sign in to ${target}, to ${CAN}. No approval was recorded.`
     : kind === "on" ? `All bots can sign in to ${target}, to ${CAN}.`
     : who ? `${who} ${many ? "need" : "needs"} access to ${target}. Without it, bots ${CANNOT}.`
-    : kind === "fresh" ? `Optional. Lets bots sign in to ${target}, to ${CAN}. Chat, calls and web search work without it.`
+    : kind === "fresh" ? `Optional, but recommended. Lets bots sign in to ${target}, to ${CAN}. Many tasks need it.`
     : `Bots don’t have access to ${target}, so they ${CANNOT}. Chat, calls and web search still work.`;
   const mine = waiting.filter((request) => request.mine).map((request) => request.turnId);
   const putOff = async () => {

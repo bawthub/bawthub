@@ -19,6 +19,10 @@ from cpu_stt_service.runtime import MODEL_NAME, MODEL_SHA256, CpuRuntime
 
 logger = logging.getLogger(__name__)
 
+# How long a clip waits for the one being read (TASK-5085). Longer than on a GPU:
+# a read takes up to about 1.5 s here, and callers give up after 4 s.
+BUSY_WAIT_SEC = 2.0
+
 
 async def run_cpu[T](function: Callable[..., T], *args: Any) -> T:
     """Do not release the slot while cancelled native inference still runs."""
@@ -33,6 +37,7 @@ async def run_cpu[T](function: Callable[..., T], *args: Any) -> T:
 def create_app(
     runtime: CpuRuntime | None = None,
     reader: final_pass.FinalReader | None = None,
+    busy_wait_sec: float = BUSY_WAIT_SEC,
 ) -> FastAPI:
     fetch = runtime is None
     runtime = runtime or CpuRuntime(
@@ -46,7 +51,7 @@ def create_app(
             threads=int(os.environ.get("CPU_STT_FINAL_THREADS", "4")),
         )
     slot = asyncio.Lock()
-    rereading = False
+    rereading = asyncio.Lock()
 
     async def load_reader() -> None:
         assert reader is not None
@@ -117,16 +122,15 @@ def create_app(
         the GPU Whisper service): MessagePack ``{"audio": <float32 LE 24 kHz
         mono>, "prompt": <str>}`` -> ``{"words": [{"text", "start", "end"}]}``.
         """
-        nonlocal rereading
         if reader is None or reader.model is None or reader.error:
             return JSONResponse(
                 {"error": "Whisper re-read unavailable"}, status_code=503
             )
-        # Callers give up within seconds, so a second request is refused, not queued.
-        if rereading:
+        try:
+            await asyncio.wait_for(rereading.acquire(), busy_wait_sec)
+        except TimeoutError:
             return JSONResponse({"error": "Whisper re-read busy"}, status_code=503)
         limit_bytes = final_pass.MAX_FINAL_SAMPLES * 4 + 64 * 1024
-        rereading = True
         try:
             body = b""
             async for chunk in request.stream():
@@ -157,7 +161,7 @@ def create_app(
             )
             return JSONResponse({"words": words})
         finally:
-            rereading = False
+            rereading.release()
 
     @app.websocket("/api/asr-streaming")
     async def recognize(websocket: WebSocket):

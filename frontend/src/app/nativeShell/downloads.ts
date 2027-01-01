@@ -16,7 +16,7 @@ export function canDownload(): boolean {
   return shellHas("download") || canShareDownloads();
 }
 
-function dispositionName(header: string | null): string | undefined {
+export function dispositionName(header: string | null): string | undefined {
   const encoded = header?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
   if (encoded) {
     try { return decodeURIComponent(encoded); } catch { /* use the plain name */ }
@@ -46,6 +46,36 @@ async function download(href: string, linkName: string): Promise<void> {
   } catch {
     notify.error("Couldn't get that file. Try again.", { source: "download", dedupeKey: "share-download" });
   }
+}
+
+/**
+ * Saves a file already in the page's memory, on any device. False when the
+ * person closed the phone's share sheet; throws when it couldn't be saved. A
+ * browser doesn't say how its download went, so true there means it was started.
+ */
+export async function saveBlob(blob: Blob, name: string): Promise<boolean> {
+  if (inNativeShell()) {
+    await shellInfo(); // so shellHas() can answer
+    if (shellHas("download")) {
+      await shellCall("download", { name, type: blob.type || undefined, data: await base64(blob) });
+      return true;
+    }
+    if (!canShareDownloads()) throw new Error("This version of the app can't save files. Update it, or open BawtHub in a browser.");
+    try {
+      await navigator.share({ files: [new File([blob], name, { type: blob.type })] });
+      return true;
+    } catch (error) {
+      if ((error as { name?: string } | null)?.name === "AbortError") return false;
+      throw new Error("The phone couldn't save the file. Try again.", { cause: error });
+    }
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.click();
+  // The browser reads it just after the click.
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  return true;
 }
 
 async function base64(blob: Blob): Promise<string> {

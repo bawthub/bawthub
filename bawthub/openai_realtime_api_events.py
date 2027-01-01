@@ -140,9 +140,11 @@ class InputAudioBufferAppend(BaseEvent[Literal["input_audio_buffer.append"]]):
 
 class BawtHubTextPrompt(BaseEvent[Literal["bawthub.text_prompt"]]):
     text: str
-    # TASK-3867: False for text typed without attachments, so it leaves the
-    # caller's box alone.
-    attachments: bool = True
+    # TASK-3867: True takes what is in the caller's box, False leaves it alone.
+    # TASK-4902: a list is the stored assets this text goes with, and only those.
+    attachments: bool | list[str] = True
+    # The page's name for it, answered by ``bawthub.prompt_settled``.
+    prompt_id: str = ""
 
 
 class BawtHubAttachment(BaseEvent[Literal["bawthub.attachment"]]):
@@ -273,7 +275,8 @@ class BawtHubVoiceNotice(BaseEvent[Literal["bawthub.voice_notice"]]):
     # or HTTP 429/503 on the request itself), so the client puts them back in
     # the message box. Queued, accepted or uncertain outcomes stay False.
     refused: bool = False
-    # With ``refused``: those words, for a turn that was spoken.
+    # With ``refused``: those words, without any typed ones the page was already
+    # told of by ``bawthub.prompt_settled``.
     unsent_text: str = ""
     # TASK-4301: no answer is coming, so the page plays a tone as well.
     failed: bool = False
@@ -361,6 +364,21 @@ class BawtHubAttachmentsSent(BaseEvent[Literal["bawthub.attachments_sent"]]):
     unsent: list[str]
     rejected: list[str] = []
     user_message_id: str
+    text: str
+
+
+PromptOutcome = Literal["admitted", "refused", "unsure"]
+
+
+class BawtHubPromptSettled(BaseEvent[Literal["bawthub.prompt_settled"]]):
+    """TASK-4902: what became of one ``bawthub.text_prompt``.
+
+    ``admitted``: llm-bawt has it. ``refused``: it never got in. ``unsure``: it
+    went out and nothing said which. The page keeps ``text`` for the last two.
+    """
+
+    prompt_id: str
+    outcome: PromptOutcome
     text: str
 
 
@@ -454,6 +472,7 @@ ServerEvent = Union[
     BawtHubVoiceNotice,
     BawtHubAttachmentsClaimed,
     BawtHubAttachmentsSent,
+    BawtHubPromptSettled,
     BawtHubCallSwitchPrepare,
     BawtHubCallSwitched,
     BawtHubCallSwitchRefused,

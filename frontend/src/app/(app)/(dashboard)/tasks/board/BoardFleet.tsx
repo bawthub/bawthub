@@ -20,6 +20,7 @@ import { BotBadge } from "@/app/chat/BotBadge";
 import { BotRelayPulse } from "@/app/notifications/BotRelayPulse";
 import { getPalette, type BotColorMap, type BotColorPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
+import { useRowInUse, useRowSlide } from "@/lib/rowMotion";
 import { SideArrows } from "@/lib/ui/SideArrows";
 import type { BotRecord } from "@/lib/useBots";
 import { useSteadyOrder } from "@/lib/useSteadyOrder";
@@ -54,10 +55,14 @@ export function BoardFleet({
       || (assigned.get(b.slug) ?? 0) - (assigned.get(a.slug) ?? 0)
       || a.name.localeCompare(b.name),
   );
-  // TASK-3518: pills keep their place while the board is open, so turn
-  // starts and ends don't reshuffle them; the status dot shows who's working.
-  const ordered = useSteadyOrder(liveOrder, (bot) => bot.slug, !activityLoading && executing !== null);
+  // Pills keep their place while the board is open (TASK-3518), except that an
+  // agent that starts working moves up to the others at work (TASK-4883).
+  const { inUse, watch } = useRowInUse();
+  const ordered = useSteadyOrder(liveOrder, (bot) => bot.slug, {
+    ready: !activityLoading && executing !== null, working: active, hold: inUse,
+  });
   const row = useRef<HTMLUListElement>(null);
+  useRowSlide(row);
   if (bots.length === 0) return null;
 
   return (
@@ -66,7 +71,7 @@ export function BoardFleet({
         Fleet · {activityLoading ? "Checking activity…" : executing === null ? "Activity unavailable" : `${count} executing`}
       </p>
       <div className="relative">
-        <ul ref={row} aria-label="Agent fleet, filter by owner" className="flex shrink-0 gap-1 overflow-x-auto overscroll-x-contain pb-1 scrollbar-hide touch-pan-x pointer-fine:scroll-px-8 pointer-fine:[mask-image:var(--side-fade)]">
+        <ul ref={row} {...watch} aria-label="Agent fleet, filter by owner" className="flex shrink-0 gap-1 overflow-x-auto overscroll-x-contain pb-1 scrollbar-hide touch-pan-x pointer-fine:scroll-px-8 pointer-fine:[mask-image:var(--side-fade)]">
           {ordered.map((bot) => (
             <li key={bot.slug} className="shrink-0">
               <FleetCard

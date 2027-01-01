@@ -867,7 +867,11 @@ separate, irreversible step to take only after a recorded backup.
    `LLM_BAWT_SECRET_KEY` (adopted from the app-config volume when an earlier
    app start generated one, otherwise generated; a disagreeing key refuses to
    start because it would orphan stored credentials) and
-   `BRIDGE_CLAUDE_TOKEN_SECRET` (shared by app and agent bridge). The access
+   `BRIDGE_CLAUDE_TOKEN_SECRET` (shared by app and agent bridge). The bridge and
+   the houses get the second one as a file only root can read, never in their
+   environment, where a bot could see it. They start as root to read it, then
+   run as `bridge`, so run anything inside them with `docker exec -u bridge`.
+   The access
    choice (`.access`) and, on a new install, the generated local DB password
    (`.postgres-password`) are recorded there first, right after Compose
    validation. Then start only local PostgreSQL (external DBs are

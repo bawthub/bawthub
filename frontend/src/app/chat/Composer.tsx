@@ -6,7 +6,7 @@ import ComposerStopButton from "./ComposerStopButton";
 import { emitAppEvent } from "@/lib/appEvents";
 import { blurActiveTouchInput } from "./composerTouch";
 import ComposerClearButton from "./ComposerClearButton";
-import { useTextareaFallbackResize } from "./useTextareaFallbackResize";
+import { QueuedEditBar } from "./QueuedEditBar";
 import ComposerNewChatButton from "./ComposerNewChatButton";
 import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
 import BotDropdown from "../BotDropdown";
@@ -44,7 +44,8 @@ import { recipientOptionId } from "./directMessage/RecipientMenu";
 import { useChatStore, type Message } from "./useChatStore";
 import { useTurnActive } from "./turns/useTurnActive";
 import { selectBotStopping, useStopRequests, type StopProvenance } from "./turns/stopTurn";
-import { getChatDraft, useChatDraft } from "./useChatUiStore";
+import { useQueuedComposer } from "./useQueuedComposer";
+import { useQueuedEditAttachments } from "./useQueuedEditAttachments";
 import { useTouchComposerResizeFollow } from "./useTouchComposerResizeFollow";
 import { useContinuitySetting } from "./settings/useContinuitySetting";
 import type { useImageAttachments } from "./useImageAttachments";
@@ -199,10 +200,10 @@ function Composer(props: ComposerProps): React.ReactElement {
     fileInputRef,
     composerActionsRef,
     statusPopupRef,
-    imageAttach,
+    imageAttach: ordinaryAttachments,
     composerActionsOpen,
     setComposerActionsOpen,
-    handleSend,
+    handleSend: ordinarySend,
     submitMode,
     onNewThread,
     handleAbortAgent,
@@ -219,8 +220,10 @@ function Composer(props: ComposerProps): React.ReactElement {
 
   // Draft subscription — deliberately HERE and not in ChatUI (see header
   // comment). Keystrokes re-render only this memoized subtree.
-  const draftKey = laneKey(selectedBot, side?.lane ?? "main", sessionId);
-  const [inputValue, setInputValue] = useChatDraft(draftKey);
+  const { draftKey, inputValue, setInputValue, handleSend, edit, cancel, readDraft } = useQueuedComposer(
+    selectedBot, selectedUser, sessionId, laneKey(selectedBot, side?.lane ?? "main", sessionId), onSide, textareaRef, ordinarySend,
+  );
+  const imageAttach = useQueuedEditAttachments(edit, ordinaryAttachments, isPrivate);
   const continuity = useContinuitySetting(selectedBot);
   // `/msg` / `/m` (TASK-1524) takes precedence over custom slash commands.
   const dm = useDirectMessage({
@@ -254,22 +257,18 @@ function Composer(props: ComposerProps): React.ReactElement {
     hasCalls: showCallControls, callBlocked, inCall: callActive || !!call, hasVoice: showStreamingVoiceButton,
     openConversations: threadSwitcher.show, openPersonas: openPersonaSwitcher, startPrivateChat,
     handleSend, flushContinuity: continuity.flushWrite,
-    draftKey, setDraft: setInputValue, textareaRef, elementRef: columnRef,
+    draftKey, readDraft, setDraft: setInputValue, textareaRef, elementRef: columnRef,
   });
   const slashMenu = useComposerSlash({
-    chat: actions, draftKey, inputValue, setInputValue, readDraft: () => getChatDraft(draftKey), textareaRef, handleSend, dmActive: dm.active,
+    chat: actions, draftKey, inputValue, setInputValue, readDraft, textareaRef, handleSend, dmActive: dm.active,
   });
   const { visible: slashVisible, submitRow: slashRow, runSlashCommand } = slashMenu;
   // An app action still runs while this chat can't take a message.
   const submitBlocked = dm.active || slashRow?.cmd.actionId ? null : sendBlocked;
 
-  const resizeTextarea = useTextareaFallbackResize(textareaRef);
-
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    // TASK-2965: never rewrite the draft while typing; a mid-composition value
-    // change resets the keyboard's suggestions. Send converts emoticons.
+    // TASK-2965: keep IME composition intact until send.
     setInputValue(e.target.value);
-    resizeTextarea();
     slashMenu.onDraftEdited();
     dm.onDraftEdited();
   };
@@ -280,8 +279,6 @@ function Composer(props: ComposerProps): React.ReactElement {
   useComposerPresenceReport(showCallControls ? selectedBot : null, columnRef);
   useBotInUse(selectedBot);
 
-  // Reset textarea height when the draft is cleared (after send / bot switch).
-  useEffect(() => { if (!inputValue) resizeTextarea(); }, [inputValue, resizeTextarea]);
 
   useTouchComposerResizeFollow({ isTouchDevice, textareaRef, onResize: onUserTyping });
 
@@ -450,6 +447,7 @@ function Composer(props: ComposerProps): React.ReactElement {
       <div ref={columnRef} data-composer-column className={`group/composer-column relative ${fullWidth ? "w-full" : "max-w-3xl mx-auto"}`}>
         {call && <div data-call-glow={call.light} aria-hidden="true" />}
         {call && <CallBotColor bot={selectedBot} target={columnRef} />}
+        {edit && <QueuedEditBar cancel={cancel} unsure={edit.unsure} />}
         <DirectMessageBar dm={dm} />
         {props.sideStrip}
         {/* The bar docked above the panel: changed files and agents at the

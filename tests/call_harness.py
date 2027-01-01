@@ -298,6 +298,10 @@ class Call:
     def rest(self, seconds: float) -> None:
         self._mic.extend([_QUIET] * round(seconds * SAMPLE_RATE / SAMPLES_PER_FRAME))
 
+    def stop_talking(self) -> None:
+        """Leave the rest of what was queued unsaid."""
+        self._mic.clear()
+
     def unsaid_frames(self) -> int:
         """How much of what was queued the microphone has yet to send."""
         return len(self._mic)

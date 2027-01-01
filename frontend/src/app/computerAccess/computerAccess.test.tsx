@@ -114,7 +114,7 @@ test("each system says what access really gives, on any device", () => {
 
 test("a new install is not set up, and only the popup's Allow turns access on", async (t) => {
   const view = await mount(t, await row());
-  assert.match(view.page(), /Not set up.*Optional\. Lets bots sign in to home-server as alex, to work on files, run programs and fix BawtHub there\. Chat, calls and web search work without it/);
+  assert.match(view.page(), /Not set up.*Optional, but recommended\. Lets bots sign in to home-server as alex, to work on files, run programs and fix BawtHub there\. Many tasks need it/);
   assert.ok(view.popup() === null, "nobody asked, so nothing comes up");
   await view.press("Authorize");
   assert.match(view.asked(), /Let all bots sign in to home-server as alex\?Access stays on until you turn it off/);
@@ -139,8 +139,8 @@ test("a new install is not set up, and only the popup's Allow turns access on", 
 });
 
 for (const [start, press, says, last] of [
-  [{}, "Authorize", /With access, bots can:.*Without it, they can’t do any of that/, "The risk: "],
-  [{ allowed: true, asked: true }, "Review access", /With access, bots can:.*Without it, they can’t do any of that/, "The risk: "],
+  [{}, "Authorize", /With access, bots can:.*BawtHub is built to run with this on/, "The risk: "],
+  [{ allowed: true, asked: true }, "Review access", /With access, bots can:.*BawtHub is built to run with this on/, "The risk: "],
   [{ allowed: true, decided: true }, "Turn off", /Bots will no longer be able to:/, "Earlier changes"],
 ] as const) {
   test(`“${press}” says what is lost without access, and what isn't, before the risk`, async (t) => {

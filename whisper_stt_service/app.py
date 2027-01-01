@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 GPU_RETRY_SEC = 30.0
 GPU_LOST_CHECK_SEC = 30.0
+# How long a clip waits for the one being read (TASK-5085). Callers give up
+# within 2 s and a read takes about 0.2 s; past this, they keep their live words.
+BUSY_WAIT_SEC = 0.5
 
 
 async def run_blocking[T](function: Callable[..., T], *args: Any) -> T:
@@ -105,6 +108,7 @@ def create_app(
     runtime: WhisperRuntime | None = None,
     max_sessions: int | None = None,
     card_lost: Callable[[], bool] = gpu_lost,
+    busy_wait_sec: float = BUSY_WAIT_SEC,
 ) -> FastAPI:
     fetch = runtime is None
     runtime = runtime or WhisperRuntime(
@@ -113,7 +117,7 @@ def create_app(
     )
     limit = max_sessions or int(os.environ.get("WHISPER_MAX_SESSIONS", "4"))
     active = 0
-    transcribing = False
+    transcribing = asyncio.Lock()
     lost, lost_read_at = False, float("-inf")
 
     @asynccontextmanager
@@ -170,18 +174,16 @@ def create_app(
         "prompt": <str>}``. Reply: ``{"words": [{"text", "start", "end"}]}``
         with times in seconds from the start of the clip.
         """
-        nonlocal transcribing
         if runtime.model is None or runtime.error:
             return JSONResponse({"error": "Whisper STT unavailable"}, status_code=503)
-        # Callers give up within seconds, so a second request never queues
-        # behind the first: it is refused and the caller keeps its words.
-        if transcribing:
+        try:
+            await asyncio.wait_for(transcribing.acquire(), busy_wait_sec)
+        except TimeoutError:
             return JSONResponse({"error": "Whisper STT busy"}, status_code=503)
-        transcribing = True
         try:
             return await _transcribe(request)
         finally:
-            transcribing = False
+            transcribing.release()
 
     async def _transcribe(request: Request) -> JSONResponse:
         limit_bytes = MAX_FINAL_SAMPLES * 4 + 64 * 1024

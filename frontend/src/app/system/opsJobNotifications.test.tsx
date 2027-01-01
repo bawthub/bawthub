@@ -160,7 +160,7 @@ test("strip: a restart held for a live call says so and counts as waiting", () =
   const rows = opsStripRows(jobs, null);
   assert.deepEqual(rows.map((row) => [row.tone, row.waitingFor, row.phase]),
     [["waiting", "call", "waiting for a call to end"], ["waiting", "call", "waiting for a call to end"]]);
-  assert.match(text(stripHtml([jobs[0]])), /waiting for a call to end/);
+  assert.match(text(stripHtml([jobs[0]])), /Waiting for a call to end/);
   // Once it dispatches, the old reason no longer applies.
   assert.equal(operationPhase({ ...jobs[0], state: "running" }), "restarting");
 });

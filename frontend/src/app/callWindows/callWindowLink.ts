@@ -12,14 +12,14 @@
  */
 import {
   SPEAKER_NOT_SAVED,
-  restoreTypedTextOnRefusal,
   setCallStarter,
-  settleTypedTextAdmitted,
+  settleTypedText,
   refuseSwitch,
   START_FROM_CALL_WINDOW,
   trackTypedText,
   useVoiceCallControls,
   type PendingSubmit,
+  type TypedTextOutcome,
   type VoiceCallControls,
 } from "../voiceCallControls";
 import type { Speaker } from "@/lib/wire/voice";
@@ -213,9 +213,9 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
         command("send_now");
         return true;
       },
-      sendText: (text, { attachments = true } = {}) => {
+      sendText: (text, { attachments = true, promptId } = {}) => {
         if (!running || !text.trim()) return false;
-        send({ type: "command", name: "send_text", value: text, attachments });
+        send({ type: "command", name: "send_text", value: text, attachments, promptId });
         return true;
       },
       callSession: running ? state.callSession ?? null : null,
@@ -372,9 +372,13 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
       case "attachment": c.sendAttachment?.(msg.value as CallAttachmentReport); break;
       case "send_text": {
         const text = String(msg.value ?? "");
-        const refused = () => send({ type: "typed", admitted: false });
-        if (!c.callBot || !c.sendText(text, { attachments: msg.attachments !== false })) { refused(); break; }
-        trackTypedText({ botId: c.callBot, text, restore: refused, admitted: () => send({ type: "typed", admitted: true }) });
+        const attachments = Array.isArray(msg.attachments) ? msg.attachments.map(String) : msg.attachments !== false;
+        const promptId = typeof msg.promptId === "string" ? msg.promptId : undefined;
+        const tell = (outcome: TypedTextOutcome) => () => { send({ type: "typed", promptId, outcome }); };
+        const sent = !!c.callBot && c.sendText(text, { attachments, promptId });
+        if (!promptId) break;
+        if (sent) trackTypedText(promptId, { text, restore: tell("refused"), admitted: tell("admitted"), unsure: tell("unsure") });
+        else tell("refused")();
         break;
       }
     }
@@ -488,8 +492,7 @@ export function createCallWindowLink({ avatar, send, chooseBot, callMoved, notic
         if (role === "watching") emitCallAttachmentEvent(msg.event as CallAttachmentEvent);
         break;
       case "typed":
-        if (msg.admitted) settleTypedTextAdmitted();
-        else restoreTypedTextOnRefusal();
+        settleTypedText(String(msg.promptId), msg.outcome as TypedTextOutcome);
         break;
       case "idle":
         stopWatching();

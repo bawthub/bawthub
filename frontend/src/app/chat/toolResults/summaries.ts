@@ -24,6 +24,7 @@ import { monitorsSummary, notificationsSummary, notifySummary } from "./alertRes
 import { compactSummary, forwardSummary, routeSummary } from "./relayResults";
 import { toolSearchSummary } from "./toolSearchResults";
 import { cutTaskReadSummary, taskBoardSummary, taskListSummary, taskReadSummary } from "./taskResults";
+import { readPictures } from "./readPictures";
 import { isWorkingMemoryWriteName, workingMemorySummary, workingMemoryWriteSummary } from "./workingMemoryResults";
 import { stepWriteSummary, taskWriteSummary } from "./taskWriteResults";
 import { taskReviewSummary } from "./taskReviewResults";
@@ -55,8 +56,11 @@ export interface ToolResultSummaryEntry {
   bodyAlwaysShown?: boolean;
   /** For a tool that returns pictures: whether this card holds nothing else, so
    * it needs less room than a text card. */
-  pictures?(call: ToolActivityCall): boolean;
+  pictures?(call: ToolActivityCall): HoldsPictures;
 }
+
+/** `unsure`: the call is still being written and doesn't say yet. */
+export type HoldsPictures = boolean | "unsure";
 
 export const TOOL_RESULT_ENTRIES = [
   { id: "context_recall", matches: isRecallToolName, summarize: recallHeaderSummary },
@@ -128,15 +132,19 @@ export function findToolResultEntry(name: string): (typeof TOOL_RESULT_ENTRIES)[
   return TOOL_RESULT_ENTRIES.find((entry) => entry.matches(name));
 }
 
-/** Whether a tool's cards can be nothing but pictures. */
-export function returnsPictures(name: string): boolean {
+/** Read (and Codex's `image_view`) has a native body, so no entry here. */
+function picturesTrait(name: string): ToolResultSummaryEntry["pictures"] {
   const entry: ToolResultSummaryEntry | undefined = findToolResultEntry(name);
-  return !!entry?.pictures;
+  return entry?.pictures ?? (normalizeToolName(name) === "Read" ? readPictures : undefined);
 }
 
-export function holdsOnlyPictures(call: ToolActivityCall): boolean {
-  const entry: ToolResultSummaryEntry | undefined = findToolResultEntry(call.name);
-  return entry?.pictures?.(call) ?? false;
+/** Whether a tool's cards can be nothing but pictures. */
+export function returnsPictures(name: string): boolean {
+  return !!picturesTrait(name);
+}
+
+export function holdsOnlyPictures(call: ToolActivityCall): HoldsPictures {
+  return picturesTrait(call.name)?.(call) ?? false;
 }
 
 /** Header line from the tool's result, or null when no renderer applies or

@@ -5,12 +5,13 @@ import { useSteadyOrder } from "@/lib/useSteadyOrder";
 import { useHomeBotOrder } from "./useHomeBotOrder";
 
 /**
- * Home's bot row. Tiles keep their place while someone looks at the page
- * (TASK-3518) and are sorted once per visit: when both the recent activity and
- * the running turns have been read (TASK-4883). Until then the row holds the
- * order it had last time. Coming back to a hidden page is a new visit.
+ * Home's bot row. It is sorted once per visit, when both the recent activity
+ * and the running turns have been read (TASK-4883); until then it holds the
+ * order it had last time. Coming back to a hidden page is a new visit. During a
+ * visit tiles keep their place (TASK-3518), except that a bot that starts
+ * working moves up behind the pins. `inUse` holds that move back.
  */
-export function useHomeRowOrder() {
+export function useHomeRowOrder(inUse = false) {
   const home = useHomeBotOrder();
   const turnsReadAt = useRunningTurnsKnown((state) => state.readAt);
   // `after`: the visit counts only reads that arrived later than this.
@@ -26,6 +27,12 @@ export function useHomeRowOrder() {
   const current = !home.isLoading && Math.min(home.activityReadAt, turnsReadAt) > visit.after;
   if (current && sortedVisit !== visit.id) setSortedVisit(visit.id);
 
-  const sortedBots = useSteadyOrder(home.sortedBots, (bot) => bot.slug, !home.isLoading, `${sortedVisit}:${home.pins.join(",")}`);
+  const sortedBots = useSteadyOrder(home.sortedBots, (bot) => bot.slug, {
+    ready: !home.isLoading,
+    working: home.busyIds,
+    pinned: home.pins,
+    hold: inUse || !current,
+    resetKey: `${sortedVisit}:${home.pins.join(",")}`,
+  });
   return { ...home, sortedBots };
 }

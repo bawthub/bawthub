@@ -164,9 +164,11 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
   return () => (made ??= make());
 }
 
-/** Whether any device of this user's can ring for a call. */
-export const canRing = async (userId: string): Promise<boolean> =>
-  (await prisma.webPushSubscription.count({ where: { entityId: userId, rings: true } })) > 0;
+/** Whether this user has a device with notifications on, and one that can ring for a call. */
+export async function pushReach(userId: string): Promise<{ hasDevice: boolean; canRing: boolean }> {
+  const devices = await prisma.webPushSubscription.findMany({ where: { entityId: userId }, select: { rings: true } });
+  return { hasDevice: devices.length > 0, canRing: devices.some((device) => device.rings) };
+}
 
 /** Push one message to every enabled device of the given users. */
 export async function pushToUsers(

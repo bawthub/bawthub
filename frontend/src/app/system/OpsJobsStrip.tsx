@@ -11,6 +11,7 @@ import { SystemRestartRows } from "./SystemRestartRow";
 import { OPS_STRIP_OFFSET_VAR, opsJobFacts, opsRowElapsed, opsStripCounts, sentence, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
 import { keepReadingPosition } from "./keepReadingPosition";
 import { OpsJobsOverview } from "./OpsJobsOverview";
+import { CallWaitChip, useCallWaitText } from "./CallWaitChip";
 import { useOpsRequester } from "./useOpsRequester";
 import { TaskLink } from "@/app/tasks/TaskLink";
 
@@ -96,7 +97,11 @@ function JobsHeader({ rows, locks, now, expanded, listId, onToggle }: {
         ["failed", counts.failed, "failed"], ["passed", counts.passed, "done"],
       ] as const).filter(([, count]) => count > 0).map(([part, count, word]) => [part, `${count} ${word}`]);
   const total = `${rows.length} job${single ? "" : "s"}`;
-  const summary = parts.map(([, text]) => text).join(" · ");
+  // TASK-5102: a job held by a live call says so in a chip that never gives way.
+  // Open, the job's own row carries it.
+  const forCall = !expanded && rows.some((row) => row.waitingFor === "call");
+  const callWait = useCallWaitText();
+  const summary = [...(single && forCall ? [] : parts.map(([, text]) => text)), ...(forCall ? [callWait] : [])].join(" · ");
   const names = rows.map((row) => row.label).join(", ");
   return (
     <div
@@ -117,12 +122,14 @@ function JobsHeader({ rows, locks, now, expanded, listId, onToggle }: {
           <span className={`shrink-0 ${locks ? "text-[#ffe066]" : "text-[#9de7d2]"}`}>1 job<span className="hidden @min-[336px]:inline"> running</span></span>
         ) : (
           <>
-            <strong className="hidden shrink-0 font-medium @min-[600px]:inline">{total}</strong>
-            <span className="shrink-0">
+            <strong className={`shrink-0 font-medium @min-[600px]:inline hidden ${forCall && !single ? "@min-[336px]:inline" : ""}`}>{total}</strong>
+            {/* On a phone the chip takes the counts' place; the total stays. */}
+            {!(single && forCall) && <span className={`shrink-0 ${forCall ? "hidden @min-[600px]:inline" : ""}`}>
               {parts.map(([part, text], index) => (
                 <Fragment key={part}>{index > 0 && " · "}<span className={part !== "running" ? toneText[part] : locks ? "text-[#ffe066]" : "text-[#b8dacf]"}>{text}</span></Fragment>
               ))}
-            </span>
+            </span>}
+            {forCall && <CallWaitChip />}
           </>
         )}
         {!expanded && <OpsJobsOverview rows={rows} now={now} />}
@@ -152,7 +159,7 @@ function JobsList({ id, rows, now }: { id: string; rows: readonly OpsStripRow[];
         const { repo, what, suite, meta } = opsJobFacts(row);
         const phase = PLAIN_PHASES.has(row.phase) ? null : sentence(row.phase);
         const started = row.job.submitted_at && `${row.waitingFor ? "Queued" : "Started"} ${new Date(row.job.submitted_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-        const facts = [phase ?? suite, ...meta, started].filter((fact): fact is string => !!fact);
+        const facts = [row.waitingFor === "call" ? <CallWaitChip /> : phase ?? suite, ...meta, started].filter(Boolean);
         return (
           <li
             key={row.job.id}

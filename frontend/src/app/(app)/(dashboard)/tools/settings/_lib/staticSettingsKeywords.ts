@@ -85,6 +85,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Check for updates", detail: "Read the release list now." },
     { label: "What's new", detail: "Release notes for the newest version." },
     { label: "How to update", detail: "The upgrade command to run on the host computer." },
+    { label: "Recovery file", detail: "Download the backup encryption key file that opens this installation's locked backups, and confirm it is saved." },
     { label: "Packaged skills", detail: "Skills bundled in the app and agent bridge images, and how to update them." },
   ],
   "/settings/integrations": [

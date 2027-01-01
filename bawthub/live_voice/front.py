@@ -24,7 +24,12 @@ import numpy as np
 import bawthub.openai_realtime_api_events as ora
 from bawthub.call_hold import CONVERSATION_QUIET_S
 from bawthub.call_lines import line_scope, save_call_line
-from bawthub.carried_attachments import CarriedAttachments
+from bawthub.carried_attachments import (
+    CarriedAttachments,
+    Typed,
+    settle_typed,
+    without_typed,
+)
 from bawthub.connections import service_headers
 from bawthub.constants import SAMPLE_RATE
 from bawthub.live_voice.mic_gate import MicGate
@@ -251,6 +256,8 @@ class Work:
     # then as the request being made of them.
     lines: list[Line] = field(default_factory=list)
     unsent: str = ""
+    # The request, if it was typed, until the page hears what became of it.
+    typed: list[Typed] = field(default_factory=list)
     items: list[str] = field(default_factory=list)
     ref: str = ""
     # The chat message its reply answers.
@@ -388,14 +395,14 @@ class LiveFront:
             end_sec, np.zeros_like(samples) if self._call.paused else samples
         )
 
-    async def typed(self, text: str, attachments: bool = True) -> None:
+    async def typed(self, typed: Typed) -> None:
         """The caller typed to the bot; the voice tells the answer."""
         if self._speaking(GAP_SEC) and not self._stopped and not self._silenced_at:
             await self._cut_off()
         await self._note(
-            f"The user typed this in the chat: {text}\nThe bot has it and is working on it."
+            f"The user typed this in the chat: {typed.text}\nThe bot has it and is working on it."
         )
-        self._begin_work([], text, None, attachments=attachments)
+        self._begin_work([], None, typed)
 
     def pick_up(self, line: str) -> None:
         """The call was just moved to this bot: the call says so (TASK-4754)."""
@@ -556,6 +563,14 @@ class LiveFront:
         for work in list(self._work):
             if work.task is not None:
                 work.task.cancel()
+            if work.unsent and any(
+                one.prompt_id and (one.attachments or not self._closing)
+                for one in work.typed
+            ):
+                # The page has it: a line here would lose its attachments, and
+                # while the call goes on it would be there twice.
+                self._settle_typed(work, "refused")
+                work.unsent = ""
             if work.unsent:
                 work.lines = [Line("user", work.began, work.unsent, items=work.items)]
             for line in work.lines:
@@ -1283,19 +1298,23 @@ class LiveFront:
             self._save_heard(before=spoken.start)
             self._finish_spoken()  # the bot should know what this answers
         lines, self._heard = self._heard, []
-        self._begin_work(lines, "", work_id)
+        self._begin_work(lines, work_id)
 
     def _begin_work(
         self,
         lines: list[Line],
-        text: str,
         work_id: str | None,
-        attachments: bool = True,
+        typed: Typed | None = None,
     ) -> None:
         # What the voice says from their first word on follows the request.
         began = lines[0].start if lines else time.time()
-        work = Work(began=began, lines=lines, unsent=text, undecided=True)
-        self._start(work, self._do_work(work, work_id, attachments))
+        work = Work(began=began, lines=lines, undecided=True)
+        if typed is not None:
+            work.unsent, work.typed = typed.text, [typed]
+        self._start(work, self._do_work(work, work_id))
+
+    def _settle_typed(self, work: Work, outcome: ora.PromptOutcome) -> None:
+        settle_typed(work.typed, self._call.output_queue.put_nowait, outcome)
 
     def _start(self, work: Work, doing: Any) -> None:
         self._work.add(work)
@@ -1303,6 +1322,7 @@ class LiveFront:
 
         def done(task: asyncio.Task[None]) -> None:
             self._work.discard(work)
+            self._settle_typed(work, "refused" if work.unsent else "unsure")
             if not task.cancelled() and task.exception() is not None:
                 logger.error("Live voice work failed", exc_info=task.exception())
 
@@ -1500,7 +1520,6 @@ class LiveFront:
         self,
         work: Work,
         work_id: str | None,
-        attachments: bool,
     ) -> None:
         call = self._call
         request = work.unsent or await self._settled(work)
@@ -1512,6 +1531,7 @@ class LiveFront:
         if not _WORD.search(request):
             logger.info("Live voice: asked for work, no words, %.1f s missed", missed)
             work.undecided = False  # nothing goes out, so other news needn't wait
+            self._settle_typed(work, "refused")
             # Right after a request, one more is mostly the voice's mistake.
             again = asked_at - self._last_heard < UNANSWERED_SEC and any(
                 other is not work for other in self._work
@@ -1567,6 +1587,7 @@ class LiveFront:
 
         def accepted() -> None:
             carried.settle()
+            self._settle_typed(work, "admitted")
             drop_older()
             work.missed_end = missed >= MISSED_END_SEC
             work.position = time.time()
@@ -1601,8 +1622,7 @@ class LiveFront:
         ticket = llm.call_handover_ticket = call.switch.ticket
         llm.call_pickup_said = call.switch.pickup_said
         messages = [{"role": "user", "content": request}]
-        if attachments:
-            await carried.take()
+        await carried.take(work.typed)
         question, self._question_id = self._question_id, None
         # As with a typed message, one that carries attachments answers no form.
         spoken = (
@@ -1635,6 +1655,7 @@ class LiveFront:
             call.switch.words_sent(llm.user_message_id)
         else:
             carried.settle()  # The words answered a form; no message goes.
+            self._settle_typed(work, "admitted")
         stream = call.switch.until_handed_off(
             self._reply, stream_with_retry(open_stream, [0], lambda: self._closing)
         )
@@ -1645,9 +1666,12 @@ class LiveFront:
                 work.paused = delta is None
                 self._question_id = llm.spoken_question_id or self._question_id
             carried.settle()  # a stream that just ended refused nothing
+            self._settle_typed(work, "unsure")  # nor did it accept
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Live voice work got no reply: %r", exc)
             carried.settle(exc)
+            rest = without_typed(request, work.typed)
+            self._settle_typed(work, carried.outcome(exc))
             if spoken is None and (
                 not llm.request_sent or refused_before_admission(exc)
             ):
@@ -1660,7 +1684,7 @@ class LiveFront:
                     ora.BawtHubVoiceNotice(
                         text=NOT_SENT_NOTICE,
                         refused=True,
-                        unsent_text=request,
+                        unsent_text=rest,
                         failed=True,
                     )
                 )

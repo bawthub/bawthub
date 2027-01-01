@@ -11,26 +11,23 @@ import { classifyEscalationFailure, type EscalationFailure } from "./turns/steer
 import { reportStopOutcome, requestTurnStop, selectTurnStopping, useStopRequests } from "./turns/stopTurn";
 
 /** Delay the queued label and actions together. Identity/eligibility changes
- * remount this gate; terminal and error receipts bypass it. Reserve the existing
- * flex slots, keeping hidden actions out of keyboard/AT navigation. */
-function DelayedQueuedSteerRow({ children }: { children: ReactNode }) {
+ * remount this gate; terminal and error receipts bypass it. Until then the line
+ * keeps showing what it had. */
+function DelayedQueuedSteerRow({ until, children }: { until: ReactNode; children: ReactNode }) {
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setRevealed(true), 1000);
     return () => clearTimeout(timer);
   }, []);
-  return <span data-steering-controls className="contents"
-    style={{ visibility: revealed ? "visible" : "hidden" }}
-    inert={!revealed} aria-hidden={!revealed || undefined}>
-    {children}
-  </span>;
+  return revealed ? children : until;
 }
 
-/** TASK-3289: plain status labels (Delivered, Queueing…, failed…) sit inline on
- * the message toolbar row; only the queued state, which carries buttons, keeps
- * its own row. Render once per placement; each instance shows only its own. */
-export function QueuedSteerStatus({ messageId, message, onDelete, placement }: {
-  messageId: string; onDelete?: (id: string) => void; placement?: "row" | "inline";
+/** What the line under a message sent into a running turn says: its buttons while
+ * it waits, then "Delivered" (or Queueing…, failed…) beside `receipt`, its time and
+ * tools (TASK-3289). They take turns on one line, which the caller keeps as tall
+ * as the buttons (QUEUED_LINE), so nothing moves when the bot reads it (TASK-4866). */
+export function QueuedSteerStatus({ messageId, message, onDelete, receipt }: {
+  messageId: string; onDelete?: (id: string) => void; receipt?: ReactNode;
   /** Its content; with it the row offers Edit. */
   message?: Message;
 }) {
@@ -38,7 +35,7 @@ export function QueuedSteerStatus({ messageId, message, onDelete, placement }: {
   const stopping = useStopRequests(selectTurnStopping(entry?.turnId));
   const [confirmCancel, setConfirmCancel] = useState(false);
   const edit = useQueuedEdit(entry?.botId ?? "", entry?.userId ?? "");
-  if (!entry) return null;
+  if (!entry) return receipt;
 
   async function cancelQueued() {
     const current = useQueuedSteers.getState().messages[messageId];
@@ -103,24 +100,22 @@ export function QueuedSteerStatus({ messageId, message, onDelete, placement }: {
     : entry.state === "failed" ? "Instruction was not delivered"
     : "Delivered";
   const hasControls = entry.state === "queued" && ((entry.canCancel && !!onDelete) || entry.canEscalate || !!entry.refusal);
-  if (placement) {
-    const wantsRow = entry.state === "queued";
-    if ((placement === "row") !== wantsRow) return null;
-    if (placement === "inline") {
-      // Errors must stay readable: no truncation; a long one takes its own
-      // line above the time and buttons (the row wraps). Short states truncate.
-      const isError = entry.state === "uncertain" || entry.state === "failed";
-      return isError
+  if (entry.state !== "queued") {
+    // Errors must stay readable: no truncation; a long one takes its own
+    // line above the time and buttons (the row wraps). Short states truncate.
+    const isError = entry.state === "uncertain" || entry.state === "failed";
+    return <>
+      {isError
         ? <span className="max-w-full basis-[max-content] break-words px-1 text-right text-caption text-amber-200/80" role="status">{label}</span>
-        : <span className="min-w-0 truncate px-1 text-caption text-white/70" role="status" title={label}>{label}</span>;
-    }
+        : <span className="min-w-0 truncate px-1 text-caption text-white/70" role="status" title={label}>{label}</span>}
+      {receipt}
+    </>;
   }
   return (
-    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/70" role="status">
-      {entry.state !== "queued" ? <span>{label}</span> : (
-      <DelayedQueuedSteerRow key={JSON.stringify([messageId, entry.turnId, hasControls])}>
+    <DelayedQueuedSteerRow key={JSON.stringify([messageId, entry.turnId, hasControls])} until={receipt}>
+    <div data-steering-controls className="flex flex-wrap items-center justify-end gap-2 text-caption text-white/70" role="status">
       {entry.refusal ? <span>{label}</span> : <QueuedText long={label} short="Queued" />}
-      <QueuedButtons>
+      <QueuedButtons bare>
         {entry.canCancel && message && !edit && canEditQueued(message) && (
           <QueuedButton label="Edit" onClick={() => void startQueuedEdit(message, entry.botId, entry.userId, { kind: "steer", turnId: entry.turnId })} />
         )}
@@ -132,7 +127,7 @@ export function QueuedSteerStatus({ messageId, message, onDelete, placement }: {
           <QueuedButton tone="red" label={stopping ? "Stopping…" : "Stop turn"} onClick={() => void stopTurn()} disabled={stopping} />
         )}
       </QueuedButtons>
-      </DelayedQueuedSteerRow>)}
     </div>
+    </DelayedQueuedSteerRow>
   );
 }

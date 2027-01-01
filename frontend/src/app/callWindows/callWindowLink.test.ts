@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { routeTypedTextToCall, showPrivateThread, START_FROM_CALL_WINDOW, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { routeTypedTextToCall, settleTypedText, showPrivateThread, START_FROM_CALL_WINDOW, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { emitCallAttachmentEvent, onCallAttachmentEvent } from "../callAttachments";
 import "../chat/testLocalStorage";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
@@ -219,7 +219,7 @@ describe("browser window", () => {
     link.receive({ type: "call", bot_id: "bot-a", running: true, state: {} });
     let restored = "";
     assert.equal(routeTypedTextToCall("bot-a", "hi", { restore: (t) => { restored = t; } }), true);
-    link.receive({ type: "typed", admitted: false });
+    link.receive({ type: "typed", promptId: last().promptId, outcome: "refused" });
     assert.equal(restored, "hi");
   });
 
@@ -439,9 +439,11 @@ describe("attachments in the message box (TASK-3867)", () => {
     });
     link.receive({ type: "command", name: "attachment", value: { key: "k", status: "removed" } });
     assert.deepEqual(reports, [{ key: "k", status: "removed" }]);
-    link.receive({ type: "command", name: "send_text", value: "typed", attachments: false });
+    link.receive({ type: "command", name: "send_text", value: "typed", attachments: ["asset-1"], promptId: "p1" });
     link.receive({ type: "command", name: "send_text", value: "heard" });
-    assert.deepEqual(texts, [["typed", { attachments: false }], ["heard", { attachments: true }]]);
+    assert.deepEqual(texts, [["typed", { attachments: ["asset-1"], promptId: "p1" }], ["heard", { attachments: true, promptId: undefined }]]);
+    assert.equal(settleTypedText("p1", "admitted"), true);
+    assert.deepEqual(last(), { type: "typed", promptId: "p1", outcome: "admitted" });
     emitCallAttachmentEvent(sent);
     assert.deepEqual(last(), { type: "attachments", event: sent });
   });

@@ -1,11 +1,13 @@
 import { isNewBotSlug, NEW_BOT_SLUG_RULE } from "@/lib/botSlug";
 import { Check, ChevronLeft, ChevronRight, Loader2, ServerCog } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { BACKUP_KEY_NOT_SAVED, backupKeyBlocker, useBackupKey } from "@/app/backupKey/useBackupKey";
 import { SECONDARY } from "@/app/start/styles";
 import { emitAppEvent } from "@/lib/appEvents";
 import { Notice } from "@/lib/ui/Notice";
 import { AccountStep } from "./AccountStep";
-import { createOrResumeFirstBot, firstBotMayExist, getFirstBotDefaults } from "./api";
+import { createOrResumeFirstBot, firstBotMayExist, getFirstBotDefaults, SetupRequestError } from "./api";
+import { BackupKeyStep } from "./BackupKeyStep";
 import { BotsStep, type BotMode } from "./BotsStep";
 import type { ReadyConnection } from "./connection";
 import { ConnectStep } from "./ConnectStep";
@@ -64,7 +66,7 @@ export default function SetupPage() {
   const stepName: StepName = knownUserCount === 0 && !adminReady ? "account" : mainStep;
   const steps: StepName[] = knownUserCount === 0 ? ["account", ...MAIN_STEPS] : [...MAIN_STEPS];
   const isLast = stepName === "first-job";
-  const pastConnect = stepName === "bots" || isLast;
+  const pastConnect = stepName === "bots" || stepName === "backup-key" || isLast;
   const topicCheck = useTopicCheck((isLast && newInstall && firstJob.topic) || "");
 
   const { draft, setDraft, idPending } = useFirstBotDraft();
@@ -75,7 +77,9 @@ export default function SetupPage() {
   const openBot = (slug: string, start: boolean) => openSetupChat(slug, { speak, start, away: awayNext });
   const connections = useSetupConnections({ adminReady, mainStep, draft, setDraft });
   const { seeded, seedError, connection, answer, testing, deciding, modelIssue } = connections;
-  const lineup = useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels: connections.teamModels, openBot });
+  const backupKey = useBackupKey(adminReady && pastConnect);
+  const keyNeeded = useRef(false);
+  const lineup = useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels: connections.teamModels, openBot, onKeyNeeded: () => { keyNeeded.current = true; } });
   const { lineupPending, lineupApplying, starterName } = lineup;
   useHoldBack((finalizing || lineupApplying) && !leaving);
 
@@ -93,6 +97,14 @@ export default function SetupPage() {
   useEffect(() => {
     window.localStorage.setItem(FIRST_JOB_STORAGE_KEY, JSON.stringify(firstJob));
   }, [firstJob]);
+
+  // The server made no bot without the recovery file. Not before creating has ended: Back is held until then.
+  useEffect(() => {
+    if (!keyNeeded.current || finalizing || lineupApplying) return;
+    keyNeeded.current = false;
+    void backupKey.refetch();
+    goToStep("backup-key");
+  }, [finalizing, lineupApplying, backupKey, goToStep]);
 
   function chooseBotMode(mode: BotMode) {
     setBotMode(mode);
@@ -120,6 +132,7 @@ export default function SetupPage() {
       if (connection || ((knownBotCount ?? 0) > 0 && connections.routes?.some(setupRouteReady))) return null;
       return !seeded || testing || deciding ? "" : answer ? "Connect it to go on." : "Pick one to go on.";
     }
+    if (stepName === "backup-key") return backupKeyBlocker(backupKey.data);
     if (isLast && !runtimeReady) {
       return runtime ? "The bot service isn't answering yet." : "Checking the bot service…";
     }
@@ -127,6 +140,10 @@ export default function SetupPage() {
       const issue = botMode === "presets" ? lineup.lineupIssue() : customBotIssue();
       if (issue) return issue;
       if (botMode === "custom" && idPending) return "";
+    }
+    if (isLast && !lineupPending) {
+      const issue = !backupKey.data && backupKey.isError ? "The recovery file couldn’t be checked. Go back a step." : backupKeyBlocker(backupKey.data);
+      if (issue !== null) return issue;
     }
     if (isLast && newInstall && !lineupPending && !chosenFirstJob(firstJob)) return FIRST_JOB_BLOCKER;
     if (topicCheck.refused) return topicCheck.refused;
@@ -193,6 +210,10 @@ export default function SetupPage() {
       if (botMode === "presets") await lineup.createLineup(job);
       else await createCustomBot(job);
     } catch (error) {
+      if (error instanceof SetupRequestError && error.code === BACKUP_KEY_NOT_SAVED) {
+        keyNeeded.current = true;
+        return;
+      }
       const message = error instanceof Error ? error.message : "First bot setup failed";
       if (message.startsWith("Agent runtime not ready")) install.recheckRuntime();
       setFinalizeError(message);
@@ -267,6 +288,8 @@ export default function SetupPage() {
                   <BotsStep botMode={botMode} onBotMode={chooseBotMode} locked={lineupPending || agentCreated || finalizing} finalizing={finalizing}
                     connections={connections} lineup={lineup} draft={draft} setDraft={setDraft} runtime={runtime}
                     onFixConnection={() => goToStep("connect")} onRecheck={() => void recheckModel()} />
+                ) : stepName === "backup-key" ? (
+                  <BackupKeyStep backupKey={backupKey} />
                 ) : (
                   <FinishStep botMode={botMode} contactName={contactName} newInstall={newInstall} adminReady={adminReady}
                     connections={connections} lineup={lineup} install={install} draft={draft}

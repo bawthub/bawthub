@@ -205,10 +205,10 @@ test("text that didn't load can be tried again", async (t) => {
   assert.ok(!named(/^Retry/));
 });
 
-test("a Playground page can print and download without sharing the app's origin", async (t) => {
+test("a Playground page can submit forms, print and download without sharing the app's origin", async (t) => {
   await openItem(t, true, "html");
   const frame = viewer()!.querySelector("iframe[srcdoc]");
-  assert.deepEqual(frame?.getAttribute("sandbox")?.split(/\s+/).sort(), ["allow-downloads", "allow-modals", "allow-scripts"]);
+  assert.deepEqual(frame?.getAttribute("sandbox")?.split(/\s+/).sort(), ["allow-downloads", "allow-forms", "allow-modals", "allow-scripts"]);
 });
 
 test("a web page that didn't load says so where it can be seen", async (t) => {

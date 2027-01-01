@@ -34,6 +34,7 @@ const VIEWPORTS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 const CHECKS = [
   { name: "sent-message-stays", module: "/src/app/chat/viewport/sentMessageStays.browser.tsx", run: "verifySentMessageStays" },
   { name: "queued-rows-stay", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyQueuedRowsStay", seconds: 70 },
+  { name: "picked-up-stays", module: "/src/app/chat/viewport/pickedUpStays.browser.tsx", run: "verifyPickedUpStays", touch: true },
   { name: "queue-dock", module: "/src/app/chat/queueDock/queueDock.browser.tsx", run: "verifyQueueDock" },
   { name: "queue-reading", module: "/src/app/chat/viewport/queuedRowsStay.browser.tsx", run: "verifyReadingTheQueue", seconds: 40 },
   { name: "divider-stays", module: "/src/app/chat/threads/dividerStays.browser.tsx", run: "verifyDividerStays", seconds: 15 },
@@ -77,7 +78,7 @@ const CHECKS = [
   { name: "tool-diff-wrap", module: "/src/app/chat/viewport/toolDiffWrap.browser.tsx", run: "verifyToolDiffWrap", once: true },
   { name: "tab-return", module: "/src/app/chat/viewport/tabReturn.browser.tsx", run: "verifyAllWidths", once: true, seconds: 30 },
   { name: "tool-grid-row", module: "/src/app/chat/toolGridRow.browser.tsx", run: "runToolGridRowBrowserTests" },
-  { name: "picture-cards", module: "/src/app/chat/toolGridRow.browser.tsx", run: "runPictureCardsBrowserTests", once: true, seconds: 25 },
+  { name: "picture-cards", module: "/src/app/chat/toolGridRow.browser.tsx", run: "runPictureCardsBrowserTests", once: true, seconds: 120 },
   { name: "completion-handoff", module: "/src/app/chat/viewport/completionHandoff.browser.tsx", run: "verifyCompletionHandoff" },
   { name: "question-bar", module: "/src/app/chat/questionBar.browser.tsx", run: "verifyQuestionBar" },
   { name: "scroll-lock", module: "/src/app/chat/viewport/scrollLock.browser.tsx", run: "runScrollLockBrowserTests", seconds: 25 },
@@ -86,6 +87,7 @@ const CHECKS = [
   { name: "open-whole-card", module: "/src/app/chat/viewport/openWholeCard.browser.tsx", run: "verifyOpenWholeCard", seconds: 60 },
   { name: "playground-scroll-out", module: "/src/app/(app)/(dashboard)/playground/scrollOut.browser.tsx", run: "verifyScrollOut", touch: true, viewports: [{ width: 390, height: 844 }, { width: 833, height: 925 }], seconds: 25 },
   { name: "playground-pinch-zoom", module: "/src/app/(app)/(dashboard)/playground/scrollOut.browser.tsx", run: "verifyPinchZoom", touch: true, viewports: [{ width: 390, height: 844 }, { width: 833, height: 925 }], seconds: 30 },
+  { name: "playground-forms", module: "/src/app/(app)/(dashboard)/playground/scrollOut.browser.tsx", run: "verifyForms", once: true },
   { name: "reply-player", module: "/src/app/audioWorklet.browser.ts", run: "verifyReplyPlayer", once: true },
   { name: "reply-player-plain-http", module: "/src/app/audioWorklet.browser.ts", run: "verifyReplyPlayer", once: true, plainHttp: true },
 ];

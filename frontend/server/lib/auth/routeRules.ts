@@ -24,6 +24,8 @@ export interface RouteRule {
   who: "public" | "user" | "person" | "admin";
   /** The user must be established one of these ways (e.g. never just picked). */
   via?: readonly UserVia[];
+  /** They signed in themselves, with a password or passkey: never through a link or the home network. */
+  ownSignIn?: true;
   /** A bot or job that proved the service token may also use it, or only it may. */
   service?: true | "only";
   /** Open without a user while one is being chosen, or while no user exists yet. */
@@ -112,6 +114,8 @@ const ADMIN: RouteRule = { who: "admin" };
 const ADMIN_OR_SERVICE: RouteRule = { who: "admin", service: true };
 /** What they do is recorded under their name, so a picked user isn't enough. */
 const PROVEN_ADMIN: RouteRule = { who: "admin", via: ["session", "proxy"] };
+/** TASK-5096: what it hands over opens every backup, so nothing less than the admin's own sign-in. */
+const SIGNED_IN_ADMIN: RouteRule = { who: "admin", via: ["session"], ownSignIn: true };
 /** Any proven person, and a bot llm-bawt let in for its turn's user (TASK-3840). */
 const PROVEN_PERSON_OR_BOT: RouteRule = { who: "person", via: ["session", "proxy", "bot"] };
 /** TASK-3040: with sign-in off, renaming stays with the installer on the computer. */
@@ -411,6 +415,10 @@ export const HUB_RULES = new RuleTable()
   .add(PROVEN_ADMIN, "PUT /api/system/bot-grants/:tag/bots/:bot")
   // TASK-4073: bots ask for the computer in chat; only a person can allow it.
   .add(PROVEN_ADMIN, "PUT /api/computer-access")
+  .add(ADMIN, "GET /api/backup-key")
+  .add(SIGNED_IN_ADMIN,
+    "POST /api/backup-key/download",
+    "POST /api/backup-key/confirm")
   // TASK-4777: the link adds this computer to the network of whoever opens it.
   .add(PROVEN_ADMIN, "GET /api/system/away/sign-in")
   .add(PERSON,

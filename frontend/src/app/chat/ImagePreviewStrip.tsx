@@ -30,6 +30,7 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
         {images.map((img) => {
           const hasError = Boolean(img.uploadError);
           const isFile = img.kind === "file";
+          const size = img.sizeBytes ?? img.file.size; // 0: unknown
           const FileTypeIcon = isFile ? attachmentIconFor(img.file.type, img.file.name) : null;
           return (
             <div
@@ -50,7 +51,7 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
                   <div className="min-w-0">
                     {/* A failed file shows its whole name, so similar files can be told apart before a retry. */}
                     <div className={`text-caption text-white/90 ${hasError ? "line-clamp-2 leading-tight [overflow-wrap:anywhere]" : "truncate"}`}>{img.file.name}</div>
-                    <div className="text-caption text-white/50">{formatBytes(img.file.size)}</div>
+                    {size > 0 && <div className="text-caption text-white/50">{formatBytes(size)}</div>}
                   </div>
                 </div>
               ) : (
@@ -76,9 +77,9 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }
                 </div>
               )}
               {/* Size badge (file tiles already show their size) */}
-              {!isFile && (
+              {!isFile && size > 0 && (
                 <div className="pointer-events-none absolute bottom-0 inset-x-0 bg-black/60 text-caption text-white/70 text-center py-0.5 leading-none opacity-0 group-hover:opacity-100 transition-opacity">
-                  {formatBytes(img.file.size)}
+                  {formatBytes(size)}
                 </div>
               )}
               </div>

@@ -14,7 +14,7 @@ import { authDeployment, type AuthDeployment } from "./deployment";
 import { AuthUnavailable, createSecretStore, secretStore } from "./secrets";
 import { createSettingsReader, type AuthSettingsSnapshot } from "./settings";
 import { createAuthInstance, prismaDatabase, type AuthInstance } from "./instance";
-import { BROWSER_CHECK_ENTITY_ID, browserCheckExpired } from "./browserCheck";
+import { BROWSER_CHECK_ENTITY_ID, browserCheckExpired, isShortSessionAgent } from "./browserCheck";
 import { proxyList, resolveClientIp, socketPeer, withClientIp } from "./clientIp";
 import { oidcOptions } from "./oidc";
 import { presentedPersonalToken, resolvePersonalToken } from "./personalTokens";
@@ -25,6 +25,8 @@ export interface SessionUser {
   entityId: string;
   email: string | null;
   role: string | null;
+  /** A session a link, the home network or another admin opened, not their password or passkey (browserCheck.ts). */
+  short?: true;
 }
 
 export type SessionLookup =
@@ -137,11 +139,12 @@ export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
       console.error(`[auth] session lookup failed: ${(err as Error).message}`);
       return { status: "unavailable" };
     }
+    const session = result?.session as { createdAt?: Date; userAgent?: unknown; impersonatedBy?: unknown } | undefined;
     const user = result?.user as { entityId?: unknown; email?: unknown; role?: unknown; emailPlaceholder?: unknown } | undefined;
     const entityId = typeof user?.entityId === "string" ? user.entityId.trim() : "";
     if (!entityId) return { status: "none" };
     // Hard cap for minted browser-check sessions, whatever expiresAt says.
-    if (browserCheckExpired(entityId, (result?.session as { createdAt?: Date } | undefined)?.createdAt)) return { status: "none" };
+    if (browserCheckExpired(entityId, session?.createdAt)) return { status: "none" };
     if (entityId === BROWSER_CHECK_ENTITY_ID && user?.role === "admin") return { status: "none" };
     return {
       status: "user",
@@ -149,6 +152,7 @@ export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
         entityId,
         email: typeof user?.email === "string" && user.emailPlaceholder !== true ? user.email : null,
         role: typeof user?.role === "string" ? user.role : null,
+        ...(isShortSessionAgent(session?.userAgent) || session?.impersonatedBy ? { short: true as const } : {}),
       },
     };
   }

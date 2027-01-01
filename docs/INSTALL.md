@@ -37,6 +37,8 @@ To stop BawtHub, run `bh stop`; it stays stopped until `bh start`. `wsl --shutdo
 
 Running the install line again on a PC that already has BawtHub shows its address and lets you open it, update or repair it, change settings or uninstall it. If phones and other computers can't reach BawtHub, check that Windows doesn't treat your home network as public: **Settings > Network & internet > Wi-Fi** (or **Ethernet**) **>** your network **> Private network**. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``. That doesn't set up [the free HTTPS address](#the-free-https-address); it prints the command that adds it later.
 
+**Before erasing the Windows Linux system**, save your backups and recovery files separately outside it. Erasing deletes the default backup folder and local keys.
+
 To remove it on Windows, run `bh uninstall` in PowerShell or Command Prompt. It removes BawtHub's containers and keeps your data and settings, then asks whether to remove the startup task and firewall rule (default yes). It also asks whether to erase the `BawtHub` Linux system, which deletes all BawtHub data on the PC; it only does that if you type `ERASE`. Erasing also takes out the rest of what the install added: the WSL settings it put in `.wslconfig` (settings you had before are kept; for an install made before this version, which didn't record what it added, it asks first), the `bh` command and its PATH entry, its folder in `%LOCALAPPDATA%\BawtHub`, and the BawtHub Avatar app if you installed it. It also gives back the free HTTPS name; if the name service can't be reached, it stops before erasing anything so you can try again later. WSL itself stays, since other Linux systems may use it. If `bh` is missing, run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall` in PowerShell instead.
 
 To install a specific release instead of the latest, use its tag in the address, for example `https://github.com/bawthub/bawthub/releases/download/vX.Y.Z/install.sh`.
@@ -70,9 +72,13 @@ Other useful options:
 
 ### What bots can reach
 
-**Bots work in a space of their own from the start.** There they can make files, run commands, install packages and use the internet. They can't reach your computer, your router, other devices at home or your saved logins from it. One exception: for up to a minute after your internet provider changes your home's public address, they could reach what your router already opens to the internet. If your home has more than one public address, list the others as `BAWT_WORKSPACE_REFUSED` in `~/bawthub/deploy/tenant.env`. We've tested this on Linux and Windows 11, but [not on a Mac](SECURITY_DESIGN.md#what-isnt-protected).
+**BawtHub is built for bots that can use your computer,** so they can work on your projects, look after the machine and run BawtHub itself. That's how we use it every day, and how we'd rather you ran it. It's a personal tool, not built for a company environment that holds proprietary data. A new install starts with this off, so you decide first. [On or off?](SECURITY_DESIGN.md#on-or-off) lists what each choice gives you and what it risks.
 
-**On a new install, bots can't use the computer you install on until an admin allows it in BawtHub.** The installer only prepares a login for them. BawtHub asks when a bot first needs it, and you can change your answer any time in **Settings > Computer access**. If you allow it, they can run commands and use Docker as your user. That lets them look after BawtHub and work on your projects, but it also means they can change anything you can. A bot tricked by a web page or a repo could then get at your saved API keys and logins. **On Windows, it currently also gives them full administrator rights on the PC, without Windows asking you.** Installs from before this choice existed have it on; the installer says so when it finishes, and BawtHub asks once whether to keep it. To leave the login out entirely, add `--host-access off` when you install, or remove it later:
+**An admin turns it on in BawtHub.** The installer only prepares a login for the bots. BawtHub asks when a bot first needs it, and you can change your answer any time in **Settings > Computer access**. With it on, bots can run commands and use Docker as your user, so they can change anything you can. [Approval rules](USER_GUIDE.md#approvals) make them ask before riskier commands, but a bot tricked by a web page or a repo could still get at your saved API keys and logins. **On Windows, it currently also gives them full administrator rights on the PC, without Windows asking you.** Installs from before this choice existed have it on; the installer says so when it finishes, and BawtHub asks once whether to keep it.
+
+**While it's off, bots work in a space of their own.** There they can make files, run commands, install packages and use the internet. This space is new: it first shipped in v0.1.232 and hasn't had months of daily use, so some things may not work there. They can't reach your computer, your router, other devices at home or your saved logins from it. One exception: for up to a minute after your internet provider changes your home's public address, they could reach what your router already opens to the internet. If your home has more than one public address, list the others as `BAWT_WORKSPACE_REFUSED` in `~/bawthub/deploy/tenant.env`. We've tested it on Linux, Windows 11 and a Mac with Apple Silicon, but [not on every system](SECURITY_DESIGN.md#what-isnt-protected).
+
+**To leave the login out entirely,** add `--host-access off` when you install, or remove it later:
 
 ```bash
 bash ~/bawthub/deploy/install.sh configure --host-access off
@@ -147,7 +153,7 @@ Updating straight from v0.1.10 or earlier (July 2026) disconnects Claude, becaus
 
 If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Each update first saves a copy of both databases in `~/bawthub/deploy/.update/databases/bawthub` and keeps the last two, or up to four while updates keep failing (an external database needs its own backups). If the disk has less free space than the databases take, the update stops before changing anything and says how much it needs. These copies are erased with the install and don't hold your files, so they don't replace a backup.
 
-Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone. Your backups in `~/bawthub-backups` stay. A full erase normally removes the [free HTTPS name](#the-free-https-address) from public DNS. To ask for it back, reinstall BawtHub on the same computer and enter the same name.
+Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone. Your backups in `~/bawthub-backups` stay, but local keys are removed. Save your recovery file and any separate safety-copy keys before erasing. If unattended removal detects unsaved keys, it stops unless you explicitly accept their loss with `--lose-backup-keys`. A full erase normally removes the [free HTTPS name](#the-free-https-address) from public DNS. To ask for it back, reinstall BawtHub on the same computer and enter the same name.
 
 If the installer stops, read the next step it shows and the log it points to: on Windows `%LOCALAPPDATA%\BawtHub\install.log`, elsewhere under `~/.local/state/bawthub/`. Don't share setup links, credentials, or unredacted logs or configuration.
 
@@ -172,7 +178,13 @@ It makes the first backup right away and proves it can be read back. After that 
 
 While it's on, **Ops › System** has a **Nightly backup** row, and the bell tells you when a night fails or is missed.
 
-A backup holds your chats, bots, tasks, settings and saved logins, the key that unlocks those logins, uploaded files, images and other media, avatars, skills, and the bots' work folders. It can open every saved login, and it isn't encrypted: keep both places private. It leaves out logs, installed models and the program itself, which the installer downloads again.
+A backup holds chats, bots, tasks, settings, saved logins, uploads, avatars, skills and bots’ work folders. It leaves out logs, installed models and the program itself.
+
+**Save your recovery file separately.** In Setup, or as an admin under **Settings › Updates › Recovery file**, download the file, check you can find it, then confirm. Without a browser, run `bh backup key /path/to/new/recovery.txt` on the computer running BawtHub. Choose a new file on private storage outside both backup locations. The command saves the file and confirms it in one step.
+
+The file holds two keys: one opens backups and the other opens saved logins. Keep it in a password manager or on a separate USB drive. Never send it in chat. **If you lose the file and the computer running BawtHub, nobody can recover encrypted backups, including chats.** You can download the file again while the installation still works.
+
+On existing installations, nightly backups continue in the old format until confirmation. After confirmation, new backups and their second copies are encrypted and contain neither key. Older backups, including copies elsewhere, still expose their contents and login key until deleted or expired. Protect those copies. Keep the recovery file for each set of encrypted backups, even after changing keys.
 
 On Windows, run `bh backup` inside the `BawtHub` Linux system (`wsl -d BawtHub`). Another drive is `/mnt/d/...` there.
 
@@ -187,10 +199,14 @@ bh backup list
 bh backup restore ~/bawthub-backups/bawthub/20260101T033000Z
 ```
 
-On a new computer, install BawtHub first. Copy the backup folder over from the second place, then run `bh backup restore FOLDER`. You don't need to set anything up in the new BawtHub before that. Afterwards:
+On the same computer, BawtHub uses its local keys. On a new computer, install BawtHub first, copy the backup folder over and run `bh backup restore FOLDER --key-file /path/to/bawthub-recovery.txt`. In a terminal you can also wait for the prompt and enter the file’s path. A mismatched file stops the restore before BawtHub shuts down or replaces data.
+
+Keep the recovery file you used: both keys move to the restored installation. Old unencrypted backups restore without a recovery file; download a fresh file afterwards because the login key has changed. The encrypted safety copy made before restore has its own recovery file on this computer under `deploy/.backup/keys`. Protect it separately before removing the installation.
+
+Afterwards:
 
 - Sign in with your old password. Passkeys only work at the address they were made for.
-- The new install keeps its own address and port. Your old settings are in the backup's `tenant.env`.
+- The new install keeps its own address and port. Settings from the old installation are kept for reference, not applied.
 - If bots were allowed to use the old computer, they are allowed to use this one. Turn that off in BawtHub if you don't want it.
 
 If a restore fails before it switches over, BawtHub starts again unchanged. If it is cut off after that, BawtHub stays stopped, and `bh backup status` gives the command that finishes it. A backup from a newer BawtHub than the one installed is refused: run `bh update` first.

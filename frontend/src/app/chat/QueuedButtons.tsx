@@ -12,9 +12,14 @@ export function QueuedText({ long, short }: { long: string; short?: string }) {
   return <span><span className="hidden wide-chat:inline">{long}</span><span className="wide-chat:hidden">{short}</span></span>;
 }
 
-/** The actions of a queued message, always on one line: a new button must not add a row on a phone (TASK-4093). */
-export function QueuedButtons({ children }: { children: ReactNode }) {
-  return <span data-queued-actions className="flex shrink-0 items-center gap-1.5 wide-chat:gap-2 pointer-coarse:my-[5px] wide-chat:pointer-coarse:my-[7px]">{children}</span>;
+/** A line that shows a queued message's buttons at some time and words at another:
+ * as tall as the buttons all along, so the swap moves nothing (TASK-4866). */
+export const QUEUED_LINE = "mt-1 min-h-[34px] wide-chat:min-h-[30px]";
+
+/** The actions of a queued message, always on one line: a new button must not add a row on a phone (TASK-4093).
+ * `bare` leaves out the room for a finger, where nothing to tap is that close above or below. */
+export function QueuedButtons({ bare, children }: { bare?: boolean; children: ReactNode }) {
+  return <span data-queued-actions className={`flex shrink-0 items-center gap-1.5 wide-chat:gap-2 ${bare ? "" : "pointer-coarse:my-[5px] wide-chat:pointer-coarse:my-[7px]"}`}>{children}</span>;
 }
 
 /** Smaller than a finger needs, so on touch each button's tap area reaches 44px

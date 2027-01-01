@@ -211,7 +211,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
       if (el.style.top !== top) {
         el.style.top = top;
         // How far the bars, fixed to the page's top, have slid off the shell's.
-        el.style.setProperty("--shell-top", top);
+        // On html, for the reasoning drawer, which sits outside the shell.
+        document.documentElement.style.setProperty("--shell-top", top);
       }
       // TASK-4255: an iPhone held sideways keeps about 110px above its keyboard.
       // While something is written there the bars fold away. "chat" also makes
@@ -295,6 +296,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       if (frame) cancelAnimationFrame(frame);
       delete document.documentElement.dataset.typingShort;
       document.documentElement.removeAttribute("data-soft-keyboard");
+      document.documentElement.style.removeProperty("--shell-top");
     };
   }, []);
 

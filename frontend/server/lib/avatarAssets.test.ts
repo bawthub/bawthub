@@ -204,6 +204,7 @@ const shipped = path.join(import.meta.dirname, "../../starter-avatars");
 const starterModels = fs.readdirSync(path.join(shipped, "models")).filter((f) => f.endsWith(".vrm"));
 
 test("every shipped starter model has a photo and may be redistributed", () => {
+  assert.ok(starterModels.includes("BawtHubMan.vrm"));
   for (const file of starterModels) {
     assert.ok(fs.existsSync(path.join(shipped, "model-photos", file.replace(/vrm$/, "jpg"))), `${file} has no photo`);
     const glb = fs.readFileSync(path.join(shipped, "models", file));

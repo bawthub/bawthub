@@ -49,7 +49,9 @@ irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | ie
 - **Disk space:** the normal install, with voice and agent tools, takes about 31 GB. Chat and bots alone take about 12 GB. The download can take from a few minutes to an hour, depending on your connection.
 - **A model for your first bot:** a Claude or ChatGPT subscription, a provider API key, or a local model through Ollama or llama.cpp, which you set up yourself.
 
-Your bots work in a space of their own from the start, with files, a command line and the internet. On a new install they can't use the computer it runs on, or anything on your home network, until you allow it in BawtHub. If you do, they can run commands and use Docker there as you; on Windows, they currently get full administrator rights on the PC. The installer checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
+BawtHub is a personal, always-on helper, built to use your computer the way you do, and that's how we'd rather you ran it. It isn't meant for a company environment that holds proprietary data. A new install starts with computer access off, so you decide first; until then, bots work in a separate space with files, a command line and the internet, but not your computer or home network. When you turn it on, they can run commands and use Docker there as you; on Windows, they currently get full administrator rights on the PC. [What each choice gives you, and what it risks](docs/SECURITY_DESIGN.md#on-or-off).
+
+The installer checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
 
 [Installing, updating and removing](docs/INSTALL.md) has the settings and advanced options.
 

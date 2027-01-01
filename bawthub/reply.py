@@ -10,6 +10,7 @@ import numpy as np
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub.call_lines import ToldReply
+from bawthub.carried_attachments import Typed
 from bawthub.heard_cut import HeardTracker
 
 HandlerOutput = tuple[int, np.ndarray] | ora.ServerEvent
@@ -31,6 +32,8 @@ class Reply:
     scripted: str | None = None
     # TASK-4209: the caller's words this answers, until they go to the bot.
     unsent_words: str = ""
+    # TASK-4902: which of them were typed, until the page hears what became of them.
+    typed: list[Typed] = field(default_factory=list)
     # The chat message those words become.
     message_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     # How long the chat was once the reply had its (empty) message in it.

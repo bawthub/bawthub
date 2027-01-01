@@ -262,7 +262,9 @@ def test_load_waits_for_free_gpu_memory(monkeypatch: pytest.MonkeyPatch):
     asyncio.run(wait_for_gpu_memory("cuda", lambda: 0, retry_sec=0))
 
 
-def test_one_shot_transcribe_refuses_a_second_clip_while_busy():
+@pytest.mark.parametrize("wait_sec, second", [(0.05, 503), (5.0, 200)])
+def test_a_second_clip_waits_briefly_for_the_first(wait_sec: float, second: int):
+    """TASK-5085: two calls at once both get their re-read; a stuck one is refused."""
     import threading
 
     entered, release = threading.Event(), threading.Event()
@@ -275,7 +277,7 @@ def test_one_shot_transcribe_refuses_a_second_clip_while_busy():
 
     runtime = SlowRuntime()
     body = msgpack.packb({"audio": np.zeros(2400, "<f4").tobytes()})
-    with TestClient(create_app(runtime)) as client:
+    with TestClient(create_app(runtime, busy_wait_sec=wait_sec)) as client:
         first: list[int] = []
         worker = threading.Thread(
             target=lambda: first.append(
@@ -284,10 +286,11 @@ def test_one_shot_transcribe_refuses_a_second_clip_while_busy():
         )
         worker.start()
         assert entered.wait(5)
-        busy = client.post("/api/transcribe", content=body)
+        if second == 200:
+            threading.Timer(0.1, release.set).start()
+        assert client.post("/api/transcribe", content=body).status_code == second
         release.set()
         worker.join(5)
-        assert busy.status_code == 503 and busy.json()["error"] == "Whisper STT busy"
         assert first == [200]
         # Free again once the first clip is done.
         assert client.post("/api/transcribe", content=body).status_code == 200

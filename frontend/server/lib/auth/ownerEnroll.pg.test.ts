@@ -112,7 +112,7 @@ test("a link signs in as the owner once, for a short unrefreshed session", { ski
   assert.equal(res.headers.get("referrer-policy"), "no-referrer");
   const cookies = res.headers.getSetCookie();
   assert.equal(cookies.length, 2);
-  assert.deepEqual(await whoIs(enrollRuntime, cookies), { status: "user", user: { entityId: OWNER, email: null, role: "admin" } });
+  assert.deepEqual(await whoIs(enrollRuntime, cookies), { status: "user", user: { entityId: OWNER, email: null, role: "admin", short: true } });
   const { rows } = await db!.raw.query(`SELECT "userAgent", extract(epoch FROM "expiresAt" - now())::int AS ttl FROM "AuthSession"`);
   assert.equal(rows[0].userAgent, "owner-enroll-link");
   assert.ok(rows[0].ttl <= OE.ENROLL_SESSION_TTL_S && rows[0].ttl > OE.ENROLL_SESSION_TTL_S - 60);
@@ -224,7 +224,7 @@ test("a proxy-verified owner with no passkey gets a short enroll session", { ski
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
   const cookies = res.headers.getSetCookie();
-  assert.deepEqual(await whoIs(enrollRuntime, cookies), { status: "user", user: { entityId: OWNER, email: null, role: "admin" } });
+  assert.deepEqual(await whoIs(enrollRuntime, cookies), { status: "user", user: { entityId: OWNER, email: null, role: "admin", short: true } });
   const { rows } = await db!.raw.query(`SELECT "userAgent", extract(epoch FROM "expiresAt" - now())::int AS ttl FROM "AuthSession"`);
   assert.equal(rows[0].userAgent, "owner-enroll-link");
   assert.ok(rows[0].ttl <= OE.ENROLL_SESSION_TTL_S);

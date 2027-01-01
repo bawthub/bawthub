@@ -48,6 +48,8 @@ const panes = new Set<Pane>();
 /** Whose attachments each box holds. Outlives the pane: a call can still empty the box. */
 const owners = new Map<string, string>();
 const saved = new Map<string, SavedCopy>();
+/** Each box's latest read of its saved copies. */
+const restores = new Map<string, Promise<void>>();
 /** Taken out of the box by a send that hasn't finished, or that failed. */
 const sending = new Set<string>();
 /** Attached in a private conversation: never saved, even after leaving it. */
@@ -207,8 +209,11 @@ function changeOwner(key: string, userId: string): void {
   }
   owners.set(key, userId);
   save(key, boxOf(key));
-  void restore(key, userId).catch((error: unknown) => console.warn("[attachments] couldn't read saved copies", error));
+  restores.set(key, restore(key, userId).catch((error: unknown) => console.warn("[attachments] couldn't read saved copies", error)));
 }
+
+/** Resolves once this box has back what a reload left, if anything. */
+export const savedAttachmentsRestored = (key: string): Promise<void> => restores.get(key) ?? Promise.resolve();
 
 /** Save this chat's unsent attachments, and put back the ones a reload left. */
 export function useSavedAttachments(
@@ -238,6 +243,7 @@ export function reloadSavedAttachmentsForTest(next: SavedAttachmentStore): void 
   panes.clear();
   owners.clear();
   saved.clear();
+  restores.clear();
   sending.clear();
   neverSaved.clear();
   queue = Promise.resolve();

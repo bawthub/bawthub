@@ -128,7 +128,7 @@ export function createUserGuard(
       const lookup = await sessions.sessionUser(c);
       setSignInStatus(c, lookup.status);
       if (lookup.status === "user") {
-        setRequestUser(c, { id: lookup.user.entityId, email: lookup.user.email, via: "session", role: lookup.user.role });
+        setRequestUser(c, { id: lookup.user.entityId, email: lookup.user.email, via: "session", role: lookup.user.role, short: lookup.user.short });
         return run();
       }
       if (isPublicWithSessions(route)) return run();

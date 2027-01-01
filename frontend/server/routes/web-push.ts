@@ -13,7 +13,7 @@
  *
  * Internal port, service-authenticated:
  * - POST /internal/web-push/send         llm-bawt's notify_user channel; returns counts
- * - GET  /internal/web-push/can-ring     ?user=: has this user a device that rings for a call?
+ * - GET  /internal/web-push/can-ring     ?user=: has this user a device with notifications on, and one that rings for a call?
  *
  * Quiet hours, rate limits and dedupe are llm-bawt's (notify.py); this only delivers.
  */
@@ -28,7 +28,7 @@ import { botPicture, botPicturePath } from "../lib/botPicture";
 import { readRoster, seesEveryBot } from "../lib/hiddenBots";
 import { llmUnavailable } from "../lib/llmFetch";
 import { isAppPath } from "../lib/pushNotifications";
-import { canRing, isPushServiceEndpoint, loadVapid, pushToUsers, type PushMessage } from "../lib/webPush";
+import { isPushServiceEndpoint, loadVapid, pushReach, pushToUsers, type PushMessage } from "../lib/webPush";
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
 const KEY = /^[A-Za-z0-9_-]{8,256}={0,2}$/;
@@ -243,5 +243,5 @@ internalWebPushRoutes.post("/internal/web-push/send", async (c) => {
 internalWebPushRoutes.get("/internal/web-push/can-ring", async (c) => {
   const user = c.req.query("user") ?? "";
   if (!USER_ID.test(user)) return c.json({ error: "invalid user" }, 400);
-  return c.json({ canRing: await canRing(user) });
+  return c.json(await pushReach(user));
 });

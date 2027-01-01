@@ -41,11 +41,12 @@ test("mapOutsideCodeFences fast path and unclosed fence protection", () => {
   assert.equal(mapOutsideCodeFences("p\n```\ncode", (s) => s.toUpperCase()), "P\n```\ncode");
 });
 
-test("sandbox attribute never grants origin/top-nav/popups/forms/modals", () => {
+test("sandbox attribute never grants origin/top-nav/popups/modals", () => {
   assert.equal(cardSandbox("inert"), "");
-  assert.equal(cardSandbox("run"), "allow-scripts");
+  // Forms run the card's own submit code; form-action 'none' (below) stops them being sent.
+  assert.equal(cardSandbox("run"), "allow-scripts allow-forms");
   for (const mode of ["inert", "run"] as const) {
-    assert.doesNotMatch(cardSandbox(mode), /same-origin|top-navigation|popups|forms|modals|downloads/);
+    assert.doesNotMatch(cardSandbox(mode), /same-origin|top-navigation|popups|modals|downloads/);
   }
 });
 

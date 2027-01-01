@@ -51,6 +51,7 @@ import {
 import { watchNewConversationStart } from "./deferredNewConversation";
 import { acquireComposerSubmit, trackOutgoingSend } from "@/lib/composerSubmitGate";
 import { routeTypedTextToCall } from "../../voiceCallControls";
+import { takeBackUnsure } from "./unsureCallText";
 import { answerOpenQuestion } from "./answerOpenQuestion";
 import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
 
@@ -262,7 +263,9 @@ export function useSendMessage({
     };
     if (
       !side && !held && !hasAttachments && !startsNewConversation
-      && routeTypedTextToCall(selectedBot, normalizedInput, { sessionId, restore: restoreDraft })
+      && routeTypedTextToCall(selectedBot, normalizedInput, {
+        sessionId, restore: restoreDraft, unsure: takeBackUnsure(selectedBot, draftKey, normalizedInput, restoreDraft),
+      })
     ) {
       if (!usingOverride) setInputValue("");
       return;

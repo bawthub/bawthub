@@ -26,6 +26,7 @@ import { claimEntryAnimation } from "./localAttachmentPreview";
 import { ScheduledMessageBadge } from "./ScheduledMessageBadge";
 import { ApproverNoticeCard } from "./ApproverNoticeCard";
 import { GateRefusalCard } from "./GateRefusalCard";
+import { QUEUED_LINE, QueuedText } from "./QueuedButtons";
 import { QueuedSteerStatus } from "./QueuedSteerStatus";
 import { useQueuedSteers } from "./turns/queuedSteers";
 import { SendNowOutcome, SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
@@ -103,20 +104,17 @@ export function UserMessage({
   const animation = shouldAnimate
     ? isOutgoing ? "animate-slide-in-right" : "animate-slide-in-left"
     : "";
-  const footerAlignment = isOutgoing ? "justify-end ml-auto" : "justify-start mr-auto";
 
-  const below = (<>
-          {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
-          {sentOn && <SendNowOutcome click={sentOn} />}
-          {isSelf && message.id && !sentOn && <QueuedSteerStatus messageId={message.id} message={message} onDelete={onDelete} placement="row" />}
-          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} waiting={waiting} />}
-          {!waiting && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
-            {isSelf && message.id && !sentOn && <QueuedSteerStatus messageId={message.id} placement="inline" />}
-            {/* TASK-3062: same buttons and text style as the reply's receipt line. */}
-            <div data-user-receipt="" className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
+  const steered = isSelf && !sentOn && !!queuedSteerState;
+  // Only what went wrong may take a second line.
+  const steeredLine = !steered ? "flex-wrap" : `${QUEUED_LINE} ${queuedSteerState === "uncertain" || queuedSteerState === "failed" ? "flex-wrap" : ""}`;
+  // TASK-3062: same buttons and text style as the reply's receipt line.
+  const receipt = waiting ? null : (
+            <div data-user-receipt="" className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center`}>
               {timestamp && (
                 <span className="whitespace-nowrap px-1 text-caption tabular-nums text-white/50" title={timestamp.full}>
-                  {timestamp.withDay}
+                  {/* A phone has no room for the long form beside "Delivered". */}
+                  {steered ? <QueuedText long={timestamp.withDay} short={[timestamp.day, timestamp.time].filter(Boolean).join(" ")} /> : timestamp.withDay}
                 </span>
               )}
               {/* TASK-3024: buttons hidden mid-turn keep their space, so the
@@ -184,7 +182,14 @@ export function UserMessage({
                   <Trash2 className="h-4 w-4" />
                 </button>
               )}
-            </div>
+            </div>);
+
+  const below = (<>
+          {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
+          {sentOn && <SendNowOutcome click={sentOn} />}
+          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} message={message} waiting={waiting} />}
+          {(steered || receipt) && <div className={`flex min-w-0 items-center gap-x-3 gap-y-0.5 ${steeredLine} ${isOutgoing ? "justify-end" : "justify-start"}`}>
+            {steered ? <QueuedSteerStatus messageId={message.id!} message={message} onDelete={onDelete} receipt={receipt} /> : receipt}
           </div>}
   </>);
 

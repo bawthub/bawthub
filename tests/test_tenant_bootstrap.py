@@ -1,5 +1,6 @@
 """TASK-1123: bootstrap must validate before Docker and fail closed on readiness."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -303,6 +304,23 @@ class BootstrapTests(unittest.TestCase):
             capture_output=True,
             timeout=60,
         )
+
+    def expect_healthy(self) -> None:
+        """Verify returns as soon as all is well, so a busy machine may take its time.
+
+        The one second it otherwise gets can be over before its first look.
+        """
+        self.env["VERIFY_TIMEOUT_SECONDS"] = "45"
+
+    @contextlib.contextmanager
+    def expect_giving_up(self):
+        """Verify waits this out, but looks at least once."""
+        before = self.env["VERIFY_TIMEOUT_SECONDS"]
+        self.env["VERIFY_TIMEOUT_SECONDS"] = "10"
+        try:
+            yield
+        finally:
+            self.env["VERIFY_TIMEOUT_SECONDS"] = before
 
     def docker_calls(self):
         if not self.calls.exists():
@@ -1190,9 +1208,72 @@ class BootstrapTests(unittest.TestCase):
         self.assertRegex(token, r"^[0-9a-f]{64}$")
         self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+        # The copy the bridge and houses mount, in a folder only the owner enters.
+        mounted = self.secrets_dir() / "files/BRIDGE_CLAUDE_TOKEN_SECRET"
+        self.assertEqual(mounted.read_text(), token)
+        self.assertEqual(mounted.parent.stat().st_mode & 0o777, 0o700)
+        inode = mounted.stat().st_ino
         self.run_bootstrap(self.TENANT, "up")
         self.assertEqual(key_file.read_text(), key)
         self.assertEqual(token_file.read_text(), token)
+        self.assertEqual(mounted.stat().st_ino, inode)
+
+    def test_bots_cannot_reach_the_broker_secret_through_their_container(self):
+        """TASK-4897: Docker gives a container's environment to its health checks
+        and to docker-init, where a bot can read it. The container starts as root
+        to read a file instead, so root must never run anything a bot can write."""
+        import yaml
+
+        base = yaml.safe_load(
+            (DEPLOY / "compose" / "docker-compose.base.yml").read_text()
+        )["services"]
+        result = self.run_bootstrap(self.TENANT + "HOUSES=2\n", "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        houses = yaml.safe_load(self.houses_files()[0].read_text())["services"]
+        for name, service in {
+            "agent-bridge": base["agent-bridge"],
+            "house-h1": houses["house-h1"],
+            "house-h2": houses["house-h2"],
+        }.items():
+            with self.subTest(name):
+                self.assertNotIn(
+                    "BRIDGE_CLAUDE_TOKEN_SECRET", " ".join(service["environment"])
+                )
+                mounts = [
+                    v
+                    for v in service["volumes"]
+                    if isinstance(v, dict)
+                    and v["source"].endswith("/BRIDGE_CLAUDE_TOKEN_SECRET")
+                ]
+                self.assertEqual(len(mounts), 1, mounts)
+                self.assertEqual(
+                    mounts[0]["target"], "/run/bawt-root/bridge-token-secret"
+                )
+                self.assertTrue(mounts[0]["read_only"])
+                self.assertEqual(service["user"], "0")
+                self.assertEqual(
+                    service["entrypoint"],
+                    [
+                        "/usr/local/bin/python3",
+                        "-I",
+                        "/usr/local/libexec/start-bridge.py",
+                    ],
+                )
+                self.assertEqual(service["command"][0], "/app/.venv/bin/python")
+                # The health check runs as root too, unless it drops it first.
+                test = service["healthcheck"]["test"]
+                self.assertEqual(
+                    test[:3], ["CMD", "/usr/bin/setpriv", "--reuid=bridge"]
+                )
+                # -q: never read the .curlrc in the bots' home.
+                self.assertEqual(test[5:7], ["/usr/bin/curl", "-q"])
+
+    def test_the_installer_never_runs_as_root_inside_the_bots_container(self):
+        for name in ("bootstrap.sh", "bh"):
+            for line in (DEPLOY / name).read_text().splitlines():
+                if re.search(r'exec .*(agent-bridge |"\$bridge" )', line):
+                    with self.subTest(line.strip()[:80]):
+                        self.assertIn(" -u bridge ", line)
 
     # ── source checkouts for the bots (TASK-2902) ──────────────────────────
     def test_up_checks_out_the_running_source_and_keeps_local_edits(self):
@@ -1393,6 +1474,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse((self.secrets_dir() / ".bridge-token-secret").exists())
 
     def write_curl(self, agent_body: str) -> None:
+        self.expect_healthy()
         curl = self.bin / "curl"
         curl.write_text(
             f"#!/bin/sh\n{self.CURL_READ_STDIN_HEADERS}"
@@ -1404,7 +1486,8 @@ class BootstrapTests(unittest.TestCase):
 
     def test_verify_requires_a_ready_agent_runtime(self):
         self.write_curl('{"ready": false, "detail": "no claude-code bridge answered"}')
-        result = self.run_bootstrap(self.TENANT, "verify")
+        with self.expect_giving_up():
+            result = self.run_bootstrap(self.TENANT, "verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "agent runtime : FAIL (no claude-code bridge answered", result.stderr
@@ -1484,8 +1567,8 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn("/files/DATABASE_URL", text)
         self.assertNotIn("service-token", text)
         self.assertNotIn("BAWTHUB_SERVICE_TOKEN", text)
-        # Per house: two secrets plus the two source checkouts (TASK-2902).
-        self.assertEqual(text.count("create_host_path: false"), 8)
+        # Per house: three secrets plus the two source checkouts (TASK-2902).
+        self.assertEqual(text.count("create_host_path: false"), 10)
         self.assertEqual(text.count("target: /home/bridge/dev/bawthub\n"), 2)
         self.assertEqual(text.count("target: /home/bridge/dev/llm-bawt\n"), 2)
         self.assertNotIn("DATABASE_URL=", text.replace("DATABASE_URL_FILE=", ""))
@@ -1677,7 +1760,8 @@ class BootstrapTests(unittest.TestCase):
     def test_verify_fails_when_uploads_cannot_be_saved(self):
         self.write_curl('{"ready": true, "backend": "claude-code"}')
         self.env["FAKE_DOCKER_STORAGE_ERROR"] = "EACCES: permission denied"
-        result = self.run_bootstrap(self.TENANT, "verify")
+        with self.expect_giving_up():
+            result = self.run_bootstrap(self.TENANT, "verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "uploads : FAIL (the frontend cannot save files: EACCES", result.stderr
@@ -1995,6 +2079,25 @@ class BootstrapTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("use: houses [--apply | --check]", result.stderr)
 
+    def test_house_apply_alone_writes_the_files_houses_mount(self):
+        """TASK-4897: an install from an earlier release has the stored secret but
+        not the mounted copy, and Docker refuses a house whose file is missing."""
+        self.secrets_dir().mkdir(parents=True)
+        (self.secrets_dir() / ".bridge-token-secret").write_text("t" * 64)
+        mounted = self.secrets_dir() / "files/BRIDGE_CLAUDE_TOKEN_SECRET"
+        # Stop at the driver: the file has to be there before it starts a house.
+        self.env["FAKE_DRIVER_FAIL"] = "1"
+        for action, written in (
+            ("houses", False),
+            ("houses --check", False),
+            ("houses --apply", True),
+        ):
+            with self.subTest(action):
+                self.run_bootstrap(self.TENANT + "HOUSES=2\n", action)
+                self.assertTrue(self.driver_calls())
+                self.assertEqual(mounted.exists(), written)
+        self.assertEqual(mounted.read_text(), "t" * 64)
+
     def test_down_uses_published_services_without_bare_compose_down(self):
         canonical = self.root / "deploy/.generated/agenttenant"
         canonical.mkdir(parents=True)
@@ -2038,7 +2141,8 @@ class BootstrapTests(unittest.TestCase):
     def test_verify_waits_for_every_house(self):
         self.write_curl('{"ready": true, "backend": "claude-code"}')
         self.env["FAKE_DOCKER_HOUSES_DOWN"] = "1"
-        result = self.run_bootstrap(self.TENANT, "verify")
+        with self.expect_giving_up():
+            result = self.run_bootstrap(self.TENANT, "verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("houses : FAIL", result.stderr)
         del self.env["FAKE_DOCKER_HOUSES_DOWN"]
@@ -2454,6 +2558,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(self.docker_calls(), [])
 
     def write_https_curl(self, https_answers: bool) -> Path:
+        self.expect_healthy()
         log = self.root / "curl-args"
         curl = self.bin / "curl"
         curl.write_text(
@@ -2470,7 +2575,8 @@ class BootstrapTests(unittest.TestCase):
     def test_verify_with_https_needs_a_verified_answer_for_the_name(self):
         self.https_credentials()
         log = self.write_https_curl(https_answers=False)
-        result = self.run_bootstrap(self.TENANT + self.HTTPS, "verify")
+        with self.expect_giving_up():
+            result = self.run_bootstrap(self.TENANT + self.HTTPS, "verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("https https://hub.example.test : FAIL", result.stderr)
         self.assertNotIn("verify OK", result.stderr)
@@ -2697,7 +2803,8 @@ class BootstrapTests(unittest.TestCase):
     def test_verify_waits_for_the_agent_tools(self):
         self.write_curl('{"ready": true, "backend": "claude-code"}')
         self.env["FAKE_DOCKER_TOOLS_DOWN"] = "1"
-        result = self.run_bootstrap(self.TENANT, "verify")
+        with self.expect_giving_up():
+            result = self.run_bootstrap(self.TENANT, "verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("agent tools : FAIL", result.stderr)
         result = self.run_bootstrap(self.TENANT + "AGENT_TOOLS=0\n", "verify")
@@ -3041,7 +3148,8 @@ class BootstrapTests(unittest.TestCase):
             "LLM_BAWT_API_AUTH_MODE unresolved\nLLM_BAWT_MCP_AUTH_MODE unresolved\n"
             "LLM_BAWT_HOST_GUARD enforce"
         )
-        result = self.run_bootstrap(manifest, "verify")
+        with self.expect_giving_up():
+            result = self.run_bootstrap(manifest, "verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
             "auth modes : FAIL (LLM_BAWT_API_AUTH_MODE unresolved: the app could "
@@ -3077,6 +3185,7 @@ class BootstrapTests(unittest.TestCase):
         Ports listed in FAKE_OPEN_PORTS answer 200 (101 for upgrades) instead.
         Every probe's URL and Host header is appended to the returned log.
         """
+        self.expect_healthy()
         log = self.root / "curl-probes"
         curl = self.bin / "curl"
         curl.write_text(
@@ -3095,7 +3204,9 @@ class BootstrapTests(unittest.TestCase):
             "slow = os.environ.get('FAKE_SLOW_PORT')\n"
             "if slow and f':{slow}/' in url:\n"
             "  seen = os.environ['FAKE_SLOW_SEEN']\n"
-            "  if not os.path.exists(seen): open(seen, 'w').close(); print('000', end=''); sys.exit(28)\n"
+            "  n = os.path.getsize(seen) if os.path.exists(seen) else 0\n"
+            "  if n < int(os.environ.get('FAKE_SLOW_TIMES', '1')):\n"
+            "    open(seen, 'a').write('x'); print('000', end=''); sys.exit(28)\n"
             "host = next((x[6:] for x in a if x.startswith('Host: ')), '')\n"
             "upgrade = 'Upgrade: websocket' in a\n"
             "tls = '-k' in a\n"
@@ -3200,7 +3311,8 @@ class BootstrapTests(unittest.TestCase):
 
         def assert_no_fallback() -> None:
             log.unlink(missing_ok=True)
-            result = self.signin_verify()
+            with self.expect_giving_up():
+                result = self.signin_verify()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("did not answer", result.stderr)
             self.assertFalse(log.exists() and "//127.0.0.1:" in log.read_text())
@@ -3238,11 +3350,28 @@ class BootstrapTests(unittest.TestCase):
         )
         self.assertIn("a published port answers without credentials", result.stderr)
 
+    @unittest.skipUnless(os.path.exists("/proc/uptime"), "needs /proc/uptime")
+    def test_a_clock_jump_does_not_end_the_wait_for_a_slow_port(self):
+        # TASK-5036: WSL's clock jumped three hours forward during the check, and
+        # the minute a slow port gets was over at once.
+        self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.env["FAKE_SLOW_PORT"] = "3101"
+        self.env["FAKE_SLOW_TIMES"] = "3"
+        self.env["FAKE_SLOW_SEEN"] = str(self.root / "slow-seen")
+        jump = self.root / "clock-jump.sh"
+        jump.write_text("sleep() { SECONDS=$((SECONDS + 10800)); }\n")
+        self.env["BASH_ENV"] = str(jump)
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "slow-seen").read_text(), "xxx")
+
     def test_exposure_probe_says_when_a_port_never_answered(self):
         self.write_probe_curl()
         self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
         self.env["FAKE_UPGRADE_CLOSED_PORTS"] = "3101"
-        result = self.signin_verify("HOUSE_PREVIEW=on\n")
+        with self.expect_giving_up():
+            result = self.signin_verify("HOUSE_PREVIEW=on\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("a published port did not answer", result.stderr)
         self.assertNotIn("without credentials", result.stderr)
@@ -3399,7 +3528,8 @@ class BootstrapTests(unittest.TestCase):
             "exposure (published ports refuse anonymous callers) : OK", result.stderr
         )
         # With a voice upstream configured, the upgrade must get the 401.
-        result = self.signin_verify("VOICE=pocket\n" + self.POCKET_REFS)
+        with self.expect_giving_up():
+            result = self.signin_verify("VOICE=pocket\n" + self.POCKET_REFS)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
             "exposure : FAIL (frontend :3000 WebSocket upgrade (Host 192.0.2.10:3000) did not answer",
@@ -3407,7 +3537,8 @@ class BootstrapTests(unittest.TestCase):
         )
         # A closed upgrade is never accepted on a running house preview.
         self.env["FAKE_UPGRADE_CLOSED_PORTS"] = "3101"
-        result = self.signin_verify("HOUSE_PREVIEW=on\n")
+        with self.expect_giving_up():
+            result = self.signin_verify("HOUSE_PREVIEW=on\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("house preview :3101 WebSocket upgrade", result.stderr)
         # With previews off nothing serves the port, so no answer is safe;

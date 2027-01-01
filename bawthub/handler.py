@@ -17,7 +17,12 @@ from bawthub.call_attachments import CallAttachments
 from bawthub.call_hold import CONVERSATION_QUIET_S, CallHold
 from bawthub.call_lines import ToldReply, line_scope, narrators_line, save_call_line
 from bawthub.call_switch import CallSwitch
-from bawthub.carried_attachments import CarriedAttachments
+from bawthub.carried_attachments import (
+    CarriedAttachments,
+    Typed,
+    settle_typed,
+    without_typed,
+)
 from bawthub.constants import (
     FINAL_ONLY_STT_PROVIDERS,
     MIN_SILENCE_BEFORE_PAUSE_SEC,
@@ -217,7 +222,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self.output_queue: asyncio.Queue[HandlerOutput] = asyncio.Queue()
         # TASK-3867: what is in the caller's message box, for their next words.
         self.attachments = CallAttachments()
-        self._leave_attachments = False
+        # TASK-4902: typed text in the caller's message, until a reply takes it.
+        self._typed: list[Typed] = []
 
         self.quest_manager = QuestManager()
 
@@ -900,6 +906,7 @@ class BawtHubHandler(AsyncStreamHandler):
         if scripted is None:
             said = last_user_text(self.chatbot.chat_history).strip()
             reply.unsent_words = "" if said == USER_SILENCE_MARKER else said
+            reply.typed, self._typed = self._typed, []
         # TASK-299 — LLM request about to start; first token still pending.
         await self.set_phase(
             "waiting_llm",
@@ -912,12 +919,17 @@ class BawtHubHandler(AsyncStreamHandler):
         return reply
 
     async def _voice_notice(
-        self, text: str, *, unsent_text: str = "", failed: bool = False
+        self,
+        text: str,
+        *,
+        refused: bool = False,
+        unsent_text: str = "",
+        failed: bool = False,
     ) -> None:
         await self.output_queue.put(
             ora.BawtHubVoiceNotice(
                 text=text,
-                refused=bool(unsent_text),
+                refused=refused,
                 unsent_text=unsent_text,
                 failed=failed,
             )
@@ -1076,16 +1088,11 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-3867: what is in the caller's box goes with their words. As with
         # a typed message, one that carries attachments never answers a form.
         said = last_user_text(messages)
-        leave, self._leave_attachments = self._leave_attachments, False
         carried = CarriedAttachments(
             self.attachments, llm, said, lambda e: self.output_queue.put_nowait(e)
         )
-        if (
-            scripted is None
-            and not leave
-            and said.strip() not in ("", USER_SILENCE_MARKER)
-        ):
-            await carried.take()
+        if scripted is None and said.strip() not in ("", USER_SILENCE_MARKER):
+            await carried.take(reply.typed)
         if scripted is None and self.ended:
             # TASK-4199: the call went on in another connection, which has
             # these words and sends them itself.
@@ -1125,8 +1132,12 @@ class BawtHubHandler(AsyncStreamHandler):
                 words_go_out()
                 self._note_older(reply)
 
-        def accepted() -> None:
+        def settle_in() -> None:
             carried.settle()
+            self._settle_typed(reply.typed, "admitted")
+
+        def accepted() -> None:
+            settle_in()
             self._drop_older(reply, getattr(llm, "user_message_id", ""))
 
         if not reply.unsent_words:
@@ -1198,7 +1209,7 @@ class BawtHubHandler(AsyncStreamHandler):
             if said.strip() not in ("", USER_SILENCE_MARKER):
                 self.switch.words_sent(getattr(llm, "user_message_id", ""))
         elif scripted is None:
-            carried.settle()  # The words were dealt with here; no message goes.
+            settle_in()  # The words were dealt with here; no message goes.
 
         def words_left_out(exc: BaseException | None = None) -> str:
             # TASK-4239: the caller's words, if they never got in. Not ones that
@@ -1306,6 +1317,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     )
 
             carried.settle()  # a stream that just ended refused nothing
+            self._settle_typed(reply.typed, "unsure")  # nor did it accept
             await self.stt_link.prompt("".join(response_words))
 
             handed_off = reply.handed_off.is_set()
@@ -1365,6 +1377,8 @@ class BawtHubHandler(AsyncStreamHandler):
             raise
         except Exception as exc:
             carried.settle(exc)
+            typed = reply.typed[:]
+            self._settle_typed(reply.typed, carried.outcome(exc))
             disconnected = exception_has_cause(exc, httpx.RemoteProtocolError)
             # TASK-2265 — HTTP status errors (5xx/429), timeouts and queued
             # delivery identity ValueErrors must end the turn, not propagate
@@ -1388,7 +1402,8 @@ class BawtHubHandler(AsyncStreamHandler):
                     reply.unsent_words = ""  # the notice hands them to the page
                     await self._voice_notice(
                         NOT_SENT_NOTICE if unsent else LOST_REPLY_NOTICE,
-                        unsent_text=unsent,
+                        refused=bool(unsent),
+                        unsent_text=without_typed(unsent, typed),
                         failed=True,
                     )
                 if tts is not None:
@@ -2143,6 +2158,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 if isinstance(
                     item,
                     ora.BawtHubAttachmentsSent
+                    | ora.BawtHubPromptSettled
                     | ora.ResponseCreated
                     | ora.BawtHubCallSwitchPrepare
                     | ora.BawtHubCallSwitched
@@ -2166,9 +2182,13 @@ class BawtHubHandler(AsyncStreamHandler):
             await self.add_chat_message_delta("", "user")
             if reply.unsent_words and keep_unheard:
                 # TASK-4209: they never went out; what comes next joins them.
+                self._typed, reply.typed = reply.typed + self._typed, []
                 await self._take_back(reply.unsent_words)
             elif reply.unsent_words:
+                self._settle_typed(reply.typed, "refused")
                 await self.output_queue.put(ora.BawtHubUtteranceDiscarded())
+            else:
+                self._settle_typed(reply.typed, "unsure")
             # TASK-299 — bot turn cancelled; we're listening to the user again.
             await self.set_phase("listening")
 
@@ -2383,15 +2403,23 @@ class BawtHubHandler(AsyncStreamHandler):
             # As for a first word: the caller may be mid-sentence.
             self.stt_link.stt.pause_prediction.value = 0.0
 
-    async def receive_text_prompt(self, text: str, attachments: bool = True):
+    def _settle_typed(self, typed: list[Typed], outcome: ora.PromptOutcome) -> None:
+        settle_typed(typed, self.output_queue.put_nowait, outcome)
+
+    async def receive_text_prompt(
+        self, text: str, attachments: bool | list[str] = True, prompt_id: str = ""
+    ):
         prompt = text.strip()
         if not prompt:
             return
-        if self.switch.defer(lambda: self.receive_text_prompt(text, attachments)):
+        if self.switch.defer(
+            lambda: self.receive_text_prompt(text, attachments, prompt_id)
+        ):
             return
 
+        typed = Typed(prompt, attachments, prompt_id)
         if self.front is not None:
-            await self.front.typed(prompt, attachments)
+            await self.front.typed(typed)
             return
 
         if self.chatbot.conversation_state() == "bot_speaking":
@@ -2401,9 +2429,8 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-2265 — a typed prompt is an explicit request; honour it even
         # when auto-prompting is paused.
         self.force_response_pending = True
-        self._leave_attachments = not attachments
-        if not await self.generate_response():
-            self._leave_attachments = False
+        self._typed.append(typed)
+        await self.generate_response()
 
     async def force_response(self) -> None:
         """User-driven end-of-turn — short-circuit VAD and generate now.
@@ -2529,6 +2556,7 @@ class BawtHubHandler(AsyncStreamHandler):
 
     async def discard_user_turn(self) -> None:
         self.review.pending_learn = None
+        self._settle_typed(self._typed, "refused")
         last = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
         if last is not None and last["role"] == "user":
             # An empty user message reads as "waiting for the caller", and the

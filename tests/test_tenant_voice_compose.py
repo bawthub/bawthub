@@ -87,6 +87,7 @@ def test_tenant_voice_compose_modes(
         **os.environ,
         "TENANT_ENV": str(manifest),
         "BAWTHUB_MASTER_KEY": "fixture-key-only",
+        "BRIDGE_CLAUDE_TOKEN_SECRET": "t" * 64,
     }
     result = subprocess.run(
         ["bash", str(DEPLOY / "bootstrap.sh"), "config", "--format", "json"],
@@ -123,6 +124,14 @@ def test_tenant_voice_compose_modes(
     assert {port.get("host_ip", "") for port in app_ports} == (
         {"127.0.0.1"} if signin else {""}
     )
+    # TASK-5133: a copying mount of the still-empty volume takes it from the app.
+    config_mounts = {
+        name: volume.get("volume", {}).get("nocopy")
+        for name, service in services.items()
+        for volume in service.get("volumes", [])
+        if volume.get("source") == "app-config"
+    }
+    assert config_mounts["app"] and all(config_mounts.values()), config_mounts
     frontend_workspace = [
         volume
         for volume in services["frontend"]["volumes"]
@@ -152,10 +161,11 @@ def test_tenant_voice_compose_modes(
     assert bridge_env["LLM_BAWT_API_URL"] == "http://app:8642"
     assert bridge_env["CLAUDE_CODE_BAWTHUB_MCP_URL"] == "http://app:8001/mcp"
     assert bridge_env["REDIS_URL"] == app_env["REDIS_URL"]
-    assert (
-        bridge_env["BRIDGE_CLAUDE_TOKEN_SECRET"]
-        == app_env["BRIDGE_CLAUDE_TOKEN_SECRET"]
-    )
+    # TASK-4897: the app holds the broker secret; no bot's container is given it.
+    assert app_env["BRIDGE_CLAUDE_TOKEN_SECRET"] == "t" * 64
+    for name, service in services.items():
+        if name == "agent-bridge" or name.startswith("house-h"):
+            assert "t" * 64 not in json.dumps(service), name
     assert not any(key.endswith("_API_KEY") for key in bridge_env)
     git_config = {
         bridge_env[f"GIT_CONFIG_KEY_{index}"]: bridge_env[f"GIT_CONFIG_VALUE_{index}"]
@@ -205,6 +215,11 @@ def test_tenant_voice_compose_modes(
         # TASK-2902: the installer's source checkouts, writable by the bots.
         ("agent-bridge", "/home/bridge/dev/bawthub", None),
         ("agent-bridge", "/home/bridge/dev/llm-bawt", None),
+        # TASK-4897: the broker secret, in a folder only root can enter.
+        *(
+            (name, "/run/bawt-root/bridge-token-secret", True)
+            for name in ("agent-bridge", *(f"house-h{i}" for i in range(1, houses + 1)))
+        ),
         # Houses are bot workspaces too: each gets the same pair.
         *(
             (f"house-h{index}", f"/home/bridge/dev/{repo}", None)

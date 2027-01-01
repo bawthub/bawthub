@@ -26,7 +26,7 @@ const asked = [
  * Mounts `view` over a server that starts with bots shut out and `asked` waiting; `writes` is what it was sent.
  * Turn t0 asked for TASK-9 before t1 did.
  */
-async function mount(t: test.TestContext, canManage: boolean, view: React.ReactNode) {
+async function mount(t: test.TestContext, canManage: boolean, view: React.ReactNode, system = "linux") {
   notifyManager.setScheduler(queueMicrotask);
   const { createRoot } = await import("react-dom/client");
   const { useAppStore } = await import("@/lib/useAppStore");
@@ -50,7 +50,8 @@ async function mount(t: test.TestContext, canManage: boolean, view: React.ReactN
       }
       allowed = body.allowed === true;
     }
-    return Response.json({ allowed, decided: true, requests: allowed ? [] : requests, canManage });
+    const host = init?.method ? {} : { host: { system, computer: null, account: "casey" } };
+    return Response.json({ allowed, decided: true, requests: allowed ? [] : requests, canManage, ...host });
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.body.appendChild(document.createElement("div"));
@@ -94,7 +95,15 @@ test("not now on the older of two questions for a task puts that task off", asyn
   assert.match(view.host.textContent ?? "", /That task waits/);
 });
 
-test("the chat card keeps its approved text on every system, and shows another window's change", async (t) => {
+test("on Windows the chat card says administrator rights, before and after a yes", async (t) => {
+  const view = await mount(t, true, await chatCard("t1"), "windows");
+  assert.match(view.host.textContent ?? "", /reach your network, with full administrator rights on this Windows PC\. Nothing changes until you press this\./);
+  await view.press("Let my bots use this computer");
+  assert.match(view.host.textContent ?? "", /Your bots can use this computerThey have full administrator rights on this Windows PC\./);
+  assert.doesNotMatch(view.host.textContent ?? "", /same rights as/);
+});
+
+test("the chat card keeps its approved text on other systems, and shows another window's change", async (t) => {
   const view = await mount(t, true, await chatCard("t1"));
   assert.match(view.host.textContent ?? "", /can’t use this computer yetIf you allow it, they can run commands, open files and reach your network, with the same rights as casey, the account that installed BawtHub\. Nothing changes until you press this\./);
   await act(async () => { emitAppEvent("app:computer-access-changed", { access: { allowed: true, decided: true, requests: [] } }); });

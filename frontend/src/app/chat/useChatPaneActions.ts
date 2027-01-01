@@ -18,7 +18,7 @@ import { readEffort } from "./ReasoningEffortControl";
 import { startCall } from "./startCall";
 import type { SendMessageOptions, SendResult } from "./stream/sendOptions";
 import type { SideChatView } from "./sideChat/useSideChat";
-import { getChatDraft, useChatUiStore } from "./useChatUiStore";
+import { useChatUiStore } from "./useChatUiStore";
 import { useScheduleShortcut } from "./useScheduleShortcut";
 import { useWorkingMemoryApplies } from "./useWorkingMemoryApplies";
 import { botVoice } from "./voice/botVoice";
@@ -50,6 +50,7 @@ interface ChatPaneActionsArgs {
   /** Saves pending history settings before a new chat reads them. */
   flushContinuity: () => Promise<unknown>;
   draftKey: string;
+  readDraft: () => string;
   setDraft: (value: string) => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   /** The composer on screen: how a shortcut tells which chat is showing. */
@@ -70,7 +71,7 @@ export function useChatPaneActions(args: ChatPaneActionsArgs): { actions: ChatAc
   const [voicePicks] = usePreference<Record<string, string>>(ACCOUNT_PREF_KEYS.voiceOverrides, NO_OVERRIDES);
   const speak = useSpeakToggle(botId);
   const memoryApplies = useWorkingMemoryApplies(args.isAgentBot);
-  const openSchedule = useScheduleShortcut(botId, userId, args.draftKey);
+  const openSchedule = useScheduleShortcut(botId, userId, args.readDraft);
   const call = useChatCall(botId, args.callBlocked);
   const onSide = !!side?.active && side.lane === "side";
 
@@ -84,7 +85,7 @@ export function useChatPaneActions(args: ChatPaneActionsArgs): { actions: ChatAc
     question.current = null;
     void Promise.resolve(handleSend(words, { confirm: true })).then((sent) => {
       if (sent !== false) return;
-      const draft = getChatDraft(args.draftKey);
+      const draft = args.readDraft();
       setDraft(draft ? `${words}\n\n${draft}` : words);
     });
   });
@@ -161,7 +162,7 @@ export function useChatPaneActions(args: ChatPaneActionsArgs): { actions: ChatAc
       if (!name) return;
       // Blur first: focusing again reopens a menu that was dismissed, and closing one can rewrite the draft.
       textareaRef.current?.blur();
-      const { text, caret } = commandDraft(name, getChatDraft(args.draftKey));
+      const { text, caret } = commandDraft(name, args.readDraft());
       setDraft(text);
       // Bound, so it is this action even where someone's own command has the name.
       useChatUiStore.getState().bindDraft(args.draftKey, { name, actionId: actionId as AppActionId });

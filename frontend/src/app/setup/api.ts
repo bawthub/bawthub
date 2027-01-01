@@ -68,11 +68,14 @@ export type TenantPreferencesInput = Pick<FirstBotInput, "exposure" | "domains" 
 /** A setup route answered with a non-2xx status. */
 export class SetupRequestError extends Error {
   readonly status: number;
+  /** The server's name for the refusal, when it gave one. */
+  readonly code: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: unknown) {
     super(message);
     this.name = "SetupRequestError";
     this.status = status;
+    this.code = typeof code === "string" ? code : null;
   }
 }
 
@@ -294,7 +297,7 @@ export async function createFirstBot(input: FirstBotInput, fetcher: typeof fetch
   });
   const payload = await responsePayload(response);
   if (!response.ok) {
-    throw new SetupRequestError(detailOf(payload, `First bot setup failed (${response.status})`), response.status);
+    throw new SetupRequestError(detailOf(payload, `First bot setup failed (${response.status})`), response.status, payload.code);
   }
   return payload as unknown as FirstBotResult;
 }
@@ -508,7 +511,7 @@ export async function applyBotPresets(
     }),
   });
   const payload = await responsePayload(response);
-  if (!response.ok) throw new Error(detailOf(payload, `Adding the lineup bots failed (${response.status})`));
+  if (!response.ok) throw new SetupRequestError(detailOf(payload, `Adding the lineup bots failed (${response.status})`), response.status, payload.code);
   return {
     rows: (payload.results ?? []) as BotPresetRow[],
     openBot: typeof payload.open_bot === "string" ? payload.open_bot : null,

@@ -35,9 +35,32 @@ test("a picture tool's card holds only pictures until its result says otherwise"
   assert.equal(only({ result: JSON.stringify({ ref: "TASK-1", images: 0, note: "none attached" }) }), false);
   assert.equal(only({ result: "words from a file" }), false);
   assert.equal(only({ result: null, error: true }), false);
-  assert.equal(only({ status: "pending" }, "Read"), false);
   assert.equal(returnsPictures("attachment_get"), true);
-  assert.equal(returnsPictures("Read"), false);
+  assert.equal(returnsPictures("Bash"), false);
+});
+
+test("a Read is a picture card by its file name, for both of its tool names", () => {
+  const attachments = [{ assetId: "ma_a", kind: "image", mimeType: "image/png", urls: { original: "/x" } }];
+  for (const [name, arg] of [["Read", "file_path"], ["image_view", "path"]]) {
+    const read = (path: string | undefined, call: Partial<ToolActivityCall> = {}) =>
+      holdsOnlyPictures({ key: "k", name, arguments: path ? { [arg]: path } : {}, status: "completed", result: "[image]", attachments, ...call } as unknown as ToolActivityCall);
+    const running = { status: "pending", result: null, attachments: undefined } as const;
+    assert.equal(returnsPictures(name), true, name);
+    for (const path of ["/a/b.png", "/a/b.JPG", "/a/b.jpeg", "/a/b.webp", "/a/b.gif"]) {
+      assert.equal(read(path, running), true, path);
+      assert.equal(read(path), true, path);
+    }
+    for (const path of ["/a/b.ts", "/a/b.svg", "/a/b.pdf", "/a/png", "/a/b.png.txt"]) {
+      assert.equal(read(path, running), false, path);
+      assert.equal(read(path, { attachments: undefined, result: "text" }), false, path);
+    }
+    assert.equal(read("/a/b.png", { attachments: undefined }), false, "the picture was not kept");
+    assert.equal(read("/a/b.png", { error: true }), false, "failed");
+    assert.equal(read(undefined, { ...running, argsSeq: 0 }), "unsure");
+    assert.equal(read("/a/b.p", { ...running, argsSeq: 1 }), "unsure");
+    assert.equal(read("/a/b.png", { ...running, argsSeq: 2 }), true);
+    assert.equal(read("/a/b.p", { attachments: undefined, result: null, argsSeq: 1 }), false, "stopped while written");
+  }
 });
 
 test("footers are keyed by the tool's own name, whatever server prefix it has", () => {

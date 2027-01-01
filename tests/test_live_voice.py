@@ -916,6 +916,52 @@ def test_typed_words_take_the_pictures_only_when_asked_to(
     run(go())
 
 
+@pytest.mark.parametrize("gets_in", [True, False])
+def test_two_typed_texts_keep_their_own_pictures_and_answers(
+    monkeypatch: pytest.MonkeyPatch, gets_in: bool
+) -> None:
+    monkeypatch.setattr(llm_utils, "LLM_CONNECT_RETRY_DELAY_S", 0)
+
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.fails_to_connect = not gets_in
+            rig.call.attachments.update(picture("draft"))
+            await rig.call.receive_text_prompt("Edited", ["asset-1"], "p1")
+            await rig.call.receive_text_prompt("Another", [], "p2")
+            await asyncio.sleep(0.4)
+            told = {e.prompt_id: e.outcome for e in rig.sent(ora.BawtHubPromptSettled)}
+            outcome = "admitted" if gets_in else "refused"
+            assert told == {"p1": outcome, "p2": outcome}
+            if gets_in:
+                assert sorted(rig.carried) == [[], ["asset-1"]]
+            else:
+                notices = rig.sent(ora.BawtHubVoiceNotice)
+                assert [(n.refused, n.unsent_text) for n in notices] == [(True, "")] * 2
+
+    run(go())
+
+
+@pytest.mark.parametrize("hangs_up", [False, True])
+def test_a_typed_text_that_may_have_got_in_is_unsure(
+    monkeypatch: pytest.MonkeyPatch, hangs_up: bool
+) -> None:
+    async def go() -> None:
+        async with Rig(monkeypatch) as rig:
+            rig.refuses, rig.accept_takes = True, 5.0 if hangs_up else 0.0
+            await rig.call.receive_text_prompt("Edited", ["asset-1"], "p1")
+            await asyncio.sleep(0.3)
+            if hangs_up:
+                assert rig.call.front is not None
+                await rig.call.front.close()
+                await asyncio.sleep(0.05)
+            told = [
+                (e.prompt_id, e.outcome) for e in rig.sent(ora.BawtHubPromptSettled)
+            ]
+            assert told == [("p1", "unsure")]
+
+    run(go())
+
+
 @pytest.mark.parametrize("moved_on", [False, True])
 def test_a_line_cut_by_a_dropped_connection_goes_on_in_the_next(
     monkeypatch: pytest.MonkeyPatch, moved_on: bool

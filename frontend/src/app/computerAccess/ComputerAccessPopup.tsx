@@ -86,7 +86,7 @@ function Question({ open, onClosed }: { open: OpenAccessPopup; onClosed?: (popup
           <ul className="mt-1 list-disc space-y-0.5 pl-5 marker:text-white/40 [overflow-wrap:anywhere]">
             {uses.map((use) => <li key={use}>{use}</li>)}
           </ul>
-          <p className="mt-2">{stop ? "" : "Without it, they can’t do any of that. "}{STILL_WORKS} {stop ? "keep working." : "work either way."}</p>
+          <p className="mt-2">{stop ? "" : "BawtHub is built to run with this on. "}{STILL_WORKS} {stop ? "keep working." : "work either way."}</p>
         </div>
         <p id={`${id}-scope`} className="mt-3 text-amber-200">{stop ? "Earlier changes won’t be undone." : scope}</p>
         <details>

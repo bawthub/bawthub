@@ -16,6 +16,7 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 const DELAY = 1000;
+const RECEIPT = "10:00 AM";
 const queued: QueuedSteer = {
   botId: "fixture", userId: "fixture", turnId: "turn-a", state: "queued",
   canCancel: true, canEscalate: true,
@@ -33,7 +34,7 @@ async function mount(initial: QueuedSteer | null = queued) {
   const render = async (nextMessageId = messageId, nextAllowDelete = allowDelete) => {
     messageId = nextMessageId;
     allowDelete = nextAllowDelete;
-    await act(async () => root.render(<QueuedSteerStatus messageId={messageId} onDelete={allowDelete ? onDelete : undefined} />));
+    await act(async () => root.render(<QueuedSteerStatus messageId={messageId} onDelete={allowDelete ? onDelete : undefined} receipt={RECEIPT} />));
   };
   const update = async (entry: QueuedSteer | null, id = messageId) => {
     await act(async () => {
@@ -55,36 +56,26 @@ async function mount(initial: QueuedSteer | null = queued) {
   };
 }
 function assertHidden(ui: Awaited<ReturnType<typeof mount>>) {
-  const controls = ui.controls();
-  assert.ok(controls, "eligible controls keep their layout slots mounted");
-  assert.equal(controls.style.visibility, "hidden");
-  assert.equal(controls.hasAttribute("inert"), true, "hidden actions cannot be focused/clicked");
-  assert.equal(controls.getAttribute("aria-hidden"), "true");
-  assert.ok(controls.querySelector("span"), "the status label shares the hidden, AT-excluded gate");
-  assert.ok(ui.host.querySelector('[role="status"]')?.firstElementChild === controls,
-    "no queued label is left outside the delayed row");
+  assert.ok(ui.controls() === null, "no label or button before the reveal");
+  assert.equal(ui.buttons().length, 0);
+  assert.equal(ui.host.textContent, RECEIPT, "the line keeps the message's time");
 }
 function assertVisible(ui: Awaited<ReturnType<typeof mount>>) {
-  assert.equal(ui.controls()?.style.visibility, "visible");
-  assert.equal(ui.controls()?.hasAttribute("inert"), false);
-  assert.equal(ui.controls()?.hasAttribute("aria-hidden"), false);
+  assert.ok(ui.controls());
+  assert.ok(!ui.host.textContent!.includes(RECEIPT), "the buttons take the line");
 }
 
-test("queued label and steering buttons reveal together at one second without remounting", async t => {
+test("queued label and steering buttons take the line together at one second", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const ui = await mount();
   try {
-    assert.match(ui.host.textContent ?? "", /Queued · delivers after current step/);
-    assert.deepEqual(ui.buttons().map(label), ["Cancel & delete", "Interrupt now"]);
-    const buttons = ui.buttons();
     assertHidden(ui);
     await act(async () => t.mock.timers.tick(DELAY - 1));
     assertHidden(ui);
     await act(async () => t.mock.timers.tick(1));
     assertVisible(ui);
-    const revealed = ui.buttons();
-    assert.ok(revealed.length === buttons.length && revealed.every((button, index) => button === buttons[index]),
-      "reveal does not replace action nodes");
+    assert.match(ui.host.textContent ?? "", /Queued · delivers after current step/);
+    assert.deepEqual(ui.buttons().map(label), ["Cancel & delete", "Interrupt now"]);
   } finally { await ui.cleanup(); }
 });
 
@@ -115,7 +106,7 @@ test("fast delivery removes controls and cancels the reveal rather than flashing
     assert.ok(ui.controls() === null);
     await act(async () => t.mock.timers.tick(DELAY * 2));
     assert.ok(ui.controls() === null);
-    assert.equal(ui.host.textContent, "Delivered");
+    assert.equal(ui.host.textContent, `Delivered${RECEIPT}`);
   } finally { await ui.cleanup(); }
 });
 
@@ -152,7 +143,7 @@ test("eligibility loss and entry removal clear the old timer; regaining eligibil
     assertHidden(ui);
     await act(async () => t.mock.timers.tick(600));
     await ui.update(null);
-    assert.equal(ui.host.textContent, "");
+    assert.equal(ui.host.textContent, RECEIPT);
     await ui.update(queued);
     await act(async () => t.mock.timers.tick(400));
     assertHidden(ui);
@@ -180,14 +171,15 @@ test("original eligibility is preserved for cancellation, escalation and refused
   const ui = await mount({ ...queued, canEscalate: false });
   try {
     await ui.render("message-a", false);
-    assert.equal(ui.buttons().length, 0, "Cancel & delete still requires onDelete");
-    assertHidden(ui);
-    await ui.update({ ...queued, canCancel: false, canEscalate: false, refusal: "This run cannot interrupt" });
-    assertHidden(ui);
-    assert.deepEqual(ui.buttons().map(label), ["Stop turn"]);
-    assert.match(ui.host.textContent ?? "", /This run cannot interrupt/);
     await act(async () => t.mock.timers.tick(DELAY));
     assertVisible(ui);
+    assert.equal(ui.buttons().length, 0, "Cancel & delete still requires onDelete");
+    await ui.update({ ...queued, canCancel: false, canEscalate: false, refusal: "This run cannot interrupt" });
+    assertHidden(ui);
+    await act(async () => t.mock.timers.tick(DELAY));
+    assertVisible(ui);
+    assert.deepEqual(ui.buttons().map(label), ["Stop turn"]);
+    assert.match(ui.host.textContent ?? "", /This run cannot interrupt/);
     for (const state of ["sending", "submitted", "cancelling", "cancelled", "interrupting", "started", "completed", "failed", "uncertain"] as const) {
       await ui.update({ ...queued, state });
       assert.equal(ui.buttons().length, 0, state);

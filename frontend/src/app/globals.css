@@ -580,6 +580,10 @@ html[data-typing-short] [data-typing-fold] {
   visibility: hidden;
 }
 html[data-soft-keyboard] [data-floats-over-page] { display: none; }
+/* For what floats over the chat (chatBars.ts): no bars to clear, and a reasoning
+   drawer dragged tall stays off the box being typed in. */
+html[data-typing-short] { --bars-over-chat: 0px; }
+html[data-soft-keyboard] { --drawer-typing-room: 10rem; }
 html[data-typing-short="page"] [data-pinned-bar] { position: static; }
 /* A dialog's title and buttons alone are taller than the room left, so it
    scrolls as one page: whatever sits beside the field stays next to it. */
@@ -594,6 +598,7 @@ html[data-typing-short="chat"] {
   & [data-changed-files-dock],
   & [data-chat-navigator],
   & [data-queue-dock],
+  & [data-top-drawer],
   & .composer-glass-panel > [role="note"],
   & [data-composer-turn-slot] > button,
   & [data-last-row] :is([data-turn-receipt], [data-user-receipt]),

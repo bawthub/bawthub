@@ -95,7 +95,7 @@ async function open(t: test.TestContext, { users = ["owner"], chosen = null as R
 
 test("a key without credit says so and is kept; once a model answers, setup goes on with it", async (t) => {
   const ui = await open(t);
-  assert.match(ui.text(), /Step 1 of 3/);
+  assert.match(ui.text(), /Step 1 of 4/);
   assert.match(ui.text(), /Which of these do you already have\?/);
   assert.equal(ui.button("Continue")?.disabled, true);
   await ui.click("None of these");
@@ -275,7 +275,7 @@ test("setup opened in another tab leaves this tab's test running", async (t) => 
 
 test("an install without a user starts at the account, and nothing is prepared before it", async (t) => {
   const ui = await open(t, { users: [] });
-  assert.match(ui.text(), /Step 1 of 4/);
+  assert.match(ui.text(), /Step 1 of 5/);
   assert.match(ui.text(), /Create the first administrator/);
   assert.ok(!ui.button("Continue"));
 });

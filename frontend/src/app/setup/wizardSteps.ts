@@ -1,4 +1,4 @@
-import { Bot, ListChecks, Newspaper, ServerCog, UserRoundCog } from "lucide-react";
+import { Bot, KeyRound, ListChecks, Newspaper, ServerCog, UserRoundCog } from "lucide-react";
 import { type ComponentType } from "react";
 
 export interface WizardStep {
@@ -9,7 +9,7 @@ export interface WizardStep {
 }
 
 /** The steps after the account, which comes first only on an install without a user. */
-export const MAIN_STEPS = ["connect", "bots", "first-job"] as const;
+export const MAIN_STEPS = ["connect", "bots", "backup-key", "first-job"] as const;
 export type MainStep = (typeof MAIN_STEPS)[number];
 export type StepName = "account" | MainStep;
 
@@ -27,6 +27,12 @@ export const STEPS: Record<StepName, WizardStep> = {
     shortTitle: "Bots",
     description: "Pick from the starter lineup or create your own bot.",
     icon: Bot,
+  },
+  "backup-key": {
+    title: "Save your recovery file",
+    shortTitle: "Backups",
+    description: "BawtHub backs itself up every night. After you confirm you’ve saved this file, it encrypts each new backup and keeps the keys out of it. You need the file to open one on another computer.",
+    icon: KeyRound,
   },
   "first-job": {
     title: "Review and finish",

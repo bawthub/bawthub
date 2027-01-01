@@ -66,6 +66,9 @@ elif args[0] == "exec":
         elif "pg_database_size" in sql: print(os.environ.get("STUB_DB_KIB", "1"))
         elif "information_schema" in sql: print(3)
 elif args[0] == "run":
+    if "/usr/local/bin/bh-crypt" in args:
+        assert args[args.index("--log-driver") + 1] == "none"
+        os.execlp("node", "node", os.environ["TEST_CRYPT"], args[-1])
     name, _, mode = args[args.index("-v") + 1].partition(":")
     assert args[args.index("--log-driver") + 1] == "none"
     here = str(root / "volumes" / name)
@@ -171,6 +174,9 @@ class BackupHarness(unittest.TestCase):
             env={
                 "PATH": f"{self.bin}:{os.environ['PATH']}",
                 "HOME": str(self.home),
+                "TEST_CRYPT": os.environ.get(
+                    "TEST_CRYPT", str(DEPLOY.parent / "frontend/scripts/bh-crypt.mjs")
+                ),
                 "STUB": str(self.stub),
                 **env,
             },
@@ -199,6 +205,76 @@ class BackupHarness(unittest.TestCase):
 
 
 class Backup(BackupHarness):
+    def test_locked_backup_on_another_install(self):
+        recovery = self.root / "original.txt"
+        self.ok("key", str(recovery))
+        (self.deploy / "https-dns.env").write_text("TOKEN=private-dns-token\n")
+        self.fill("private-chat-message")
+        saved = self.contents()
+        self.ok("run")
+        [backup] = self.backups()
+        secrets = recovery.read_bytes().splitlines()[3:] + [
+            b"private-chat-message",
+            b"private-dns-token",
+            b"MODE=prod",
+        ]
+        for path in backup.iterdir():
+            self.assertFalse(any(s in path.read_bytes() for s in secrets), path.name)
+        config = self.volume("app-config")
+        (config / "backup.key").unlink()
+        self.key.write_text(OTHER_KEY + "\n")
+        self.fill("later")
+        later = self.contents()
+        wrong = self.root / "wrong.txt"
+        self.ok("key", str(wrong))
+        args = ("restore", str(backup), "--yes", "--skip-safety-copy", "--key-file")
+        self.refused("does not match", *args, str(wrong))
+        self.assertEqual(self.contents(), later)
+        self.assertFalse((self.stub / "install.log").exists())
+        copy = self.home / "from manager.txt"
+        copy.write_bytes(b"invalid")
+        self.refused("invalid recovery file format", *args, str(copy))
+        copy.write_bytes(b"\r\n".join(recovery.read_bytes().splitlines()))
+        self.ok(*args, "~/from manager.txt")
+        self.assertTrue((config / "backup-key-saved").exists())
+        self.assertEqual(self.contents(), saved)
+        self.assertTrue(self.key.read_bytes().strip() == secrets[0])
+        self.assertTrue((config / "backup.key").read_bytes().strip() == secrets[1])
+        self.ok("check", str(backup))
+
+    def test_recovery_file(self):
+        import hashlib
+        import shutil
+
+        # Simulate the missing interval support of Debian 12's default awk.
+        awk = self.bin / "awk"
+        awk.write_text(
+            '#!/bin/sh\ncase "$*" in *"{43}"*) exit 1;; esac\n'
+            f'exec "{shutil.which("awk")}" "$@"\n'
+        )
+        awk.chmod(0o755)
+
+        target = self.deploy.parent / "recovery file.txt"
+        result = self.run_backup("key", str(target))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        lines = target.read_bytes().splitlines(keepends=True)
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[0], b"BawtHub recovery v1\n")
+        self.assertEqual(lines[1], b"Installation: sample\n")
+        self.assertTrue(lines[3].strip() == self.key.read_bytes().strip())
+        config = self.volume("app-config")
+        self.assertTrue(
+            lines[4].strip() == (config / "backup.key").read_bytes().strip()
+        )
+        self.assertTrue(lines[4] != lines[3])
+        for line in lines[3:]:
+            self.assertFalse(line.decode().strip() in result.stdout + result.stderr)
+        marker = hashlib.sha256(b"".join(lines[3:])).hexdigest()
+        self.assertEqual((config / "backup-key-saved").read_text(), marker + "\n")
+        self.refused("new file", "key", str(target))
+        self.assertFalse((self.deploy / ".backup/.current-recovery").exists())
+
     def test_on_schedules_makes_and_checks_the_first_backup_with_a_second_copy(self):
         nas = self.root / "my nas"
         out = self.ok("on", "--to", str(nas), "--at", "4:05").stdout
@@ -411,11 +487,32 @@ class Restore(BackupHarness):
         # How it was before is a whole backup too.
         [before] = self.backups(self.folder / "before-restore")
         self.assertIn(str(before), out)
-        self.assertEqual(
-            (before / "llm-bawt-secret-key").read_text().strip(), OTHER_KEY
-        )
-        self.ok("restore", str(before), "--yes", "--skip-safety-copy")
+        self.assertFalse((before / "llm-bawt-secret-key").exists())
+        self.assertTrue((before / "manifest.age").exists())
+        undo = self.ok("restore", str(before), "--yes", "--skip-safety-copy")
+        self.assertIn("Download it in Settings", undo.stdout)
+        self.assertFalse((self.volume("app-config") / "backup-key-saved").exists())
         self.assertEqual((self.volume("app-media") / "newer").read_text(), "newer")
+
+    def test_undo_preserves_previous_confirmation(self):
+        marker = self.volume("app-config") / "backup-key-saved"
+        self.ok("key", str(self.root / "saved.txt"))
+        original = marker.read_bytes()
+        self.ok("restore", str(self.backup), "--yes")
+        self.assertFalse(marker.exists())
+        [before] = self.backups(self.folder / "before-restore")
+        self.ok("restore", str(before), "--yes", "--skip-safety-copy")
+        self.assertEqual(marker.read_bytes(), original)
+
+    def test_legacy_backup_cannot_claim_authentication(self):
+        self.refused(
+            "leave out --key-file",
+            "restore",
+            str(self.backup),
+            "--yes",
+            "--key-file",
+            "unused",
+        )
 
     def test_a_failure_before_the_switch_changes_nothing_and_starts_it_again(self):
         now = self.contents()
@@ -473,9 +570,8 @@ class Restore(BackupHarness):
         self.assertEqual(self.key.read_text().strip(), KEY)
         self.assertFalse(half.exists())
         [before] = self.backups(self.folder / "before-restore")
-        self.assertEqual(
-            (before / "llm-bawt-secret-key").read_text().strip(), OTHER_KEY
-        )
+        self.assertFalse((before / "llm-bawt-secret-key").exists())
+        self.assertTrue((before / "manifest.age").exists())
 
     def test_refusals_that_never_stop_bawthub(self):
         now = self.contents()
@@ -500,7 +596,7 @@ class Coverage(unittest.TestCase):
     # Volumes a backup leaves out, and why.
     LEFT_OUT = {
         "pg-data": "saved as database dumps",
-        "app-config": "holds only the key, saved from its file",
+        "app-config": "holds both keys and the download marker, never archive it",
         "app-storage": "nothing is kept there",
         "app-logs": "logs",
         "redis-data": "messages in transit",

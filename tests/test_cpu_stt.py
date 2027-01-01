@@ -278,6 +278,37 @@ def test_transcribe_unavailable_or_malformed_keeps_live_words():
         assert client.post("/api/transcribe", content=_clip(31)).status_code == 413
 
 
+@pytest.mark.parametrize("wait_sec, second", [(0.05, 503), (5.0, 200)])
+def test_a_second_clip_waits_briefly_for_the_first(wait_sec: float, second: int):
+    """TASK-5085: same as the GPU service."""
+    entered, release = threading.Event(), threading.Event()
+
+    class SlowReader(Reader):
+        def transcribe_words(self, audio: np.ndarray, prompt: str | None) -> list[dict]:
+            entered.set()
+            release.wait(5)
+            return super().transcribe_words(audio, prompt)
+
+    app = create_app(Runtime(), SlowReader(), busy_wait_sec=wait_sec)
+    with TestClient(app) as client:
+        first: list[int] = []
+        worker = threading.Thread(
+            target=lambda: first.append(
+                client.post("/api/transcribe", content=_clip()).status_code
+            )
+        )
+        worker.start()
+        assert entered.wait(5)
+        if second == 200:
+            threading.Timer(0.1, release.set).start()
+        assert client.post("/api/transcribe", content=_clip()).status_code == second
+        release.set()
+        worker.join(5)
+        assert first == [200]
+        # Free again once the first clip is done.
+        assert client.post("/api/transcribe", content=_clip()).status_code == 200
+
+
 @pytest.mark.parametrize(
     ("window_sec", "broken", "expected"),
     [

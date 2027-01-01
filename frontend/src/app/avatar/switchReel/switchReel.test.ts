@@ -71,8 +71,10 @@ test("it starts between the buttons, or under the ones it would touch", () => {
 
 test("letters stay readable on the panel and keep the bot's own colour", () => {
   const hsl = (c: { getHSL: (t: { h: number; s: number; l: number }, s?: string) => { h: number; s: number; l: number } }) => c.getHSL({ h: 0, s: 0, l: 0 }, "srgb");
-  for (const hex of ["#000000", "#1a0033", "#ff8328", "#d0e7ff", "#ffffff"]) assert.ok(hsl(placardColors(hex).face).l > 0.67, hex);
-  assert.ok(Math.abs(hsl(placardColors("#ff8328").rim).h - 25 / 360) < 0.02);
+  for (const hex of ["#ff8328", "#d0e7ff", "#ffffff"]) assert.equal(`#${placardColors(hex).own.getHexString()}`, hex, "readable as it is");
+  const purple = hsl(placardColors("#501073").own);
+  assert.ok(Math.abs(purple.h * 360 - 279) < 1.5 && purple.l > 0.5, "lighter, in the same hue");
+  assert.ok(hsl(placardColors("#000000").own).l > 0.4);
 });
 
 test("a long name is cut with an ellipsis, never through a character", () => {

@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react
 import { MemoryRouter } from "react-router-dom";
 import type { OpsJob } from "@/lib/opsApi";
 import { useNotificationStore } from "@/lib/notifications/useNotificationStore";
+import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import SystemStatusBanners from "./SystemStatusBanners";
 import { OPS_STRIP_OFFSET_VAR } from "./opsStrip";
 
@@ -301,11 +302,23 @@ test("folded: a summary that doesn't fit gives way before the first paint, with 
     const running = opsStripRow({ ...testJob, id: "run", state: "running" });
     const queued = { ...testJob, id: "wait", state: "queued" };
     const held = opsStripRow({ ...queued, progress: { state: "waiting", reason: "live_call", detail: "waiting for a call to end" } });
-    for (const [row, short] of [[held, /For a call/], [opsStripRow(queued), /In queue/]] as const) {
+    for (const [row, short] of [[held, /2 jobs.*Waiting for a call to end/], [opsStripRow(queued), /In queue/]] as const) {
       await act(async () => root.render(
         <QueryClientProvider client={client}><MemoryRouter><OpsJobsStrip rows={[running, row]} now={0} /></MemoryRouter></QueryClientProvider>,
       ));
       assert.match(host.textContent ?? "", short);
+      assert.equal(host.querySelectorAll("[data-call-wait]").length, row === held ? 1 : 0);
+    }
+    // TASK-5102: on their own call, the chip and the label say it is them.
+    try {
+      await act(async () => useVoiceCallControls.setState({ controls: { inCall: true } as VoiceCallControls }));
+      await act(async () => root.render(
+        <QueryClientProvider client={client}><MemoryRouter><OpsJobsStrip rows={[held]} now={0} /></MemoryRouter></QueryClientProvider>,
+      ));
+      assert.equal(host.querySelector("[data-call-wait]")?.textContent, "Waiting for you to hang up");
+      assert.match(host.querySelector("button")?.getAttribute("aria-label") ?? "", /Waiting for you to hang up$/);
+    } finally {
+      await act(async () => useVoiceCallControls.setState({ controls: null }));
     }
   } finally {
     if (original) Object.defineProperty(proto, "scrollWidth", original);

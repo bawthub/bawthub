@@ -95,17 +95,18 @@ function summaries(rows: readonly OpsStripRow[], now: number, requester: (id: st
   const longest = (mode: "full" | "medium" | "short") => oldest && (
     <Section>Longest{mode === "full" && <> running {name(oldest)}</>}{mode !== "short" && oldest.card && <Ref>{oldest.card}</Ref>}{clock(oldest)}</Section>
   );
-  const next = waiting[0];
+  // The strip's own chip says a call is waited for (CallWaitChip); here only which job it is.
+  const next = waiting.find((row) => row.waitingFor === "call") ?? waiting[0];
   const queued = (mode: "full" | "medium" | "short") => {
-    if (!next) return null;
-    const allForCall = waiting.every((row) => row.waitingFor === "call");
-    const reason = mode === "short" ? (allForCall ? "For a call" : "In queue") : waiting.length > 1 && !allForCall ? "First in queue" : sentence(next.phase);
+    const forCall = next?.waitingFor === "call";
+    if (!next || (forCall && mode === "short")) return null;
+    const reason = forCall ? null : mode === "short" ? "In queue" : waiting.length > 1 ? "First in queue" : sentence(next.phase);
     return (
       <Section waiting>
         <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         {mode === "full" && name(next)}
         {mode !== "short" && next.card && <Ref>{next.card}</Ref>}
-        <span>{reason}</span>
+        {reason && <span>{reason}</span>}
         {clock(next)}
       </Section>
     );
