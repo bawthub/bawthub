@@ -7,6 +7,7 @@ import { UnreachableError } from "@/lib/apiClient";
 import { markFailureReported } from "@/lib/requestError";
 import { announcedRestart } from "../system/announcedRestart";
 import { noteReadAnswered, watchPageForFailure } from "./failureOnPage";
+import { mayRequest, OUTSIDE_AI_REFUSED } from "../nativeShell/outsideAi";
 import { answersSoFar, enterServerOutage, isAppReply, isOutageStatus, notePathHealthy } from "./serverOutage";
 
 /**
@@ -139,6 +140,9 @@ export function installGlobalFetchNotifier(): void {
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const background = isBackgroundRequest(input, init);
+    if (!await mayRequest(methodOf(input, init), appPath(urlOf(input)))) {
+      return Response.json({ error: OUTSIDE_AI_REFUSED, code: "outside_ai_not_allowed" }, { status: 403 });
+    }
     let res: Response;
     try {
       res = await original(input, init);

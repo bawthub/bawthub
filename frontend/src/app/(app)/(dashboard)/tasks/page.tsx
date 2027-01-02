@@ -344,7 +344,7 @@ export default function RelayPage() {
           </span>
           <button
             onClick={data.refetch}
-            className="flex items-center gap-1 rounded-lg border border-white/8 bg-white/[0.02] px-2 py-1 font-mono text-caption text-white/40 transition-colors hover:border-white/20 hover:text-white/70"
+            className="flex items-center gap-1 rounded-lg border btn-raised px-2 py-1 font-mono text-caption transition-colors"
             title="Refresh"
           >
             <RefreshCw className={`h-2.5 w-2.5 ${data.isFetching ? "animate-spin" : ""}`} />
@@ -524,7 +524,7 @@ export default function RelayPage() {
                   {hiddenCount > 0 && (
                     <button
                       onClick={() => setActionLimit((l) => l + INITIAL_ACTION_LIMIT)}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] py-2 text-caption font-medium text-white/40 transition-all hover:border-white/15 hover:text-white/70 hover:bg-white/[0.04]"
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border btn-raised py-2 text-caption font-medium transition-all"
                     >
                       <ChevronDown className="h-3 w-3" />
                       Show {hiddenCount} more

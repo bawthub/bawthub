@@ -1,11 +1,12 @@
 "use client";
 
-// TASK-4821: task tokens over the picked range, by hour for a day and by day for anything longer.
+// TASK-4821: tokens over the picked range, by hour for a day and by day for anything longer.
 // Beside the cost circles, never in place of them. Built to "Usage page with the added graph over time", revision 1.
 
-import { useId, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { TimelinePoint, UsageTimeline } from "@/lib/usageTimeline";
-import { compact, count, zoneName } from "./weeklyRetroRows";
+import { useId, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import type { Tokens } from "@/lib/usageSpend";
+import { pointTotal, type TimelinePoint, type UsageTimeline } from "@/lib/usageTimeline";
+import { TOKEN_KINDS, compact, count, shareOf, zoneName } from "./weeklyRetroRows";
 import styles from "./UsageOverTime.module.css";
 
 /** Round steps from 0 to at least `max`, four at most. */
@@ -50,19 +51,31 @@ export function slotAt(across: number, points: number, past: number): number | n
 
 const amount = (tokens: number | null) => tokens === null ? "Not reported" : count(tokens);
 
-/** `all`: the page around it counts all usage, so the heading says this is only task work. */
-export function UsageOverTime({ timeline, all, className }: { timeline: UsageTimeline; all: boolean; className: string }) {
+/** A bar's kinds of token, from the bottom up. */
+function stackOf(tokens: Tokens, total: number): string {
+  let at = 0;
+  const parts = TOKEN_KINDS.map(({ key, color }) => `${color} ${at}% ${at += shareOf(tokens[key], total) ?? 0}%`);
+  return `linear-gradient(to top,${parts.join(",")})`;
+}
+
+/** `title` and `note` say whose tokens these are; `hint` is what else the reader can pick. With `onClear`
+ *  they are one bot's, and it goes back to everyone's. */
+export function UsageOverTime({ timeline, title: of, note, hint, onClear, className }: {
+  timeline: UsageTimeline; title: string; note?: string; hint?: string; onClear?: () => void; className: string;
+}) {
   const id = useId();
   const [picked, setPicked] = useState<string | null>(null);
   const [asTable, setAsTable] = useState(false);
   const { unit, asOf, points } = timeline;
   // Time still to come has a place on the axis, but no figure to read.
   const past = points.filter((point) => point.start < asOf);
-  const peak = past.reduce((best, { tokens }, i) => (tokens ?? 0) > (past[best].tokens ?? 0) ? i : best, 0);
-  const max = past[peak]?.tokens ?? 0;
-  const title = `${all ? "Task tokens" : "Tokens"} by ${unit}`;
-  const heading = <h2>{title}{!all && <small>Task work only</small>}</h2>;
-  if (!max) return <section className={`${className} ${styles.graph}`} aria-label={title}>
+  const totals = past.map(pointTotal);
+  const peak = totals.reduce<number>((best, total, i) => (total ?? 0) > (totals[best] ?? 0) ? i : best, 0);
+  const max = totals[peak] ?? 0;
+  const title = `${of} by ${unit}`;
+  const heading = <h2><span>{title}</span>{note && <small>{note}</small>}</h2>;
+  // One bot's graph keeps its size even when it is empty, so the rows under it stay where they are.
+  if (!max && !(onClear && past.length)) return <section className={`${className} ${styles.graph}`} aria-label={title}>
     <div className={styles.top}>{heading}</div>
     <p className={styles.none}>No tokens recorded for these dates and filters.</p>
   </section>;
@@ -73,8 +86,8 @@ export function UsageOverTime({ timeline, all, className }: { timeline: UsageTim
   const show = (i: number) => setPicked(past[Math.max(0, Math.min(i, past.length - 1))].start);
   const levels = axisLevels(max);
   const top = levels[levels.length - 1];
-  const when = `${selected === peak ? "Peak · " : ""}${names.full(past[selected])}`;
-  const tokens = past[selected].tokens;
+  const when = `${max && selected === peak ? "Peak · " : ""}${names.full(past[selected])}`;
+  const tokens = totals[selected];
   const value = tokens === null ? "Not reported" : `${count(tokens)} tokens`;
   const current = past.some(names.partial);
 
@@ -94,11 +107,15 @@ export function UsageOverTime({ timeline, all, className }: { timeline: UsageTim
   return <section className={`${className} ${styles.graph}`} aria-label={title}>
     <div className={styles.top}>
       {heading}
+      {onClear && <button type="button" className={styles.clear} onClick={onClear}><span aria-hidden>✕ </span>All bots</button>}
       <button type="button" className={styles.toggle} aria-controls={id} aria-expanded={asTable}
         onClick={() => setAsTable(!asTable)}>{asTable ? "Graph" : "Table"}</button>
     </div>
     <div hidden={asTable}>
       <div className={styles.read}><span>{when}</span><strong>{value}</strong></div>
+      <dl className={styles.parts}>{TOKEN_KINDS.map(({ key, label, color }) => <div key={key}>
+        <dt><i aria-hidden style={{ background: color }} />{label}</dt><dd>{compact(past[selected].tokens?.[key] ?? null)}</dd>
+      </div>)}</dl>
       <div className={`${styles.plot} ${unit === "hour" ? styles.hours : ""}`} role="slider" tabIndex={0} aria-label={title}
         aria-valuemin={1} aria-valuemax={past.length} aria-valuenow={selected + 1} aria-valuetext={`${when}, ${value}`}
         onKeyDown={onKeyDown}
@@ -115,21 +132,23 @@ export function UsageOverTime({ timeline, all, className }: { timeline: UsageTim
             // Every other label goes where there is no room for them all.
             const extra = points.length > 7 && i / names.every % 2 === 1;
             return <div key={point.start} className={styles.bin} data-on={i === selected || undefined} data-partial={partial || undefined}>
-              {point.start < asOf && !!point.tokens && <i style={{ height: `${100 * point.tokens / top}%` }} />}
+              {point.tokens && !!totals[i] && <i style={{ height: `${100 * totals[i] / top}%`, "--parts": stackOf(point.tokens, totals[i]) } as CSSProperties} />}
               {tick !== null && <span className={extra ? styles.extra : undefined}>{tick}</span>}
             </div>;
           })}
         </div>
+        {!max && <p className={styles.empty}>No tokens recorded for this bot.</p>}
       </div>
-      <div className={styles.tip}>Tap or drag for exact counts
-        {current && <span>{unit === "hour" ? "This hour" : "Today"} to {names.now}</span>}</div>
+      <div className={styles.tip}><span>Tap or drag for exact counts{hint && `. ${hint}`}</span>
+        {current && <span className={styles.running}>{unit === "hour" ? "This hour" : "Today"} to {names.now}</span>}</div>
     </div>
-    <table id={id} hidden={!asTable}>
+    <div id={id} className={styles.figures} hidden={!asTable}><table>
       <thead><tr><th scope="col">{unit === "hour" ? "Hour" : "Day"} · {zoneName(past[past.length - 1].start.slice(0, 10))}</th>
-        <th scope="col">Tokens</th></tr></thead>
+        <th scope="col">Total</th>{TOKEN_KINDS.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}</tr></thead>
       <tbody>{past.map((point, i) => <tr key={point.start} data-on={i === selected || undefined}>
-        <td>{names.full(point)}</td><td>{amount(point.tokens)}</td>
+        <td>{names.full(point)}</td><td>{amount(totals[i])}</td>
+        {TOKEN_KINDS.map(({ key }) => { const own = point.tokens?.[key] ?? null; return <td key={key} title={amount(own)}>{compact(own)}</td>; })}
       </tr>)}</tbody>
-    </table>
+    </table></div>
   </section>;
 }

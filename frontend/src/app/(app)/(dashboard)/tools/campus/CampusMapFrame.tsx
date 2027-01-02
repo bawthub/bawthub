@@ -24,7 +24,7 @@ export function CampusMapFrame({ portrait, aspectRatio, children }: {
     observer.observe(host);
     return () => observer.disconnect();
   }, [fullscreen]);
-  const button = "inline-flex min-h-11 items-center justify-center gap-1 rounded-full border border-white/20 bg-slate-950/95 px-2 text-caption text-white/90 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]";
+  const button = "inline-flex min-h-11 items-center justify-center gap-1 rounded-full border btn-raised btn-floating px-2 text-caption focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)]";
 
   return (
     <>

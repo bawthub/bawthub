@@ -22,6 +22,7 @@ import { prisma } from "./lib/prisma";
 import { NewRepos } from "./lib/work/newRepos";
 import { repoWork } from "./lib/work/service";
 import { bootstrapDeps } from "./routes/auth";
+import { createHelperLinkUpgrade, isHelperLink } from "./routes/helper-link";
 import { startSystemHealthTimer } from "./lib/systemHealth";
 import { awayAccess } from "./lib/awayAccess";
 import { startTaskDispatchSweep } from "./lib/taskDispatchDelivery";
@@ -61,8 +62,10 @@ const publicServer = serve(
 // before the proxy token is attached.
 // Voice has its own sockets; any other one reads an event stream (TASK-4022).
 const streamUpgrade = createStreamUpgradeHandler(app);
+const helperLink = createHelperLinkUpgrade();
 publicServer.on("upgrade", createOriginUpgradeHandler(originPolicy, trustProxy, (request, socket, head) => {
   if (request.url?.startsWith("/api/v1/")) voiceUpgrade(request, socket, head);
+  else if (isHelperLink(request.url)) helperLink(request, socket, head);
   else void streamUpgrade(request, socket, head);
 }));
 // TASK-2104: health checks run on this process's own timer; requests read the cached verdict.

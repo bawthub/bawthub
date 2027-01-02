@@ -200,7 +200,19 @@ function measure() {
       if (el.tagName.toLowerCase() === "svg") box.right = Math.max(...[...el.children].map((shape) => shape.getBoundingClientRect().right));
       return box;
     };
+    // A folder with no room wraps out of its path's one-line box, leaving the
+    // file name (PathDetail). Anything else hidden that way is still a failure.
+    const cutOff = (el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      for (let box = el.parentElement; box && box !== head; box = box.parentElement) {
+        const edge = box.getBoundingClientRect();
+        if (getComputedStyle(box).overflowY === "hidden" && (bottom <= edge.top + 1 || top >= edge.bottom - 1)) return true;
+      }
+      return false;
+    };
+    const droppedFolder = (el) => el.textContent.endsWith("/") && cutOff(el) && el.nextElementSibling && !cutOff(el.nextElementSibling);
     const parts = [...head.querySelectorAll("*")]
+      .filter((el) => !droppedFolder(el))
       .filter((el) => el.tagName.toLowerCase() === "svg" || (!el.closest("svg") && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())))
       .map((el) => ({ ...drawn(el), text: el.textContent.trim().slice(0, 40) || el.closest("button")?.getAttribute("aria-label") || "icon" }))
       .filter((part) => part.width > 0 && part.height > 0);

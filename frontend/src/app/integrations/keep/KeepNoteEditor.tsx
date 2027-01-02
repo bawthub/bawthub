@@ -107,14 +107,14 @@ export default function KeepNoteEditor({ original, saving, onSave, onEdited, onC
             <button type="button" onClick={() => removeRow(index)} aria-label="Remove item" className="grid h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-10 shrink-0 place-items-center rounded-md text-white/35 hover:bg-red-500/10 hover:text-red-200"><X className="h-3.5 w-3.5" /></button>
           </li>)}
         </ul>
-        <button type="button" onClick={() => insertAfter(rows.length - 1, false)} className="mt-2 inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-lg px-2 text-caption text-cyan-100/80 hover:bg-cyan-400/10"><Plus className="h-3.5 w-3.5" />Add item</button>
+        <button type="button" onClick={() => insertAfter(rows.length - 1, false)} className="mt-2 inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-lg px-2 text-caption btn-raised btn-edged"><Plus className="h-3.5 w-3.5" />Add item</button>
         <p className="mt-1 text-caption text-[var(--text-muted)]">Enter adds an item · Tab indents (one level) · Backspace on an empty item removes it</p>
       </div>}
 
     {!replacing && <label className={label}>Share with (optional)<Input value={collaborators} onChange={(e) => setCollaborators(e.target.value)} placeholder="email@example.com, …" type="text" inputMode="email" autoComplete="off" className="text-reading normal-case tracking-normal sm:text-body" /></label>}
 
     <div className="flex flex-col-reverse gap-2 border-t border-white/[0.08] pt-4 sm:flex-row sm:justify-end">
-      <Button type="button" variant="ghost" size="lg" onClick={onCancel} disabled={saving}>Cancel</Button>
+      <Button type="button" variant="secondary" size="lg" onClick={onCancel} disabled={saving}>Cancel</Button>
       <Button type="submit" variant="primary" size="lg" loading={saving} disabled={saving || !hasContent}>{replacing ? "Save as replacement" : "Create in Keep"}</Button>
     </div>
   </form>;

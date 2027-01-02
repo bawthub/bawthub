@@ -21,9 +21,9 @@ before(async () => {
 });
 
 const cases = [
-  { name: "off", capability: () => Response.json({ voice: false, ops: true, nameService: true }), voices: 503, asks: false, notices: [], listed: 0, page: "off" },
-  { name: "on", capability: () => Response.json({ voice: true, ops: true, nameService: true }), voices: 200, asks: true, notices: [], listed: 1, page: "shown" },
-  { name: "on, backend failing", capability: () => Response.json({ voice: true, ops: true, nameService: true }), voices: 503, asks: true,
+  { name: "off", capability: () => Response.json({ voice: false, ops: true, nameService: true, bugReports: true }), voices: 503, asks: false, notices: [], listed: 0, page: "off" },
+  { name: "on", capability: () => Response.json({ voice: true, ops: true, nameService: true, bugReports: true }), voices: 200, asks: true, notices: [], listed: 1, page: "shown" },
+  { name: "on, backend failing", capability: () => Response.json({ voice: true, ops: true, nameService: true, bugReports: true }), voices: 503, asks: true,
     notices: ["Couldn't load the voice list: HTTP 503."], listed: 0, page: "shown" },
   { name: "check failed", capability: () => new Response("", { status: 502 }), voices: 502, asks: true,
     notices: ["Couldn't load the voice list: HTTP 502."], listed: 0, page: "shown" },
@@ -70,7 +70,7 @@ for (const c of cases) {
 }
 
 test("a page's address says what the install lacks, and every other page just opens", async () => {
-  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({ voice: true, ops: false, nameService: false }));
+  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({ voice: true, ops: false, nameService: false, bugReports: false }));
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   notifyManager.setScheduler(queueMicrotask);
   const open = async (to: string, check: (host: HTMLElement) => Promise<void> | void) => {

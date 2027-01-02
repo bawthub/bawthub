@@ -32,8 +32,9 @@ services:
     entrypoint: ["python", "-m", "llm_bawt.ops.reconciler"]
     command: []
     # Internal only: 8650 health (GET), 8651 the app's bearer-authenticated
-    # control channel. The bearer derives from the shared secret key.
-    expose: ["8650", "8651"]
+    # control channel. The bearer derives from the shared secret key. 8652 is where
+    # the web server passes helper PCs; each proves itself with its own key.
+    expose: ["8650", "8651", "8652"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8650/health/ready', timeout=2).read()"]
       interval: 15s

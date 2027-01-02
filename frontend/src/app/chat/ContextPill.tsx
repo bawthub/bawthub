@@ -28,12 +28,12 @@ import { modelSlug } from "./modelLabel";
 import { parseTurnRequestTotals, TOTALS_ONLY_STATUS } from "./usage/turnUsageEvent";
 import { parsePromptCache } from "./usage/promptCache";
 import CacheAgeTimer from "./CacheAgeTimer";
-import { formatUsd, uncountedTurns, usageAccessPath } from "./usage/providerQuota";
+import { uncountedTurns, usageAccessPath } from "./usage/providerQuota";
 import { useTurnProvider } from "./usage/turnProvider";
 import ContextBreakdownDetails from "./usage/ContextBreakdownDetails";
 import { exceedsPricingThreshold, pricingThresholdNote, usePricingThreshold } from "./usage/longContextPricing";
 import type { TurnAccessPath, TurnRequestTotals } from "./messageTypes";
-import { formatTokens as fmt } from "@/lib/format";
+import { formatTokens as fmt, formatUsd } from "@/lib/format";
 import { emitAppEvent } from "@/lib/appEvents";
 import { busyClick } from "@/lib/pressFeedback";
 

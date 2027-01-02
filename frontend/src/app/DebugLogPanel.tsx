@@ -418,7 +418,7 @@ export default function DebugLogPanel() {
                   <button
                     type="button"
                     onClick={() => setShowAll(true)}
-                    className="rounded-md border border-white/15 bg-white/[0.04] px-2 py-1 text-caption font-medium text-white/80 transition hover:border-cyan-300/30 hover:bg-cyan-500/10 hover:text-cyan-100"
+                    className="rounded-md border btn-raised px-2 py-1 text-caption font-medium transition"
                   >
                     Show all
                   </button>
@@ -487,7 +487,7 @@ export default function DebugLogPanel() {
             <button
               type="button"
               onClick={() => void handleCopyAll()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/25 bg-cyan-500/[0.08] px-2.5 py-1.5 text-caption font-medium text-cyan-100 transition hover:border-cyan-300/45 hover:bg-cyan-500/[0.14]"
+              className="inline-flex items-center gap-1.5 rounded-lg border btn-raised btn-lead px-2.5 py-1.5 text-caption font-medium transition"
             >
               {copied ? <CheckCircle2 size={13} /> : <Copy size={13} />}
               <span>{copied ? "Copied" : `Copy ${filtered.length}`}</span>
@@ -496,7 +496,7 @@ export default function DebugLogPanel() {
               type="button"
               onClick={() => void handleCopyLastN(5)}
               disabled={filtered.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/20 bg-cyan-500/[0.04] px-2.5 py-1.5 text-caption font-medium text-cyan-100/85 transition hover:border-cyan-300/40 hover:bg-cyan-500/[0.10] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-cyan-300/20 disabled:hover:bg-cyan-500/[0.04]"
+              className="inline-flex items-center gap-1.5 rounded-lg border btn-raised btn-lead px-2.5 py-1.5 text-caption font-medium transition disabled:cursor-not-allowed disabled:opacity-40"
               title="Copy the last 5 filtered entries to clipboard"
             >
               {copiedLast ? <CheckCircle2 size={13} /> : <Copy size={13} />}
@@ -505,7 +505,7 @@ export default function DebugLogPanel() {
             <button
               type="button"
               onClick={handleClear}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-caption font-medium text-white/75 transition hover:border-rose-300/30 hover:bg-rose-500/[0.08] hover:text-rose-100"
+              className="inline-flex items-center gap-1.5 rounded-lg border btn-raised btn-danger px-2.5 py-1.5 text-caption font-medium transition"
             >
               {cleared ? <CheckCircle2 size={13} /> : <Trash2 size={13} />}
               <span>{cleared ? "Cleared" : "Clear"}</span>

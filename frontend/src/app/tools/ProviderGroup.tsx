@@ -55,8 +55,8 @@ export function ProviderGroup({ providerKey, models, unroutedModels, accessPaths
     </button>
     {open ? <div className="border-t border-white/[0.1]">
       {canManage ? <div className="flex min-h-10 items-center justify-end gap-1.5 border-b border-white/[0.06] px-2">
-        <button type="button" onClick={onProviderSettings} className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-caption text-white/50 hover:bg-white/[0.06] hover:text-white"><Settings2 className="h-3 w-3" /> Provider setup</button>
-        <button type="button" onClick={onAddModel} className="inline-flex min-h-8 items-center gap-1 rounded-md bg-cyan-400/10 px-2 text-caption text-cyan-100 hover:bg-cyan-400/20"><Plus className="h-3 w-3" /> Add model</button>
+        <button type="button" onClick={onProviderSettings} className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-caption btn-raised btn-edged"><Settings2 className="h-3 w-3" /> Provider setup</button>
+        <button type="button" onClick={onAddModel} className="inline-flex min-h-8 items-center gap-1 rounded-md btn-raised btn-edged btn-lead px-2 text-caption"><Plus className="h-3 w-3" /> Add model</button>
       </div> : null}
       {usedLanes.length ? <ProviderAccessLanes canManage={canManage} lanes={usedLanes} movingSlug={movingSlug} onMoveBot={onMoveBot} onAddToLane={onAddToLane} onAddDownloaded={onAddDownloaded} onManage={onManage} /> : null}
       {canManage ? <UnusedAccessShortcuts lanes={emptyLanes} onAddToLane={onAddToLane} /> : null}
@@ -68,9 +68,9 @@ export function ProviderGroup({ providerKey, models, unroutedModels, accessPaths
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300/75" title="Needs setup" />
             <h3 className="min-w-0 flex-1 truncate text-body font-medium text-white/75">{name}</h3>
             {canManage ? <>
-            <button type="button" title="Edit model" aria-label={`Edit ${name}`} onClick={() => onEditModel(model, [])} className="inline-flex h-9 w-9 items-center justify-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white md:w-auto md:gap-1 md:px-2"><Pencil className="h-3 w-3" /><span className="hidden text-caption md:inline">Edit</span></button>
-            <button type="button" title="Put it on an account" aria-label={`Set up ${name}`} onClick={() => onAddSetup(model.key)} className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-cyan-400/10 text-cyan-100 md:w-auto md:gap-1 md:px-2"><Plus className="h-3 w-3" /><span className="hidden text-caption md:inline">Set up</span></button>
-            <button type="button" title={`Delete ${name}`} aria-label={`Delete ${name}`} onClick={() => onDeleteModel(model)} className="inline-flex h-9 w-9 items-center justify-center rounded-md text-red-300/50 hover:bg-red-500/10 hover:text-red-200 md:w-auto md:gap-1 md:px-2"><Trash2 className="h-3 w-3" /><span className="hidden text-caption md:inline">Delete</span></button>
+            <button type="button" title="Edit model" aria-label={`Edit ${name}`} onClick={() => onEditModel(model, [])} className="inline-flex h-9 w-9 items-center justify-center rounded-md md:w-auto md:gap-1 md:px-2 btn-raised btn-edged"><Pencil className="h-3 w-3" /><span className="hidden text-caption md:inline">Edit</span></button>
+            <button type="button" title="Put it on an account" aria-label={`Set up ${name}`} onClick={() => onAddSetup(model.key)} className="inline-flex h-9 w-9 items-center justify-center rounded-md btn-raised btn-edged btn-lead md:w-auto md:gap-1 md:px-2"><Plus className="h-3 w-3" /><span className="hidden text-caption md:inline">Set up</span></button>
+            <button type="button" title={`Delete ${name}`} aria-label={`Delete ${name}`} onClick={() => onDeleteModel(model)} className="inline-flex h-9 w-9 items-center justify-center rounded-md md:w-auto md:gap-1 md:px-2 btn-raised btn-edged btn-danger"><Trash2 className="h-3 w-3" /><span className="hidden text-caption md:inline">Delete</span></button>
             </> : null}
           </div>;
         })}</div>

@@ -1,9 +1,10 @@
 /**
  * TASK-3798: the call's device warning while its menu is closed: a mic that
- * delivers no sound, or a picked device that disconnected. It floats at the
- * edge of the bar holding the call, so nothing moves; tapping it opens the menu.
+ * delivers no sound, or a picked device that disconnected. In chat it takes
+ * a row above the input so the last message stays tappable. Only the top bar floats it.
  */
 import { useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { TriangleAlert } from "lucide-react";
 import { PopupPortal } from "@/lib/ui/ViewportOverlay";
@@ -47,16 +48,17 @@ export function CallDeviceNotice({ text, anchor, onOpen }: { text: string; ancho
   const words = useVoiceCallControls((s) => !!s.liveUserText || !!s.pendingSubmit);
   // So does an open dialog: it covers the bar this points at.
   const covered = useComposerPresence((s) => s.covered);
-  const [place, setPlace] = useState<{ right: number; top?: number; bottom?: number; maxWidth: number } | null>(null);
+  const [place, setPlace] = useState<{ right: number; top: number; maxWidth: number } | null>(null);
   useLayoutEffect(() => {
-    const bar = composer ?? anchor.closest<HTMLElement>(".call-bar") ?? anchor;
+    if (composer) return;
+    const bar = anchor.closest<HTMLElement>(".call-bar") ?? anchor;
     const measure = () => {
       const r = bar.getBoundingClientRect();
       // The top bar mounts its pill and its row; only one of them is displayed.
       if (r.width === 0) return setPlace(null);
       const right = Math.max(GAP, window.innerWidth - r.right);
       const maxWidth = window.innerWidth - right - GAP;
-      setPlace(composer ? { right, bottom: window.innerHeight - r.top + GAP, maxWidth } : { right, top: r.bottom + GAP, maxWidth });
+      setPlace({ right, top: r.bottom + GAP, maxWidth });
     };
     measure();
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -69,14 +71,16 @@ export function CallDeviceNotice({ text, anchor, onOpen }: { text: string; ancho
       window.visualViewport?.removeEventListener("resize", measure);
     };
   }, [anchor, composer]);
-  if (!place || covered || (!composer && words)) return null;
-  return (
-    <PopupPortal>
-      <button type="button" onClick={onOpen} data-testid="call-device-notice" style={place}
-        className={`fixed ${CALL_LAYER_Z} flex min-h-11 items-center gap-2 rounded-xl border border-amber-400/35 bg-[#302414] px-3 py-2 text-left text-label text-amber-100 shadow-[0_8px_24px_#0008] hover:bg-[#3b2d19] outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70`}>
-        <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
-        <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
-      </button>
-    </PopupPortal>
+  if (covered || (!composer && (!place || words))) return null;
+  const layout = composer ? "w-full rounded-lg" : `fixed ${CALL_LAYER_Z} rounded-xl shadow-[0_8px_24px_#0008]`;
+  const button = (
+    <button type="button" onClick={onOpen} data-testid="call-device-notice" style={composer ? undefined : place ?? undefined}
+      className={`${layout} flex min-h-11 items-center gap-2 border border-amber-400/35 bg-[#302414] px-3 py-2 text-left text-label text-amber-100 hover:bg-[#3b2d19] outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70`}>
+      <TriangleAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
+      <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
+    </button>
   );
+  if (!composer) return <PopupPortal>{button}</PopupPortal>;
+  const slot = composer.querySelector("[data-call-notice-slot]");
+  return slot && createPortal(button, slot);
 }

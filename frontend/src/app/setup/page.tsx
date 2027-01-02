@@ -6,10 +6,12 @@ import { SECONDARY } from "@/app/start/styles";
 import { emitAppEvent } from "@/lib/appEvents";
 import { Notice } from "@/lib/ui/Notice";
 import { AccountStep } from "./AccountStep";
-import { createOrResumeFirstBot, firstBotMayExist, getFirstBotDefaults, SetupRequestError } from "./api";
+import { createOrResumeFirstBot, firstBotMayExist, getFirstBotDefaults, SetupRequestError, type FirstBotInput } from "./api";
 import { BackupKeyStep } from "./BackupKeyStep";
 import { BotsStep, type BotMode } from "./BotsStep";
 import type { ReadyConnection } from "./connection";
+import { companionInput, useCompanion } from "./companion";
+import { CompanionStep } from "./CompanionStep";
 import { ConnectStep } from "./ConnectStep";
 import { setupRouteReady } from "./connectionValidation";
 import { FinishStep } from "./FinishStep";
@@ -25,7 +27,8 @@ import { useOpenSetupChat } from "./useOpenSetupChat";
 import { useSetupConnections } from "./useSetupConnections";
 import { useSetupLineup } from "./useSetupLineup";
 import { useHoldBack, useSetupSteps } from "./useSetupSteps";
-import { firstJobStep, MAIN_STEPS, STEPS, type StepName, type WizardStep } from "./wizardSteps";
+import { readPurpose } from "./TeamPanel";
+import { COMPANION_STEP, firstJobStep, MAIN_STEPS, STEPS, type StepName, type WizardStep } from "./wizardSteps";
 import { BOT_MODE_STORAGE_KEY, clearWizardStorage, PENDING_BOT_STORAGE_KEY } from "./wizardStorage";
 
 function Waiting({ children }: { children: ReactNode }) {
@@ -50,8 +53,10 @@ export default function SetupPage() {
   const { step: mainStep, goToStep, leaveSetup, leaving } = useSetupSteps(pendingLineup ? "first-job" : null);
   const openSetupChat = useOpenSetupChat(clearWizardStorage, leaveSetup);
   const [botMode, setBotMode] = useState<BotMode>(() =>
-    !pendingLineup && (window.localStorage.getItem(PENDING_BOT_STORAGE_KEY) ||
+    !pendingLineup && ((window.localStorage.getItem(PENDING_BOT_STORAGE_KEY) && readPurpose(window.localStorage) !== "companion") ||
       window.localStorage.getItem(BOT_MODE_STORAGE_KEY) === "custom") ? "custom" : "presets");
+  // An attempt that may have saved the companion: trying again must reach it.
+  const [companionPending] = useState(() => botMode === "presets" && !!window.localStorage.getItem(PENDING_BOT_STORAGE_KEY));
   const [firstJob, setFirstJob] = useState<FirstJobDraft>(() =>
     pendingLineup?.firstJob ? cleanFirstJob(pendingLineup.firstJob) : readFirstJob(window.localStorage));
   const [finalizing, setFinalizing] = useState(false);
@@ -61,13 +66,12 @@ export default function SetupPage() {
 
   const admin = useFirstAdmin();
   const { adminReady, installChecked, knownUserCount, knownBotCount } = admin;
-  // Asked once, on an install without a bot; a half-made lineup remembers it was one.
-  const newInstall = knownBotCount === 0 || !!pendingLineup?.firstJob;
+  // Asked once, on an install without a bot; a half-made lineup or companion remembers it was one.
+  const newInstall = knownBotCount === 0 || !!pendingLineup?.firstJob || companionPending;
   const stepName: StepName = knownUserCount === 0 && !adminReady ? "account" : mainStep;
   const steps: StepName[] = knownUserCount === 0 ? ["account", ...MAIN_STEPS] : [...MAIN_STEPS];
   const isLast = stepName === "first-job";
   const pastConnect = stepName === "bots" || stepName === "backup-key" || isLast;
-  const topicCheck = useTopicCheck((isLast && newInstall && firstJob.topic) || "");
 
   const { draft, setDraft, idPending } = useFirstBotDraft();
   const install = useInstallStatus(pastConnect);
@@ -82,12 +86,18 @@ export default function SetupPage() {
   const lineup = useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels: connections.teamModels, openBot, onKeyNeeded: () => { keyNeeded.current = true; } });
   const { lineupPending, lineupApplying, starterName } = lineup;
   useHoldBack((finalizing || lineupApplying) && !leaving);
+  const companion = useCompanion();
+  // Someone to talk to: one bot of their own, with no lineup, role or first job.
+  const meeting = newInstall && botMode === "presets" && lineup.purpose === "companion" && !lineupPending;
+  const topicCheck = useTopicCheck((isLast && newInstall && !meeting && firstJob.topic) || "");
 
   // The bot the person will talk to.
-  const contactName = (botMode === "custom" ? draft.name.trim() : starterName) || null;
-  const stepInfo = (name: StepName): WizardStep => name === "first-job" && newInstall ? firstJobStep(contactName)
-    : name === "bots" && newInstall && starterName && botMode === "presets"
-      ? { ...STEPS.bots, description: `${starterName} is your coordinator: the bot you talk to, on every install. Add a team now, or let ${starterName} suggest one when there’s work for it.` }
+  const contactName = meeting ? companion.draft.name.trim() || null : (botMode === "custom" ? draft.name.trim() : starterName) || null;
+  const stepInfo = (name: StepName): WizardStep => name === "first-job" && meeting ? COMPANION_STEP
+    : name === "first-job" && newInstall ? firstJobStep(contactName)
+    : name === "bots" && meeting ? { ...STEPS.bots, description: "Someone to talk to, who remembers you. You’ll choose a name and a look in the last step." }
+    : name === "bots" && newInstall && botMode === "presets"
+      ? { ...STEPS.bots, description: "Start with a companion, one helper, or a team." }
       : STEPS[name];
   const step = stepInfo(stepName);
   const position = steps.indexOf(stepName);
@@ -133,10 +143,16 @@ export default function SetupPage() {
       return !seeded || testing || deciding ? "" : answer ? "Connect it to go on." : "Pick one to go on.";
     }
     if (stepName === "backup-key") return backupKeyBlocker(backupKey.data);
-    if (isLast && !runtimeReady) {
+    if (isLast && meeting) {
+      if (!companion.draft.name.trim()) return "Enter a name to start chatting.";
+      if (connection === null) return "Go back and connect a model.";
+      if (!connection || companion.idPending) return "";
+    }
+    // Only an agent needs the bot service, and the server says so if this companion is one.
+    if (isLast && !meeting && !runtimeReady) {
       return runtime ? "The bot service isn't answering yet." : "Checking the bot service…";
     }
-    if (pastConnect && !lineupPending) {
+    if (pastConnect && !lineupPending && !meeting) {
       const issue = botMode === "presets" ? lineup.lineupIssue() : customBotIssue();
       if (issue) return issue;
       if (botMode === "custom" && idPending) return "";
@@ -145,7 +161,7 @@ export default function SetupPage() {
       const issue = !backupKey.data && backupKey.isError ? "The recovery file couldn’t be checked. Go back a step." : backupKeyBlocker(backupKey.data);
       if (issue !== null) return issue;
     }
-    if (isLast && newInstall && !lineupPending && !chosenFirstJob(firstJob)) return FIRST_JOB_BLOCKER;
+    if (isLast && newInstall && !meeting && !lineupPending && !chosenFirstJob(firstJob)) return FIRST_JOB_BLOCKER;
     if (topicCheck.refused) return topicCheck.refused;
     return null;
   })();
@@ -156,27 +172,34 @@ export default function SetupPage() {
     return issue;
   }
 
-  /** Creates the one custom bot, picking up an attempt that may already have saved it. */
+  /** Creates the one custom bot. */
   async function createCustomBot(job: FirstJob | null) {
     const issue = await recheckModel();
     if (issue) throw new Error(issue);
-    const pendingSlug = window.localStorage.getItem(PENDING_BOT_STORAGE_KEY);
-    const slug = draft.slug.trim().toLowerCase();
     // Nothing typed makes a general helper, on the server's own prompt.
     const systemPrompt = draft.systemPrompt.trim() ? draft.systemPrompt : (await getFirstBotDefaults()).default_system_prompt;
+    await createBot({
+      endpointId: draft.endpointId,
+      slug: draft.slug.trim().toLowerCase(),
+      name: draft.name,
+      description: draft.description,
+      systemPrompt,
+      avatar: draft.avatar,
+      color: draft.color,
+      ...(job ? { firstJob: job } : {}),
+    });
+  }
+
+  /** Creates that bot, picking up an attempt that may already have saved it, and opens it. `look`: the avatar a companion wears. */
+  async function createBot(input: Omit<FirstBotInput, "voiceEnabled">, look?: string) {
+    const { slug } = input;
+    const pendingSlug = window.localStorage.getItem(PENDING_BOT_STORAGE_KEY);
     // Record in-flight work before the POST, including a tab reload while
     // the response is pending. Do not treat this attempt as its own replay.
     window.localStorage.setItem(PENDING_BOT_STORAGE_KEY, slug);
     try {
       await createOrResumeFirstBot({
-        endpointId: draft.endpointId,
-        slug,
-        name: draft.name,
-        description: draft.description,
-        systemPrompt,
-        avatar: draft.avatar,
-        color: draft.color,
-        ...(job ? { firstJob: job } : {}),
+        ...input,
         // Records what the installer set up; the wizard can't change it.
         voiceEnabled: speak,
       }, pendingSlug);
@@ -190,7 +213,7 @@ export default function SetupPage() {
     window.localStorage.removeItem(PENDING_BOT_STORAGE_KEY);
     setAgentCreated(true);
     emitAppEvent("app:bots-updated");
-    if (shouldLeaveSetup(await detectFirstRun())) await openBot(slug, !!job);
+    if (shouldLeaveSetup(await detectFirstRun())) await openSetupChat(slug, { speak, start: !!input.firstJob, away: awayNext, look });
   }
 
   async function finalize() {
@@ -207,7 +230,8 @@ export default function SetupPage() {
         return;
       }
       const job = newInstall ? chosenFirstJob(firstJob) : null;
-      if (botMode === "presets") await lineup.createLineup(job);
+      if (meeting) await createBot(companionInput(companion.draft, companion.slug, connection?.endpoint_id ?? null), companion.draft.look);
+      else if (botMode === "presets") await lineup.createLineup(job);
       else await createCustomBot(job);
     } catch (error) {
       if (error instanceof SetupRequestError && error.code === BACKUP_KEY_NOT_SAVED) {
@@ -216,7 +240,7 @@ export default function SetupPage() {
       }
       const message = error instanceof Error ? error.message : "First bot setup failed";
       if (message.startsWith("Agent runtime not ready")) install.recheckRuntime();
-      setFinalizeError(message);
+      setFinalizeError(meeting && message.startsWith("Agent runtime not ready") ? "BawtHub is still getting ready. Try again in a minute." : message);
     } finally {
       setFinalizing(false);
     }
@@ -285,11 +309,13 @@ export default function SetupPage() {
                 {stepName === "account" ? (
                   <AccountStep admin={admin} />
                 ) : stepName === "bots" ? (
-                  <BotsStep botMode={botMode} onBotMode={chooseBotMode} locked={lineupPending || agentCreated || finalizing} finalizing={finalizing}
+                  <BotsStep botMode={botMode} onBotMode={chooseBotMode} newInstall={newInstall} locked={lineupPending || agentCreated || finalizing} finalizing={finalizing}
                     connections={connections} lineup={lineup} draft={draft} setDraft={setDraft} runtime={runtime}
                     onFixConnection={() => goToStep("connect")} onRecheck={() => void recheckModel()} />
                 ) : stepName === "backup-key" ? (
                   <BackupKeyStep backupKey={backupKey} />
+                ) : meeting ? (
+                  <CompanionStep draft={companion.draft} onChange={companion.setDraft} disabled={finalizing || agentCreated} error={finalizeError} />
                 ) : (
                   <FinishStep botMode={botMode} contactName={contactName} newInstall={newInstall} adminReady={adminReady}
                     connections={connections} lineup={lineup} install={install} draft={draft}
@@ -307,7 +333,7 @@ export default function SetupPage() {
                 type="button"
                 onClick={() => moveStep(-1)}
                 disabled={finalizing || lineupApplying}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 px-5 text-reading font-medium text-white/75 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border btn-raised px-5 text-reading font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ChevronLeft className="h-5 w-5" />
                 Back
@@ -326,11 +352,11 @@ export default function SetupPage() {
                   {finalizing ? (
                     <>
                       <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" />
-                      Creating bot…
+                      {meeting ? "Saying hello…" : "Creating bot…"}
                     </>
                   ) : (
                     <>
-                      {isLast ? (agentCreated ? "Bot created" : "Finish setup") : "Continue"}
+                      {isLast ? (agentCreated ? "Bot created" : meeting ? "Start chatting" : "Finish setup") : "Continue"}
                       {!isLast && <ChevronRight className="h-5 w-5" />}
                     </>
                   )}

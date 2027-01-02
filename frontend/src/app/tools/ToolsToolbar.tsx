@@ -3,7 +3,7 @@
 import Link from "@/lib/AppLink";
 import { Select } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
-import { SearchControl, toolButton } from "@/app/(app)/(dashboard)/tasks/board/BoardViewControls";
+import { SearchControl, headerAction, toolButton } from "@/app/(app)/(dashboard)/tasks/board/BoardViewControls";
 import BotSelectorChip from "@/app/(app)/(dashboard)/tools/_components/BotSelectorChip";
 import { useToolsControls, type ToolsChoice, type ToolsPageControls } from "./toolsPageControls";
 
@@ -17,6 +17,7 @@ const TOOLBARS: Record<string, { label: string }> = {
   "/settings": { label: "Settings options" },
   "/settings/navigation": { label: "Navigation options" },
   "/ops/schedules": { label: "Schedules options" },
+  "/ops/reports": { label: "Reports options" },
   "/ops/turn-logs": { label: "Turn log options" },
   "/chat/history": { label: "Chat history options" },
   "/media/saved": { label: "Saved media options" },
@@ -105,10 +106,10 @@ export function ToolsToolbarContent({ pathname, controls, detail }: {
       </span>}
       {[...(controls.actions ?? []), ...(detail?.actions ?? [])].map(({ label, Icon, onClick, href, disabled, busy, pressed }) => {
         const content = <><Icon className={`h-3.5 w-3.5 shrink-0 ${busy ? "animate-spin" : ""}`} aria-hidden /><span>{label}</span></>;
-        const className = `${toolButton(Boolean(pressed))} disabled:cursor-not-allowed disabled:opacity-45`;
+        const className = `${headerAction} ${busy ? "" : "disabled:opacity-45"}`;
         return href ? <Link key={label} href={href} className={className} aria-label={label} title={label}>{content}</Link>
           : <button key={label} type="button" className={className} aria-label={label} title={label}
-            onClick={onClick} disabled={disabled} aria-pressed={pressed}>{content}</button>;
+            onClick={onClick} disabled={disabled} data-working={busy || undefined} aria-pressed={pressed}>{content}</button>;
       })}
     </div>
   );

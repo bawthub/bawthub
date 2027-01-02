@@ -145,7 +145,7 @@ export default function RefineButton({
         aria-busy={loading || isRefining}
         aria-expanded={editableInstruction ? open : undefined}
         title={displayError ? `Refine failed: ${displayError}` : title}
-        className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border-default)] px-3 py-1 text-caption font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+        className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised px-3 py-1 text-caption font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       >
         {loading || isRefining ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
           : <Sparkles className={`h-3.5 w-3.5 ${displayError ? "text-red-300" : "text-purple-300"}`} aria-hidden />}

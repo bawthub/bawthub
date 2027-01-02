@@ -177,7 +177,7 @@ function RowButton({ label, name, icon: Icon, spin, danger, disabled, onClick }:
 }) {
   return (
     <button type="button" aria-label={`${label} ${name}`} disabled={disabled} onClick={onClick}
-      className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-caption transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 ${danger ? "text-red-300" : label === "Hide" ? "text-white" : "text-white/70"}`}>
+      className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border btn-raised px-2.5 text-caption transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 ${danger ? "btn-danger" : ""}`}>
       <Icon className={`h-3.5 w-3.5 shrink-0 ${spin ? "animate-spin" : ""}`} aria-hidden />
       <span>{label}</span>
     </button>

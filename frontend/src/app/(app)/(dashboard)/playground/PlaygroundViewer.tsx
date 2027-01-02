@@ -329,8 +329,8 @@ function VersionPicker({ artifact, viewing, width, onPick }: {
         aria-label={`Version history, showing v${viewing} of ${revision}`} title="Version history"
         data-testid="playground-versions"
         style={{ width }}
-        className={`${TOOL_SHAPE} hover:bg-white/10 ${
-          behind ? "border-amber-300/40 text-amber-100" : "border-white/10 text-white/80"}`}>
+        className={`${TOOL_SHAPE} ${
+          behind ? "btn-raised btn-warn" : "btn-raised"}`}>
         <span className="flex h-5 items-center gap-0.5 text-caption leading-none tabular-nums">
           <History className="h-[15px] w-[15px]" aria-hidden />v{viewing}<ChevronDown className="h-3 w-3" aria-hidden />
         </span>
@@ -488,7 +488,7 @@ function FileBody({ pdf, src, title, filename }: { pdf: boolean; src: string; ti
       <a
         href={src}
         download={filename || undefined}
-        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-300/30 bg-emerald-400/10 px-4 text-body text-emerald-100 hover:bg-emerald-400/20"
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg border btn-raised btn-go px-4 text-body"
       >
         <Download className="h-4 w-4" /> Download
       </a>
@@ -742,7 +742,7 @@ function NoteSheet({ note, onClose }: { note: string; onClose: () => void }) {
         className="flex max-h-[80%] w-full max-w-[600px] flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-900 shadow-2xl outline-none">
         <div className="flex shrink-0 items-center justify-between border-b border-white/10 py-1.5 pl-4 pr-2">
           <h3 className="text-reading font-semibold text-white">Description</h3>
-          <button type="button" autoFocus onClick={onClose} className="min-h-11 rounded-lg px-3 text-body text-sky-200 hover:bg-white/10">Done</button>
+          <button type="button" autoFocus onClick={onClose} className="min-h-11 rounded-lg px-3 text-body btn-raised btn-edged">Done</button>
         </div>
         <p tabIndex={0} className="min-h-0 overflow-auto overscroll-contain whitespace-pre-line p-4 text-reading text-slate-200 [overflow-wrap:anywhere]">{note}</p>
       </section>

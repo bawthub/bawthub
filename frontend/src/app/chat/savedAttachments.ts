@@ -29,6 +29,7 @@ export interface SavedAttachment {
   userId: string;
   kind: ImageAttachment["kind"];
   file: File;
+  original?: File;
   shareKey?: string;
   /** Box order: save time, then position within one attach. */
   savedAt: number;
@@ -80,6 +81,7 @@ function save(key: string, images: readonly ImageAttachment[]): void {
       threadId: open[0]?.threadId ?? null,
       row: {
         id: img.id, key, userId, kind: img.kind, file: img.file, savedAt, position,
+        ...(img.original ? { original: img.original } : {}),
         ...(img.shareKey ? { shareKey: img.shareKey } : {}),
       },
     });
@@ -164,7 +166,10 @@ function watchBoxes(): void {
 }
 
 async function toAttachment(row: SavedAttachment): Promise<ImageAttachment | null> {
-  const base = { id: row.id, file: row.file, kind: row.kind, ...(row.shareKey ? { shareKey: row.shareKey } : {}) };
+  const base = {
+    id: row.id, file: row.file, kind: row.kind,
+    ...(row.original ? { original: row.original } : {}), ...(row.shareKey ? { shareKey: row.shareKey } : {}),
+  };
   if (row.kind === "file") return { ...base, previewUrl: "", dataUrl: "" };
   const dataUrl = await readImageFile(row.file).catch(() => null);
   if (!dataUrl) return null;

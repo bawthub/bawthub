@@ -141,15 +141,15 @@ export function ProjectDetails({ project, totalSuffix, saving, onPatch, onDelete
             </div>
             <div className="mt-4 border-t border-white/8 pt-4">
               {!confirmDelete ? (
-                <button type="button" onClick={() => setConfirmDelete(true)} className="inline-flex items-center gap-1 rounded-lg border border-white/8 px-2.5 py-1.5 text-caption text-white/30 transition hover:border-red-400/25 hover:bg-red-500/10 hover:text-red-400">
+                <button type="button" onClick={() => setConfirmDelete(true)} className="inline-flex items-center gap-1 rounded-lg border btn-raised btn-danger px-2.5 py-1.5 text-caption transition">
                   <Trash2 className="h-3 w-3" /> Delete project
                 </button>
               ) : (
                 <div className="space-y-2">
                   <p className="text-caption text-red-300">Delete project and unlink tasks?</p>
                   <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={handleDelete} disabled={saving} className="rounded-lg border border-red-400/30 bg-red-500/15 px-2 py-1 text-caption font-semibold text-red-300 hover:bg-red-500/25 transition disabled:opacity-40">Yes</button>
-                    <button type="button" onClick={() => setConfirmDelete(false)} className="rounded-lg border border-white/10 px-2 py-1 text-caption text-white/50 hover:text-white hover:bg-white/5 transition">No</button>
+                    <button type="button" onClick={handleDelete} disabled={saving} className="rounded-lg border btn-raised btn-danger px-2 py-1 text-caption font-semibold transition disabled:opacity-40">Yes</button>
+                    <button type="button" onClick={() => setConfirmDelete(false)} className="rounded-lg border btn-raised px-2 py-1 text-caption transition">No</button>
                   </div>
                 </div>
               )}

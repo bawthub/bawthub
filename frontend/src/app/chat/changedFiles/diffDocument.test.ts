@@ -11,6 +11,12 @@ const file = (turn_id: string, path: string, overrides: Partial<ChangedFileEntry
   ...overrides,
 });
 
+test("mounted scratch paths keep their real folder without guessing from display labels", () => {
+  const paths = ["/home/bridge/dev/.agent-work/scratch/site/a.ts", "/tmp/site/a.ts", "/repos/site/../a.ts", "/repos/site/.git/config"];
+  const entries = snapshotDiffEntries([{ key: "all", label: "All", files: paths.map((path, i) => file(`t${i}`, path, { in_repo: false })) }]);
+  assert.deepEqual(entries.filter((entry) => entry.disk).map((entry) => entry.disk), [{ repoId: null, path: ".agent-work/scratch/site/a.ts" }]);
+});
+
 test("same path in two repos and two turns stays four distinct sections", () => {
   const entries = snapshotDiffEntries([{ key: "all", label: "All", files: [
     file("t1", "src/a.ts"),

@@ -8,7 +8,7 @@ import { providerLabel } from "@/lib/ttsProviders";
 import { isBuiltInPocketVoice } from "@/app/voiceCloning/bawthubVoices";
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
-const PLAIN = `min-h-11 rounded-md px-3 text-label text-white/75 hover:bg-white/10 disabled:opacity-40 ${FOCUS}`;
+const PLAIN = `min-h-11 rounded-md px-3 text-label btn-raised btn-edged disabled:opacity-40 ${FOCUS}`;
 
 export function RenameVoiceForm({ name, savedId, onSave, onClose }: {
   name: string;
@@ -43,7 +43,7 @@ export function RenameVoiceForm({ name, savedId, onSave, onClose }: {
       {error && <p role="alert" className="mt-1 text-caption text-rose-200">{error}</p>}
       <div className="mt-1 flex justify-end gap-1.5">
         <button type="button" disabled={busy} onClick={onClose} className={PLAIN}>Cancel</button>
-        <button type="submit" disabled={busy || !draft.trim()} className={`min-h-11 rounded-md border border-cyan-300/45 bg-cyan-500/15 px-4 text-label text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-40 ${FOCUS}`}>{busy ? "Saving…" : "Save"}</button>
+        <button type="submit" disabled={busy || !draft.trim()} className={`min-h-11 rounded-md border btn-raised btn-lead px-4 text-label disabled:opacity-40 ${FOCUS}`}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
   );
@@ -149,7 +149,7 @@ export function DeleteVoicePanel({ name, savedId, provider, blocked, onDelete, o
         <button type="button" autoFocus disabled={busy} onClick={onClose} className={PLAIN}>{blocked ? "Close" : "Cancel"}</button>
         {!blocked && (
           <button type="button" disabled={busy} onClick={() => void remove()}
-            className={`min-h-11 rounded-md px-3 text-label text-rose-300 hover:bg-rose-500/15 disabled:opacity-40 ${FOCUS}`}>
+            className={`min-h-11 rounded-md px-3 text-label disabled:opacity-40 ${FOCUS} btn-raised btn-edged btn-danger`}>
             {busy ? "Deleting…" : "Delete"}
           </button>
         )}

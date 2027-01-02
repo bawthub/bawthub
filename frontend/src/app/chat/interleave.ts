@@ -13,6 +13,7 @@
  */
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
+import type { Message } from "./messageTypes";
 import type { CompactionMarker } from "./status/inlineCompaction";
 import { replySourceId } from "./assistantFollowUps";
 import { toEpochSeconds } from "@/lib/dates";
@@ -21,7 +22,9 @@ export type InterleavePart =
   | { type: "text"; text: string }
   | { type: "tool"; call: ToolActivityCall }
   | { type: "interrupt"; interrupt: TurnInterrupt }
-  | { type: "compaction"; compaction: CompactionMarker };
+  | { type: "compaction"; compaction: CompactionMarker }
+  /** What Narrator said there on a call (narrator/narrationParts.ts). */
+  | { type: "narration"; lines: Message[] };
 
 /**
  * One run of model reasoning ("thinking"), stamped with the content offset that
@@ -54,6 +57,12 @@ export function hasInterleaving(calls: ToolActivityCall[] | undefined | null): b
 function orderKey(c: ToolActivityCall): [number, number, number] {
   const off = typeof c.textOffset === "number" && Number.isFinite(c.textOffset) ? c.textOffset : Number.MAX_SAFE_INTEGER;
   return [off, c.iteration ?? 0, c.index ?? 0];
+}
+
+/** Orders a turn's tool calls the way it shows them. */
+export function compareCalls(a: ToolActivityCall, b: ToolActivityCall): number {
+  const [ka, kb] = [orderKey(a), orderKey(b)];
+  return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2];
 }
 
 /**
@@ -163,9 +172,7 @@ export function buildParts(
     if (Number.isFinite(byTime) && byTime !== 0) return byTime;
     if (a.kind !== b.kind) return kindOrder[a.kind] - kindOrder[b.kind];
     if (a.kind === "tool" && b.kind === "tool") {
-      const ka = orderKey(a.call);
-      const kb = orderKey(b.call);
-      return ka[1] - kb[1] || ka[2] - kb[2];
+      return compareCalls(a.call, b.call);
     }
     const aId = a.kind === "interrupt" ? a.interrupt.message.id ?? "" : "";
     const bId = b.kind === "interrupt" ? b.interrupt.message.id ?? "" : "";

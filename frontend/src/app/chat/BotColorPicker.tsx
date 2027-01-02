@@ -65,7 +65,7 @@ export function BotColorPicker({
           />
           {/* A dialog keeps its own Save; pages use the page save bar. */}
           <div className="mt-3 flex justify-end gap-2">
-            <Button variant="ghost" className="min-h-11" onClick={onClose}>Cancel</Button>
+            <Button variant="secondary" className="min-h-11" onClick={onClose}>Cancel</Button>
             <Button variant="primary" className="min-h-11" disabled={!picked || saving}
               onClick={() => picked && void saveColor(picked)}>{saving ? "Saving…" : "Save"}</Button>
           </div>

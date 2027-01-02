@@ -57,7 +57,7 @@ export function PromptWriterRow({ writer, blank, canWrite = true, existing = fal
     <Button key="refine" ref={refineRef} variant="secondary" size="lg" disabled={!!busy || !canWrite}
       aria-expanded={shown} aria-controls={shown ? panelId : undefined}
       onClick={() => { writer.clearFailure(); setOpen(!open); }}
-      className={`${BUTTON} ${shown ? "!bg-[var(--surface-2)] !text-white" : ""}`}>
+      className={BUTTON}>
       <Pencil className="h-4 w-4" aria-hidden />Refine
     </Button>
   );

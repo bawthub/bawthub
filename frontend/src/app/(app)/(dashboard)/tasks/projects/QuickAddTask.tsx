@@ -43,7 +43,7 @@ export function QuickAddTask({
         type="button"
         onClick={handleSubmit}
         disabled={!value.trim() || saving}
-        className="inline-flex items-center gap-1 rounded-lg border border-blue-400/25 bg-blue-500/10 px-2 py-1 text-caption font-medium text-blue-300 hover:bg-blue-500/20 transition disabled:opacity-40 disabled:cursor-not-allowed"
+        className="inline-flex items-center gap-1 rounded-lg border btn-raised btn-info px-2 py-1 text-caption font-medium transition disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3 w-3" />}
         Add

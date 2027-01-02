@@ -1,4 +1,5 @@
 import { prisma } from "../../lib/prisma";
+import { isAdminAccount } from "../auth/adminAccount";
 import { installCapabilities } from "../installCapabilities";
 import { availablePages } from "@/lib/installCapabilities";
 import { NAVIGATION_CATALOG } from "@/lib/navigation/catalog";
@@ -287,11 +288,11 @@ async function loadCustomDestinations(): Promise<NavCustomDestination[]> {
  * edit the menus.
  */
 async function isNavigationAdmin(entityId: string): Promise<boolean> {
-  const [row, account] = await Promise.all([
+  const [row, admin] = await Promise.all([
     prisma.navigationAdmin.findUnique({ where: { entityId } }),
-    prisma.authUser.findUnique({ where: { entityId }, select: { role: true, banned: true } }),
+    isAdminAccount(prisma, entityId),
   ]);
-  return Boolean(row) || (account?.role === "admin" && !account.banned);
+  return Boolean(row) || admin;
 }
 
 async function requireNavigationAdmin(entityId: string): Promise<string> {

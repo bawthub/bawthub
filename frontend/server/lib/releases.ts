@@ -15,7 +15,11 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "./prisma";
 
-/** The shipped images (the public packages) plus the installer bundle. */
+/**
+ * The shipped images (the public packages) plus the installer bundle.
+ * llm-bawt publishes the same names to bots: ReleaseComponent in
+ * src/llm_bawt/mcp_server/task_step_types.py. A test in each repo pins them.
+ */
 export const RELEASE_COMPONENTS = [
   "app", "agent-bridge", "ops-worker", "embed", "frontend",
   "voice-backend", "pocket-tts", "cpu-stt", "moshi-server", "docconv", "installer",
@@ -159,8 +163,11 @@ async function getView(db: Db, id: string): Promise<ReleaseView> {
 
 async function findRelease(db: Db, ref: string) {
   const row = await db.release.findFirst({ where: { OR: [{ id: ref }, { name: ref }] } });
-  if (!row) throw new ReleaseInputError("release not found", 404);
-  return row;
+  if (row) return row;
+  // TASK-5145: bots guess version names, so say which ones still take work.
+  const open = await db.release.findMany({ where: { status: "PLANNED", pickedAt: null }, select: { name: true }, orderBy: { targetAt: "asc" } });
+  const hint = open.length ? `open planned: ${open.map((r) => r.name).join(", ")}; release="next" tags the next one` : "no planned release is open";
+  throw new ReleaseInputError(`release ${JSON.stringify(ref)} not found; ${hint}`, 404);
 }
 
 async function setVersions(db: Db, releaseId: string, versions: ComponentVersion[]) {

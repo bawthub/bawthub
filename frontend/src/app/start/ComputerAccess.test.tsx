@@ -95,11 +95,11 @@ test("not now on the older of two questions for a task puts that task off", asyn
   assert.match(view.host.textContent ?? "", /That task waits/);
 });
 
-test("on Windows the chat card says administrator rights, before and after a yes", async (t) => {
+test("on Windows the chat card warns of admin rights, before and after a yes", async (t) => {
   const view = await mount(t, true, await chatCard("t1"), "windows");
-  assert.match(view.host.textContent ?? "", /reach your network, with full administrator rights on this Windows PC\. Nothing changes until you press this\./);
+  assert.match(view.host.textContent ?? "", /reach your network, with up to full admin rights on this Windows PC\. Nothing changes until you press this\./);
   await view.press("Let my bots use this computer");
-  assert.match(view.host.textContent ?? "", /Your bots can use this computerThey have full administrator rights on this Windows PC\./);
+  assert.match(view.host.textContent ?? "", /Your bots can use this computerThey have up to full admin rights on this Windows PC\./);
   assert.doesNotMatch(view.host.textContent ?? "", /same rights as/);
 });
 

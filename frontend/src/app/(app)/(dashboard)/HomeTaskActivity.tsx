@@ -55,7 +55,7 @@ export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, 
         <div role="status" className="px-4 py-3 text-body text-slate-300">
           <p>{data ? "Live updates are unavailable. Showing the last loaded activity." : "Task activity is unavailable right now."}</p>
           <button type="button" disabled={refreshing} onClick={retry}
-            className={`mt-2 min-h-11 rounded-lg border border-white/15 px-3 text-label text-sky-300 disabled:opacity-50 ${action}`}>
+            className={`mt-2 min-h-11 rounded-lg border btn-raised btn-info px-3 text-label disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-sky-300`}>
             {refreshing ? "Retrying…" : "Try again"}
           </button>
         </div>

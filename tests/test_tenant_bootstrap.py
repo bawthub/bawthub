@@ -90,6 +90,12 @@ class BootstrapTests(unittest.TestCase):
             "      for n in sys.argv[2:]])); sys.exit(0)\n"
             "if sys.argv[-2:] == ['config', '--images']:\n"
             "  print(os.environ.get('FAKE_DOCKER_IMAGES', '')); sys.exit(0)\n"
+            "if sys.argv[-3:] == ['config', '--format', 'json']:\n"
+            "  print(os.environ.get('FAKE_DOCKER_CONFIG', '{}')); sys.exit(0)\n"
+            "if sys.argv[1] == 'pull' and sys.argv[2] == os.environ.get('FAKE_DOCKER_MISSING_REF'):\n"
+            "  tries = sum(json.loads(c)['args'] == sys.argv[1:] for c in open(os.environ['DOCKER_CALLS']))\n"
+            "  if tries <= int(os.environ['FAKE_DOCKER_MISSING_TIMES']):\n"
+            "    print('Error response from daemon: ' + sys.argv[2] + ': not found'); sys.exit(1)\n"
             "if sys.argv[1:4] == ['image', 'ls', '--digests']:\n"
             "  print(os.environ.get('FAKE_DOCKER_LOCAL_DIGESTS', '')); sys.exit(0)\n"
             "if any('llm_bawt.api_auth' in a for a in sys.argv):\n"
@@ -974,6 +980,47 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"])
         self.assertEqual(app_refs, {mapped}, result.stderr)
         self.assertIn(f"pin unchanged: {self.APP_PIN}", result.stderr)
+
+    def missing_download(self, ref: str, times: int, mirror: str | None = None):
+        """A first install's `up` whose registry denies `ref` this many times."""
+        self.calls.unlink(missing_ok=True)
+        self.env.update(
+            BAWTHUB_FIRST_INSTALL="1",
+            BAWTHUB_PULL_RETRY_WAITS="0 0 0",
+            FAKE_DOCKER_MISSING_REF=ref,
+            FAKE_DOCKER_MISSING_TIMES=str(times),
+            FAKE_DOCKER_CONFIG=json.dumps(
+                {
+                    "services": {
+                        "app": {"image": self.APP_PIN},
+                        "playwright-mcp": {"image": self.PLAYWRIGHT_REF},
+                    }
+                }
+            ),
+        )
+        result, pulls, _ = self.bundle_up(mirror)
+        return result, pulls.count(["pull", ref])
+
+    def test_a_brief_registry_fault_does_not_fail_a_first_install(self):
+        result, tries = self.missing_download(self.APP_PIN, 1)
+        self.assertEqual(tries, 2, result.stderr)
+        self.assertNotIn("@core-download", result.stderr)
+        self.assertNotIn("could not download BawtHub's images", result.stderr)
+
+    def test_a_first_install_names_a_main_part_that_will_not_download(self):
+        result, tries = self.missing_download(self.APP_PIN, 99)
+        self.assertEqual((result.returncode, tries), (1, 4), result.stderr)
+        self.assertIn("bootstrap: @core-download app\n", result.stderr)
+        # An optional part's image is the installer's to switch off.
+        result, tries = self.missing_download(self.PLAYWRIGHT_REF, 99)
+        self.assertEqual((result.returncode, tries), (1, 4), result.stderr)
+        self.assertNotIn("@core-download", result.stderr)
+        # The same image served from a release bundle.
+        mirror = "127.0.0.1:41234"
+        mapped = f"{mirror}/bawthub/app@sha256:" + "d" * 64
+        result, _ = self.missing_download(mapped, 99, mirror)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("bootstrap: @core-download app\n", result.stderr)
 
     def test_bundle_copy_already_loaded_is_reused_without_a_registry(self):
         digest = "sha256:" + "d" * 64
@@ -2728,6 +2775,163 @@ class BootstrapTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((box / "state" / f"{name}_ecc").exists(), survives)
+
+    def test_https_keys_move_to_p384_without_an_extra_certificate(self):
+        """TASK-5097: the saved settings change, so the next renewal makes the key."""
+        box = self.root / "acme-box"
+        script = (self.root / "deploy/compose/https/acme-run.sh").read_text()
+        script = re.sub(r"/acme\.sh/", f"{box}/state/", script)
+        script = script.replace("edge=/edge", f"edge={box}/edge")
+        script = script.replace("exec /entry.sh daemon", "exit 0")
+        state = box / "state/hub.example_ecc"
+        state.mkdir(parents=True)
+        conf = state / "hub.example.conf"
+        conf.write_text("Le_Domain='hub.example'\nLe_Keylength='ec-256'\n")
+        (state / "hub.example.key").write_text("current")
+        (state / "hub.example.key.next").write_text("made in advance")
+        (box / "bin").mkdir()
+        stub = box / "bin/acme.sh"
+        stub.write_text(f'#!/bin/sh\necho "$*" >> {box}/calls\n')
+        stub.chmod(0o755)
+        (box / "run.sh").write_text(script)
+        for _ in range(2):  # a second start changes nothing more
+            result = subprocess.run(
+                ["sh", str(box / "run.sh")],
+                env={
+                    "PATH": f"{box}/bin:{os.environ['PATH']}",
+                    "HTTPS_DOMAIN": "hub.example",
+                    "HTTPS_DNS_PROVIDER": "dns_cf",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                conf.read_text(),
+                "Le_Domain='hub.example'\nLe_Keylength='ec-384'\nLe_ForceNewDomainKey='1'\n",
+            )
+        self.assertEqual((state / "hub.example.key").read_text(), "current")
+        self.assertFalse((state / "hub.example.key.next").exists())
+        calls = (box / "calls").read_text()
+        self.assertIn("--keylength ec-384 --always-force-new-domain-key", calls)
+        self.assertNotIn("--force ", calls)
+
+    def host_access(self, new_key_works: bool, **env: str):
+        """Runs bootstrap's host access step against a stub bridge."""
+        text = (self.root / "deploy/bootstrap.sh").read_text()
+        names = (
+            "bot_key",
+            "deauthorize_key",
+            "revoke_host_access",
+            "host_access_hostkey",
+            "provision_host_access",
+        )
+        found = re.finditer(r"^(\w+)\(\) \{\n.*?^\}$", text, re.M | re.S)
+        bodies = {match[1]: match[0] for match in found}
+        functions = "\n".join(bodies[name] for name in names)
+        box = self.root / "host-access"
+        bridge = box / "bridge"
+        trust = bridge / "bawthub"
+        if not box.exists():
+            (box / "home/.ssh").mkdir(parents=True)
+            trust.mkdir(parents=True)
+            (box / "etc").mkdir()
+            (bridge / "id_ecdsa.pub").write_text("ecdsa-sha2-nistp384 AAAAnew bots\n")
+            (bridge / "id_ed25519.pub").write_text("ssh-ed25519 AAAAold bots\n")
+            (trust / "host-1.conf").write_text("IdentityFile ~/.ssh/id_ed25519\n")
+            for kind in ("rsa", "ed25519"):
+                (box / f"etc/ssh_host_{kind}_key.pub").write_text(
+                    f"ssh-{kind} AAAAhost{kind} root\n"
+                )
+            # No newline at the end: the added key must not join this line.
+            (box / "home/.ssh/authorized_keys").write_text(
+                "ssh-ed25519 AAAAold bots\nssh-ed25519 AAAAmine me"
+            )
+            (box / "bin").mkdir()
+            for name, body in (
+                (
+                    "ssh-keyscan",
+                    "echo 'h ssh-ed25519 AAAAhosted25519'; echo 'h ssh-rsa AAAAhostrsa'",
+                ),
+                ("docker", "exit 0"),
+                (
+                    "ssh",
+                    '[ "$FAKE_LOGIN" = 1 ] || { echo "Permission denied" >&2; exit 255; }\n'
+                    'printf "HA_LOGIN_OK\\nHA_DOCKER_OK 3\\n"',
+                ),
+            ):
+                stub = box / "bin" / name
+                stub.write_text(f"#!/bin/sh\n{body}\n")
+                stub.chmod(0o755)
+        reply = {
+            "host_id": 1,
+            "alias": "bawthub-host-1",
+            "trust_dir": str(trust),
+            "stem": "host-1",
+            "known_hosts": "known\n",
+            "conf": "IdentityFile ~/.ssh/id_ecdsa\n",
+            "install_script": 'printf %s "$4" > "$1/$3.conf"',
+        }
+        stubs = f"""
+set -euo pipefail
+log() {{ echo "$*"; }}
+step() {{ echo "$*"; }}
+host_access_sshd_up() {{ true; }}
+computer_access_state() {{ echo on; }}
+compose() {{
+  local last="${{!#}}"
+  case " $* " in
+    *" cat /home/bridge/.ssh/"*) cat "{bridge}/${{last##*/}}" ;;
+    *" register "*) cat > "{box}/registered"; cat "{box}/reply" ;;
+    *".host_access_local failed "*) echo "${{last}}" > "{box}/failed" ;;
+    *" python -c "*) while [ "$1" != python ]; do shift; done; shift; python3 "$@" ;;
+  esac
+}}
+HOST_ACCESS_LABEL="This computer" HOST_ACCESS_PORT=22 HOST_ACCESS_KEY_DIR="{box}/etc"
+"""
+        (box / "reply").write_text(json.dumps(reply))
+        result = subprocess.run(
+            ["bash", "-c", f"{stubs}\n{functions}\nprovision_host_access"],
+            env={
+                "PATH": f"{box}/bin:{os.environ['PATH']}",
+                "HOME": str(box / "home"),
+                "FAKE_LOGIN": "1" if new_key_works else "0",
+                **env,
+            },
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return (
+            result.stdout,
+            (box / "home/.ssh/authorized_keys").read_text().splitlines(),
+            (trust / "host-1.conf").read_text(),
+        )
+
+    def test_bots_old_key_leaves_this_computer_only_after_the_new_one_signs_in(self):
+        mine, old = "ssh-ed25519 AAAAmine me", "ssh-ed25519 AAAAold bots"
+        new = "ecdsa-sha2-nistp384 AAAAnew bawthub-bots"
+        out, keys, conf = self.host_access(new_key_works=False)
+        self.assertIn("they keep using their previous one", out)
+        self.assertEqual(keys, [old, mine, new])
+        self.assertIn("id_ed25519", conf)
+        registered = json.loads((self.root / "host-access/registered").read_text())
+        self.assertEqual(registered["host_keys"], ["ssh-rsa AAAAhostrsa"])
+        # Settings > Host access shows this computer still has the old key.
+        self.assertEqual(
+            (self.root / "host-access/failed").read_text(), "new_key_login_failed\n"
+        )
+
+        out, keys, conf = self.host_access(new_key_works=True)
+        self.assertIn("removed their previous one", out)
+        self.assertEqual(keys, [mine, new])
+        self.assertIn("id_ecdsa", conf)
+
+    def test_host_access_off_removes_both_of_the_bots_keys(self):
+        self.host_access(new_key_works=False)
+        out, keys, _ = self.host_access(new_key_works=False, HOST_ACCESS="0")
+        self.assertIn("removed the bots' key", out)
+        self.assertEqual(keys, ["ssh-ed25519 AAAAmine me"])
 
     def test_sign_in_origin_is_the_public_origin_when_only_it_is_set(self):
         self.env.pop("ACCESS", None)

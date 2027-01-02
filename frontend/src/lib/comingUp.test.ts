@@ -60,10 +60,11 @@ test("a report keeps its set time, and a missed reminder says why", () => {
   assert.equal(missed("unknown"), "May not have gone off today at 7:17 AM.");
 });
 
-test("missed ones lead, then the soonest", () => {
+test("missed ones lead, then the newest reports, then the soonest", () => {
   const missed: ComingUpItem = { id: "m", schedule_id: "a", run_id: "m", title: "M", bot_id: null, kind: "missed", at: "2027-01-01T00:00:00Z", reason: "late" };
-  const items = [reminder({ id: "late", at: "2026-12-26T00:00:00Z" }), reminder({ id: "soon" }), missed];
-  assert.deepEqual(sortComingUp(items).map((item) => item.id), ["m", "soon", "late"]);
+  const fresh = (id: string, at: string): ComingUpItem => ({ id, report_id: id, title: "Tech report", bot_id: "ada", kind: "new_report", status: "written", at });
+  const items = [reminder({ id: "late", at: "2026-12-26T00:00:00Z" }), fresh("older", "2026-12-23T08:00:00Z"), reminder({ id: "soon" }), fresh("newer", "2026-12-24T08:00:00Z"), missed];
+  assert.deepEqual(sortComingUp(items).map((item) => item.id), ["m", "newer", "older", "soon", "late"]);
 });
 
 test("coming_up_changed frames carry the whole list", () => {

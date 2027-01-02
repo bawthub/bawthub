@@ -211,7 +211,7 @@ function UserGateDialog({
               <button
                 type="button"
                 onClick={onRetry}
-                className="min-h-11 rounded-xl bg-white/10 px-6 text-reading font-medium text-white/90 transition-colors hover:bg-white/15 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                className="min-h-11 rounded-xl btn-raised btn-edged px-6 text-reading font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
               >
                 Retry
               </button>

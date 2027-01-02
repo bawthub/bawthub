@@ -42,7 +42,7 @@ export function DefaultToolsPicker({ kind, saved, onClose }: { kind: BotKind; sa
         <span role="status" className={`min-w-0 grow-[999] basis-72 text-caption ${save.error ? "text-red-300" : dirty || full ? "text-amber-200" : "text-white/60"}`}>
           {save.error ? `Not saved: ${save.error.message}` : [dirty ? `${said}, not saved` : full ? "" : "Nothing changes until you save", most].filter(Boolean).join(". ")}
         </span>
-        <Button variant="ghost" className="min-h-11" disabled={save.isPending} onClick={requestClose}>Cancel</Button>
+        <Button variant="secondary" className="min-h-11" disabled={save.isPending} onClick={requestClose}>Cancel</Button>
         <Button variant="primary" className="min-h-11 grow" disabled={!dirty} loading={save.isPending}
           onClick={() => save.mutate({ target, ...diff }, { onSuccess: onClose })}>Save for all {KIND_LABEL[kind]}</Button>
       </>}

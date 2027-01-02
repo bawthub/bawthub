@@ -40,21 +40,24 @@ test("VAPID key decodes from base64url", () => {
 // TASK-4005: inside the iPhone app.
 
 /** The app and the server, as this page sees them. */
-function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: string; caps?: string[]; ready?: boolean }) {
-  const app = { permission: phone.permission, endpoint: phone.endpoint ?? "apple:one", answer: "granted", ring: undefined as string | undefined, calls: [] as string[] };
+function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: string; caps?: string[]; ready?: boolean; relay?: string }) {
+  const app = { permission: phone.permission, endpoint: phone.endpoint ?? "apple:one", answer: "granted", ring: undefined as string | undefined, sealKey: undefined as string | undefined, calls: [] as string[] };
   /** What each save said about calls. */
   const rings: Array<string | undefined> = [];
+  const seals: Array<string | undefined> = [];
   const saved = new Set<string>();
   const server = { down: false };
   const storage = new Map<string, string>();
-  const state = () => ({ permission: app.permission, ...(app.permission === "granted" ? { endpoint: app.endpoint, topic: "com.example.app", ring: app.ring } : {}) });
+  const state = () => ({ permission: app.permission, ...(app.permission === "granted" ? { endpoint: app.endpoint, topic: "com.example.app", ring: app.ring, sealKey: app.sealKey } : {}) });
   const globals: Record<string, unknown> = {
     window: { location: { origin: "https://one.example.test" }, Capacitor: {
       addListener: () => ({ remove: () => {} }),
-      nativePromise: async (_plugin: string, method: string) => {
+      nativePromise: async (_plugin: string, method: string, options?: { relay?: boolean }) => {
         if (method === "info") return { platform: "ios", capabilities: phone.caps ?? ["push"] };
         app.calls.push(method);
         if (method === "pushEnable" && app.permission === "prompt") app.permission = app.answer;
+        if (method === "pushEnable") app.sealKey = options?.relay && app.permission === "granted" ? "seal:one" : undefined;
+        if (method === "pushDisable") app.sealKey = undefined;
         return state();
       },
     } },
@@ -64,8 +67,8 @@ function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: strin
       removeItem: (k: string) => storage.delete(k),
     },
     fetch: async (url: string, init?: RequestInit) => {
-      const body = init?.body ? JSON.parse(String(init.body)) as { endpoint: string; topic?: string; server?: string; ring?: string } : null;
-      if (url.endsWith("/apple-push")) return Response.json({ ready: phone.ready ?? true });
+      const body = init?.body ? JSON.parse(String(init.body)) as { endpoint: string; topic?: string; server?: string; ring?: string; sealKey?: string } : null;
+      if (url.endsWith("/apple-push")) return Response.json({ ready: phone.ready ?? true, relay: phone.relay });
       if (server.down) return new Response(null, { status: 503 });
       if (url.endsWith("/status")) return Response.json({ enabled: saved.has(body!.endpoint) });
       if (init?.method === "DELETE") saved.delete(body!.endpoint);
@@ -74,6 +77,7 @@ function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: strin
         assert.equal(body!.server, "https://one.example.test");
         saved.add(body!.endpoint);
         rings.push(body!.ring);
+        seals.push(body!.sealKey);
       }
       return Response.json({ ok: true });
     },
@@ -90,7 +94,7 @@ function iphoneApp(t: TestContext, phone: { permission: string; endpoint?: strin
     resetShellInfoForTests();
     useAppStore.setState({ selectedUser: "" });
   });
-  return { app, saved, server, rings };
+  return { app, saved, server, rings, seals, phone, storage };
 }
 
 test("a server that doesn't answer never reads as off, and turning off can be tried again", async (t) => {
@@ -146,7 +150,85 @@ test("the iPhone app says what stands in the way", async (t) => {
 test("without an Apple key, or in an app without push, nothing is asked", async (t) => {
   const { app } = iphoneApp(t, { permission: "prompt", ready: false });
   assert.deepEqual(await devicePush(), { state: "app-needs-key", owner: false });
-  assert.deepEqual(app.calls, []);
+  assert.deepEqual(app.calls, ["pushState"]);
+});
+
+// TASK-4766: the App Store app on a server without its own Apple key.
+const RELAY = { permission: "prompt", ready: false, relay: "push.example.test", caps: ["push", "pushRelay"] };
+
+test("nothing goes through the relay before the person agrees to it, and turning off ends it", async (t) => {
+  const { app, saved, seals } = iphoneApp(t, RELAY);
+  assert.deepEqual(await devicePush(), { state: "relay-off", relay: "push.example.test" });
+  await refreshAppDevice();
+  assert.deepEqual([app.calls, saved.size], [["pushState"], 0], "looking registers nothing");
+  assert.equal(await enablePush({ relay: true }), "enabled");
+  const on = await devicePush();
+  assert.ok(on.state === "on" && on.relay === "push.example.test");
+  // Apple gave the phone a new address: the server can still encrypt for it.
+  app.endpoint = "apple:two";
+  await refreshAppDevice();
+  assert.deepEqual([[...saved], seals], [["apple:two"], ["seal:one", "seal:one"]]);
+  await disablePush(on.subscription);
+  assert.deepEqual([saved.size, app.sealKey], [0, undefined]);
+  assert.equal((await devicePush()).state, "relay-off");
+});
+
+test("agreeing to the relay when the server can't save it leaves nothing on the phone", async (t) => {
+  const { app, server } = iphoneApp(t, RELAY);
+  server.down = true;
+  await assert.rejects(enablePush({ relay: true }));
+  assert.equal(app.sealKey, undefined);
+});
+
+test("signing out lets go of a phone whose app closed before it heard that it was saved", async (t) => {
+  const { app, saved, storage } = iphoneApp(t, RELAY);
+  const answer = globalThis.fetch;
+  let atClose = new Map<string, string>();
+  globalThis.fetch = async (url, init) => {
+    const res = await answer(url, init);
+    if (init?.method === "POST" && String(url).endsWith("/subscriptions")) atClose = new Map(storage);
+    return res;
+  };
+  await enablePush({ relay: true });
+  // What the phone had when the server saved it is all that the next app start finds.
+  storage.clear();
+  for (const [key, value] of atClose) storage.set(key, value);
+  assert.equal(saved.size, 1);
+  await dropDeviceSubscription();
+  assert.deepEqual([saved.size, app.sealKey], [0, undefined]);
+});
+
+test("a phone the server still has can be turned off when nothing can reach it", async (t) => {
+  const { app, saved, phone } = iphoneApp(t, { ...RELAY });
+  for (const [state, stop] of [
+    ["app-needs-key", () => { phone.relay = undefined; }],
+    ["app-blocked", () => { phone.relay = RELAY.relay; app.permission = "denied"; }],
+  ] as const) {
+    await enablePush({ relay: true });
+    stop();
+    const now = await devicePush();
+    assert.ok(now.state === state && now.subscription);
+    await disablePush(now.subscription);
+    assert.deepEqual([saved.size, app.sealKey], [0, undefined]);
+    const after = await devicePush();
+    assert.ok(after.state === state && !after.subscription);
+  }
+});
+
+test("turning notifications on without that screen never makes a key for the relay", async (t) => {
+  const { phone, seals } = iphoneApp(t, { ...RELAY, ready: true });
+  await enablePush();
+  const on = await devicePush();
+  assert.ok(on.state === "on" && !on.relay);
+  assert.deepEqual(seals, [undefined]);
+  // The server lost its own Apple key: the relay still waits for a yes.
+  phone.ready = false;
+  assert.equal((await devicePush()).state, "relay-off");
+});
+
+test("an app that can't open sealed messages isn't offered the relay", async (t) => {
+  iphoneApp(t, { ...RELAY, caps: ["push"] });
+  assert.equal((await devicePush()).state, "app-needs-key");
 });
 
 test("an app build without push says so", async (t) => {

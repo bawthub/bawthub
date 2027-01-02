@@ -86,7 +86,7 @@ export default function PasswordSection({ email }: { email: string | null }) {
               {problem ? <p role="alert" className="text-body text-rose-200">{problem}</p> : null}
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" loading={change.isPending}>Change password</Button>
-                <Button type="button" variant="ghost" disabled={change.isPending} onClick={() => { change.reset(); close(); }}>Cancel</Button>
+                <Button type="button" variant="secondary" disabled={change.isPending} onClick={() => { change.reset(); close(); }}>Cancel</Button>
               </div>
             </form>
           ) : (

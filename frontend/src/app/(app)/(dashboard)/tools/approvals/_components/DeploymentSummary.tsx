@@ -81,7 +81,7 @@ export default function DeploymentSummary({
         <button
           type="button"
           onClick={() => onRollback(job.id)}
-          className="mt-1 flex items-center gap-1 rounded-md border border-white/15 px-2 py-0.5 font-sans text-caption text-white/70 hover:text-white"
+          className="mt-1 flex items-center gap-1 rounded-md border btn-raised px-2 py-0.5 font-sans text-caption"
           title="Open the rollback operation prefilled with this deploy job"
         >
           <RotateCcw className="h-3 w-3" /> Roll back to last-known-good

@@ -6,7 +6,6 @@ import { CopyLine } from "@/lib/ui/CopyLine";
 import { busyClick } from "@/lib/pressFeedback";
 import { Columns, mainButton } from "./AtHome";
 
-export const GUIDE = "https://github.com/bawthub/bawthub/blob/main/docs/USER_GUIDE.md#away-from-home";
 const MACHINES = "https://console.tailscale.com/admin/machines";
 
 export const LINK = `inline-flex min-h-11 w-fit items-center text-left ${TEXT_LINK}`;

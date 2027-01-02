@@ -32,6 +32,10 @@
  * pending hash to that code instead of minting one, so it survives restarts,
  * and the log never shows it; the installer hands it to the browser itself.
  * Claim still clears it (done), exactly as above.
+ *
+ * Reopened (done → pending, TASK-4766): the last admin deleted their account.
+ * claimedAt stays as the sign that an owner existed before, so a configured
+ * owner id that is gone or has an account no longer stops the claim.
  */
 
 import { createHash, randomInt } from "node:crypto";
@@ -296,11 +300,24 @@ async function boundOwnerId(deps: BootstrapDeps, entityId: string): Promise<stri
   return entityId;
 }
 
+/** The id a pending claim creates the owner with. */
+async function ownerIdFor(deps: BootstrapDeps, name: string, ownedBefore: boolean): Promise<string> {
+  const configured = deps.ownerEntityId;
+  if (!configured) return freeEntityId(name, deps.directory);
+  if (ownedBefore) {
+    const gone = !(await deps.directory.exists(configured));
+    const held = await deps.db.authUser.findUnique({ where: { entityId: configured }, select: { id: true } });
+    if (gone || held) return freeEntityId(name, deps.directory);
+  }
+  return boundOwnerId(deps, configured);
+}
+
 async function provision(deps: BootstrapDeps, entityId: string, claim: OwnerClaim): Promise<void> {
   try {
     // A bound owner profile already exists and keeps its own details;
     // only a freshly minted id gets its profile created from the claim.
-    if (entityId !== deps.ownerEntityId) await deps.profiles.upsert(entityId, claim.name, claim.email);
+    // (So does the configured one, once its person has deleted their account.)
+    if (entityId !== deps.ownerEntityId || !(await deps.directory.exists(entityId))) await deps.profiles.upsert(entityId, claim.name, claim.email);
     await deps.profiles.recordOwner(entityId);
   } catch (err) {
     throw new SetupError(503, "profiles_unavailable", `The user directory is unavailable; retry with the same code (${(err as Error).message})`);
@@ -355,7 +372,7 @@ export async function claimOwner(deps: BootstrapDeps, claim: OwnerClaim): Promis
   if (row.state === "pending") {
     let fresh: string;
     try {
-      fresh = deps.ownerEntityId ? await boundOwnerId(deps, deps.ownerEntityId) : await freeEntityId(claim.name, deps.directory);
+      fresh = await ownerIdFor(deps, claim.name, row.claimedAt !== null);
     } catch (err) {
       if (err instanceof SetupError) throw err;
       throw new SetupError(503, "profiles_unavailable", "The user directory is unavailable; retry with the same code");
@@ -380,6 +397,39 @@ export async function claimOwner(deps: BootstrapDeps, claim: OwnerClaim): Promis
   throw new SetupError(403, "invalid_code", "That setup code is not valid");
 }
 
+/** A row back at pending with a new code, and how to tell the operator once it is saved. */
+function pendingAgain(deps: Pick<BootstrapDeps, "newCode" | "now" | "log" | "presetCode">) {
+  const log = deps.log ?? ((m: string) => console.log(m));
+  const preset = presetSetupCode(deps.presetCode);
+  const code = preset ?? (deps.newCode ?? newSetupCode)();
+  return {
+    data: {
+      state: "pending" as const, codeHash: hashSetupCode(code), codeIssuedAt: (deps.now ?? (() => new Date()))(), entityId: null,
+    },
+    tell(): string | null {
+      if (preset) {
+        log(PRESET_NOTICE);
+        return null;
+      }
+      announce(log, code, true);
+      return code;
+    },
+  };
+}
+
+/**
+ * The last admin is deleting their account: the next owner is made with a new
+ * code. Runs in the deletion's transaction; call the answer once it commits.
+ */
+export async function reopenOwnerSetup(
+  tx: Pick<PrismaClient, "authBootstrap">,
+  deps: Pick<BootstrapDeps, "newCode" | "now" | "log" | "presetCode">,
+): Promise<() => void> {
+  const next = pendingAgain(deps);
+  const { count } = await tx.authBootstrap.updateMany({ where: { id: OWNER_ROW, state: "done" }, data: next.data });
+  return () => { if (count === 1) next.tell(); };
+}
+
 /**
  * Operator recovery (setup:reset), run from the server shell.
  *   pending  → a new code (the old one stops working)
@@ -388,10 +438,7 @@ export async function claimOwner(deps: BootstrapDeps, claim: OwnerClaim): Promis
  *   done     → refused
  */
 export async function resetOwnerSetup(deps: Pick<BootstrapDeps, "db" | "newCode" | "now" | "log" | "presetCode">): Promise<{ state: BootstrapState; printed: string | null }> {
-  const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((m: string) => console.log(m));
-  const preset = presetSetupCode(deps.presetCode);
-  const newCode = preset ? () => preset : (deps.newCode ?? newSetupCode);
   const table = deps.db.authBootstrap;
   const row = await table.findUnique({ where: { id: OWNER_ROW } });
   if (!row || row.state === "pending") {
@@ -406,18 +453,13 @@ export async function resetOwnerSetup(deps: Pick<BootstrapDeps, "db" | "newCode"
     log(`[auth] owner account for ${row.entityId} already exists; setup marked complete.`);
     return { state: "done", printed: null };
   }
-  const code = newCode();
+  const next = pendingAgain(deps);
   const { count } = await table.updateMany({
     where: { id: OWNER_ROW, state: "claimed", codeHash: row.codeHash },
-    data: { state: "pending", codeHash: hashSetupCode(code), codeIssuedAt: now(), entityId: null, claimedAt: null },
+    data: next.data,
   });
   if (count !== 1) throw new Error("Owner setup changed while resetting; run it again");
-  if (preset) {
-    log(PRESET_NOTICE);
-    return { state: "pending", printed: null };
-  }
-  announce(log, code, true);
-  return { state: "pending", printed: code };
+  return { state: "pending", printed: next.tell() };
 }
 
 const unusedProfiles: OwnerProfiles = {

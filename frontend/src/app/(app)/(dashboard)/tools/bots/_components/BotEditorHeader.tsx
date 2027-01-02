@@ -144,7 +144,7 @@ export function BotEditorHeader({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border btn-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
           >
             <MoreHorizontal className="h-5 w-5" />
           </button>
@@ -171,7 +171,7 @@ export function BotEditorHeader({
             type="button"
             onClick={onDelete}
             disabled={deleting}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-red-400/35 bg-red-500/20 px-3 py-1 text-caption font-medium text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised btn-danger px-3 py-1 text-caption font-medium disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {deleting ? "Deleting..." : "Delete profile only"}
@@ -179,7 +179,7 @@ export function BotEditorHeader({
           <button
             type="button"
             onClick={onCancelDelete}
-            className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 py-1 text-caption font-medium text-white/55 hover:bg-white/10"
+            className="min-h-11 rounded-lg border btn-raised px-3 py-1 text-caption font-medium"
           >
             Cancel
           </button>

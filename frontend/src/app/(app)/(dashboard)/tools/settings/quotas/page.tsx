@@ -86,7 +86,7 @@ function UsageBreakdown() {
   );
 }
 
-const headerButton = "flex min-h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 text-caption font-medium text-white/85 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-60 pointer-coarse:min-h-11";
+const headerButton = "flex min-h-9 items-center gap-1.5 rounded-lg border btn-raised px-3 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-60 pointer-coarse:min-h-11";
 
 // ── Main page ──────────────────────────────────────────────────────────
 

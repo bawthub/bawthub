@@ -44,8 +44,8 @@ export function RemoveToolButton({ title, disabled, onClick }: { title: string; 
 }
 
 /** A small button in a list of rows: 44px high on a narrow pane or a touch screen. */
-export const ROW_BUTTON = "inline-flex min-h-11 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-caption text-white/80 "
-  + `transition-colors hover:bg-white/[0.08] disabled:opacity-40 @[40rem]:min-h-8 pointer-coarse:min-h-11 ${FOCUS}`;
+export const ROW_BUTTON = "inline-flex min-h-11 items-center gap-1 rounded-md border btn-raised px-2.5 text-caption "
+  + `transition-colors disabled:opacity-40 @[40rem]:min-h-8 pointer-coarse:min-h-11 ${FOCUS}`;
 
 export function AddToolsButton({ disabled, onClick }: { disabled?: boolean; onClick: () => void }) {
   return (

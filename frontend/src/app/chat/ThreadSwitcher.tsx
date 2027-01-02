@@ -199,7 +199,7 @@ function ThreadSwitcher({
                 router.push(`/chat/${encodeURIComponent(viewBot)}/threads`, { scroll: false });
               }}
               aria-label="View all conversations"
-              className="flex h-11 w-10 shrink-0 items-center justify-center rounded-lg text-violet-200 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-violet-300/50 sm:w-auto sm:px-2"
+              className="flex h-11 w-10 shrink-0 items-center justify-center rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-300/50 sm:w-auto sm:px-2 btn-raised btn-edged"
             >
               <ArrowUpRight size={16} />
               <span className="hidden text-caption font-medium sm:inline">View all</span>
@@ -246,7 +246,7 @@ function ThreadSwitcher({
           ) : groups.length === 0 ? (
             <div className="px-4 py-12 text-center">
               <p className="text-body text-white/60">No conversations match “{query}”.</p>
-              <button type="button" onClick={() => setQuery("")} className="mt-3 min-h-11 rounded-lg px-3 text-body text-violet-200 hover:bg-white/8 focus:outline-none focus:ring-2 focus:ring-violet-300/50">Clear search</button>
+              <button type="button" onClick={() => setQuery("")} className="mt-3 min-h-11 rounded-lg px-3 text-body focus:outline-none focus:ring-2 focus:ring-violet-300/50 btn-raised btn-edged">Clear search</button>
             </div>
           ) : (
             <div className="space-y-2">

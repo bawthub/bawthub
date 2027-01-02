@@ -49,7 +49,7 @@ export default function ClaudeUsageReconnect({
     <button
       type="button"
       onClick={() => setState("flow")}
-      className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-caption font-medium text-amber-300 transition-colors hover:bg-amber-400/20"
+      className="rounded-md border btn-raised btn-warn px-2 py-1 text-caption font-medium transition-colors"
     >
       Reconnect
     </button>

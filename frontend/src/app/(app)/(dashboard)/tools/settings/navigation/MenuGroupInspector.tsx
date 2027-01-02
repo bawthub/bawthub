@@ -50,9 +50,9 @@ export default function MenuGroupInspector({ selected, resolved, locked, parentO
       <p className="text-caption text-[var(--text-muted)]">To add pages, pick this group under “Place under” when adding, or set a page’s Placement to this group.</p>
 
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 2xl:grid-cols-1">
-        <Button type="button" variant="ghost" size="lg" onClick={() => onPatch({ description: undefined, icon: undefined, tone: undefined })} className="w-full"><RotateCcw className="h-4 w-4" /> Reset appearance</Button>
-        <Button type="button" variant="ghost" size="lg" onClick={onUngroup} className="w-full"><Ungroup className="h-4 w-4" /> Ungroup (keep pages)</Button>
-        <Button type="button" variant="ghost" size="lg" disabled={locked} onClick={onDelete} className="w-full text-red-200/70 hover:text-red-100"><Trash2 className="h-4 w-4" /> Delete group and pages</Button>
+        <Button type="button" variant="secondary" size="lg" onClick={() => onPatch({ description: undefined, icon: undefined, tone: undefined })} className="w-full"><RotateCcw className="h-4 w-4" /> Reset appearance</Button>
+        <Button type="button" variant="secondary" size="lg" onClick={onUngroup} className="w-full"><Ungroup className="h-4 w-4" /> Ungroup (keep pages)</Button>
+        <Button type="button" variant="danger" size="lg" disabled={locked} onClick={onDelete} className="w-full"><Trash2 className="h-4 w-4" /> Delete group and pages</Button>
       </div>
     </div>
   );

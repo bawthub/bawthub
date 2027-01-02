@@ -93,7 +93,7 @@ export default function LocalVideoPanel(props: Props) {
               <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
                 {install && !model.installed && !model.installing && (
                   <button type="button" onClick={install.run} disabled={install.pending || !model.worker_ready}
-                    className="min-h-11 rounded-lg border border-cyan-300/40 px-3 text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
+                    className="min-h-11 rounded-lg border btn-raised btn-lead px-3 focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
                     {model.size_bytes ? "Resume download" : "Install model"}
                   </button>
                 )}
@@ -106,7 +106,7 @@ export default function LocalVideoPanel(props: Props) {
                     })) remove.run();
                   }}
                     disabled={model.active || remove.pending}
-                    className="min-h-11 rounded-lg border border-red-300/30 px-3 text-red-200 focus-visible:ring-2 focus-visible:ring-red-300 disabled:opacity-40">
+                    className="min-h-11 rounded-lg border btn-raised btn-danger px-3 focus-visible:ring-2 focus-visible:ring-red-300 disabled:opacity-40">
                     Delete weights
                   </button>
                 )}

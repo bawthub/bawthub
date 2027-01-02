@@ -144,6 +144,7 @@ class Rig:
 
             def __init__(self, **kw: Any) -> None:
                 self.on_notice = kw["on_notice"]
+                self.written = call_lines.WrittenSoFar()
                 rig.requests += 1
                 self.user_message_id = f"m{rig.requests}"
                 assert kw["narrated"] and "tts_mode" not in kw  # it writes in full
@@ -167,6 +168,7 @@ class Rig:
                     elif not isinstance(part, str):
                         await asyncio.sleep(part)
                     else:
+                        self.written.add(part)
                         yield part
                 self.settled = self.replaced = rig.replaced
 
@@ -2367,12 +2369,15 @@ def test_a_line_says_which_reply_it_tells(monkeypatch: pytest.MonkeyPatch) -> No
             front.news("The backup finished.", 0.0, "t9")
             await asyncio.sleep(0.1)
             await rig.says("Your backup is done.")
+            # And how much of it there was, which only the call that asked for it knows.
             assert [
-                (b["content"], b.get("tells")) for r, b in rig.posts if r == "lines"
+                (b["content"], b.get("tells"), b.get("written"))
+                for r, b in rig.posts
+                if r == "lines"
             ] == [
-                ("Morning!", None),
-                ("There are two.", "m1"),
-                ("Your backup is done.", "notice-1"),
+                ("Morning!", None, None),
+                ("There are two.", "m1", len("".join(rig.reply))),
+                ("Your backup is done.", "notice-1", None),
             ]
             assert [d.tells for d in rig.sent(ora.ResponseTextDelta) if d.line_id] == [
                 "",

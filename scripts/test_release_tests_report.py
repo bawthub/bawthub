@@ -31,7 +31,9 @@ def test_all_suites_passing():
     assert "## Tests for v1.2.3: all passed" in summary
     assert "| Backend (llm-bawt) | Passed | 25 | 0 | 0 |" in summary
     assert "| Voice services and installer | Passed | 1,200 | 0 | 0 |" in summary
-    assert f"o/r/commit/{SHA}" in summary and f"llm-bawt/commit/{BACKEND}" in summary
+    # Signed-out visitors see the notes, not the run's summary.
+    for text in (summary, section):
+        assert f"o/r/commit/{SHA}" in text and f"llm-bawt/commit/{BACKEND}" in text
     assert "All passed on this version: 1,242 passed, 0 failed, 0 skipped." in section
     assert "https://github.com/o/r/actions/runs/7" in section
     assert (

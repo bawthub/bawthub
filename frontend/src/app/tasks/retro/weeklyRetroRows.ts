@@ -10,10 +10,26 @@ export const SORT_METRICS: { key: SortMetric; label: string }[] = [
   { key: "turns", label: "Turns" },
   { key: "requests", label: "Requests" },
 ];
-export type Sort = { metric: SortMetric; descending: boolean };
+export type Sort<K = SortMetric> = { metric: K; descending: boolean };
 /** A new column starts at its largest value; the same column again flips the order. */
-export const nextSort = (sort: Sort, metric: SortMetric): Sort =>
-  ({ metric, descending: metric === sort.metric ? !sort.descending : true });
+export const nextSort = <K,>(sort: Sort<K> | null, metric: K): Sort<K> =>
+  ({ metric, descending: metric === sort?.metric ? !sort.descending : true });
+/** Null is last in both directions. */
+export function sortByValue<T>(items: readonly T[], of: (item: T) => number | null, descending: boolean): T[] {
+  return [...items].sort((a, b) => {
+    const x = of(a); const y = of(b);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return descending ? y - x : x - y;
+  });
+}
+
+/** What a token total is made of, and its colors. */
+export const TOKEN_KINDS = [
+  { key: "cache_read_tokens", label: "Cache reads", color: "#4ad6c3" },
+  { key: "cache_write_tokens", label: "Cache writes", color: "#4b9dff" },
+  { key: "fresh_input_tokens", label: "Fresh input", color: "#a895ff" },
+  { key: "output_tokens", label: "Output", color: "#ffb978" },
+] as const;
 
 export function metricOf(totals: RetroTotals, metric: SortMetric): number | null {
   if (metric === "turns") return totals.turns;
@@ -30,13 +46,8 @@ export type RetroRow = {
   task?: string;
 };
 
-export function sortRows(rows: RetroRow[], { metric, descending }: Sort): RetroRow[] {
-  return [...rows].sort((a, b) => {
-    const x = metricOf(a.totals, metric); const y = metricOf(b.totals, metric);
-    if (x === null || y === null) return Number(x === null) - Number(y === null);
-    return descending ? y - x : x - y;
-  });
-}
+export const sortRows = (rows: RetroRow[], { metric, descending }: Sort): RetroRow[] =>
+  sortByValue(rows, (row) => metricOf(row.totals, metric), descending);
 
 /** Percent of a total; null when either side is missing or the total is zero. */
 export const shareOf = (value: number | null, whole: number | null) =>

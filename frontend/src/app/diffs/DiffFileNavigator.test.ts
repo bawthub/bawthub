@@ -21,16 +21,16 @@ test("wide changed-files rail keeps long names on one line and exposes the full 
     entries: [entry], activeId: entry.id, onSelect: () => {}, presentation: "rail",
   }));
   assert.match(html, /title="LLM-BAWT\/src\/llm_bawt\/service\/test_delivery_shutdown_handoff_pg\.py"/);
-  assert.match(html, /min-w-0 flex-1 truncate whitespace-nowrap font-mono text-body font-semibold/);
+  assert.match(html, /data-middle-ellipsis="true" title="test_delivery_shutdown_handoff_pg\.py"/);
   assert.match(html, /block truncate whitespace-nowrap font-mono text-caption/);
   assert.doesNotMatch(html, /break-all/);
 
   const sheet = renderToStaticMarkup(React.createElement(DiffFileNavigator, {
     entries: [entry], activeId: entry.id, onSelect: () => {}, presentation: "sheet",
   }));
-  assert.match(sheet, /min-w-0 flex-1 break-all font-mono text-body font-semibold/);
-  assert.match(sheet, /block break-all font-mono text-caption/);
-  assert.doesNotMatch(sheet, /truncate whitespace-nowrap font-mono/);
+  assert.match(sheet, /data-middle-ellipsis="true" title="test_delivery_shutdown_handoff_pg\.py"/);
+  assert.match(sheet, /block truncate whitespace-nowrap font-mono text-caption/);
+  assert.doesNotMatch(sheet, /break-all/);
 });
 
 test("a file action sits beside the button that opens the file, and an empty list keeps its footer", async () => {
@@ -49,7 +49,7 @@ test("a file action sits beside the button that opens the file, and an empty lis
       footer: React.createElement("p", null, "Ignored (1)"),
     },
   }));
-  assert.match(render([entry]), /<\/button><button[^>]*aria-label="Ignore file-1"/);
+  assert.match(render([entry]), /<\/button>(?:<span[^>]*>src\/<\/span>)?<\/div><\/div><button[^>]*aria-label="Ignore file-1"/);
   const empty = render([]);
   assert.match(empty, /No files to review.*Ignored \(1\)/s);
   assert.doesNotMatch(empty, /No files match/);

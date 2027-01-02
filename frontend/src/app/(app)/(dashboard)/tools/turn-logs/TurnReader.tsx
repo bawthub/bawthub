@@ -15,7 +15,7 @@ import TurnToolCalls from "./TurnToolCalls";
 import { contextBlocks, requestMessages,toolCountLabel, turnContextSections, turnPrompt, turnState, type TurnLogMessage } from "./turnLogMessages";
 
 const ACTION = "inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 text-caption font-medium transition active:scale-[0.98] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300 disabled:opacity-45 disabled:active:scale-100";
-const PLAIN_ACTION = `${ACTION} border-white/[0.13] bg-white/[0.03] text-slate-200 hover:bg-white/[0.07]`;
+const PLAIN_ACTION = `${ACTION} btn-raised`;
 
 const CARD_TONES = {
   ask: ["border-cyan-300/[0.27] bg-cyan-400/[0.055]", "text-cyan-200"],
@@ -150,7 +150,7 @@ export default function TurnReader({ turn, detail, loading, error, onBack, onWip
           {atRaw ? <>Top<ArrowUp className="h-4 w-4" aria-hidden="true" /></> : <>Raw detail<ArrowDown className="h-4 w-4" aria-hidden="true" /></>}
         </button>
         {onWipe ? <button type="button" disabled={!detail || turnState(status) === "running"} onClick={() => detail && onWipe(detail.id)}
-          className={`${ACTION} border-red-400/25 bg-red-500/[0.055] text-red-200 hover:bg-red-500/[0.14]`}>
+          className={`${ACTION} btn-raised btn-danger`}>
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />Wipe
         </button> : null}
       </div>

@@ -233,7 +233,7 @@ export function GeneratedImageBody({ call, expanded, fallback }: ToolResultBodyP
         <>
           {!stamped && (
             <ViewerThumbs
-              slides={[{ src: view.url, original: view.url, alt: "Generated image" }]}
+              slides={[{ src: view.url, original: `${view.url}/full`, alt: "Generated image" }]}
               thumbs={[`${view.url}/thumb`]}
               label={() => "Open generated image"}
               className="block w-fit overflow-hidden rounded-lg border border-white/10 hover:border-white/25"

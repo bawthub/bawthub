@@ -43,6 +43,7 @@ export interface TurnLogRecord extends TurnLogLifecycle {
   /** Catalog alias of the model that ran this turn. */
   model?: string | null;
   token_usage?: TokenUsage | null;
+  no_tools_recorded?: boolean | null;
   /** List only. TASK-661: files this turn changed (same shape as turn_complete's). */
   changed_files?: ChangedFilesSummary | null;
   /** List only: the reply's opening, cut short when `response_preview_truncated`. */
@@ -168,5 +169,6 @@ export function turnLogToCompletion(
     ...(turn.model ? { model: turn.model } : {}),
     ...(turn.token_usage ? { token_usage: turn.token_usage } : {}),
     ...(turn.changed_files ? { changed_files: turn.changed_files } : {}),
+    ...(turn.no_tools_recorded ? { no_tools_recorded: true } : {}),
   };
 }

@@ -83,7 +83,7 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
       {copyFrom === null && <label className={field}>Service-account JSON key<Textarea required value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false} rows={6} className="font-mono text-caption normal-case tracking-normal" /></label>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>Save Workspace configuration</Button>
-        {configured && <Button type="button" variant="ghost" size="lg" disabled={!!busy} onClick={() => { reset(); setError(null); setEditing(false); }}>Cancel</Button>}
+        {configured && <Button type="button" variant="secondary" size="lg" disabled={!!busy} onClick={() => { reset(); setError(null); setEditing(false); }}>Cancel</Button>}
       </div>
       {place === "form" && answer}
     </form>}
@@ -114,7 +114,7 @@ export default function WorkspaceKeepCard({ item, onChanged, product = KEEP }: {
       {confirming
         ? <div className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
           <p className="flex-1 text-caption text-red-100">Remove the stored key and tokens? Your {product.name} data and the Google service account stay unchanged.</p>
-          <div className="flex gap-2"><Button variant="ghost" size="md" disabled={!!busy} onClick={() => { setConfirming(false); setError(null); }}>Cancel</Button>
+          <div className="flex gap-2"><Button variant="secondary" size="md" disabled={!!busy} onClick={() => { setConfirming(false); setError(null); }}>Cancel</Button>
             <Button variant="danger" size="md" loading={busy === "disconnect"} disabled={!!busy} onClick={() => void perform("disconnect", async () => { await integrationsApi.disconnect(item.id); setEditing(true); setConfirming(false); }, `${product.name} credentials removed.`)}>Disconnect</Button></div>
         </div>
         : <Button variant="danger" size="md" disabled={!!busy} onClick={() => { setError(null); setConfirming(true); }}>Disconnect Google {product.name}</Button>}

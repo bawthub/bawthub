@@ -95,7 +95,7 @@ async function home() {
 test("each system says what access really gives, on any device", () => {
   const windows = accessWording({ system: "windows", computer: "OFFICE-PC", account: "alex" });
   assert.equal(windows.target, "BawtHub’s Linux system (WSL) on OFFICE-PC");
-  assert.match(windows.scope, /full administrator rights on OFFICE-PC, without Windows asking you/);
+  assert.match(windows.scope, /can also give bots full administrator rights on OFFICE-PC, without Windows asking you/);
   const mac = accessWording({ system: "mac", computer: null, account: "alex" });
   assert.equal(mac.target, "the Mac running BawtHub as alex");
   assert.match(mac.scope, /change or delete files as alex/);

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { AudioLines, ChevronRight, Database, House, Loader2, Mail, MessageCircle, Plug, StickyNote, TvMinimalPlay } from "lucide-react";
+import { AudioLines, CalendarDays, ChevronRight, Database, House, Loader2, Mail, MessageCircle, Plug, StickyNote, TvMinimalPlay } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { ADMIN_ONLY_NOTE, useIsAdmin } from "@/lib/useIsAdmin";
 import { Notice } from "@/lib/ui/Notice";
@@ -29,6 +29,7 @@ const META: Record<string, { name: string; blurb: string; icon: React.ReactNode 
   "azure-speech": { name: "Azure Speech", blurb: "Text-to-speech voices", icon: <AudioLines className="h-4 w-4 text-cyan-200" /> },
   moshi: { name: "Moshi server", blurb: "Moshi voices from another machine", icon: <AudioLines className="h-4 w-4 text-violet-200" /> },
   email: { name: "Email", blurb: "Bots read, draft and send mail", icon: <Mail className="h-4 w-4 text-rose-200" /> },
+  calendar: { name: "Calendar", blurb: "Bots read your events · Read-only", icon: <CalendarDays className="h-4 w-4 text-indigo-200" /> },
   gmail: { name: "Gmail", blurb: "Bots read and send mail · Sign in with Google", icon: <Mail className="h-4 w-4 text-red-200" /> },
   youtube: { name: "YouTube", blurb: "Private uploads, metadata and analytics", icon: <TvMinimalPlay className="h-4 w-4 text-red-300" /> },
   "home-assistant": { name: "Home Assistant", blurb: "Weather, home and speakers", icon: <House className="h-4 w-4 text-emerald-200" /> },
@@ -43,6 +44,7 @@ export function integrationStatus(item: IntegrationDescriptor): { label: string;
   if (item.managed_elsewhere) return { label: "Set up elsewhere", dot: "bg-amber-300" };
   // Saved, not checked: the page itself says whether Home Assistant answers.
   if (item.id === "home-assistant" && item.connection.connected) return { label: "Configured", dot: "bg-sky-300" };
+  if (item.connection.connected && item.connection.meta?.link_error) return { label: "Link not working", dot: "bg-amber-300" };
   if (item.connection.connected) return { label: "Connected", dot: "bg-emerald-400" };
   if (item.configured || item.has_unverified_credentials) return { label: "Needs verification", dot: "bg-amber-300" };
   return { label: "Not set up", dot: "bg-white/20" };

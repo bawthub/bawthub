@@ -171,7 +171,7 @@ function ArchiveButton({ shortId, archive, onClick }: { shortId: string; archive
       onTouchStart={stop}
       onPointerDown={stop}
       onKeyDown={stop}
-      className="touch-hit -my-1 -mr-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 text-white/55 transition-colors hover:border-emerald-300/50 hover:bg-emerald-400/10 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200/70"
+      className="touch-hit -my-1 -mr-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border btn-raised transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200/70"
     >
       <Icon className="h-3.5 w-3.5" aria-hidden />
     </button>

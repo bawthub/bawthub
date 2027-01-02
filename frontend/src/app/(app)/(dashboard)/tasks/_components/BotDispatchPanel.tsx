@@ -188,7 +188,7 @@ export default function BotDispatchPanel({
             }
           }}
           disabled={!executeSlug || !selectedUser || anyDispatching}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 transition-all hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:opacity-30 disabled:cursor-not-allowed"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border btn-raised btn-go px-3 text-caption font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:opacity-30 disabled:cursor-not-allowed"
           title="Shift+click to dispatch without note"
         >
           {executeDispatching ? (

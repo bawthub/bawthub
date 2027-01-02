@@ -19,6 +19,7 @@ mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null }); //
 mock.module("@/app/chat/stream/useStreamingBotIds", { namedExports: { useStreamingBotIds: () => new Set<string>() } });
 let createRoot: typeof import("react-dom/client").createRoot;
 let McpServersPage: typeof import("./mcp-servers/page").default;
+let HelperPcsPage: typeof import("./helper-pcs/page").default;
 let HostAccessPage: typeof import("./host-access/page").default;
 let SearchPage: typeof import("./search/page").default;
 let SecretsPage: typeof import("./secrets/page").default;
@@ -39,6 +40,7 @@ let IntegrationDetailPage: typeof import("@/app/integrations/IntegrationDetailPa
 before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ default: McpServersPage } = await import("./mcp-servers/page"));
+  ({ default: HelperPcsPage } = await import("./helper-pcs/page"));
   ({ default: HostAccessPage } = await import("./host-access/page"));
   ({ default: SearchPage } = await import("./search/page"));
   ({ default: SecretsPage } = await import("./secrets/page"));
@@ -80,6 +82,8 @@ const ANSWERS: [string, unknown][] = [
   ["/v1/history/summarize/preview", { bot_id: "helper", total_messages: 3, sessions: [{ session_id: "p1", message_count: 3, first_message: "Hello" }] }],
   ["/v1/integrations/mcp-servers", { servers: [{ slug: "docs", name: "Sample docs", url: "https://mcp.example.com/mcp", transport: "sse",
     auth_kind: "oauth", enabled: true, connected: true, grants: [{ scope_type: "tag", scope_id: "coder" }] }], built_in: [] }],
+  ["/ops/helper-pcs", { as_of: 1, helpers: [{ id: 1, name: "Studio PC", enabled: true, suites: ["focused"], memory_limit_mb: null, system: "Sample OS", cpus: 8,
+    memory_mb: 32768, answering: true, answering_since: null, running: [] }] }],
   ["/ops/host-access", { bot_key: null, hosts: [{ id: 1, label: "sample-host", host: "host.example.com", port: 22, login_user: "deploy", status: "unverified",
     passwordless_sudo: null, last_op: null, last_job_id: null, last_checked_at: null, known_host_keys: ["ssh-ed25519 AAAA"], last_result: null }] }],
   ["/api/chat/auth", { sign_in: "required", entity_id: "alice" }],
@@ -202,6 +206,44 @@ test("Host access: only an admin gets Add, Edit, Delete and the checks", async (
   assert.match(other.text, /sample-host/);
   assert.match(other.text, NOTE);
   assert.doesNotMatch(other.text, /Host checks are available/);
+});
+
+test("Helper PCs: only an admin gets the switch", async (t) => {
+  assert.ok((await open(t, <HelperPcsPage />, true)).controls.includes("New work on Studio PC"));
+  const other = await open(t, <HelperPcsPage />, false);
+  assert.ok(!other.controls.includes("New work on Studio PC"));
+  assert.match(other.text, /Studio PC/);
+  assert.match(other.text, NOTE);
+});
+
+test("Host access: Update key shows only on a computer that still uses the bots' previous key", async (t) => {
+  const host = (id: number, error: string) => ({ id, label: `host-${id}`, host: "host.example.com", port: 22, login_user: "deploy", status: "login_failed",
+    passwordless_sudo: null, last_op: "verify", last_job_id: null, last_checked_at: null, known_host_keys: ["ssh-rsa AAAA"], last_result: { state: "failed", error } });
+  const botKey = { public_key: `ecdsa-sha2-nistp384 ${"A".repeat(182)}== bots`, fingerprint: "SHA256:new" };
+  const show = (...hosts: unknown[]) => {
+    ANSWERS.unshift(["/ops/host-access", { bot_key: botKey, hosts }], ["/api/chat/auth", { sign_in: "user", entity_id: "alice" }]);
+    return () => { ANSWERS.splice(0, 2); };
+  };
+  let restore = show(host(1, "login check failed: old_key_in_use"));
+  try {
+    const previous = await open(t, <HostAccessPage />, true);
+    assert.ok(previous.controls.includes("Update key"));
+    assert.match(previous.text, /still uses the bots' previous key/);
+  } finally { restore(); }
+  restore = show(host(2, "login check failed: key_refused"));
+  try {
+    const refused = await open(t, <HostAccessPage />, true);
+    assert.ok(refused.controls.includes("Test SSH login") && !refused.controls.includes("Update key"));
+  } finally { restore(); }
+  // Passed before the update, or switched off since: nothing has failed, but it still has the old key.
+  for (const [login, shown] of [["SHA256:old", true], ["SHA256:new", false]] as const) {
+    restore = show({ ...host(3, ""), status: "verified", login_key_fingerprint: login, last_result: {} });
+    try {
+      const passed = await open(t, <HostAccessPage />, true);
+      assert.equal(passed.controls.includes("Update key"), shown);
+      assert.equal(/Still on the bots’ previous key/.test(passed.text), shown);
+    } finally { restore(); }
+  }
 });
 
 test("Bot secrets and Voices: someone else is told why, not shown an error", async (t) => {

@@ -5,22 +5,26 @@
  * healthy: a service that is restarting still counts.
  */
 import type { InstallCapabilities } from "@/lib/installCapabilities";
+import { secretStore } from "./auth/secrets";
 import { nameService } from "./nameService";
 
 /** Tenant-only upstream; no ambient fallback to a LAN or production host. */
 export const VOICE_BACKEND_URL = process.env.BAWTHUB_VOICE_BACKEND_URL;
 
-const NAME_SERVICE_WAIT_MS = 1_000;
+/** Saved by llm-bawt (bug_reports/service.py), so no install but the one collecting reports has it. */
+const BUG_REPORTS_SECRET = "bug-reports";
+
+const CONNECTION_WAIT_MS = 1_000;
 
 /**
- * Whether a name service connection is saved. It is read from llm-bawt, so a
+ * Whether a connection to a service is saved. It is read from llm-bawt, so a
  * slow or failed read answers with the last known value, and before there is
- * one, true: an outage must not make someone's page disappear.
+ * one, `unread`: true keeps an outage from making someone's page disappear.
  */
-export function createNameServiceCheck(
-  connection: () => Promise<unknown> = () => nameService.connection(), waitMs = NAME_SERVICE_WAIT_MS,
+export function createConnectionCheck(
+  connection: () => Promise<unknown>, unread: boolean, waitMs = CONNECTION_WAIT_MS,
 ): () => Promise<boolean> {
-  let last = true;
+  let last = unread;
   let started = 0;
   let lastFrom = 0;
   return async () => {
@@ -38,13 +42,17 @@ export function createNameServiceCheck(
   };
 }
 
-const nameServiceConnected = createNameServiceCheck();
+const nameServiceConnected = createConnectionCheck(() => nameService.connection(), true);
+/** False until read: almost nobody has it, and a page for them would be a puzzle. */
+const bugReportsConnected = createConnectionCheck(() => secretStore.readService(BUG_REPORTS_SECRET), false);
 
 export async function installCapabilities(): Promise<InstallCapabilities> {
+  const [nameServiceSaved, bugReportsSaved] = await Promise.all([nameServiceConnected(), bugReportsConnected()]);
   return {
     voice: Boolean(VOICE_BACKEND_URL),
     // The installer sets this to 0 with TENANT_OPS=0; anything else has the runner.
     ops: process.env.BAWTHUB_OPS !== "0",
-    nameService: await nameServiceConnected(),
+    nameService: nameServiceSaved,
+    bugReports: bugReportsSaved,
   };
 }

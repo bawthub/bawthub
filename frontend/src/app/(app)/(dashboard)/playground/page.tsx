@@ -135,7 +135,7 @@ export default function PlaygroundPage() {
       <ViewTabPanel idBase="playground-view" value={view}>
         <div className="overflow-hidden rounded-xl border border-white/8">
           <div className="flex items-center gap-1 border-b border-white/8 px-2 py-2 text-caption text-white/85">
-            <button type="button" className="min-h-11 shrink-0 rounded-lg px-1 hover:bg-white/10 disabled:opacity-40" disabled={!ready}
+            <button type="button" className="min-h-11 shrink-0 rounded-lg px-1 disabled:opacity-40 btn-raised btn-edged" disabled={!ready}
               onClick={() => select(new Set(matches))} title={`Select all ${matches?.length ?? 0} matching items`}>Select all</button>
             {selecting ? <>
               <span role="status" className="min-w-0 flex-1 tabular-nums">{saving ? "Saving…" : `${selected.size} selected`}</span>

@@ -63,14 +63,14 @@ export function PromptFullscreenModal({ name, text, onText, preview, onPreview, 
             type="button"
             onClick={save.onSave}
             disabled={!save.hasChanges || save.saving}
-            className="px-3 py-1 rounded text-caption bg-cyan-500/20 border border-cyan-400/30 text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-40"
+            className="px-3 py-1 rounded text-caption btn-raised btn-lead border disabled:opacity-40"
           >
             {save.saving ? "Saving..." : "Save"}
           </button>}
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1 rounded text-caption bg-white/10 border border-white/15 text-white/70 hover:bg-white/20"
+            className="px-3 py-1 rounded text-caption btn-raised border"
           >
             Close
           </button>

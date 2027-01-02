@@ -9,7 +9,7 @@ import { type SavedPrompt, usePromptWriter } from "@/app/botForm/usePromptWriter
 import { ADMIN_ONLY_INSTRUCTIONS } from "@/lib/useIsAdmin";
 import type { BotEditorForm, PromptRevision } from "../_lib/types";
 
-const chip = "min-h-8 px-2 py-0.5 rounded text-caption bg-white/10 border border-white/15 text-white/70 hover:bg-white/15 hover:text-white/85";
+const chip = "min-h-8 px-2 py-0.5 rounded text-caption btn-raised border";
 /** The box fits its text: at least ~4 lines, at most most of the screen, then it scrolls. */
 const PROMPT_MIN_PX = 112;
 const promptMaxPx = () => Math.max(PROMPT_MIN_PX, Math.round((typeof window === "undefined" ? 800 : window.innerHeight) * 0.7));
@@ -185,7 +185,7 @@ export function SystemPromptSection({
                     <button
                       type="button"
                       onClick={() => setRevisions((prev) => prev.filter((item) => item.id !== revision.id))}
-                      className="min-h-8 px-2 py-0.5 rounded text-caption bg-red-500/15 border border-red-400/30 text-red-200 hover:bg-red-500/25"
+                      className="min-h-8 px-2 py-0.5 rounded text-caption btn-raised btn-danger border"
                     >
                       Del
                     </button>

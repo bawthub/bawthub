@@ -61,7 +61,8 @@ import { useLiveCallBot } from "./voiceCallControls";
 import { attachCallPillCompaction } from "./chat/callPillNavCompaction";
 import { chatBotSubmenu } from "./_components/chatBotSubmenu";
 import { chatRouteBot } from "@/lib/botRoute";
-import { withTrackedRepoRows, type TrackedRepoRef } from "@/lib/navigation/trackedRepoRows";
+import { withTrackedRepoRows } from "@/lib/navigation/trackedRepoRows";
+import { trackedReposQuery } from "./trackedRepos";
 import { navigationIconFor, type NavigationIconComponent } from "./navigationIconRegistry";
 import PhoneNavMore, { type PhoneNavMoreLink } from "./_components/PhoneNavMore";
 import { DevSurfaceBadge } from "./devSurface";
@@ -184,15 +185,7 @@ export default function AppMainNav() {
   const router = useRouter();
   const navigation = useNavigationQuery();
   // Repos lists the tracked repos live (TASK-2186); a DB read, no Git scan.
-  const { data: trackedRepos = [] } = useQuery<TrackedRepoRef[]>({
-    queryKey: ["repos", "tracked"],
-    queryFn: async () => {
-      const res = await fetch("/api/repos/tracked");
-      if (!res.ok) return [];
-      return ((await res.json()) as { repos?: TrackedRepoRef[] }).repos ?? [];
-    },
-    staleTime: 60_000,
-  });
+  const { data: trackedRepos = [] } = useQuery(trackedReposQuery);
   const mainNavItems = useMemo(
     () => withTrackedRepoRows(resolveMainMenu(navigation.data), trackedRepos),
     [navigation.data, trackedRepos],

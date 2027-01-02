@@ -17,8 +17,8 @@ import { acquireComposerSubmit } from "@/lib/composerSubmitGate";
 import { messageAuthorFromBotProfile, resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
 import type { ChatStreamContextValue } from "../stream/streamTypes";
 import type { DeliveryOutcome, DeliverySettler } from "../stream/deliveryOutcome";
-import { chatUploadFile, chatUploadImage, type ChatUploadResult } from "@/lib/uploads";
-import { uploadResultToAttachment, type ImageAttachment } from "../useImageAttachments";
+import type { ChatUploadResult } from "@/lib/uploads";
+import { uploadAttachment, uploadResultToAttachment, type ImageAttachment } from "../useImageAttachments";
 import { buildInlineParts, inlineRefusalNotice, type InlinePart } from "../stream/privateAttachments";
 import type { MessageAttachment } from "../messageTypes";
 import { queueActiveTurnMessage } from "../stream/queueActiveTurnMessage";
@@ -37,12 +37,8 @@ export interface DirectMessageRecipient {
 /** Upload one staged attachment for `targetBot`, as its own composer would. */
 export type DirectMessageUpload = (img: ImageAttachment, opts: { targetBot: string; entityId: string }) => Promise<ChatUploadResult>;
 
-const defaultUpload: DirectMessageUpload = (img, { targetBot, entityId }) => {
-  const opts = { source: "chat_upload" as const, targetBot, entityId };
-  return img.kind === "image" && img.dataUrl
-    ? chatUploadImage(img.dataUrl, img.file.name, opts)
-    : chatUploadFile(img.file, opts);
-};
+const defaultUpload: DirectMessageUpload = (img, { targetBot, entityId }) =>
+  uploadAttachment(img, { source: "chat_upload", targetBot, entityId });
 
 export interface SendDirectMessageArgs {
   recipient: DirectMessageRecipient | null;

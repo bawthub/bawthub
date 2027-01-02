@@ -79,13 +79,13 @@ export function RelayDeliveryControls({ relay, actionable }: {
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {action === "retry" && (
           <button type="button" onClick={() => void submit("retry")} disabled={pending !== null}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-400/20 px-3 text-body font-semibold text-sky-100 hover:bg-sky-400/30 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300">
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg btn-raised btn-edged btn-info px-3 text-body font-semibold disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300">
             <RotateCcw className="h-4 w-4" />{pending === "retry" ? "Requesting…" : "Retry delivery"}
           </button>
         )}
         {action === "cancel" && (
           <button type="button" onClick={() => void submit("cancel")} disabled={pending !== null}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white/10 px-3 text-body font-medium text-white/90 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300">
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg btn-raised btn-edged px-3 text-body font-medium disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300">
             <XCircle className="h-4 w-4" />{pending === "cancel" ? "Cancelling…" : "Cancel queued"}
           </button>
         )}

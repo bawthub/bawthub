@@ -80,18 +80,56 @@ SCRIPT = [
 ]
 
 
+ANSWER = "It is up at port 3000."
+STOPPED = "\n\nA background command was still running when this turn ended, so it was stopped: npm run dev"
+WAITING = "Waiting on npm run dev"
+HELD = [
+    lambda: comment(
+        "admission",
+        {
+            "object": "chat.completion.queued",
+            "delivery_id": "d1",
+            "turn_id": "t1",
+            "user_message_id": "u1",
+            "bot_id": "sample-bot",
+        },
+    ),
+    lambda: turn("text_delta"),
+    lambda: turn(
+        "upstream_status",
+        state="waiting_background",
+        phase="waiting_background",
+        text=WAITING,
+    ),
+]
+
+
 class Api(http.server.BaseHTTPRequestHandler):
     asked: dict = {}
+    script: list = SCRIPT
+    latest: dict = {}
+    texts: list = []
+    replies: list = []
+    history: list = []
 
     def log_message(self, format: str, *args: object) -> None:
         pass
 
     def do_GET(self) -> None:
-        body = json.dumps(
-            {"entity_id": "sample-user", "sign_in": "user"}
-            if "/chat/auth" in self.path
-            else {}
-        ).encode()
+        found: dict = {}
+        if "/chat/auth" in self.path:
+            found = {"entity_id": "sample-user", "sign_in": "user"}
+        elif "/latest" in self.path:
+            found = dict(Api.latest)
+            if Api.texts:
+                found["full_text"] = (
+                    Api.texts.pop(0) if len(Api.texts) > 1 else Api.texts[0]
+                )
+        elif "/history" in self.path:
+            found = {"messages": Api.history}
+        elif "/reply" in self.path:
+            found = Api.replies.pop(0) if len(Api.replies) > 1 else Api.replies[0]
+        body = json.dumps(found).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -103,7 +141,7 @@ class Api(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for step in SCRIPT:
+        for step in Api.script:
             self.wfile.write(step().encode())
             self.wfile.flush()
             time.sleep(0.35)
@@ -125,6 +163,29 @@ class BhChatTest(unittest.TestCase):
             "TERM": "xterm-256color",
         }
         self.env.pop("NO_COLOR", None)
+        Api.script, Api.latest, Api.replies = SCRIPT, {}, [{}]
+        Api.texts, Api.history = [], []
+
+    def piped(self, *options: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [*self.command, *options, "hello"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=self.env,
+            timeout=30,
+        )
+
+    def hold(self, *after: object, phase: str = "waiting_background") -> None:
+        """The answer is written, and a command it left running holds the turn."""
+        Api.script = [*HELD, *after]
+        Api.latest = {
+            "turn_id": "t1",
+            "streaming": True,
+            "full_text": ANSWER,
+            "live_phase": {"phase": phase, "text": WAITING},
+        }
+        Api.replies = [{"delivery_id": "d1", "status": "RUNNING"}]
 
     def in_terminal(self, columns: int) -> tuple[str, list[str]]:
         """Everything printed, and every line without its colors, redraws included."""
@@ -192,19 +253,111 @@ class BhChatTest(unittest.TestCase):
         self.assertIn(f"Allow it here: {self.url}/chat/sample-bot?message=u1", lines)
 
     def test_a_piped_reply_is_only_its_own_text(self) -> None:
-        ran = subprocess.run(
-            [*self.command, "hello"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            env=self.env,
-            timeout=30,
-        )
+        ran = self.piped()
         self.assertEqual(
             (ran.returncode, ran.stdout),
             (0, "Counting now.\n\nThen I'll tell you. Done.\n"),
         )
         self.assertIn(f"{self.url}/chat/sample-bot?message=u1", ran.stderr)
+
+    def test_a_finished_answer_shows_while_its_command_still_runs(self) -> None:
+        # The reply stream gives up long before a dev server does.
+        self.hold(lambda: 'data: {"error": {"message": "Reply not ready"}}\n\n')
+        ran = self.piped("--timeout", "5")
+        self.assertEqual((ran.returncode, ran.stdout), (0, ANSWER + "\n"), ran.stderr)
+        self.assertIn(WAITING, ran.stderr)
+        self.assertNotIn("Timed out", ran.stderr)
+        self.assertNotIn("Reply not ready", ran.stderr)
+
+    def test_the_end_of_an_answer_recorded_late_still_shows(self) -> None:
+        self.hold(lambda: 'data: {"error": {"message": "Reply not ready"}}\n\n')
+        Api.texts = [ANSWER[:8], ANSWER]
+        ran = self.piped("--timeout", "6")
+        self.assertEqual((ran.returncode, ran.stdout), (0, ANSWER + "\n"), ran.stderr)
+
+    def join(self, answered: str) -> None:
+        """This message is sent while an earlier one's turn waits on its command."""
+        self.hold(lambda: 'data: {"error": {"message": "Reply not ready"}}\n\n')
+        admission = comment(
+            "admission",
+            {
+                "object": "chat.completion.queued",
+                "delivery_id": "d2",
+                "user_message_id": "u2",
+                "bot_id": "sample-bot",
+            },
+        )
+        Api.script = [lambda: admission, *Api.script[1:]]
+        earlier = "It is up \U0001f680."
+        Api.latest["full_text"] = earlier + answered
+        Api.replies = [
+            {
+                "delivery_id": "d2",
+                "status": "IN_FLIGHT",
+                "turn_id": "t1",
+                "merged_into_message_id": "u1",
+            }
+        ]
+        Api.history = [{"id": "u2", "interrupt_content_offset": len(earlier)}]
+
+    def test_a_message_that_joined_a_waiting_turn_shows_only_its_own_answer(
+        self,
+    ) -> None:
+        self.join("\n\nStill running.")
+        ran = self.piped("--timeout", "6")
+        self.assertEqual(
+            (ran.returncode, ran.stdout), (0, "Still running.\n"), ran.stderr
+        )
+        # When the turn ends its whole text arrives; only the new part is added.
+        whole = Api.latest["full_text"] + STOPPED
+        Api.replies += [
+            {
+                "delivery_id": "d2",
+                "status": "DELIVERED",
+                "turn_id": "t1",
+                "merged_into_message_id": "u1",
+                "response_text": whole,
+            }
+        ]
+        self.assertEqual(self.piped().stdout, "Still running." + STOPPED + "\n")
+
+    def test_the_earlier_answer_is_not_shown_as_the_reply_to_a_new_message(
+        self,
+    ) -> None:
+        self.join("")
+        ran = self.piped("--timeout", "9")
+        self.assertEqual((ran.returncode, ran.stdout.strip()), (1, ""))
+        self.assertIn("Timed out", ran.stderr)
+
+    def test_a_shown_answer_is_not_repeated_when_the_turn_ends(self) -> None:
+        finish = say(ANSWER + STOPPED) + "data: [DONE]\n\n"
+        self.hold(lambda: finish)
+        self.assertEqual(self.piped().stdout, ANSWER + STOPPED + "\n")
+        _, lines = self.in_terminal(120)
+        self.assertEqual(sum(ANSWER in line for line in lines[-12:]), 1, lines)
+
+    def test_an_answer_held_after_the_stream_ends_shows_once(self) -> None:
+        self.hold(lambda: 'data: {"error": {"message": "Reply not ready"}}\n\n')
+        Api.script = [HELD[0], Api.script[-1]]
+        Api.replies += [
+            {
+                "delivery_id": "d1",
+                "status": "DELIVERED",
+                "turn_id": "t1",
+                "response_text": ANSWER + STOPPED,
+            }
+        ]
+        self.assertEqual(self.piped().stdout, ANSWER + STOPPED + "\n")
+
+    def test_a_reply_still_being_written_is_not_shown_as_the_answer(self) -> None:
+        self.hold(
+            lambda: 'data: {"error": {"message": "Reply not ready"}}\n\n',
+            phase="streaming",
+        )
+        Api.script = [HELD[0], Api.script[-1]]
+        ran = self.piped("--timeout", "4")
+        self.assertEqual((ran.returncode, ran.stdout.strip()), (1, ""))
+        self.assertIn("Timed out", ran.stderr)
 
 
 if __name__ == "__main__":

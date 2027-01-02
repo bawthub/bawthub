@@ -16,7 +16,7 @@ import { LabelFilterSelect, useLabelFilter } from "@/app/tasks/TaskLabels";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
 import { useBots } from "@/lib/useBots";
 import { Select } from "@/lib/ui";
-import { SearchControl, toolButton } from "../board/BoardViewControls";
+import { SearchControl, headerAction } from "../board/BoardViewControls";
 import { useTaskTextMatches, useTasksGrid } from "../_components/useTasksGrid";
 import {
   STATUS_FILTERS,
@@ -87,7 +87,7 @@ function FilterPickers({ projectOptions }: { projectOptions: { value: string; la
             className="h-8"
           />
           {filters.bot !== "all" ? (
-            <button type="button" onClick={() => setFilter("bot", "all")} aria-label="Clear agent filter" className={`${toolButton(false)} w-8 px-0`}>
+            <button type="button" onClick={() => setFilter("bot", "all")} aria-label="Clear agent filter" className={`${headerAction} w-8 px-0`}>
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           ) : null}
@@ -106,7 +106,7 @@ function ClearFilters() {
   const clearFilters = useAllTasksView((s) => s.clearFilters);
   if (!active) return null;
   return (
-    <button type="button" onClick={() => { clearFilters(); setLabel(""); }} className={toolButton(false)} title="Back to open tasks with no filters or search">
+    <button type="button" onClick={() => { clearFilters(); setLabel(""); }} className={headerAction} title="Back to open tasks with no filters or search">
       <X className="h-3.5 w-3.5" aria-hidden />
       Clear
     </button>
@@ -132,7 +132,7 @@ function GridTools() {
           refreshColumns();
         }}
         title="Reset column order, widths and sort"
-        className={toolButton(false)}
+        className={headerAction}
       >
         <RotateCcw className="h-3.5 w-3.5" aria-hidden />
         Reset
@@ -143,7 +143,7 @@ function GridTools() {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={toolButton(open)}
+        className={headerAction}
       >
         <Columns3 className="h-3.5 w-3.5" aria-hidden />
         Columns
@@ -203,7 +203,7 @@ export default function AllTasksControls() {
           type="button"
           onClick={textSearch.retry}
           title="Full-text search failed; results may be missing matches or out of date. Retry."
-          className="shrink-0 rounded-md px-1.5 py-0.5 text-caption text-amber-300/90 hover:bg-white/10"
+          className={`${headerAction} btn-warn`}
         >
           Text search failed · Retry
         </button>

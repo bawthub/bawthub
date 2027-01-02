@@ -40,7 +40,7 @@ export default function ToolResultDisclosure({ meta, title }: ToolResultDisclosu
             event.stopPropagation();
             setOpen(true);
           }}
-          className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md border border-cyan-300/20 bg-cyan-400/[0.06] px-2 py-1 text-caption leading-4 font-medium text-cyan-100/80 hover:border-cyan-300/35 hover:bg-cyan-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+          className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md border btn-raised btn-lead px-2 py-1 text-caption leading-4 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
         >
           <Maximize2 className="h-3.5 w-3.5" />
           View full output

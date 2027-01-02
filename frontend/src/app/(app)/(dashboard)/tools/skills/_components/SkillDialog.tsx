@@ -54,7 +54,7 @@ export function SkillDialog({ readOnly = false, selectedRef, catalog, loading, c
       onClose={close} closeDisabled={pending} bodyClassName="p-0" ownAddress
       header={<>
         <h2 className="min-w-0 flex-1 break-words text-title font-semibold text-[var(--text-primary)]">{skill?.name ?? shownRef}</h2>
-        <Button type="button" variant="ghost" size="lg" className="min-h-11 min-w-11 shrink-0"
+        <Button type="button" variant="secondary" size="lg" className="min-h-11 min-w-11 shrink-0"
           aria-label="Close skill" disabled={pending} onClick={close}>Close</Button>
       </>}
       footer={<>

@@ -97,6 +97,10 @@ class HeardTracker:
             return 0
         return self.word_ends[min(words, len(self.word_ends)) - 1]
 
+    def timed_offset(self) -> int:
+        """Raw-text offset after the last word timed."""
+        return self.offset_after(self._timed_words)
+
     def next_word_is_told(self) -> bool:
         """Whether the next word to be timed belongs to the short version."""
         if self.told_from is None:
@@ -104,12 +108,11 @@ class HeardTracker:
         end = self.offset_after(self._timed_words + 1)
         return self.told_from < end and (self.told_to is None or end <= self.told_to)
 
-    def told_text(self, offset: int) -> str:
-        """The short version, as far as it was heard."""
-        if self.told_from is None:
-            return ""
-        end = offset if self.told_to is None else min(offset, self.told_to)
-        return " ".join(self.raw[self.told_from : end].split())
+    def told_text(self, start: int, end: int) -> str:
+        """What is there of the short version from ``start`` to ``end``."""
+        if self.told_to is not None:
+            end = min(end, self.told_to)
+        return " ".join(self.raw[start:end].split())
 
     def rest_after(self, words: int) -> int | None:
         """The same, for a caller who heard ``words``; None if nothing is left

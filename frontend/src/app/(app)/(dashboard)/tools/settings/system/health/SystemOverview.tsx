@@ -77,7 +77,7 @@ export default function SystemOverview({ payload, loading, error, onRetry, retry
         ) : loading ? <span className="text-caption text-white/55">Checking…</span> : null}
         <span className="flex-1" />
         <button type="button" onClick={onCheckNow} disabled={checking} aria-label="Check now" title="Check now"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border border-white/15 text-caption text-white/80 hover:bg-white/5 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-cyan-300 @[28rem]:px-3">
+          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg border btn-raised text-caption disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-cyan-300 @[28rem]:px-3">
           {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}<span className="hidden @[28rem]:inline">Check now</span>
         </button>
       </div>

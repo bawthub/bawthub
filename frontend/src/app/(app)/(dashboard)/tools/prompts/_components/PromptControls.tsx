@@ -22,10 +22,10 @@ export function Btn({
 }) {
   const colors =
     tone === "danger"
-      ? "border-red-300/25 bg-red-400/10 text-red-200 hover:bg-red-400/15"
+      ? "btn-raised btn-danger"
       : tone === "accent"
-        ? "border-cyan-300/30 bg-cyan-400/10 text-cyan-100 hover:bg-cyan-400/15"
-        : "border-white/12 bg-white/[0.05] text-white/80 hover:bg-white/[0.08]";
+        ? "btn-raised btn-lead"
+        : "btn-raised";
   return (
     <button
       type="button"
@@ -52,7 +52,7 @@ export function VersionCard({ version, onRestore }: { version: PromptVersion; on
       <button
         type="button"
         onClick={onRestore}
-        className="min-h-11 shrink-0 rounded-lg border border-white/10 bg-white/[0.04] px-3 text-caption text-white/60 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 sm:min-h-9"
+        className="min-h-11 shrink-0 rounded-lg border btn-raised px-3 text-caption transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 sm:min-h-9"
       >
         Load
       </button>

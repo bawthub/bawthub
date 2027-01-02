@@ -63,7 +63,7 @@ export default function ProjectCreateDialog({
     >
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
         <h2 id="project-create-title" className="text-reading font-semibold text-white">New Project</h2>
-        <button type="button" onClick={close} disabled={saving} aria-label="Close" title="Close (Esc)" className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 disabled:opacity-40 sm:h-8 sm:w-8">
+        <button type="button" onClick={close} disabled={saving} aria-label="Close" title="Close (Esc)" className="inline-flex h-11 w-11 items-center justify-center rounded-lg border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 disabled:opacity-40 sm:h-8 sm:w-8">
           <X className="h-4 w-4" />
         </button>
       </div>

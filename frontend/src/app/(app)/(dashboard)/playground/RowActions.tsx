@@ -112,10 +112,10 @@ export function TrashActions({ item, confirming, onAct, onAskDelete, onCancelDel
     return (
       <span className="flex items-center gap-1 pr-1" role="group" aria-label="Confirm delete forever">
         <span className="whitespace-nowrap px-1 text-caption text-red-200">Delete forever?</span>
-        <button type="button" onClick={onDelete} className="touch-hit h-8 rounded-lg border border-red-300/40 bg-red-500/15 px-2 text-caption text-red-100 hover:bg-red-500/25">
+        <button type="button" onClick={onDelete} className="touch-hit h-8 rounded-lg border btn-raised btn-danger px-2 text-caption">
           Delete
         </button>
-        <button type="button" onClick={onCancelDelete} className="touch-hit h-8 rounded-lg border border-white/10 px-2 text-caption text-white/70 hover:bg-white/10">
+        <button type="button" onClick={onCancelDelete} className="touch-hit h-8 rounded-lg border btn-raised px-2 text-caption">
           Cancel
         </button>
       </span>

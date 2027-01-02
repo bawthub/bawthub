@@ -4,6 +4,7 @@ import { Check, X, Ban, MessageSquare, ShieldAlert } from "lucide-react";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { DelegatedDecisionBadge } from "../OpsApproverBadge";
 import { ApprovalCard } from "../ApprovalCard";
+import { isAdminRequest } from "../adminRequest";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { ToolBodyFooter } from "../toolResults/ToolResultParts";
 import { requestText } from "../toolResults/requestSummary";
@@ -12,6 +13,7 @@ import { useToolFullView } from "../toolFullView";
 export function PendingApprovalToolBody({ call, botId, requestId, expanded = false }: {
   call: ToolActivityCall; botId: string; requestId: string; expanded?: boolean;
 }) {
+  if (isAdminRequest(call.name)) return <ApprovalCard botId={botId} requestId={requestId} />;
   return <div className="min-w-0 space-y-1.5">
     <ToolResponse call={call} />
     <ApprovalCard botId={botId} requestId={requestId} />

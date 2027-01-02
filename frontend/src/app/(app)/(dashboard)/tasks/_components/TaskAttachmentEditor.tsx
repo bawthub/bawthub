@@ -14,8 +14,8 @@ const CATEGORIES: { key: ImageGroupKey; label: string }[] = [
 ];
 
 const BUTTON = "min-h-11 rounded-lg border px-3 text-body transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-50";
-const NEUTRAL = `${BUTTON} border-white/15 text-white/80 hover:bg-white/10`;
-const DANGER = `${BUTTON} border-red-400/40 text-red-200 hover:bg-red-500/15`;
+const NEUTRAL = `${BUTTON} btn-raised`;
+const DANGER = `${BUTTON} btn-raised btn-danger`;
 const FIELD = "mt-1 block min-h-11 w-full rounded-lg border border-white/15 bg-slate-950 px-3 text-base text-white focus-visible:outline-2 focus-visible:outline-sky-300";
 
 export default function TaskAttachmentEditor({ url, label, onEdit, onClose }: {
@@ -68,7 +68,7 @@ export default function TaskAttachmentEditor({ url, label, onEdit, onClose }: {
       </> : <>
         <button type="button" className={DANGER} disabled={saving} onClick={() => { setConfirmRemove(true); setError(null); }}>Remove…</button>
         <button type="button" className={`${NEUTRAL} ml-auto`} disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="submit" form={formId} className={`${BUTTON} border-sky-400/40 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30`} disabled={saving || !changed}>
+        <button type="submit" form={formId} className={`${BUTTON} btn-raised btn-info`} disabled={saving || !changed}>
           {saving ? "Saving…" : "Save"}
         </button>
       </>}

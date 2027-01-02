@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VOICE_LINE_MIN, nextVoiceLineLevel, voiceLoudness } from "./ComposerVoiceLine";
+import { VOICE_LINE_MIN, callVoiceAnalyser, nextVoiceLineLevel, voiceLoudness } from "./ComposerVoiceLine";
+
+test("only a speaking call in its own pane and playback window supplies the line", () => {
+  const output = {} as AnalyserNode;
+  const call = { isInCall: true, callBot: "fern", outputAnalyserRef: { current: output } };
+  assert.equal(callVoiceAnalyser("fern", true, call), output);
+  assert.equal(callVoiceAnalyser("fern", false, call), null);
+  assert.equal(callVoiceAnalyser("sage", true, call), null);
+  assert.equal(callVoiceAnalyser("fern", true, { ...call, isInCall: false }), null);
+  assert.equal(callVoiceAnalyser("fern", true, { ...call, outputAnalyserRef: { current: null } }), null);
+  assert.equal(callVoiceAnalyser("fern", true, null), null);
+});
 
 test("silence reads as zero loudness and a full-scale wave as loud", () => {
   assert.equal(voiceLoudness(new Uint8Array(64).fill(128)), 0);

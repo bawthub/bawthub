@@ -11,6 +11,10 @@ services:
       - ${DEV_SOURCE_DIR}/README.md:/app/README.md:ro
       - ${DEV_SOURCE_DIR}/LICENSE:/app/LICENSE:ro
       - ${DEV_SOURCE_DIR}/server.sh:/app/server.sh:ro
+      # The app migrates its database at startup; the image's copies would stop
+      # at the release, behind the mounted source.
+      - ${DEV_SOURCE_DIR}/alembic.ini:/app/alembic.ini:ro
+      - ${DEV_SOURCE_DIR}/migrations:/app/migrations:ro
       - dev-app-venv:/app/.venv
 
   agent-bridge:

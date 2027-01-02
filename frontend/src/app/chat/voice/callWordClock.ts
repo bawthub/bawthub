@@ -8,8 +8,9 @@ const MAX_OUTPUT_LATENCY_S = 1;
 /** Slack for summed frame lengths. */
 const SLACK_S = 5e-4;
 
-interface Host {
-  onWord: (text: string) => void;
+interface Host<Line> {
+  /** `line` is what the word was added with. */
+  onWord: (text: string, line?: Line) => void;
   /** True from the reply's first heard word until its audio has played out. */
   onHeard?: (hearing: boolean) => void;
   /** TASK-4101: true while any of the reply's audio waits or plays, so false in
@@ -19,8 +20,8 @@ interface Host {
   outputLatency?: () => number;
 }
 
-export class CallWordClock {
-  private words: { text: string; at: number }[] = [];
+export class CallWordClock<Line = never> {
+  private words: { text: string; at: number; line?: Line }[] = [];
   private decoded = 0;
   /** Seconds decoded before the current connection's audio. */
   private streamStart = 0;
@@ -39,14 +40,14 @@ export class CallWordClock {
   /** Waiting for the speaker's delay, oldest first. */
   private onOutput: { then: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
 
-  constructor(private readonly host: Host) {}
+  constructor(private readonly host: Host<Line>) {}
 
   /** A word of the reply. Without a place in the audio it shows at once. */
-  add(text: string, at?: unknown, end?: unknown): void {
+  add(text: string, at?: unknown, end?: unknown, line?: Line): void {
     this.ended = false;
     const place = (s: unknown) => (typeof s === "number" && Number.isFinite(s) ? this.streamStart + s : null);
     const start = place(at);
-    this.words.push({ text, at: start ?? 0 });
+    this.words.push({ text, at: start ?? 0, line });
     this.reply?.push({ count: text.match(/\S+/g)?.length ?? 0, at: start, end: place(end) ?? start ?? 0 });
     this.release();
   }
@@ -135,16 +136,16 @@ export class CallWordClock {
     const waiting = this.waiting();
     const playedOut = this.ended && waiting < SLACK_S;
     const heard = playedOut ? Infinity : this.decoded - waiting + SLACK_S;
-    while (this.words.length && this.words[0]!.at <= heard) this.show(this.words.shift()!.text);
+    while (this.words.length && this.words[0]!.at <= heard) this.show(this.words.shift()!);
     if (playedOut) {
       this.unfinished = false;
       this.afterOutput(() => { if (this.ended) this.setHearing(false); });
     }
   }
 
-  private show(text: string): void {
+  private show({ text, line }: { text: string; line?: Line }): void {
     this.unfinished = true;
-    this.afterOutput(() => { this.setHearing(true); this.host.onWord(text); });
+    this.afterOutput(() => { this.setHearing(true); this.host.onWord(text, line); });
   }
 
   /** Runs `then` once what the player has just played reaches the ear. */

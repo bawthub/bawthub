@@ -123,7 +123,7 @@ function MessageBotsButton() {
       type="button"
       onClick={() => runAppAction("message-bots")}
       title="Message bots"
-      className="touch-hit inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/6 px-2 py-1 text-caption font-medium text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white"
+      className="touch-hit inline-flex shrink-0 items-center gap-1 rounded-lg border btn-raised px-2 py-1 text-caption font-medium transition-colors"
     >
       <Users className="h-3 w-3" />
       <span>Message bots</span>

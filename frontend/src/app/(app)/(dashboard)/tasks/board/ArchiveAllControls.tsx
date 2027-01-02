@@ -44,7 +44,7 @@ export function ArchiveAllButton({ count, shown, working, onConfirm }: {
               type="button"
               autoFocus
               onClick={() => { setConfirming(false); onConfirm(); }}
-              className={`${SMALL_BUTTON_CLASS} bg-white/[0.08] font-medium text-white/90 hover:bg-white/[0.14]`}
+              className={`${SMALL_BUTTON_CLASS} btn-raised btn-edged font-medium`}
             >
               Archive {count.toLocaleString()}
             </button>
@@ -73,7 +73,7 @@ export function ArchivedUndoBar({ count, working, onUndo, onDismiss }: {
         type="button"
         onClick={onUndo}
         disabled={working}
-        className="inline-flex h-11 shrink-0 items-center rounded-lg px-3 font-medium text-white/90 transition-colors hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:opacity-40"
+        className="inline-flex h-11 shrink-0 items-center rounded-lg px-3 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:opacity-40 btn-raised btn-edged"
       >
         Undo
       </button>

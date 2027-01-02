@@ -50,7 +50,7 @@ test("normalizeHistoryAttachment maps snake_case row and proxies URLs", () => {
     mime_type: "image/png",
     width: 100,
     height: 50,
-    urls: { thumb: "/v1/uploads/a1/t", preview: "/v1/uploads/a1/p", original: "/v1/uploads/a1/o" },
+    urls: { thumb: "/v1/uploads/a1/t", preview: "/v1/uploads/a1/p", original: "/v1/uploads/a1/o", full: "/v1/uploads/a1/full" },
   };
   assert.deepEqual(normalizeHistoryAttachment(row), {
     assetId: "a1",
@@ -59,6 +59,7 @@ test("normalizeHistoryAttachment maps snake_case row and proxies URLs", () => {
     width: 100,
     height: 50,
     urls: {
+      full: "/api/chat/uploads/a1/full",
       thumb: "/api/chat/uploads/a1/t",
       preview: "/api/chat/uploads/a1/p",
       original: "/api/chat/uploads/a1/o",
@@ -409,6 +410,12 @@ test("history rows carry persisted turn stats (model, usage, completion)", () =>
   assert.equal(assistant?.model, "claude-opus-5-5-1m@anthropic-api");
   assert.deepEqual(assistant?.tokenUsage, usage);
   assert.equal(assistant?.completedAt, 1_760_000_042.5);
+});
+
+test("only a reply the server flagged is marked as having no tool calls", () => {
+  assert.deepEqual(normalizeHistoryTurnStats({ no_tools_recorded: true }), { noToolsRecorded: true });
+  assert.deepEqual(normalizeHistoryTurnStats({ no_tools_recorded: null }), {});
+  assert.deepEqual(normalizeHistoryTurnStats({}), {});
 });
 
 test("TASK-1501: a stored quota snapshot rides the history row; null or malformed is dropped", () => {

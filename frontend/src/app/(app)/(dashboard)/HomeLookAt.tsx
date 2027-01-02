@@ -183,7 +183,7 @@ function UndoBar({ onUndo, error, inHeader = false }: Pick<ListProps, "onUndo" |
       <span className="min-w-0 flex-1 truncate">{error ?? "Marked looked at"}</span>
       {onUndo && !error ? (
         <button type="button" onClick={onUndo}
-          className="min-h-11 rounded-lg px-3 font-semibold text-cyan-300 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300">
+          className="min-h-11 rounded-lg px-3 font-semibold focus-visible:outline-2 focus-visible:outline-cyan-300 btn-raised btn-edged">
           Undo
         </button>
       ) : null}

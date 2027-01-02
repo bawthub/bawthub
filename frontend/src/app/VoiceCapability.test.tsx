@@ -58,7 +58,7 @@ for (const configured of [false, true]) {
       </QueryClientProvider>));
       assert.deepEqual(requests, [capPath]);
       assert.equal(host.textContent, "No voiceNo voice");
-      await act(async () => capability.resolve(Response.json({ voice: configured, ops: true, nameService: true })));
+      await act(async () => capability.resolve(Response.json({ voice: configured, ops: true, nameService: true, bugReports: true })));
       assert.deepEqual(requests.toSorted(), (configured ? [
         capPath, "/api/v1/tts/voices", "/api/v1/tts/voices?only_available=false",
       ] : [capPath]).toSorted());
@@ -82,7 +82,7 @@ test("TASK-3208: a pushed verdict never starts a provider read; mount decides th
   const requests: string[] = [];
   const fetchMock = mock.method(globalThis, "fetch", async (input: string) => {
     requests.push(input);
-    return input === "/api/system/capabilities" ? Response.json({ voice: true, ops: true, nameService: true }) : Response.json({ providers: [], voices: [] });
+    return input === "/api/system/capabilities" ? Response.json({ voice: true, ops: true, nameService: true, bugReports: true }) : Response.json({ providers: [], voices: [] });
   });
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   // An older voice backend (no tts.* children), down when chat loads.
@@ -113,7 +113,7 @@ test("TASK-3208: an older voice backend gets one fallback read on mount", async 
   const requests: string[] = [];
   const fetchMock = mock.method(globalThis, "fetch", async (input: string) => {
     requests.push(input);
-    return input === "/api/system/capabilities" ? Response.json({ voice: true, ops: true, nameService: true }) : Response.json({ providers: [], voices: [] });
+    return input === "/api/system/capabilities" ? Response.json({ voice: true, ops: true, nameService: true, bugReports: true }) : Response.json({ providers: [], voices: [] });
   });
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity, retry: false } } });
   client.setQueryData(["system-health"], healthWith("ok", [{ name: "tts", status: "ok", reason: null }]));
@@ -140,7 +140,7 @@ test("TASK-3208: resync decides the fallback from the completed health read, not
   const healthRead = Promise.withResolvers<Response>();
   const fetchMock = mock.method(globalThis, "fetch", async (input: string) => {
     requests.push(input);
-    if (input === "/api/system/capabilities") return Response.json({ voice: true, ops: true, nameService: true });
+    if (input === "/api/system/capabilities") return Response.json({ voice: true, ops: true, nameService: true, bugReports: true });
     if (input.startsWith("/api/system/health")) return healthRead.promise;
     return Response.json({ providers: [], voices: [] });
   });

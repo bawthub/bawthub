@@ -92,7 +92,7 @@ export default function ClipVotesReview({ modelPath, mine = false, onPick }: {
               </div>
             </div>
             <button type="button" onClick={(event) => busyClick(event, () => undo(r.clipId))}
-              className="px-2 py-1 rounded-md border border-white/15 text-white/60 hover:text-white/90 hover:border-white/40">
+              className="px-2 py-1 rounded-md border btn-raised">
               Undo
             </button>
           </div>

@@ -13,7 +13,7 @@ import { toolbarLayout, type ToolId } from "./toolbarLayout";
 import type { CopyScreenshot, ScreenshotState } from "./useCopyScreenshot";
 
 export const TOOL_SHAPE = "flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border";
-const TOOL_PLAIN = `${TOOL_SHAPE} border-white/10 hover:bg-white/10`;
+const TOOL_PLAIN = `${TOOL_SHAPE} btn-raised`;
 const LABEL_CLASS = "text-caption leading-none whitespace-nowrap";
 
 const SHOT: Record<ScreenshotState, { Icon: typeof Camera; look?: string; label: string; title: string }> = {
@@ -115,7 +115,7 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, scree
       return (
         <button ref={more} type="button" onClick={() => setMoreOpen(!menuOpen)} aria-haspopup="menu" aria-expanded={menuOpen}
           aria-label="More actions" title="More" data-testid="playground-more" style={style}
-          className={`${TOOL_PLAIN} text-white/80 ${menuOpen ? "bg-white/10" : ""}`}>
+          className={TOOL_PLAIN}>
           <MoreHorizontal className={icon} aria-hidden /><span className={LABEL_CLASS} aria-hidden>More</span>
         </button>
       );
@@ -124,7 +124,7 @@ export function ViewerToolbar({ artifact, version, zoomed, full, archived, scree
     return tool && (
       <button type="button" onClick={(event) => tool.run(event.currentTarget)} aria-label={tool.name} title={tool.title}
         aria-pressed={tool.pressed} aria-expanded={id === "reply" ? reply?.replying : undefined}
-        data-testid={tool.testId} style={style} className={`${TOOL_PLAIN} ${id === "trash" ? "text-rose-300" : "text-white/80"}`}>
+        data-testid={tool.testId} style={style} className={`${TOOL_PLAIN} ${id === "trash" ? "btn-danger" : ""}`}>
         {tool.icon}<span className={LABEL_CLASS} aria-hidden>{tool.label}</span>
       </button>
     );

@@ -35,7 +35,7 @@ const KEY = ["name-service"];
 const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-body text-white/90 placeholder:text-white/35 focus:border-sky-400/60 focus:outline-none";
 const primary = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-sky-600 px-4 text-caption font-semibold text-white hover:bg-sky-500 disabled:opacity-50";
 const danger = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 text-caption font-semibold text-white hover:bg-red-500 disabled:opacity-50";
-const quiet = "inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10 disabled:opacity-50";
+const quiet = "inline-flex min-h-11 items-center justify-center rounded-lg border btn-raised px-3 text-caption disabled:opacity-50";
 
 function codeOf(err: unknown): string | null {
   // Our routes answer `{ error: "<code>" }`, which requestApi keeps as the detail.
@@ -228,7 +228,7 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
             </button>
           )}
           <button type="button" className={quiet} onClick={() => setPending({ id: row.id, kind: "release" })}>Release</button>
-          <button type="button" className={clsx(quiet, "text-red-300")} onClick={() => setPending({ id: row.id, kind: "delete" })}>
+          <button type="button" className={clsx(quiet, "btn-danger")} onClick={() => setPending({ id: row.id, kind: "delete" })}>
             Delete
           </button>
         </div>

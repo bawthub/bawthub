@@ -74,7 +74,7 @@ export default function ComposerStopButton({
       // square, the word Stop where the row has room, then the whole turn's
       // run timer (the status chip times only its current status). It only
       // stops the turn; audio has its own Stop audio button.
-      className={`touch-manipulation inline-flex h-7 min-w-[30px] justify-center shrink items-center after:w-0.5 after:shrink-[9999] after:content-[''] @[40rem]/composer:after:hidden overflow-hidden rounded-lg border border-red-400/40 px-1 @[40rem]/composer:shrink-0 text-caption text-red-200 transition-colors hover:bg-red-400/10 active:bg-red-400/20 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait @[40rem]/composer:px-[11px]`}
+      className={`touch-manipulation inline-flex h-7 min-w-[30px] justify-center shrink items-center after:w-0.5 after:shrink-[9999] after:content-[''] @[40rem]/composer:after:hidden overflow-hidden rounded-lg border btn-raised btn-danger px-1 @[40rem]/composer:shrink-0 text-caption transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait @[40rem]/composer:px-[11px]`}
     >
       {/* The square, then what fits after it: with no room, the timer wraps to a
           second line that is clipped, so a full call row never overflows (TASK-3614).

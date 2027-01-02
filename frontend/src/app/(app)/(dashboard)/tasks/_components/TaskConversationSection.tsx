@@ -188,7 +188,7 @@ function SessionRow({
             type="button"
             onClick={() => onOpen(session, meta)}
             disabled={!canOpen}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-sky-300/25 bg-sky-500/10 px-3 text-caption font-semibold text-sky-200 transition hover:border-sky-300/45 hover:bg-sky-500/20 hover:text-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised btn-info px-3 text-caption font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:cursor-not-allowed disabled:opacity-40"
             title={canOpen ? openLabel : `Bot "${session.botId}" is not currently available`}
           >
             <MessagesSquare className="h-3.5 w-3.5" />
@@ -199,7 +199,7 @@ function SessionRow({
               type="button"
               onClick={() => onPromote(session.sessionId)}
               disabled={isPrimaryPending}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 px-3 text-caption text-white/60 transition hover:border-white/25 hover:bg-white/[0.05] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised px-3 text-caption transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
               title="Promote to primary conversation"
             >
               {isPrimaryPending ? (
@@ -215,7 +215,7 @@ function SessionRow({
               type="button"
               onClick={() => onUnlink(session)}
               disabled={isUnlinkPending}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 px-3 text-caption text-white/60 transition hover:border-rose-300/40 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised btn-danger px-3 text-caption transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:opacity-50"
               title={
                 session.isPrimary
                   ? "Unlink this primary conversation (server will auto-promote another)"
@@ -311,7 +311,7 @@ export function TaskConversationView({
     />
   );
   return (
-    <section data-task-jump={context?.sessions.length ? "Conversations" : undefined} data-jump-count={context?.sessions.length} aria-labelledby={headingId}>
+    <section data-jump-pending={isLoading ? "Conversations" : undefined} data-task-jump={context?.sessions.length ? "Conversations" : undefined} data-jump-count={context?.sessions.length} aria-labelledby={headingId}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span id={headingId} className={SECTION_LABEL}>{closedTask ? "Latest conversation" : "Conversations"}</span>
         <div className="flex items-center gap-2">
@@ -319,7 +319,7 @@ export function TaskConversationView({
             <button
               type="button"
               onClick={onAttach}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-cyan-300/25 bg-cyan-500/[0.08] px-3 text-caption font-semibold text-cyan-200 transition hover:border-cyan-300/45 hover:bg-cyan-500/[0.16] hover:text-cyan-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised btn-lead px-3 text-caption font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
               title="Attach an existing conversation to this task"
             >
               <LinkIcon className="h-3 w-3" /> Attach conversation
@@ -350,7 +350,7 @@ export function TaskConversationView({
         <button
           type="button"
           onClick={onOpenAssignedChat}
-          className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-caption font-medium text-blue-200 transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70 motion-reduce:transition-none"
+          className="mt-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70 motion-reduce:transition-none btn-raised btn-edged"
         >
           <MessagesSquare className="h-3.5 w-3.5" aria-hidden /> Open chat with {assignedBotName}
         </button>

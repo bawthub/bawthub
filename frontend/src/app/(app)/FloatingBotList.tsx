@@ -1377,8 +1377,8 @@ function FloatingBotItem({
                   onClick={(e) => { e.stopPropagation(); onTogglePin(); }}
                   className={`flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-caption font-semibold transition-colors ${
                     isPinned
-                      ? "border-amber-400/40 bg-amber-400/15 text-amber-100 hover:bg-amber-400/25"
-                      : "border-white/10 bg-white/[0.03] text-white/65 hover:bg-white/10 hover:text-white/90"
+                      ? "btn-raised btn-warn"
+                      : "btn-raised"
                   }`}
                   title={isPinned ? `Unpin ${bot.name}` : `Pin ${bot.name} to the left pane`}
                 >
@@ -1421,7 +1421,7 @@ function FloatingBotItem({
                 type="button"
                 disabled={isMainPane || (!isStackedPane && !stackRoomLeft)}
                 onClick={(e) => { e.stopPropagation(); setShowTooltip(false); onStackBelow(); }}
-                className="mb-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-2 text-caption font-semibold text-white/75 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80 disabled:cursor-not-allowed disabled:opacity-40"
+                className="mb-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-md border btn-raised px-2 text-caption font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80 disabled:cursor-not-allowed disabled:opacity-40"
                 title={isMainPane ? `${bot.name} already has a pane` : isStackedPane ? `Close ${bot.name}'s pane` : stackRoomLeft ? `Stack ${bot.name} below the current chat` : "No room for another pane at this window size"}
               >
                 {isStackedPane ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
@@ -1515,7 +1515,7 @@ function FloatingBotItem({
                   e.stopPropagation();
                   onStop();
                 }}
-                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1.5 text-caption font-medium text-red-300 transition-colors hover:border-red-400/60 hover:bg-red-500/20 hover:text-red-200 disabled:cursor-wait disabled:opacity-80"
+                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border btn-raised btn-danger px-2 py-1.5 text-caption font-medium transition-colors disabled:cursor-wait disabled:opacity-80"
                 title={stopping ? `Stopping ${bot.name}` : `Stop ${bot.name}`}
               >
                 {stopping
@@ -1533,7 +1533,7 @@ function FloatingBotItem({
                   onClick();
                 }}
                 ref={openChatRef}
-                className="col-span-2 flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1.5 text-caption font-medium text-white/80 transition-colors hover:border-emerald-400/40 hover:bg-emerald-400/10 hover:text-emerald-200"
+                className="col-span-2 flex min-h-9 items-center justify-center gap-1.5 rounded-md border btn-raised px-2 py-1.5 text-caption font-medium transition-colors"
                 title={`Open ${bot.name || bot.slug} chat`}
               >
                 <MessageCircle className="h-3 w-3" />
@@ -1546,7 +1546,7 @@ function FloatingBotItem({
                   setShowTooltip(false);
                   onOpenConversations();
                 }}
-                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1.5 text-caption font-medium text-white/76 transition-colors hover:border-violet-400/40 hover:bg-violet-400/10 hover:text-violet-200"
+                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border btn-raised px-2 py-1.5 text-caption font-medium transition-colors"
                 title={`View ${bot.name || bot.slug} conversations`}
               >
                 <MessagesSquare className="h-3 w-3" />
@@ -1559,7 +1559,7 @@ function FloatingBotItem({
                   setShowTooltip(false);
                   onOpenTasks();
                 }}
-                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1.5 text-caption font-medium text-white/76 transition-colors hover:border-amber-400/40 hover:bg-amber-400/10 hover:text-amber-200"
+                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border btn-raised px-2 py-1.5 text-caption font-medium transition-colors"
                 title={`View ${bot.name || bot.slug} tasks`}
               >
                 <ListTodo className="h-3 w-3" />
@@ -1572,7 +1572,7 @@ function FloatingBotItem({
                   setShowTooltip(false);
                   onOpenBotEditor();
                 }}
-                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1.5 text-caption font-medium text-white/76 transition-colors hover:border-cyan-400/40 hover:bg-cyan-400/10 hover:text-cyan-200"
+                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border btn-raised px-2 py-1.5 text-caption font-medium transition-colors"
                 title={`Edit ${bot.name || bot.slug}`}
               >
                 <Pencil className="h-3 w-3" />
@@ -1589,7 +1589,7 @@ function FloatingBotItem({
                   setShowTooltip(false);
                   onOpenQuickChat(anchor);
                 }}
-                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1.5 text-caption font-medium text-white/80 transition-colors hover:border-cyan-400/40 hover:bg-cyan-400/10 hover:text-cyan-200"
+                className="flex min-h-9 items-center justify-center gap-1.5 rounded-md border btn-raised px-2 py-1.5 text-caption font-medium transition-colors"
                 title={`Quick reply to ${bot.name}`}
               >
                 <MessageSquarePlus className="h-3 w-3" />

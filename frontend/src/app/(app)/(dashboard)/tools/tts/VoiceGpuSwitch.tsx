@@ -105,7 +105,7 @@ export default function VoiceGpuSwitch({ onVoiceBack }: { onVoiceBack: () => voi
       ) : canRestoreVoice(status) && (
         <button type="button" disabled={busy}
           onClick={() => void run(() => flow.current.beginRestore(selectedUser))}
-          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-cyan-300/40 font-medium text-cyan-100 hover:bg-cyan-400/10 focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
+          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border btn-raised btn-lead font-medium focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
           {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           {status.phase === "recovery_required" ? "Recover: restore voice" : "Switch GPU to voice"}
         </button>

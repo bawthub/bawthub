@@ -308,8 +308,8 @@ export function ProviderKeyForm({ provider, accountKey = provider?.key, adding, 
     </p>
     {message && <p role={message.error ? "alert" : "status"} className={message.error ? "text-label text-red-300" : "text-label text-emerald-300"}>{message.text}</p>}
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {!compact && balance?.source === "bawt_recorded_estimate" && <Button type="button" variant="ghost" className="mr-auto min-h-11" disabled={saving} onClick={() => void clear()}>Clear</Button>}
-      {onCancel && <Button type="button" variant="ghost" className="min-h-11" onClick={() => { discard(); onCancel(); }}>Cancel</Button>}
+      {!compact && balance?.source === "bawt_recorded_estimate" && <Button type="button" variant="secondary" className="mr-auto min-h-11" disabled={saving} onClick={() => void clear()}>Clear</Button>}
+      {onCancel && <Button type="button" variant="secondary" className="min-h-11" onClick={() => { discard(); onCancel(); }}>Cancel</Button>}
       <Button variant="primary" type="submit" className="min-h-11" loading={saving} disabled={!tracksCredit && !named}>{adding ? "Add key" : compact ? "Set as of now" : "Save"}</Button>
     </div>
   </form>;

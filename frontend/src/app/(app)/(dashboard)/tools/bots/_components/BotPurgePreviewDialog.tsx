@@ -9,8 +9,8 @@ import {
 } from "../_lib/purgePreview";
 import { Notice } from "@/lib/ui/Notice";
 
-const button = "min-h-11 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-body text-white/90 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-50";
-const danger = "inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-lg border border-red-400/40 bg-red-500/25 px-3 py-2 text-body font-medium text-red-100 hover:bg-red-500/35 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300 disabled:cursor-not-allowed disabled:opacity-50";
+const button = "min-h-11 rounded-lg border btn-raised px-3 py-2 text-body focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-50";
+const danger = "inline-flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-lg border btn-raised btn-danger px-3 py-2 text-body font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300 disabled:cursor-not-allowed disabled:opacity-50";
 
 const GROUPS = [
   { key: "deleted", label: "Will be deleted", note: "Removed together in one step. If anything here changes before you confirm, nothing is deleted and the preview refreshes." },

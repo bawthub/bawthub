@@ -630,7 +630,7 @@ export default function RawApiSwaggerClient({ spec }: { spec: OpenApiDocument })
                                         type="button"
                                         onClick={() => void executeOperation(operation)}
                                         disabled={isLoading}
-                                        className="inline-flex items-center gap-2 rounded-lg border border-cyan-300/25 bg-gradient-to-r from-cyan-500/24 to-blue-500/24 px-3.5 py-2 text-body font-semibold text-cyan-100 transition hover:from-cyan-500/30 hover:to-blue-500/30 disabled:opacity-60"
+                                        className="inline-flex items-center gap-2 rounded-lg border btn-raised btn-lead px-3.5 py-2 text-body font-semibold transition disabled:opacity-60"
                                       >
                                         {isLoading ? (
                                           <>
@@ -665,7 +665,7 @@ export default function RawApiSwaggerClient({ spec }: { spec: OpenApiDocument })
                                           <button
                                             type="button"
                                             onClick={() => setFullscreenId(operation.id)}
-                                            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 text-caption text-white/50 transition-colors hover:border-white/20 hover:bg-white/5 hover:text-white/80"
+                                            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border btn-raised px-1.5 py-0.5 text-caption transition-colors"
                                             title="Open response full screen"
                                           >
                                             <Maximize2 className="h-3.5 w-3.5" />

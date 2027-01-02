@@ -25,6 +25,7 @@ export const ACCOUNT_PREF_KEYS = {
   homePinnedBots: "bawthub-home-pinned-bots",
   // App
   homeWidgets: "home.widgets",
+  backupReminderHidden: "home.backup-reminder-hidden",
   homeLayout: "home.layout",
   homeTileSize: "home.tile-size",
   homeLookAtRows: "home.look-at-rows",
@@ -141,6 +142,7 @@ export const DEVICE_PREF_KEYS = {
   phoneMic: "bawthub.shell.phoneMic",
   callRoute: "bawthub.shell.callRoute",
   assistantBot: "bawthub.shell.assistantBot",
+  outsideAi: "bawthub.shell.outsideAi",
 } as const;
 
 /**

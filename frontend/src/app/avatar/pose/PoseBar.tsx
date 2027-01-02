@@ -24,10 +24,10 @@ import { clipOverrides } from "../clipEdit/clipOverrides";
 import { deletePoseAnimation, savePoseAnimation, type SavedPoseAnimation } from "./poseAnimations";
 
 const BTN = "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[9px] border px-2.5 text-caption transition-colors disabled:opacity-40";
-const OFF = "border-white/12 bg-white/5 text-slate-300 hover:text-white";
+const OFF = "btn-raised";
 /** Phone: the header buttons get a full 44 px touch target. */
 const TOUCH = "max-sm:h-11 max-sm:min-w-11";
-const ON = "border-cyan-300/50 bg-cyan-300/15 text-cyan-100";
+const ON = "btn-raised btn-lead";
 
 interface Draft {
   keys: PoseKey[];

@@ -1,5 +1,6 @@
 import { clockLabel, pickedTopic, REPORT_TOPICS, reportTimes } from "@/lib/topicReports";
 import { RadioGroup } from "@/lib/ui/RadioGroup";
+import ReportSources from "@/app/start/ReportSources";
 import { SELECT } from "@/app/start/styles";
 import TopicField from "@/app/start/TopicField";
 import type { TopicState } from "@/app/start/useTopicCheck";
@@ -45,6 +46,7 @@ export function FirstJobStep({ value, onChange, check, use, disabled }: {
             </span>
           </div>
           <p className="text-caption leading-5 text-white/55">{reportCostLine(use)}</p>
+          <ReportSources link={false} />
         </section>
       )}
     </>

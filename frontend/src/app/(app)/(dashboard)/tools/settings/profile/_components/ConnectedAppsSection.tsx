@@ -69,14 +69,14 @@ export default function ConnectedAppsSection() {
               </p>
               <p className="break-all text-caption text-[var(--text-secondary)]">Client ID: <code>{connect.data}</code></p>
               <pre className="min-w-0 select-all whitespace-pre-wrap break-all rounded-lg border border-[var(--border-default)] p-3 text-caption text-[var(--text-primary)]"><code>{command}</code></pre>
-              <Button variant="ghost" className="min-h-11" onClick={() => void copyCommand(command)}>
+              <Button variant="secondary" className="min-h-11" onClick={() => void copyCommand(command)}>
                 <Copy aria-hidden className="h-4 w-4" /> Copy command
               </Button>
               <p role="status" className="text-caption text-[var(--text-secondary)]">{copiedWhich === "claude" ? copyStatus : ""}</p>
             </>
           ) : (
             <>
-              <Button variant="ghost" className="min-h-11" disabled={connect.isPending} onClick={() => connect.mutate()}>
+              <Button variant="secondary" className="min-h-11" disabled={connect.isPending} onClick={() => connect.mutate()}>
                 <Terminal aria-hidden className="h-4 w-4" /> {connect.isPending ? "Creating client…" : "Connect Claude Code"}
               </Button>
               {connect.isError ? <p role="alert" className="text-body text-rose-200">{connect.error.message}</p> : null}
@@ -91,7 +91,7 @@ export default function ConnectedAppsSection() {
             For Codex, run this and approve access in your browser. On a machine without a browser, run <code>codex mcp login bawthub --no-browser</code> afterwards and paste the address your browser ends on.
           </p>
           <pre className="min-w-0 select-all whitespace-pre-wrap break-all rounded-lg border border-[var(--border-default)] p-3 text-caption text-[var(--text-primary)]"><code>{codexCommand}</code></pre>
-          <Button variant="ghost" className="min-h-11" onClick={() => void copyCommand(codexCommand, "codex")}>
+          <Button variant="secondary" className="min-h-11" onClick={() => void copyCommand(codexCommand, "codex")}>
             <Copy aria-hidden className="h-4 w-4" /> Copy Codex command
           </Button>
           <p role="status" className="text-caption text-[var(--text-secondary)]">{copiedWhich === "codex" ? copyStatus : ""}</p>
@@ -119,7 +119,7 @@ export default function ConnectedAppsSection() {
                   ) : null}
                 </span>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                   aria-label={`Disconnect ${app.name || "app"}`}

@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RotateCw, WrapText, X } from "lucide-react";
+import { splitDiffPath } from "./document";
 import FullFileText from "./FullFileText";
 import type { FullFileSource } from "./fullFileSource";
 import { busyClick } from "@/lib/pressFeedback";
@@ -10,8 +11,12 @@ import { busyClick } from "@/lib/pressFeedback";
 const ACTION = "flex h-11 min-w-11 shrink-0 items-center justify-center rounded-lg px-2 text-white/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
 
 /** Source-neutral, read-only content owner. Used unchanged in a pane and popup. */
-export default function FullFileViewer({ source, titleId, onClose }: {
+export default function FullFileViewer({ source, titleId, onClose, back, folders }: {
   source: FullFileSource; titleId?: string; onClose?: () => void;
+  /** Above the name: the way back to what this file covers. */
+  back?: ReactNode;
+  /** The file's folders as links; the title is then just its name. */
+  folders?: ReactNode;
 }) {
   const [wrap, setWrap] = useState(true);
   const query = useQuery({
@@ -25,7 +30,9 @@ export default function FullFileViewer({ source, titleId, onClose }: {
       <header className="shrink-0 border-b border-sky-200/15 bg-slate-800/60 px-3 py-2">
         <div className="flex min-w-0 items-start gap-2">
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="break-all font-mono text-reading font-semibold text-white/90">{source.path}</h2>
+            {back}
+            <h2 id={titleId} className="break-all font-mono text-reading font-semibold text-white/90">{folders ? splitDiffPath(source.path).basename : source.path}</h2>
+            {folders}
             <p className="mt-1 break-words text-caption text-sky-100/70">{source.label}</p>
           </div>
           <button type="button" className={ACTION} aria-label="Refresh full file" title="Refresh full file" onClick={(event) => busyClick(event, () => query.refetch())}>

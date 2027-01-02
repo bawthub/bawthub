@@ -30,7 +30,7 @@ export function BoardEmptyState({ creating, setCreating }: { creating: boolean; 
         <button
           type="button"
           onClick={() => setCreating(true)}
-          className="mx-auto mt-5 inline-flex min-h-11 items-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-300/10 px-4 text-label font-semibold text-cyan-100 transition-colors hover:bg-cyan-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"
+          className="mx-auto mt-5 inline-flex min-h-11 items-center gap-2 rounded-lg border btn-raised btn-lead px-4 text-label font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"
         >
           <Plus className="h-4 w-4" aria-hidden /> New task
         </button>

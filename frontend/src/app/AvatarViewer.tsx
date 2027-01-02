@@ -79,6 +79,7 @@ import { usePoseMode } from "./avatar/pose/usePoseMode";
 import { notifyBotRailBounds } from "./(app)/botRailFill";
 import FirstDraw from "./avatar/FirstDraw";
 import FullScreenLoader from "./avatar/FullScreenLoader";
+import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
 import { beginLoad, diedLoading, LOAD_SETTLE_MS } from "./avatar/loadGuard";
 import { wantModel } from "./avatar/openModels";
 import { dropUploadedShapeKeys, freeDrawing } from "./avatar/modelMemory";
@@ -199,7 +200,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // and leaves the chat alone; narrow, it covers the conversation sheet until
   // it closes (TASK-3932). It never changes conversationOpen, which is remembered.
   const [panelOpen, setPanelOpen] = useState(false);
-  const [avatarListOpen, setAvatarListOpen] = useState(false);
   const chatOpen = conversationOpen && !pinnedChat;
   const sheetOpen = chatOpen && !wide;
   const sheetCovered = sheetOpen && panelOpen;
@@ -241,10 +241,18 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const { availableModels, modelsLoaded, animationClips: storeAnimationClips, fetchModels, fetchAnimations, bumpPhotoVersion, pendingAnimation, clearPendingAnimation } = useAvatarStore();
   // TASK-4741: what this bot wears: its pin, or the default.
   const botAvatar = useBotAvatar(activeBot ?? "");
+  const companion = !initialModelPath && !DESKTOP_AVATAR && activeBot ? activeBot : null;
+  const [pickerBot, setPickerBot] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const pickerOwner = activeBot ?? "";
+  if (pickerBot !== null && pickerBot !== pickerOwner) setPickerBot(null);
+  const firstLook = !!companion && !prefs.loading && !prefs.get(AVATAR_MODEL_PREF_KEY, "") && !botAvatar.pin && !botAvatar.trying && dismissed !== companion;
+  const choosing = pickerBot === pickerOwner || firstLook;
   const savedModel = botAvatar.path;
   const [modelPath, setModelPath] = useState(initialModelPath ?? savedModel);
   // TASK-3889: the choice this viewer last acted on; a newer one is followed below.
   const [followedModel, setFollowedModel] = useState(savedModel);
+  const localFile = modelPath.startsWith("blob:");
   const modelToFollow = initialModelPath ? null : avatarToFollow(savedModel, followedModel, availableModels, modelsLoaded);
   // Don't start a big download for an avatar the saved choice may replace, even
   // when the choice is slow or fails to arrive: the store retries until it lands.
@@ -252,7 +260,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // A model whose last load got this page killed waits for the user.
   const [heldModel, setHeldModel] = useState(() => diedLoading());
   const loadHeld = heldModel === modelPath;
-  const modelDisplayName = availableModels.find((m) => m.path === modelPath)?.name ?? modelPath.split("/").pop() ?? modelPath;
+  const modelDisplayName = localFile ? "That file" : availableModels.find((m) => m.path === modelPath)?.name ?? modelPath.split("/").pop() ?? modelPath;
 
   // Set when the model can't load, so the loader stops spinning and says
   // what's missing (TASK-3094).
@@ -263,7 +271,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Wait for modelsLoaded so we don't falsely reset against the initial fallback list.
   // queueMicrotask defers the setState calls into a callback (react-hooks rule).
   useEffect(() => {
-    if (!modelsLoaded) return; // wait for the real model list from the API
+    if (!modelsLoaded || modelPath.startsWith("blob:")) return;
     const currentExists = availableModels.some((m) => m.path === modelPath);
     if (!currentExists) {
       console.warn(`[AvatarViewer] Selected model "${modelPath}" not found in available models, falling back to default`);
@@ -538,7 +546,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     const mo = new MutationObserver(measure);
     mo.observe(page, { attributeFilter: ["data-soft-keyboard", "data-typing-short"] });
     return () => { ro.disconnect(); mo.disconnect(); };
-  }, [pose.posing, clipRow, modelShift, sheetEl, sheetCovered]);
+  }, [pose.posing, clipRow, modelShift, sheetEl, sheetCovered, choosing]);
 
   // Stop button: cancel the in-flight turn if one is streaming, and silence
   // any voice audio already playing.
@@ -702,6 +710,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     chooseAvatar(newPath);
     handleModelSwitch(newPath);
   }, [chooseAvatar, handleModelSwitch]);
+
 
   // Another bot's avatar, or one picked on another device or tab.
   useEffect(() => {
@@ -868,6 +877,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     });
     queueMicrotask(() => setMorphTargetOverride(null));
     (async () => {
+      if (modelPath.startsWith("blob:")) {
+        queueMicrotask(() => { if (!cancelled) setSettingsLoaded(true); });
+        return;
+      }
       let settings, modelPresetsList, boneMappingRes;
       try {
         [settings, modelPresetsList, boneMappingRes] = await Promise.all([
@@ -916,13 +929,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Save a user edit once the model is up; anything else is what's already saved.
   useEffect(() => {
     const edited = userEditedRef.current;
-    if (!settingsLoaded || (edited && !modelDiscovery)) return;
+    if (choosing || localFile || !settingsLoaded || (edited && !modelDiscovery)) return;
     userEditedRef.current = false;
     settingsSaver.changed({
       meshVisibility, morphOverrides, materialOverrides, armSpaceOffset, sceneSettings,
       activePresetId: persistablePresetId(activeModelPresetId),
     }, edited);
-  }, [settingsSaver, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings, modelDiscovery, settingsLoaded]);
+  }, [choosing, localFile, settingsSaver, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings, modelDiscovery, settingsLoaded]);
 
   // Ref keeps handleModelDiscovered stable so useModelSetup's effect doesn't
   // re-run when the animation list arrives from the API. The mutation lives
@@ -1190,7 +1203,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // Out of the way of Settings, the chat sheet and pose mode's bar.
   const pinNotice = activeBot && !panelOpen && !sheetOpen && !pose.posing ? (
-    <AvatarPinNotice listOpen={avatarListOpen} avatar={botAvatar}botSlug={activeBot} botName={activeBotRecord?.name ?? activeBot} bots={voiceBots}
+    <AvatarPinNotice listOpen={choosing} avatar={botAvatar} botSlug={activeBot} botName={activeBotRecord?.name ?? activeBot} bots={voiceBots}
       nameOf={(path) => availableModels.find((m) => m.path === path)?.name ?? path.split("/").pop() ?? path} />
   ) : null;
 
@@ -1204,7 +1217,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       className="relative w-full h-full overflow-clip"
       style={{ ["--avatar-composer-h" as string]: `${composerBarHeight}px` }}
     >
-      <FullScreenLoader
+      {!firstLook && <FullScreenLoader
         modelLoaded={modelLoaded}
         modelDrawn={modelLoaded && modelDrawn}
         error={loadHeld
@@ -1225,12 +1238,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           if (!settingsLoaded) setSettingsTry(k => k + 1);
           setRetryKey(k => k + 1);
         }}
-      />
+      />}
 
       {drawing && (
         <Canvas
           key={canvasKey}
           data-avatar-canvas=""
+          className={choosing ? "pointer-coarse:origin-[50%_15%] pointer-coarse:scale-[0.56]" : undefined}
           camera={{ position: activePreset.pos, fov: 44, near: 0.01, far: 100 }}
           shadows={{ type: THREE.PCFShadowMap }}
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance", toneMapping: TONE_CURVES[sceneSettings.toneMapping] }}
@@ -1441,7 +1455,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         </div>
       </>) : (<>
       {/* Pose mode stops her idle clips, so their review bar has nothing to act on. */}
-      {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} boxHeight={covered.boxPx} onEdit={pose.editClip} onFixedRow={setClipRow} />}
+      {!choosing && clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} boxHeight={covered.boxPx} onEdit={pose.editClip} onFixedRow={setClipRow} />}
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1484,10 +1498,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onTogglePose={modelType === "vrm" && modelLoaded ? togglePose : undefined}
         clipBarOn={clipBarOn}
         onToggleClipBar={toggleClipBar}
-        onModelPickerOpen={setAvatarListOpen}
+        pickerOpen={choosing}
+        onModelPickerOpen={open => {
+          setPickerBot(open ? pickerOwner : null);
+          if (!open) setDismissed(companion);
+        }}
       />
-
-
 
       {/* Shared chat input bar (TASK-426) — same Composer + send pipeline as
           the main chat UI, so the avatar submits identically and inherits the

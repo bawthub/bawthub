@@ -104,7 +104,7 @@ export function AggregateCommitBar({
           onClick={() => setDialogOpen(true)}
           disabled={mixed || !targetBotId || !userId.trim() || dialogOpen || !!sentBotId}
           title={mixed ? "These files belong to more than one bot. Select one bot's files." : !userId.trim() ? "Select a user first" : !targetBotId ? "No originating bot available" : "Review the commit request before sending"}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-emerald-300/25 bg-emerald-400/10 px-2.5 text-caption font-semibold text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[background-color,border-color,color,transform] duration-150 hover:border-emerald-300/45 hover:bg-emerald-400/20 hover:text-emerald-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none"
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border btn-raised btn-go px-2.5 text-caption font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none"
         >
           <GitCommitHorizontal className="h-3.5 w-3.5" />
           {sentBotId ? `Request sent to ${sentBotId}` : "Request commit"}

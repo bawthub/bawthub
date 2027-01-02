@@ -21,6 +21,7 @@ import { backendPath, llmTarget } from "../lib/auth/routeRules";
 import { guardedUser } from "../lib/identity/requestUser";
 import { isRecord, noStore, readJsonBody, refuse } from "../lib/systemRoutes";
 import { mayUse } from "../middleware/routeGuard";
+import { readNightlyBackup } from "../lib/systemHealth/backup";
 
 const PATH = "/api/backup-key";
 const DOWNLOAD_ID_TTL_MS = 15 * 60_000;
@@ -63,6 +64,11 @@ export function createBackupKeyRoutes(options: Options) {
   /** Files handed out and not yet confirmed. A restart forgets them: they download it again. */
   const handedOut = new Map<string, { user: string; digest: string; expiresAt: number }>();
   const routes = new Hono<AppEnv>();
+
+  routes.get(`${PATH}/nightly`, async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ report: await readNightlyBackup() });
+  });
 
   routes.get(PATH, (c) => answer(c, async () => {
     const status = await client.status();

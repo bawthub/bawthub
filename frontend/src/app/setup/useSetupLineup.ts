@@ -73,7 +73,7 @@ export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels,
         setPurpose(chosen);
         window.localStorage.setItem(TEAM_PURPOSE_STORAGE_KEY, chosen);
       }
-      if (!pending && !next.stored && chosen) {
+      if (!pending && !next.stored && chosen && chosen !== "companion") {
         const offered = [...presetsByRef(next).values()];
         const selection = chosen === "other" ? withCoordinator([], offered, next.coordinator_required)
           : proposeTeam(offered, chosen, readTeamSize(window.localStorage)).filter((m) => m.proposed).map((m) => m.ref);
@@ -103,6 +103,7 @@ export function useSetupLineup({ pendingLineup, pastConnect, seeded, teamModels,
 
   /** Checks the proposed team for a purpose and gives reviewers their starting model. */
   function proposeLineup(state: BotPresetsState, nextPurpose: SetupPurpose, size: TeamSize) {
+    if (nextPurpose === "companion") return;
     const offered = [...presetsByRef(state).values()];
     if (nextPurpose === "other") {
       // Keeps what is checked; a new install still starts with a coordinator.

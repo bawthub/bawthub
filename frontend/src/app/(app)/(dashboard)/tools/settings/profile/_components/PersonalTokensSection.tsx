@@ -56,7 +56,7 @@ export default function PersonalTokensSection() {
         <div className="mt-4 min-w-0 space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3">
           <p className="text-body text-[var(--text-primary)]">Copy it now; it won&apos;t be shown again.</p>
           <pre className="min-w-0 select-all whitespace-pre-wrap break-all rounded-lg border border-[var(--border-default)] p-3 text-caption text-[var(--text-primary)]"><code>{minted.token}</code></pre>
-          <Button variant="ghost" className="min-h-11" onClick={() => void copy(minted.token)}>
+          <Button variant="secondary" className="min-h-11" onClick={() => void copy(minted.token)}>
             <Copy aria-hidden className="h-4 w-4" /> Copy token
           </Button>
           {mcpUrl ? (
@@ -65,7 +65,7 @@ export default function PersonalTokensSection() {
                 For Claude Code, run this once in a terminal. For another BawtHub, add <code>{mcpUrl}</code> under MCP servers with Bearer token sign-in.
               </p>
               <pre className="min-w-0 select-all whitespace-pre-wrap break-all rounded-lg border border-[var(--border-default)] p-3 text-caption text-[var(--text-primary)]"><code>{claudeCodeTokenCommand(mcpUrl, minted.token)}</code></pre>
-              <Button variant="ghost" className="min-h-11" onClick={() => void copy(claudeCodeTokenCommand(mcpUrl, minted.token))}>
+              <Button variant="secondary" className="min-h-11" onClick={() => void copy(claudeCodeTokenCommand(mcpUrl, minted.token))}>
                 <Copy aria-hidden className="h-4 w-4" /> Copy command
               </Button>
             </>
@@ -89,7 +89,7 @@ export default function PersonalTokensSection() {
           onChange={(e) => setName(e.target.value)}
           className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-3 text-body text-[var(--text-primary)]"
         />
-        <Button variant="ghost" className="min-h-11" type="submit" disabled={create.isPending || !name.trim()}>
+        <Button variant="secondary" className="min-h-11" type="submit" disabled={create.isPending || !name.trim()}>
           <KeyRound aria-hidden className="h-4 w-4" /> {create.isPending ? "Creating…" : "Create token"}
         </Button>
       </form>
@@ -115,7 +115,7 @@ export default function PersonalTokensSection() {
                     Created {formatRelativeTime(t.createdAt)} · {t.lastUsedAt ? `last used ${formatRelativeTime(t.lastUsedAt)}` : "never used"}
                   </span>
                 </span>
-                <Button variant="ghost" size="sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={`Revoke ${t.name}`} disabled={revoke.isPending} onClick={() => void askRevoke(t)}>
+                <Button variant="secondary" size="sm" className="pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={`Revoke ${t.name}`} disabled={revoke.isPending} onClick={() => void askRevoke(t)}>
                   <Trash2 aria-hidden className="h-4 w-4" /> Revoke
                 </Button>
               </li>

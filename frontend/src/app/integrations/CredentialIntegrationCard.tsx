@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Input, Notice, useSaveSection } from "@/lib/ui";
 import AnnouncementSpeakers, { useAnnouncementSpeakers } from "./AnnouncementSpeakers";
+import CalendarLinkSteps from "./CalendarLinkSteps";
 import { integrationsApi, integrationTests, type CredentialField, type IntegrationDescriptor } from "./api";
 
 const fieldClass = "grid gap-1 text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]";
@@ -33,6 +34,8 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   const savedUrl = initialValues(fields).url;
   const readdressed = values.url !== savedUrl;
   const homeAssistant = item.id === "home-assistant";
+  const calendar = item.id === "calendar";
+  const linkBroken = calendar && !!item.connection.meta?.link_error;
   const speakers = useAnnouncementSpeakers(
     homeAssistant && item.configured && !item.managed_elsewhere ? savedUrl : null);
   const dirty = credentialsDirty || speakers.dirty;
@@ -91,7 +94,10 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
         // One lookup fills the speaker list and answers the test; a failure shows there.
         const answered = await speakers.load(!readdressed && !!speakers.list);
         if (answered) setTested({ ok: true, message: "Working: Home Assistant answered." });
-      } else if (check) setTested(await check());
+      } else if (check) {
+        setTested(await check());
+        if (calendar) await onChanged(); // the test also records whether the link still works
+      }
     }
     catch (e) { setTested({ ok: false, message: e instanceof Error ? e.message : "Test failed." }); }
     finally { setBusy(null); }
@@ -100,6 +106,8 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   return <div className="space-y-6">
     <form onSubmit={(event) => void save(event)} className="space-y-3">
       {item.limitations && <p className="text-body leading-6 text-amber-200">{item.limitations}</p>}
+      {calendar && <p className="text-body leading-6 text-white/60">Bots can read your events and tell you what&apos;s on. They can&apos;t add, change or delete anything.</p>}
+      {calendar && (!item.configured || linkBroken) && <CalendarLinkSteps />}
       <h3 className={section}>Credentials</h3>
       {fields.map((f) => {
         const stored = f.kind === "secret" && f.set;
@@ -122,13 +130,16 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
         </label>;
       })}
       {oneOf.length > 1 && <p className="text-caption text-white/45">Fill in at least one of: {oneOf.map((n) => fields.find((f) => f.name === n)?.label ?? n).join(" or ")}.</p>}
-      <p className="text-caption leading-relaxed text-white/45">Keys are encrypted in the database and never shown again.</p>
+      <p className="text-caption leading-relaxed text-white/45">{calendar
+        ? "Anyone with this link can read the calendar, so it is encrypted in the database and never shown again. If it ever gets out, make a new one and paste it here: click “Reset” beside the secret address in Google Calendar, or “Unpublish” in Outlook and publish again."
+        : "Keys are encrypted in the database and never shown again."}</p>
       {homeAssistant && item.configured && <AnnouncementSpeakers state={speakers} disabled={!!busy} readdressed={readdressed} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>{item.configured ? "Save changes" : "Save"}</Button>
         {(check || homeAssistant) && <Button type="button" variant="secondary" size="lg" loading={busy === "test"} disabled={!!busy} onClick={() => void runTest()}>{`${dirty ? "Save and test" : "Test"}${homeAssistant ? " connection" : ""}`}</Button>}
       </div>
       {(notice || error) && <Notice tone={error ? "error" : "success"} size="sm" live>{error || notice}</Notice>}
+      {linkBroken && !tested && !notice && !error && <Notice tone="warning" size="sm">This link doesn&apos;t work any more. If it was reset in Google Calendar, copy the new secret address and paste it above.</Notice>}
       {tested && <Notice tone={tested.ok ? "success" : "warning"} size="sm" live>{tested.message}</Notice>}
     </form>
 
@@ -137,7 +148,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
       {confirming
         ? <div className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
           <p className="flex-1 text-caption text-red-100">Remove the saved {item.label} settings and keys?</p>
-          <div className="flex gap-2"><Button variant="ghost" size="md" disabled={!!busy} onClick={() => { setConfirming(false); setRemoveError(null); }}>Cancel</Button>
+          <div className="flex gap-2"><Button variant="secondary" size="md" disabled={!!busy} onClick={() => { setConfirming(false); setRemoveError(null); }}>Cancel</Button>
             <Button variant="danger" size="md" loading={busy === "disconnect"} disabled={!!busy} onClick={() => void remove()}>Remove</Button></div>
         </div>
         : <Button variant="danger" size="md" disabled={!!busy} onClick={() => setConfirming(true)}>Remove {item.label}</Button>}

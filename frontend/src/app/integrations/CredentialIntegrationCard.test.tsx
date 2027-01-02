@@ -3,6 +3,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import CredentialIntegrationCard from "./CredentialIntegrationCard";
+import { integrationStatus } from "./IntegrationConnections";
 import type { IntegrationDescriptor } from "./api";
 
 const base: IntegrationDescriptor = {
@@ -25,6 +26,26 @@ test("Unconfigured card asks for every required field and offers no removal", ()
   assert.match(html, /<input[^>]*data-secret-field=""/);
   assert.doesNotMatch(html, /type="password"/);
   assert.doesNotMatch(html, /Remove Sample/);
+});
+
+const calendar: IntegrationDescriptor = {
+  ...base, id: "calendar", label: "Calendar",
+  fields: [{ name: "link", label: "Private calendar link", kind: "secret", required: true, placeholder: "", set: false }],
+};
+
+test("The calendar steps use the secret address, and show until a link works", () => {
+  const render = (item: IntegrationDescriptor) => renderToStaticMarkup(<CredentialIntegrationCard item={item} onChanged={async () => {}} />);
+  const steps = /Secret address in iCal format/;
+  const fresh = render(calendar);
+  assert.match(fresh, steps);
+  assert.match(fresh, /Anyone with this link can read the calendar/);
+  assert.doesNotMatch(fresh, /make available to public/i);
+  const connection = { ...base.connection, connected: true, status: "connected" };
+  assert.doesNotMatch(render({ ...calendar, configured: true, connection }), steps);
+  const broken: IntegrationDescriptor = { ...calendar, configured: true, connection: { ...connection, meta: { link_error: "calendar_link_refused" } } };
+  assert.match(render(broken), steps);
+  assert.match(render(broken), /doesn(&#x27;|’|')t work any more/);
+  assert.equal(integrationStatus(broken).label, "Link not working");
 });
 
 test("A limit on the service is explained above its fields", () => {

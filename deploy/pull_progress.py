@@ -18,6 +18,13 @@ Exits non-zero, naming the reference, when a pull fails.
 ``pull_progress.py --estimate`` reads an update plan (``KEY FROM TO`` lines)
 on stdin and prints the bytes of disk the update is expected to need, or
 exits 2 when the registry can't be read (TASK-3233).
+
+``pull_progress.py --core-images`` reads ``docker compose config --format json``
+on stdin and prints the images that chat and bots need whatever is switched
+off. bootstrap.sh passes them back in ``BAWTHUB_CORE_IMAGES`` on a first
+install: when one of those can't be pulled, this also writes
+``bootstrap: @core-download <name>`` and the reason, so the installer doesn't
+switch voice and agent tools off for it (TASK-5140).
 """
 
 from __future__ import annotations
@@ -52,6 +59,22 @@ DROPPED_ERROR = re.compile(
     r"|temporary failure|(?:502|503|504) ",
     re.I,
 )
+# A registry can briefly deny having an image it does have (TASK-5140). Only
+# believable for a digest: a tag that isn't there is usually a wrong name.
+NOT_FOUND_ERROR = re.compile(r"\bnot found\b|manifest unknown", re.I)
+# What a first install can do without: install.sh's first_up switches these off.
+OPTIONAL_SERVICES = {
+    "pocket-tts",
+    "voice-backend",
+    "cpu-stt",
+    "tts",
+    "stt",
+    "stt-final",
+    "playwright-mcp",
+    "crawl4ai",
+    "https-acme",
+    "https-edge",
+}
 RETRY_WAITS = tuple(
     int(wait) for wait in os.environ.get("BAWTHUB_PULL_RETRY_WAITS", "5 15 30").split()
 )
@@ -144,6 +167,8 @@ class Pull:
         self.done: set[str] = set()
         self.credential_error = False
         self.dropped = False
+        self.not_found = False
+        self.error = ""
         self.lock = threading.Lock()
 
     def set_sizes(self, sizes: dict[str, int]) -> None:
@@ -156,8 +181,14 @@ class Pull:
             self.credential_error = True
         match = LAYER_LINE.match(line)
         if not match:
+            if line.strip():
+                self.error = line.strip()
             if DROPPED_ERROR.search(line):
                 self.dropped = True
+            # "docker-credential-x: not found" is the login helper, not the image.
+            if "@sha256:" in self.ref and not self.credential_error:
+                if NOT_FOUND_ERROR.search(line):
+                    self.not_found = True
             return
         layer, state = match.groups()
         with self.lock:
@@ -207,12 +238,13 @@ def anonymous_config_dir() -> str:
     return target
 
 
-def pull(ref: str, label: str, started: float, interval: float, platform) -> bool:
+def pull(
+    ref: str, label: str, started: float, interval: float, platform
+) -> "Literal[True] | Pull":
+    """True on success, else the last failed attempt's state."""
     state = run_pull(ref, label, started, interval, platform, None)
-    if state is True:
-        return True
-    if not state.credential_error:
-        return False
+    if state is True or not state.credential_error:
+        return state
     # Docker could not read the saved login; the images are public, so try
     # once more with no login at all before giving up.
     sys.stderr.write(
@@ -236,21 +268,23 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
     if retry is True:
         return True
     sys.stderr.write(CREDENTIAL_HINT)
-    return False
+    return retry
 
 
 def run_pull(
     ref: str, label: str, started: float, interval: float, platform, env
 ) -> "Literal[True] | Pull":
-    """True on success, else the failed pull's state. Resumes a dropped pull."""
+    """True on success, else the failed pull's state. Tries passing faults again."""
     for wait in (*RETRY_WAITS, None):
         state = pull_once(ref, label, started, interval, platform, env)
-        if state is True or not state.dropped or wait is None:
+        if state is True or wait is None or not (state.dropped or state.not_found):
             return state
-        sys.stderr.write(
-            f"bootstrap: the download of {short_name(ref)} was interrupted; "
-            f"trying again in {wait}s\n"
+        what = (
+            f"the download of {short_name(ref)} was interrupted"
+            if state.dropped
+            else f"the registry did not find {short_name(ref)}"
         )
+        sys.stderr.write(f"bootstrap: {what}; trying again in {wait}s\n")
         time.sleep(wait)
     raise AssertionError("the last attempt always returns")
 
@@ -321,7 +355,51 @@ def estimate(lines: list[str], platform: tuple[str, str]) -> int | None:
     return int(downloaded * DISK_PER_DOWNLOADED_BYTE) + DISK_MARGIN
 
 
+def core_images(config: dict) -> list[str]:
+    """Images of the services a chat-and-bots-only install still runs."""
+    return sorted(
+        {
+            service["image"]
+            for name, service in (config.get("services") or {}).items()
+            if name not in OPTIONAL_SERVICES and service.get("image")
+        }
+    )
+
+
+def is_core(ref: str) -> bool:
+    """By digest when there is one: a release bundle serves the same image
+    under another name."""
+
+    def key(image: str) -> str:
+        return image.rsplit("@", 1)[-1]
+
+    core = os.environ.get("BAWTHUB_CORE_IMAGES", "").split()
+    return key(ref) in {key(image) for image in core}
+
+
+def report_core(ref: str, error: str) -> None:
+    """Tell the installer a main part is missing, and why."""
+    reason = re.sub(r"^Error response from daemon: ", "", error)
+    reason = re.sub(r"@?sha256:[0-9a-f]{64}", "", reason) or "Docker gave no reason"
+    reason = reason if len(reason) <= 240 else reason[:237] + "..."
+    step = (
+        "Free up some disk space"
+        if "no space left" in reason.lower()
+        else "Check your internet connection"
+    )
+    name = short_name(ref)
+    sys.stderr.write(
+        f"bootstrap: @core-download {name}\n"
+        f"bootstrap: @failed A main part of BawtHub ({name}) could not be downloaded: {reason}\n"
+        f"bootstrap: @failed-next {step}, then run the same command again; "
+        "it keeps what it already downloaded.\n"
+    )
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--core-images"]:
+        print("\n".join(core_images(json.load(sys.stdin))))
+        return 0
     if argv[:1] == ["--estimate"]:
         # Reads the update plan on stdin; prints bytes needed, or exits 2.
         need = estimate(sys.stdin.read().splitlines(), host_platform())
@@ -361,9 +439,12 @@ def main(argv: list[str]) -> int:
             if len(todo) > 1
             else f"{title} {short_name(ref)}"
         )
-        if not pull(ref, label, started, interval, platform):
+        state = pull(ref, label, started, interval, platform)
+        if state is not True:
             emit("")
             sys.stderr.write(f"bootstrap: cannot pull {ref}\n")
+            if is_core(ref):
+                report_core(ref, state.error)
             return 1
     emit("")
     sys.stderr.write(

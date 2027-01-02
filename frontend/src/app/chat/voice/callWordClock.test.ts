@@ -252,3 +252,17 @@ test("TASK-4301: a reply the caller cut off has no count, until the next one", (
   clock.frame(1, false);
   assert.equal(clock.heardWords(), 1);
 });
+
+test("TASK-4865: a word comes with the line it was added for, once it is heard", () => {
+  const heard: string[] = [];
+  const clock = new CallWordClock<string>({ onWord: (word, line) => heard.push(`${line ?? "reply"}:${word}`) });
+  clock.add("One", 0, 0.2, "a");
+  clock.add("Two", 1, 1.2, "b");
+  clock.add("Three", 2, 2.2);
+  clock.frame(1.5, false);
+  clock.played(0.5);
+  assert.deepEqual(heard, ["a:One"]);
+  clock.frame(1.5, false);
+  clock.played(2.5);
+  assert.deepEqual(heard, ["a:One", "b:Two", "reply:Three"]);
+});

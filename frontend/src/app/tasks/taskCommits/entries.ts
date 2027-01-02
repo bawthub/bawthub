@@ -35,6 +35,7 @@ function entry(taskRef: string, repo: TaskCommitsRepo, file: TaskCommitFile, com
     repoLabel: repo.repoName,
     path: file.path,
     oldPath: file.oldPath,
+    disk: { repoId: repo.repoId, path: file.path },
     changeKind: file.changeKind,
     ...lineCounts(file, commit),
     source: { kind: "commit", repoId: repo.repoId, taskRef, commit },

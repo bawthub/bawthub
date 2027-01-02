@@ -475,9 +475,16 @@ test("TASK-4692: each line of Narrator's collects its words under its saved id",
   await act(async () => socket.receive({ type: "response.created", event_id: "3" }));
   await says("Bye.", "lv-2");
   assert.deepEqual([line()!.id, line()!.text], ["lv-2", "Bye."]);
+  // TASK-4865: the line before stays until the chat has it.
+  const said = () => useVoiceCallControls.getState().saidLines.map(({ id, text }) => `${id} ${text}`);
+  assert.deepEqual(said(), ["lv-1 Let me check."]);
   // TASK-4751: words with no line of their own are the reply's, not more of the line before.
   await says("Everything in full.", "");
   assert.deepEqual([line()!.text, line()!.over], ["Bye.", true]);
+  useVoiceCallControls.getState().dropVoiceLines("lv-1");
+  assert.deepEqual([said(), line()!.id], [[], "lv-2"]);
+  useVoiceCallControls.getState().dropVoiceLines("lv-2");
+  assert.equal(line(), null);
 });
 
 test("TASK-4330: a failed turn stays marked until its failure is told or it is the caller's turn", async (t) => {

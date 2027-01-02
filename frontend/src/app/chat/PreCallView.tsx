@@ -65,7 +65,7 @@ export function PreCallCard({ name, avatar, busyWith, onStart, onText, startRef,
               <Phone aria-hidden="true" className="h-4 w-4" /> Start call
             </button>
             <button type="button" onClick={onText}
-              className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-label text-white/75 outline-none hover:bg-white/[0.06] hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-200/70">
+              className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-label outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70 btn-raised btn-edged">
               <MessageSquare aria-hidden="true" className="h-4 w-4" /> Text instead
             </button>
           </div>

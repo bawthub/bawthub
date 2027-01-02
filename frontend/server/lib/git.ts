@@ -6,9 +6,10 @@
  * driver. Git here gets none of the server's credentials in its environment, and
  * those settings are switched off. The operator's own global config still applies.
  */
-import { execFile, spawn } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { checkoutArgs } from "./checkoutGit";
 
 const TIMEOUT_MS = 10_000;
@@ -40,17 +41,18 @@ const FILTERED = new Set(["status", "diff"]);
 
 export type GitResult = { stdout: string; stderr: string; code: number | null };
 
+function passedEnv(): Record<string, string> {
+  return Object.fromEntries(PASSED_ENV.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
+}
+
 function gitEnv(settings: [string, string][] = []): NodeJS.ProcessEnv {
   const env: Record<string, string> = {
     GIT_OPTIONAL_LOCKS: "0",
     GIT_NO_LAZY_FETCH: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
     GIT_TERMINAL_PROMPT: "0",
+    ...passedEnv(),
   };
-  for (const name of PASSED_ENV) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
   // Through the environment because a filter's name may hold "=", which `-c` splits on.
   if (settings.length) env.GIT_CONFIG_COUNT = String(settings.length);
   settings.forEach(([key, value], index) => {
@@ -69,10 +71,56 @@ function splitCommand(args: string[]): { before: string[]; command: string; rest
 
 type Raw = { error: (Error & { code?: unknown }) | null; stdout: Buffer; stderr: Buffer };
 
+const HELPER = fileURLToPath(new URL("./gitProcess.mjs", import.meta.url));
+type Helper = { child: ChildProcess; waiting: Map<number, (raw: Raw) => void> };
+let helper: Helper | null = null;
+let nextId = 0;
+
+const failed = (error: Error): Raw => ({ error, stdout: Buffer.alloc(0), stderr: Buffer.from(error.message) });
+
+/**
+ * Git is started by a small process of its own. Starting one copies the memory
+ * map of whoever starts it, which froze this server for about 25 ms each time
+ * once it held 800 MB, against 1 ms from the helper (TASK-5147).
+ */
+function gitHelper(): Helper {
+  if (helper) return helper;
+  const child = fork(HELPER, [], {
+    execArgv: [], env: passedEnv() as NodeJS.ProcessEnv, serialization: "advanced", stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
+  const started: Helper = { child, waiting: new Map() };
+  const stopped = (error: Error) => {
+    if (helper === started) helper = null; // the next call starts another
+    for (const done of started.waiting.values()) done(failed(error));
+    started.waiting.clear();
+  };
+  child.on("message", (raw: Raw & { id: number }) => {
+    const done = started.waiting.get(raw.id);
+    started.waiting.delete(raw.id);
+    holdOpen(started);
+    done?.({ error: raw.error && Object.assign(new Error(raw.error.message), raw.error), stdout: raw.stdout, stderr: raw.stderr });
+  });
+  child.on("error", stopped);
+  child.on("exit", () => stopped(new Error("the Git helper process stopped")));
+  child.unref();
+  return helper = started;
+}
+
+/** Only an unanswered call keeps this process running. */
+function holdOpen({ child, waiting }: Helper) {
+  if (waiting.size) child.channel?.ref();
+  else child.channel?.unref();
+}
+
 function exec(cwd: string, args: string[], env: NodeJS.ProcessEnv, timeout: number, maxBuffer: number): Promise<Raw> {
   return new Promise((resolve) => {
-    execFile("git", [...SAFE_CONFIG, ...checkoutArgs(cwd), ...args], { cwd, encoding: "buffer", timeout, maxBuffer, env },
-      (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+    const current = gitHelper();
+    const id = nextId++;
+    current.waiting.set(id, resolve);
+    holdOpen(current);
+    current.child.send({ id, args: [...SAFE_CONFIG, ...checkoutArgs(cwd), ...args], options: { cwd, timeout, maxBuffer, env } }, (error) => {
+      if (error && current.waiting.delete(id)) resolve(failed(error));
+    });
   });
 }
 
@@ -161,7 +209,7 @@ async function start(cwd: string, args: string[], timeout: number, maxBuffer: nu
 /** Runs Git and returns its exit code; a non-zero exit is often an answer (no upstream, not a repo). */
 export async function runGit(cwd: string, args: string[], maxBuffer = MAX_BUFFER): Promise<GitResult> {
   const { error, stdout, stderr } = await start(cwd, args, TIMEOUT_MS, maxBuffer)
-    .catch((cause: Error): Raw => ({ error: cause, stdout: Buffer.alloc(0), stderr: Buffer.from(cause.message) }));
+    .catch(failed);
   if (error?.code === "ENOENT") throw new Error("git is not installed in this container");
   const code = typeof error?.code === "number" ? error.code : error ? 1 : 0;
   return { stdout: stdout.toString("utf8"), stderr: stderr.toString("utf8"), code };
@@ -175,34 +223,13 @@ export async function readGit(cwd: string, args: string[], options: { timeout: n
 }
 
 /**
- * The first `maxBytes` of a blob, streamed: reading the whole blob through runGit
- * failed past its 8 MB buffer and the old side read as empty (all-new). A missing
- * ref (e.g. no HEAD version) reads as empty, not truncated.
+ * The first `maxBytes` of a blob. A missing ref (e.g. no HEAD version) reads as
+ * empty, not truncated.
  */
-export function readBlob(cwd: string, ref: string, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
-  return new Promise((resolve) => {
-    const child = spawn("git", [...SAFE_CONFIG, ...checkoutArgs(cwd), "cat-file", "blob", ref], {
-      cwd, timeout: TIMEOUT_MS, env: gitEnv(), stdio: ["ignore", "pipe", "ignore"],
-    });
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let truncated = false;
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (truncated) return;
-      chunks.push(chunk);
-      size += chunk.length;
-      if (size > maxBytes) {
-        truncated = true;
-        child.kill();
-      }
-    });
-    child.on("error", () => resolve({ text: "", truncated: false }));
-    child.on("close", (code) => {
-      if (!truncated && code !== 0) {
-        resolve({ text: "", truncated: false });
-        return;
-      }
-      resolve({ text: Buffer.concat(chunks).subarray(0, maxBytes).toString("utf8"), truncated });
-    });
-  });
+export async function readBlob(cwd: string, ref: string, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  // Git is stopped at the limit and what it wrote up to there is kept.
+  const { error, stdout } = await exec(cwd, ["cat-file", "blob", ref], gitEnv(), TIMEOUT_MS, maxBytes);
+  // The limit covers Git's error text too, so a long complaint alone isn't a cut blob.
+  const truncated = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && stdout.length >= maxBytes;
+  return { text: error && !truncated ? "" : stdout.subarray(0, maxBytes).toString("utf8"), truncated };
 }

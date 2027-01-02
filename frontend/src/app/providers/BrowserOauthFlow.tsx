@@ -151,13 +151,13 @@ function BrowserOauthAttempt({ providerId, providerLabel, onDone, onCancel }: Pr
           className="min-h-11 min-w-0 w-full rounded-lg border border-white/20 bg-black/20 px-3 text-reading text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40" />
       </label>
       <button type="button" onClick={() => void complete()} disabled={busy || !callback.trim()}
-        className="min-h-11 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-4 text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:cursor-not-allowed disabled:opacity-40">
+        className="min-h-11 rounded-lg border btn-raised btn-lead px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:cursor-not-allowed disabled:opacity-40">
         {busy ? "Verifying…" : "Complete connection"}
       </button>
     </>}
     {error && <div role="alert" className="text-red-300">{error}</div>}
     <div className="flex flex-wrap gap-2">
-      {error && <button type="button" disabled={busy} onClick={() => void retry()} className="min-h-11 rounded-lg border border-white/20 px-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">Start again</button>}
+      {error && <button type="button" disabled={busy} onClick={() => void retry()} className="min-h-11 rounded-lg border btn-raised px-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">Start again</button>}
       <button type="button" disabled={busy} onClick={() => { setBusy(true); void cancel().finally(onCancel); }} className="min-h-11 rounded-lg px-3 text-white/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40">Cancel sign-in</button>
     </div>
   </div>;

@@ -53,7 +53,7 @@ mock.module("@react-three/fiber", { namedExports: {
 } });
 mock.module("./avatar/AvatarModel", { defaultExport: Object.assign(FakeModel, { clearAvatarModelCache: () => {} }) });
 let switchModel: (path: string) => void = () => {};
-type Toolbar = { onModelSwitch: (path: string) => void; conversationOpen: boolean; studioOpen: boolean; onToggleConversation: () => void; onToggleStudio: () => void; onModelPickerOpen: (open: boolean) => void };
+type Toolbar = { pickerOpen: boolean; onModelSwitch: (path: string) => void; conversationOpen: boolean; studioOpen: boolean; onToggleConversation: () => void; onToggleStudio: () => void; onModelPickerOpen: (open: boolean) => void };
 let toolbar: Toolbar | null = null;
 let sheet: { open: boolean; covered?: boolean } | null = null;
 mock.module("./AvatarToolbar", { defaultExport: (p: Toolbar) => { toolbar = p; switchModel = p.onModelSwitch; return null; } });
@@ -229,8 +229,10 @@ test("Settings never closes the chat: beside it when wide, over it when narrow (
   for (const width of [1440, 390]) {
     window.happyDOM.setViewport({ width, height: 900 });
     localStorage.clear();
-    const root = createRoot(document.createElement("div") as unknown as Element);
+    const host = document.createElement("div");
+    const root = createRoot(host as unknown as Element);
     await act(async () => root.render(<AvatarViewer />));
+    await settle();
     await settle();
     await press("onToggleConversation");
     await press("onToggleStudio");
@@ -270,8 +272,10 @@ test("switching bots keeps the layout, and reopening the page restores it (TASK-
     localStorage.clear();
     useAppStore.setState({ selectedBot: "ada" });
     const open = async () => {
-      const root = createRoot(document.createElement("div") as unknown as Element);
+      const host = document.createElement("div");
+      const root = createRoot(host as unknown as Element);
       await act(async () => root.render(<AvatarViewer />));
+      await settle();
       await settle();
       return root;
     };
@@ -307,8 +311,10 @@ test("a missing avatar is replaced on screen only; a tweak is saved on leaving, 
   prefs = { get: () => "/models/gone.vrm", set: (_key, value) => picks.push(value), loading: false };
   drawn.length = 0;
   const open = async () => {
-    const root = createRoot(document.createElement("div") as unknown as Element);
+    const host = document.createElement("div");
+    const root = createRoot(host as unknown as Element);
     await act(async () => root.render(<AvatarViewer />));
+    await settle();
     await settle();
     await act(async () => lastModel!.onModelDiscovered!({ meshes: [], morphTargets: [], materials: [], boneCount: 0, embeddedAnimations: [], autoPresets: [] }));
     await settle();
@@ -398,13 +404,34 @@ test("a pinned bot wears its own avatar; another is just for now until kept (TAS
     await render();
   };
   const shown = () => lastModel!.modelPath;
-  useAppStore.setState({ selectedBot: "ada" });
+  const initialPrefs = store;
+  store = {};
+  useAppStore.setState({ selectedBot: "newcomer" });
+  const initialFrames = drawn.length;
+  await render();
+  assert.equal(toolbar!.pickerOpen, true);
+  assert.ok(drawn.length > initialFrames, "the first-time chooser still draws the avatar");
+  await act(async () => toolbar!.onModelPickerOpen(false));
+  assert.deepEqual(store, {}, "closing does not pin the built-in look");
+  store = initialPrefs;
+  await bot("ada");
   await render();
   assert.equal(shown(), B, "its pin, not the default");
   assert.ok(!host.querySelector("[data-avatar-pin-notice]"), "nothing was changed");
+  await act(async () => toolbar!.onModelPickerOpen(true));
+  await pick(C);
+  assert.equal(shown(), C);
+  await act(async () => loader!.onPickModel(A));
+  await settle();
+  assert.equal(shown(), A, "recovery picks another temporary model");
+  await act(async () => toolbar!.onModelPickerOpen(false));
+  assert.equal(shown(), A, "closing keeps wearing the choice");
+  assert.equal(store, initialPrefs, "no preference writes");
   await bot("bob");
+  assert.equal(toolbar!.pickerOpen, false, "saved default skips picker");
   assert.equal(shown(), A);
   await bot("ada");
+
 
   await pick(C);
   assert.equal(shown(), C, "worn at once");

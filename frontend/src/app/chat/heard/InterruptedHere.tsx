@@ -18,7 +18,7 @@ export function InterruptedHere({ botId, messageId }: { botId: string; messageId
           setState("saving");
           keepFullReply(botId, messageId).catch(() => setState("failed"));
         }}
-        className="min-h-8 rounded-md border border-white/25 px-2 py-1 text-caption text-white transition-colors hover:border-white/40 hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 pointer-coarse:min-h-11"
+        className="min-h-8 rounded-md border btn-raised px-2 py-1 text-caption transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50 pointer-coarse:min-h-11"
       >
         Keep full reply
       </button>

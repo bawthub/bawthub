@@ -171,7 +171,7 @@ async function fetchHistory(bot: string, user: string, limit: number, signal: Ab
 function DeleteButton({ confirming, busy, onAsk, onCancel, onDelete }: {
   confirming: boolean; busy: boolean; onAsk: () => void; onCancel: () => void; onDelete: () => void;
 }) {
-  const danger = "inline-flex items-center gap-1 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 py-1.5 text-caption text-red-100 disabled:cursor-not-allowed disabled:opacity-50";
+  const danger = "inline-flex items-center gap-1 rounded-lg border btn-raised btn-danger px-2.5 py-1.5 text-caption disabled:cursor-not-allowed disabled:opacity-50";
   if (!confirming) {
     return (
       <button type="button" onClick={onAsk} disabled={busy} className={danger}>
@@ -187,7 +187,7 @@ function DeleteButton({ confirming, busy, onAsk, onCancel, onDelete }: {
         Confirm delete
       </button>
       <button type="button" onClick={onCancel}
-        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-caption text-white/75">
+        className="inline-flex items-center gap-1 rounded-lg border btn-raised px-2.5 py-1.5 text-caption">
         Cancel
       </button>
     </div>

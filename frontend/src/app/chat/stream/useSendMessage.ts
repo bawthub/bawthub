@@ -21,9 +21,9 @@ import { makeMessageId } from "../makeMessageId";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
 import {
   AppStillDownError, HeldSenderChangedError, HeldSendUnconfirmedError, chatPostFailedBeforeAppReached, chatPostUnconfirmed, failedBeforeAppReached, holdSend,
-  uploadsFailedBeforeAppReached, type HeldSend,
+  uploadHeldImages, uploadsFailedBeforeAppReached, type HeldSend,
 } from "./appDownHold";
-import { chatUploadImage, PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploads";
+import { PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploads";
 import { BOTS_QUERY_KEY, fetchBots, type BotRecord } from "@/lib/useBots";
 import { useQuery } from "@tanstack/react-query";
 import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, clearStreamPointers, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
@@ -43,14 +43,11 @@ import { maintenanceQueuedMessage } from "./maintenanceAck";
 import { localSteerAnchor } from "./steerAnchor";
 import { runSteerRefusal, type SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
-import {
-  isBareNewConversationCommand,
-  isNewConversationCommand,
-  resolveSessionIdForSend,
-} from "./newConversationCommand";
+import { isBareNewConversationCommand, isNewConversationCommand, resolveSessionIdForSend } from "./newConversationCommand";
 import { watchNewConversationStart } from "./deferredNewConversation";
 import { acquireComposerSubmit, trackOutgoingSend } from "@/lib/composerSubmitGate";
 import { routeTypedTextToCall } from "../../voiceCallControls";
+import { askOutsideAi } from "../../nativeShell/outsideAi";
 import { takeBackUnsure } from "./unsureCallText";
 import { answerOpenQuestion } from "./answerOpenQuestion";
 import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
@@ -161,9 +158,12 @@ export function useSendMessage({
       return false;
     }
     const newChat = isBareNewConversationCommand(typed);
-    if (typeof overrideText === "string" && !newChat) return sendNow(overrideText, options);
-    const release = acquireComposerSubmit(submitKey);
+    const locks = typeof overrideText !== "string" || newChat;
+    const release = locks ? acquireComposerSubmit(submitKey) : () => {};
     if (!release) return false;
+    // TASK-4766: before anything leaves the message box, so "Not now" leaves it as it was.
+    if (!options.held && !(await askOutsideAi())) return release(), false;
+    if (!locks) return sendNow(overrideText, options);
     const reset = newChat
       ? watchNewConversationSubmit({ botId: selectedBot, userId: selectedUser, release })
       : null;
@@ -214,8 +214,7 @@ export function useSendMessage({
     else if (held?.images.length) {
       // Images held before upload go up now; still down means it waits again.
       try {
-        const results = await Promise.all(held.images.map(({ dataUrl, filename }) =>
-          chatUploadImage(dataUrl, filename, { source: "chat_upload", entityId: held.userId, targetBot: held.botId, sessionId: sendSessionId })));
+        const results = await uploadHeldImages(held);
         reusedAttachments = [...reusedAttachments, ...results.map(uploadResultToAttachment)];
       } catch (error) {
         // TASK-3360: the bot turned private since this tab's roster loaded.
@@ -306,7 +305,7 @@ export function useSendMessage({
     const putPostedBack = () => { if (posted.length) imageAttach.putBack(posted, true); };
     if (willAttachImages && !taken.length && !normalizedInput) return;
     const currentImages = taken.filter((img) => img.kind === "image" && img.dataUrl)
-      .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name }));
+      .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name, ...(img.original ? { original: img.original } : {}) }));
     const currentImageDataUrls = currentImages.map((img) => img.dataUrl);
     // TASK-3316: hold the send for the app's return, saved across a reload.
     // Images that never uploaded are kept as data and uploaded on the retry.

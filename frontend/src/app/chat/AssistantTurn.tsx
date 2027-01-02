@@ -18,6 +18,7 @@
  * VIEW, not the data source.
  */
 import React from "react";
+import InfoTip from "@/app/_components/InfoTip";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { emojiizeText, sanitizeMessageContent, hasPotentiallyWideMarkdown } from "@/lib/chatUtils";
 import { MessageAuthorHeader } from "./MessageAuthorHeader";
@@ -30,6 +31,9 @@ import type { Message } from "./messageTypes";
 import { NarratorBubble } from "./narrator/NarratorBubble";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { GroupedToolCards } from "./GroupedToolCards";
+import { BrowsePaneContext } from "./browse/browsePane";
+import { BrowseCallPlace } from "./browse/BrowseSessionsProvider";
+import { isBrowseCall, placeBrowseCalls } from "./browse/browseSessions";
 import { ReplyFoldContext, ReplyFoldPreview, type ReplyFoldState } from "./ReplyFold";
 import AgentReportCard from "./agentDock/AgentReportCard";
 import { AgentReportOwnsResponseContext, ChildToolCallsContext } from "./toolMeta";
@@ -93,6 +97,7 @@ function Bubble({
   wide,
   bubblePadding,
   last,
+  noTools,
   children,
 }: {
   palette: BotColorPalette | null;
@@ -101,6 +106,8 @@ function Bubble({
   bubblePadding: string;
   /** The reply's last bubble sits flush on the row below it. */
   last?: boolean;
+  /** Mark the corner: the reply claims work, but no tool call was recorded. */
+  noTools?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -114,6 +121,16 @@ function Bubble({
         <div data-read-mark aria-hidden="true" className="pointer-events-none absolute inset-0" />
         <div className="relative z-10 min-w-0">{children}</div>
       </div>
+      {noTools && (
+        // Sits in the corner padding, and its tap area hangs past the bubble's
+        // edge, so it takes no room and covers no words.
+        <InfoTip
+          text="No tool calls recorded. This may be a false alarm. Some replies don't need tools."
+          className="absolute -bottom-2 -right-2 z-20"
+          icon={<span aria-hidden="true" className="-translate-x-0.5 -translate-y-1.5">?</span>}
+          buttonClassName="h-7 w-7 rounded-full text-caption font-semibold leading-none text-white opacity-65 hover:opacity-100 focus:opacity-100"
+        />
+      )}
     </div>
   );
 }
@@ -133,6 +150,8 @@ export interface AssistantTurnProps {
   reasoningSegments?: ReasoningSegment[];
   calls: ToolActivityCall[];
   streaming: boolean;
+  /** The server's flag on a finished turn (Message.noToolsRecorded). */
+  noToolsRecorded?: boolean;
   /** The live host authorizes the original typing dots after admission, never
    * for queue/terminal grace. Other renderers retain their existing default. */
   showTyping?: boolean;
@@ -159,7 +178,7 @@ export interface AssistantTurnProps {
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
   /** A spoken reply the user talked over: pieces that join into `content` (TASK-3893). */
   heard?: { messageId: string; segments: HeardSegment[] };
-  /** What Narrator said of this reply on a call, below it (TASK-4696). */
+  /** What Narrator said of this reply on a call, between its steps (TASK-4865). */
   narration?: readonly Message[];
   /** Compactions during this turn, each drawn where it happened. */
   compactions?: readonly CompactionMarker[];
@@ -173,6 +192,7 @@ function AssistantTurnImpl({
   reasoningSegments,
   calls,
   streaming,
+  noToolsRecorded,
   showTyping = true,
   botId,
   author,
@@ -192,7 +212,11 @@ function AssistantTurnImpl({
   // One shared turn model powers full chat and compact timeline cards. This is
   // the only normalization point for text/tool ordering and sub-agent nesting.
   const { items: renderItems, childrenByParent, responseScope } =
-    buildTurnModel({ content, calls, streaming, botId, interrupts, compactions });
+    buildTurnModel({ content, calls, streaming, botId, interrupts, compactions, narration });
+
+  // Read only by a turn that browsed, so a new step draws no other turn again.
+  const browsePane = calls.some(isBrowseCall) ? React.use(BrowsePaneContext) : null;
+  const browsed = browsePane && placeBrowseCalls(renderItems, browsePane.data);
 
   // Read at a tap on the speaker, so a growing reply doesn't render it again.
   const itemsRef = React.useRef(renderItems);
@@ -234,21 +258,26 @@ function AssistantTurnImpl({
   // host their preceding reasoning as a nested `thought` (TASK-301 nest). Tool
   // runs are sub-indents — no header, no avatar (the gutter spacer aligns them).
   // `isLast` drives the streaming blink cursor on the final bubble.
+  // Narrator's words are beside the reply: what is last, or whether it is blank, goes by the reply's own.
+  const replyItems = renderItems.filter((item) => item.kind !== "narration");
+  const lastItem = replyItems.at(-1);
   let lastTextIndex = -1;
   for (let i = renderItems.length - 1; i >= 0; i--) {
     if (renderItems[i].kind === "text") { lastTextIndex = i; break; }
   }
   const blankLiveTurn = streaming && calls.length === 0 &&
-    renderItems.every((item) => item.kind === "text" && !item.text.trim());
+    replyItems.every((item) => item.kind === "text" && !item.text.trim());
   const fold = replyFold && lastTextIndex !== -1 && !blankLiveTurn && content.trim() ? replyFold : null;
+  /** The browser session's card, or the link to it, drawn in place of a call's own card. */
+  const stands = (call: ToolActivityCall) => { const place = browsed?.get(call); return place && place.kind !== "own" ? place : undefined; };
   const renderItem = (item: TurnRenderItem, i: number, followed = false): React.ReactNode => {
-    const isLast = i === renderItems.length - 1;
+    const isLast = item === lastItem;
     if (item.kind === "text") {
       const text = emojiizeText(sanitizeMessageContent(item.text));
       const wide = hasPotentiallyWideMarkdown(text);
       return (
         <Bubble key={`seg-${item.start}`} palette={palette} isSelf={isSelf} wide={wide} bubblePadding={bubbleSize.bubblePadding}
-          last={i === lastTextIndex}>
+          last={i === lastTextIndex} noTools={noToolsRecorded && !streaming && i === lastTextIndex}>
           {fold?.collapsed ? i === lastTextIndex && (
             <div className={bubbleSize.assistantBody} data-scroll-anchor={scrollKey && `${scrollKey}:reply-preview`} data-scroll-anchor-alias={scrollAlias && `${scrollAlias}:reply-preview`}>
               <ReplyFoldPreview text={emojiizeText(sanitizeMessageContent(content))} expand={fold.toggle} />
@@ -279,6 +308,13 @@ function AssistantTurnImpl({
         <div key={item.compaction.key} role={streaming ? "status" : undefined} className="pb-2">
           <CompactionChip state={item.compaction.state} />
         </div>
+      );
+    }
+    if (item.kind === "narration") {
+      return (
+        <GutterRow key={`narration-${item.lines[0]!.id}`} showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
+          <NarratorBubble lines={item.lines} />
+        </GutterRow>
       );
     }
     if (item.kind === "agentReport") {
@@ -339,13 +375,15 @@ function AssistantTurnImpl({
       <div key={`run-${item.calls[0]?.key ?? i}`} className="relative" data-agent-run={isAgentRun || undefined}>
         <GroupedToolCards
           items={item.calls}
-          getName={(rc) => rc.call.name}
+          getName={(rc) => (stands(rc.call) ? rc.key : rc.call.name)}
           getKey={(rc) => rc.key}
           getCall={(rc) => rc.call}
           responseScope={responseScope}
           minimalDivider={(rc) => densityFor(rc.call.name) === "minimal"}
           followed={followed}
           renderCard={({ call }, cardFollowed) => {
+            const place = stands(call);
+            if (place) return <BrowseCallPlace place={place} />;
             const density = densityFor(call.name);
             return <ClaudeToolCallCard call={call} defaultExpanded={density === "expanded"} groupViewLevel={density} followed={cardFollowed} />;
           }}
@@ -417,7 +455,7 @@ function AssistantTurnImpl({
               // An unstamped live run waits for answer text (keeps the dots shell).
               if (seg.tools !== undefined ? ordinal >= seg.tools : !t.streaming && it.start >= seg.offset) { slot = `${i}:${c}`; break; }
             }
-          } else if (it.kind !== "interrupt" && it.kind !== "compaction" && it.start >= seg.offset && (seg.tools === undefined || ordinal >= seg.tools)) {
+          } else if (it.kind !== "interrupt" && it.kind !== "compaction" && it.kind !== "narration" && it.start >= seg.offset && (seg.tools === undefined || ordinal >= seg.tools)) {
             slot = `${i}:0`;
           }
         }
@@ -447,7 +485,8 @@ function AssistantTurnImpl({
       for (const t of ts ?? []) push(thoughtLane(t.key, t, t.streaming && !!streaming), { rail: true });
     };
 
-    if (renderItems.length === 0 || blankLiveTurn) {
+    if (replyItems.length === 0 || blankLiveTurn) {
+      renderItems.forEach((item, i) => { if (item.kind === "narration") push(renderItem(item, i), { standalone: true }); });
       // Whitespace/phase/reasoning are not answer text. Keep the original dots
       // in the first text slot, including until throttled markdown is visible.
       // Matching its key avoids remounting the bubble on the first real token.
@@ -467,9 +506,9 @@ function AssistantTurnImpl({
         for (let c = 1; c <= item.calls.length; c++) {
           const between = c < item.calls.length ? thoughtsAt.get(`${i}:${c}`) : undefined;
           if (c < item.calls.length && !between) continue;
-          const part = { ...item, calls: item.calls.slice(from, c) };
-          const followed = c < item.calls.length || i < renderItems.length - 1 || hasTrailingThought;
-          push(renderItem(part, i, followed), { rail: true });
+          const part = { ...item, calls: item.calls.slice(from, c).filter(({ call }) => browsed?.get(call)?.kind !== "hidden") };
+          const followed = c < item.calls.length || item !== lastItem || hasTrailingThought;
+          if (part.calls.length) push(renderItem(part, i, followed), { rail: true });
           pushThoughts(between);
           from = c;
         }
@@ -480,7 +519,7 @@ function AssistantTurnImpl({
     pushThoughts(trailing);
     // ONE trailing shell (see needsTrailingShell). A stable key keeps it mounted
     // as reasoning starts after a steer, instead of remounting it.
-    if (streaming && showTyping && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought })) {
+    if (streaming && showTyping && needsTrailingShell({ streaming, items: replyItems, hasTrailingThought })) {
       push(shellBubble("trailing-shell"));
     }
     return rows;
@@ -496,7 +535,7 @@ function AssistantTurnImpl({
     if (row.rail && prev?.rail) prev.rows.push(row);
     else blocks.push({ key: row.key, rail: !!row.rail, standalone: !!row.standalone, rows: [row] });
   }
-  const hasHead = columnRows.length > 0 || !!attachments?.length || !!narration || !!footer;
+  const hasHead = columnRows.length > 0 || !!attachments?.length || !!footer;
 
   return (
     <ChildToolCallsContext.Provider value={childrenByParent}>
@@ -561,11 +600,6 @@ function AssistantTurnImpl({
                 });
               })()}
             </div>
-          </GutterRow>
-        )}
-        {narration && (
-          <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
-            <NarratorBubble lines={narration} />
           </GutterRow>
         )}
         {footer && (

@@ -26,9 +26,9 @@ export function useIsAdmin(): boolean {
  * {@link useIsAdmin} plus whether the check has finished (answered or failed),
  * for a background read that should wait rather than ask and be refused.
  */
-export function useAdminCheck(): { isAdmin: boolean; checked: boolean } {
+export function useAdminCheck() {
   const user = useAppStore((state) => state.selectedUser);
-  const { data, isPending } = useQuery({
+  const { data, isPending, isSuccess } = useQuery({
     queryKey: ["admin-access", user],
     queryFn: ({ signal }) => requestJson<{ isAdmin?: unknown }>("/api/admin-access", { signal, cache: "no-store" }, "Couldn't check whether you're an admin"),
     staleTime: Infinity,
@@ -36,5 +36,5 @@ export function useAdminCheck(): { isAdmin: boolean; checked: boolean } {
     // "Focus" is the app's existing resync event, not a polling timer.
     refetchOnWindowFocus: "always",
   });
-  return { isAdmin: data?.isAdmin !== false, checked: !isPending };
+  return { isAdmin: data?.isAdmin !== false, checked: !isPending, verifiedAdmin: isSuccess && data?.isAdmin === true };
 }

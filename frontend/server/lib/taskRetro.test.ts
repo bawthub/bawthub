@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import type { QuotaRead } from "../../src/lib/taskRetro";
+import { pointTotal } from "../../src/lib/usageTimeline";
 
 const task = { id: "cmfixture", shortId: "TASK-1", title: "Fixture", status: "COMPLETED", createdAt: new Date("2026-11-01Z") };
 const turn = { id: "t1", bot_id: "worker", task_ref: "cmfixture", created_at: "2026-11-03T00:00:00.000Z",
@@ -15,6 +16,7 @@ const linkQueries: Array<{ where: { triggerMessageId?: { in: string[] }; linkedA
   taskSession?: { taskId?: string } } }> = [];
 let body: Record<string, unknown>;
 let reads = 0;
+let edges: string[] = [];
 let links: unknown[] = [];
 let response = { turns: [turn, turn], truncated: false, claude_quota: null as QuotaRead | null,
   messages: [{ id: "d", task_ref: "cmfixture" }], messages_truncated: false };
@@ -32,7 +34,10 @@ before(async () => {
   ] } });
   mock.module("./llmUrl", { namedExports: { resolveLlmUrl: async () => "http://llm.test" } });
   mock.method(globalThis, "fetch", async (url: unknown, options: RequestInit) => {
-    if (String(url).includes("/v1/usage/charges?")) return Response.json(charges);
+    if (String(url).includes("/v1/usage/charges?")) {
+      edges = new URL(String(url)).searchParams.getAll("edge");
+      return Response.json(charges);
+    }
     reads += 1; body = JSON.parse(String(options.body)); return Response.json(response);
   });
   loader = await import("./taskRetro");
@@ -41,17 +46,19 @@ test("a week's usage covers private, untagged and deleted bots, and charges that
   const before = response;
   const bots = ["worker", "private-fixture", "unknown", "deleted-fixture"];
   response = { ...response, turns: bots.map((bot_id) => ({ ...turn, id: bot_id, bot_id })) };
-  charges.background = [{ path: null, earlier_key: false, model: "m", bot_id: null, calls: 2, unpriced: 0, cost_usd: "3" }];
+  charges.background = [{ path: null, earlier_key: false, model: "m", bot_id: null, calls: 2, unpriced: 0, cost_usd: "3", fresh_input_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 2, uncounted: 0, slot: 6 }];
   try {
     const retro = await loader.loadWeeklyRetro("2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z");
     assert.deepEqual(retro.spend.map((r) => [r.bot, r.turns, r.cost]), [...bots.map((bot) => [bot, 1, 1]), [null, 2, 3]]);
     assert.deepEqual(retro.byBot.map((b) => b.key), bots);
+    assert.deepEqual([edges.length, edges[0], edges[6]], [7, "2026-11-02T00:00:00.000Z", "2026-11-08T00:00:00.000Z"]);
+    assert.deepEqual(retro.usage.points.map(pointTotal), [0, null, 0, 0, 0, 0, 7]);
   } finally { response = before; charges.background = []; linkQueries.length = 0; }
 });
 test("a renamed bot's old and new names are one bot, in totals, roles and filters, and deleted bots are named", async () => {
   const before = response;
   response = { ...response, turns: [turn, { ...turn, id: "old", bot_id: "old-worker" }, { ...turn, id: "gone", bot_id: "constructor" }] };
-  charges.background = [{ path: null, earlier_key: false, model: "m", bot_id: "old-worker", calls: 2, unpriced: 0, cost_usd: "3" }];
+  charges.background = [{ path: null, earlier_key: false, model: "m", bot_id: "old-worker", calls: 2, unpriced: 0, cost_usd: "3", fresh_input_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 2, uncounted: 0, slot: 6 }];
   // A bot may be named like something every object has; it still wasn't renamed.
   charges.bots = { renamed: { "old-worker": "worker" }, deleted: ["constructor"] };
   try {
@@ -60,6 +67,7 @@ test("a renamed bot's old and new names are one bot, in totals, roles and filter
     assert.deepEqual(retro.byBot.map((b) => [b.key, b.totals.turns]), [["worker", 2], ["constructor", 1]]);
     assert.deepEqual(retro.spend.map((r) => [r.bot, r.turns, r.cost]), [["worker", 2, 2], ["constructor", 1, 1], ["worker", 2, 3]]);
     assert.deepEqual(retro.deletedBots, ["constructor"]);
+    assert.deepEqual(retro.botTokens.worker.map((tokens) => pointTotal({ tokens })), [0, null, 0, 0, 0, 0, 7]);
     for (const filter of [{ bots: ["worker"], roles: [] }, { bots: ["old-worker"], roles: [] }, { bots: [], roles: ["coder"] }]) {
       const own = await loader.loadWeeklyRetro(...week, filter);
       assert.equal(own.spend.reduce((n, r) => n + r.cost!, 0), 5, JSON.stringify(filter));

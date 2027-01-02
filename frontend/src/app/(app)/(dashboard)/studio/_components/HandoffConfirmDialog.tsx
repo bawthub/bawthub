@@ -48,7 +48,7 @@ export default function HandoffConfirmDialog({ pending, busy, onConfirm, onCance
           {toVideo ? "Confirm switch and render" : "Switch to voice"}
         </button>
         <button type="button" disabled={busy} onClick={onCancel}
-          className="min-h-11 rounded-lg border border-white/30 px-4 focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40">
+          className="min-h-11 rounded-lg border btn-raised px-4 focus-visible:ring-2 focus-visible:ring-white disabled:opacity-40">
           Cancel
         </button>
       </div>

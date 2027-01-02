@@ -55,13 +55,13 @@ function FreezeRow({ freeze, canManage, busy, now, onThaw, onOverride }: {
       </span>
       {freeze.mine ? (
         <button type="button" disabled={busy} onClick={onThaw}
-          className="rounded-lg border border-sky-300/30 px-2 py-0.5 text-caption text-sky-200 hover:bg-sky-300/10 disabled:opacity-40">
+          className="rounded-lg border btn-raised btn-info px-2 py-0.5 text-caption disabled:opacity-40">
           Thaw
         </button>
       ) : (
         <button type="button" disabled={busy || !canManage} onClick={onOverride}
           title={canManage ? "Thaw someone else's freeze" : "Sign in to thaw"}
-          className="rounded-lg border border-amber-300/30 px-2 py-0.5 text-caption text-amber-200 hover:bg-amber-300/10 disabled:opacity-40">
+          className="rounded-lg border btn-raised btn-warn px-2 py-0.5 text-caption disabled:opacity-40">
           {canManage ? "Override thaw" : "Sign in to thaw"}
         </button>
       )}
@@ -131,7 +131,7 @@ export function SystemFreezePanelView({ status, error, now, busy, actionError, o
             <Select size="sm" value={ttl} onChange={setTtl} disabled={!canManage || busy}
               options={durations.map((d) => ({ value: String(d.seconds), label: d.label }))} />
             <button type="submit" disabled={!canSubmit}
-              className="flex items-center gap-1.5 rounded-lg border border-sky-300/30 px-2.5 py-1 text-caption text-sky-200 hover:bg-sky-300/10 disabled:opacity-40">
+              className="flex items-center gap-1.5 rounded-lg border btn-raised btn-info px-2.5 py-1 text-caption disabled:opacity-40">
               <Snowflake className="h-3 w-3" aria-hidden /> {freezeLabel}
             </button>
             <label className="flex basis-full items-center gap-1.5 text-caption text-white/60">

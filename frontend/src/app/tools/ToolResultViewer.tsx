@@ -344,7 +344,7 @@ export default function ToolResultViewer({
                             </button>
                             <button
                               onClick={() => handleDelete(itemId)}
-                              className="px-1.5 py-0.5 rounded text-caption text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20"
+                              className="px-1.5 py-0.5 rounded text-caption btn-raised btn-danger border"
                             >
                               confirm delete
                             </button>

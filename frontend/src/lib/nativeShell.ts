@@ -22,6 +22,8 @@
  *   pushState() / pushEnable({ vapid? }) -> { permission: "granted" | "denied" | "prompt", endpoint?, topic?, ring?, keys? };
  *   pushDisable() (capability "push": only pushEnable asks permission. iPhone: an Apple address and
  *   topic, and in `ring` its address for calls, which ring on Apple's own call screen. Android: a web push address with its keys, made for the server's `vapid` key)
+ *   pushEnable({ relay }) (capability "pushRelay": the App Store app. With relay true, adds the sealKey it made for
+ *   this server, which pushState keeps giving until pushDisable)
  *   pushSeen({ bots[] }) / pushDecided({ approval }) (capability "pushSeen": the chats on screen now, and a
  *   decided approval; the phone removes their notifications)
  *   speechFrame({ pcm, stream }) -> { left } / speechHold({ on, stream }) / speechClear({ stream })
@@ -32,6 +34,8 @@
  *   or base64 bytes, to the phone's Downloads; nativeShell/downloads.ts)
  *   updateApp() (capability "updateApp": opens a newer build's download page in the browser; an app without
  *   it downloads and installs the build itself)
+ *   (capability "outsideAi", iPhone: nothing is sent before the person allows the outside AI companies their
+ *   server uses. The page asks and keeps the answer, which the app's own calls read; nativeShell/outsideAi.ts)
  * Events: callState { state }, hangupRequested { source }, muted { muted },
  *   muteRequested { muted, source } (the notification's Mute button),
  *   route { current }, routes { available[] }, action { action, bot?, muted?, url? },
@@ -43,7 +47,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "dictateAutoSend" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "pushSeen" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring" | "updateApp" | "callHandover";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "servers" | "dictate" | "dictateAutoSend" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen" | "push" | "pushRelay" | "pushSeen" | "systemCall" | "startRoute" | "speechOut" | "download" | "ring" | "updateApp" | "callHandover" | "outsideAi";
 
 export interface ShellInfo {
   shellApi: number;

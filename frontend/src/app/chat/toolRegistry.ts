@@ -123,7 +123,7 @@ const FAMILY_BY_NAME: Readonly<Record<string, ToolFamily>> = {
   exec: "shell", bash: "shell",
   read: "read", edit: "file", write: "file",
   web_search: "web", web_fetch: "web", x_search: "web", x_counts: "web",
-  browser: "browser",
+  browser: "browser", web_browse: "browser",
   TaskCreate: "tasks", TaskUpdate: "tasks", TaskGet: "tasks", TaskList: "tasks", update_plan: "tasks",
   SendMessage: "messaging", AskUserQuestion: "messaging", ListAgents: "messaging", notify_user: "messaging",
   profile: "memory", activity_get: "memory",

@@ -186,7 +186,7 @@ export function TaskLabelEditor({ labels, onEdit }: {
               type="button"
               disabled={!typed}
               onClick={() => add(typed)}
-              className="min-h-11 shrink-0 rounded-lg bg-white/[0.08] px-4 text-body font-medium text-white/90 hover:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-200/60 disabled:opacity-40"
+              className="min-h-11 shrink-0 rounded-lg btn-raised btn-edged px-4 text-body font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-200/60 disabled:opacity-40"
             >
               Add
             </button>

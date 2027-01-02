@@ -213,7 +213,7 @@ export function WorkingMemoryItemCard({
           )}
           <fieldset disabled={busy} className="min-w-0"><WorkingMemoryItemEditor draft={draft} setDraft={setDraft} /></fieldset>
           <div className="flex justify-end gap-1.5">
-            <Button size="sm" variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
+            <Button size="sm" variant="secondary" onClick={cancel} disabled={busy}>Cancel</Button>
             <Button size="sm" variant="primary" onClick={() => void save()} loading={busy} disabled={Boolean(conflict)}>
               Save
             </Button>
@@ -226,7 +226,7 @@ export function WorkingMemoryItemCard({
           <p>{mode === "confirm-delete" ? WORKING_MEMORY_DELETE_COPY : WORKING_MEMORY_PURGE_COPY}</p>
           {mode === "confirm-delete" && <p className="text-red-100/60">A delete is final; it can't be restored.</p>}
           <div className="flex justify-end gap-1.5">
-            <Button size="sm" variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
+            <Button size="sm" variant="secondary" onClick={cancel} disabled={busy}>Cancel</Button>
             <Button size="sm" variant="danger" loading={busy} onClick={() => void confirmRemove(mode === "confirm-purge")}>
               {mode === "confirm-delete" ? "Delete" : "Purge"}
             </Button>

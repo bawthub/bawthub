@@ -107,6 +107,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       let reasoning = kept.reasoning;
       let reasoningSegments = kept.reasoningSegments;
       let stopped = kept.stopped;
+      let noToolsRecorded = kept.noToolsRecorded;
       // TASK-4901: the saved copy doesn't know which bubble it is drawn in.
       let joinedTo = kept.joinedTo;
       for (const src of sources) {
@@ -161,6 +162,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         if (!stopped && src.stopped) {
           stopped = src.stopped;
         }
+        noToolsRecorded ||= src.noToolsRecorded;
       }
       if (
         content !== kept.content ||
@@ -179,7 +181,8 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         sessionId !== kept.sessionId ||
         reasoning !== kept.reasoning ||
         reasoningSegments !== kept.reasoningSegments ||
-        stopped !== kept.stopped
+        stopped !== kept.stopped ||
+        noToolsRecorded !== kept.noToolsRecorded
       ) {
         result[i] = {
           ...kept,
@@ -200,6 +203,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
           reasoning,
           reasoningSegments,
           ...(stopped ? { stopped } : {}),
+          ...(noToolsRecorded ? { noToolsRecorded } : {}),
         };
       }
     }

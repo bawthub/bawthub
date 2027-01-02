@@ -9,7 +9,7 @@ BawtHub runs on your own computer. This page lists what we know leaves it: who g
 - **A bot on a local model doesn't send its chats to an online one, unless you pick an online model for [background jobs](#background-jobs).** That model gets every bot's chats, and dictation before you press send.
 - **[Web searches](#web-searches)** go to search engines.
 - **The [free address](#the-free-https-address)** makes its name and your computer's local network address public. Chats don't pass through it.
-- **We don't get reports of what you use or when BawtHub crashes.** We can see [GitHub download counts](#telemetry-crash-reports-and-analytics) and, from installs using the free address, a check-in every five minutes.
+- **We don't get reports of what you use or when BawtHub crashes, unless you send one.** A bot can write a [bug report](#bug-reports), and it's sent only when you press Send. We can also see [GitHub download counts](#telemetry-crash-reports-and-analytics) and, from installs using the free address, a check-in every five minutes.
 
 Anything your computer or phone connects to also sees your internet address. That's true of every entry below, so it isn't repeated.
 
@@ -243,6 +243,7 @@ Each one gets what bots do with it, and your key or sign-in for it. None is conn
 | --- | --- |
 | Gmail, YouTube, Google Keep | What bots read, write, send or upload there. [Google's policy](https://policies.google.com/privacy) |
 | Your own mail server | Mail bots read and send |
+| The company that hosts your calendar, such as Google or Microsoft | A request for the calendar, through its private link, each time a bot looks. BawtHub doesn't keep a copy of the calendar, but events a bot reads go to [its model](#online-ai-models) and can appear in your chats |
 | GitHub | The repositories, tasks and changes bots work with. [GitHub's policy](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) |
 | Sign in with Google or another provider | That you signed in to BawtHub, and when |
 | MCP servers | Whatever a bot sends the tool. BawtHub also asks each one, about every 30 minutes, whether it's another BawtHub |
@@ -255,7 +256,7 @@ Each one gets what bots do with it, and your key or sign-in for it. None is conn
 
 ## Services BawtHub runs
 
-There are two: the free HTTPS address and the website.
+There are three: the free HTTPS address, bug reports and the website.
 
 ### The free HTTPS address
 
@@ -276,6 +277,20 @@ Turning it off later, or uninstalling and keeping your data, stops the check-ins
 
 If you use your own domain instead, BawtHub's service isn't involved. Let's Encrypt and your DNS provider are.
 
+### Bug reports
+
+When something in BawtHub goes wrong, a bot can offer to write a report for the people who make it. You see the whole report first and can change it. **Nothing is sent until you press Send.**
+
+- **Who:** BawtHub, on Cloudflare, at `reports.bawthub.com`.
+- **What is sent:** what you asked for, what happened, what should have happened, an error message if there is one, your BawtHub version, the kind of computer and how BawtHub was installed. A random key made only for bug reports goes with it, so we can tell which reports came from the same install. The popup shows all of it, exactly as it's sent.
+- **What is taken out first:** BawtHub looks for passwords, keys, addresses and names and removes them. It can miss some, so read the report before you send it.
+- **When:** when you press Send. After that, BawtHub asks the service once a day whether the bug is fixed, until it is fixed or closed.
+- **What we keep:** the service keeps the text until we collect it, or for 30 days at most. It keeps scrambled forms of the key and your internet address to limit and block spam: the address for 30 days and the key for a year. If we block a sender, it keeps both until we unblock them. We keep the collected report, with the scrambled key, for a year, or for 30 days if it's junk.
+- **Who reads it:** we do. An AI model from an outside company may also read it, to group repeats and spot junk.
+- **What the others see:** Cloudflare sees the report and your internet address, and may keep its own records ([policy](https://www.cloudflare.com/privacypolicy/)).
+- **On by default?** Bots can offer to write one. Nothing is sent without you.
+- **Turn it off:** press **Don't send**.
+
 ### The bawthub.com website
 
 This is separate from the app, and only matters if you visit it.
@@ -288,7 +303,7 @@ This is separate from the app, and only matters if you visit it.
 
 ## Telemetry, crash reports and analytics
 
-**BawtHub doesn't send us reports about which features you use or when the app crashes.** We can see GitHub download counts, and check-ins every five minutes from installs using [the free address](#the-free-https-address), which show that an install is active. There's no advertising. We checked the source code of BawtHub, its phone apps and its desktop app.
+**BawtHub doesn't send us reports about which features you use or when the app crashes, unless you press Send on a [bug report](#bug-reports).** We can also see GitHub download counts, and check-ins every five minutes from installs using [the free address](#the-free-https-address), which show that an install is active. There's no advertising. We checked the source code of BawtHub, its phone apps and its desktop app.
 
 Some of the software inside BawtHub has its own reporting:
 

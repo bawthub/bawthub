@@ -34,6 +34,7 @@ import PendingApprovalsSync from "../notifications/PendingApprovalsSync";
 import NotificationHost from "@/app/notifications/NotificationHost";
 import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
 import AppActionHost from "../appActions/AppActionHost";
+import BugReportHost from "../bugReports/BugReportHost";
 import AutopilotNavigator from "../chat/AutopilotNavigator";
 import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
 import ArtifactPopupHost from "../chat/ArtifactPopupHost";
@@ -311,6 +312,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       <CallAttachmentReporter />
       <NavigationShortcutDispatcher />
       <AppActionHost />
+      <BugReportHost />
       <AutopilotNavigator />
       {!DESKTOP_AVATAR && <PerformanceOverlay />}
       <PageTitle />

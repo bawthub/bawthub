@@ -31,13 +31,14 @@ test("what the call answers while a reply is written stays with that reply (TASK
   setCurrentDisplayedThread("busy", "s1");
   for (const message of [line("prompt", "user", 10),
     { ...line("lv-app-0", "user", 20), interrupt_source_message_id: "prompt", interrupt_content_offset: 7 },
-    { ...line("lv-app-1", "assistant", 21), tells_message_id: "prompt" }]) {
+    { ...line("lv-app-1", "assistant", 21), tells_message_id: "prompt", interrupt_content_offset: 9 }]) {
     showSavedMessage({ bot_id: "busy", user_id: "Casey", message });
   }
   const loaded = useChatStore.getState().getBotState("busy").messages;
   const { visibleMessages, interruptsBySourceMessageId } = projectInterruptTimeline(loaded);
   assert.deepEqual(interruptsBySourceMessageId.prompt?.map(({ message, offset }) => [message.id, offset]), [["lv-app-0", 7]]);
-  const { messages, hosts } = placeNarration(visibleMessages, { loaded, inFlight: new Set(["prompt"]), viewer: "casey", live: null });
+  const { messages, hosts } = placeNarration(visibleMessages, { loaded, inFlight: new Set(["prompt"]), viewer: "casey", live: [] });
+  assert.equal(loaded.at(-1)!.interruptContentOffset, 9, "how much was written when it was said");
   assert.deepEqual([messages.map((m) => m.id), [...hosts]], [["prompt"], [["lv-app-1", "prompt"]]]);
   clearDisplayedThread("busy");
 });

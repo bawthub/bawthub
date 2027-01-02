@@ -18,6 +18,8 @@ import { setWorkingTone } from "./earcons";
 import { watchSoundMode } from "./soundMode";
 import { callNotificationKey, callNotificationStatus } from "./callNotification";
 import { connectDownloads } from "./downloads";
+import { connectOutsideAi } from "./outsideAi";
+import OutsideAiSheet from "./OutsideAiSheet";
 import { drawShareIcon } from "./shareIcon";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { useBotColors } from "@/lib/bots/useBotColors";
@@ -48,7 +50,7 @@ export function assistantBot(): string | null {
  * - A download opens the iPhone's share sheet, or goes to Android's Downloads (downloads.ts).
  *
  * Renders nothing but the viewer for files the shell kept from replacing the
- * app. In a browser it only plays the call's sounds (callSounds.ts).
+ * app, and the iPhone app's question about outside AI (outsideAi.ts). In a browser it only plays the call's sounds (callSounds.ts).
  */
 export default function NativeShellBridge() {
   const navigate = useNavigateUncovered();
@@ -65,6 +67,7 @@ export default function NativeShellBridge() {
   const [workingTone] = usePreference(ACCOUNT_PREF_KEYS.callWorkingTone, true);
   useEffect(() => setWorkingTone(workingTone), [workingTone]);
   useEffect(() => connectDownloads(), []);
+  useEffect(() => connectOutsideAi(), []);
   // TASK-3096: the shell asks this on the phone's Back. True: something on top
   // (a menu, popup or viewer) closed. False: the shell goes back a page.
   useEffect(() => {
@@ -73,7 +76,7 @@ export default function NativeShellBridge() {
     return () => { delete page.__bawthubBack; };
   }, []);
   useShareTargets(lastBot);
-  return <ShellResourceViewer />;
+  return <><ShellResourceViewer /><OutsideAiSheet /></>;
 }
 
 /**

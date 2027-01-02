@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProviderUsageDetails } from "../ContextPill";
 import { ProviderQuota } from "../ProviderQuota";
 import ProviderBalanceControl from "../../providers/ProviderBalanceControl";
-import { bannerQuotas, formatUsd, usageAccessPath } from "./providerQuota";
+import { bannerQuotas, usageAccessPath } from "./providerQuota";
+import { formatUsd } from "@/lib/format";
 import { usageQueryOptions, type ProviderUsage, type UsageLimit } from "../useUsage";
 
 const limit = (used_pct: number | null, active = false, window = "7d"): UsageLimit => ({

@@ -1,0 +1,31 @@
+name = "bawthub-bug-reports"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+
+# ADMIN_TOKEN is a secret set on the deployed Worker. A deploy leaves it alone.
+keep_vars = true
+
+# docs/PRIVACY.md promises that nothing is logged. Cloudflare turns logs on for
+# a new Worker unless this says no.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "REPORTS"
+class_name = "BugReports"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BugReports"]
+
+[[ratelimits]]
+name = "SEND_LIMIT"
+namespace_id = "491901"
+simple = { limit = 5, period = 60 }
+
+[[ratelimits]]
+name = "READ_LIMIT"
+namespace_id = "491902"
+simple = { limit = 60, period = 60 }

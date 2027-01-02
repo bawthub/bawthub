@@ -75,7 +75,6 @@ def _recorder(llm: FakeLlm, turn: str = "t1") -> ra.ResponseRecorder:
 def spool_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("BAWTHUB_RESPONSE_AUDIO_SPOOL", str(tmp_path))
     monkeypatch.setattr(ra, "_slots", asyncio.Semaphore(ra.MAX_CONCURRENT))
-    monkeypatch.setattr(ra, "_swept_at_start", True)
     return tmp_path
 
 
@@ -190,9 +189,7 @@ async def test_storage_outage_keeps_bytes_and_retries_without_tts(spool: Path):
     assert list(spool.iterdir()) == []
 
 
-async def test_startup_sweep_retries_and_expires_retained(
-    spool: Path, monkeypatch: pytest.MonkeyPatch
-):
+async def test_retrying_sends_what_is_kept_and_drops_the_old(spool: Path):
     old = {
         "lease_token": "L",
         "status": "finalized",
@@ -207,15 +204,32 @@ async def test_startup_sweep_retries_and_expires_retained(
         (spool / f"{name}.json").write_text(json.dumps(meta))
     llm = FakeLlm()
     llm.reserved.set()
-    monkeypatch.setattr(ra, "_swept_at_start", False)
-    rec = _recorder(llm, "t3")
-    rec.begin()
-    rec.finish(complete=True)
-    await _drain()
+    await ra.retry_retained(llm.send, _no_sleep)
     kinds = [(m, p.rsplit("/", 2)[-2]) for m, p, _ in llm.calls if "/turn-" in p]
     assert ("PUT", "turn-a") in kinds and ("POST", "turn-b") in kinds
     assert ("PUT", "turn-b") not in kinds
     assert list(spool.iterdir()) == []
+
+
+async def test_kept_audio_is_retried_without_anyone_speaking(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    tries: list[float] = []
+
+    async def retry() -> None:
+        tries.append(0)
+        raise OSError("one failure doesn't end it")
+
+    async def sleep(seconds: float) -> None:
+        tries.append(seconds)
+        if len(tries) == 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(ra, "retry_retained", retry)
+    monkeypatch.setattr(ra.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await ra.retry_forever()
+    assert tries == [0, ra.RETRY_EVERY_S] * 2
 
 
 async def test_wait_idle_does_not_spin_on_finished_tasks():

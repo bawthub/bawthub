@@ -155,7 +155,7 @@ function SourceRow({ source, xMode, keyHref, isAdmin, onSave, onTest }: {
           ) : null}
           {connected ? (
             // The server won't test a source that is off.
-            <Button ref={testRef} variant="ghost" size="sm" className={clsx(ACTION, "min-w-14 @max-[34rem]:justify-start")} aria-label={`Test ${label}`} loading={testing} disabled={!enabled}
+            <Button ref={testRef} variant="secondary" size="sm" className={clsx(ACTION, "min-w-14 @max-[34rem]:justify-start")} aria-label={`Test ${label}`} loading={testing} disabled={!enabled}
               title={enabled ? undefined : `Turn ${label} on to test it`}
               onClick={() => { if (source.paid) setNote({ kind: "ask" }); else void run(); }}>
               {source.paid && !rejected ? "Test · 1 paid search" : "Test"}

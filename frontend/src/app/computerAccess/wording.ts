@@ -49,10 +49,11 @@ export function accessWording(host: ComputerHost | undefined): AccessWording {
     "Reach other devices on your home network",
   ];
   if (host?.system === "windows") {
+    // Which rights depends on how BawtHub’s Linux was last started, so say the most it can be (TASK-5087).
     return {
       target: `BawtHub’s Linux system (WSL) on ${computer}`,
       uses,
-      scope: `The risk: this also gives bots full administrator rights on ${computer}, without Windows asking you.`,
+      scope: `The risk: this can also give bots full administrator rights on ${computer}, without Windows asking you.`,
       details: [
         `Bots sign in to BawtHub’s Linux system (WSL) on ${computer}${account ? ` as ${account}` : ""}. From there they can open Windows files and run Windows programs.`,
         `${powers} Docker can give bots control of the Linux system.`, risk,

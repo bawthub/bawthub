@@ -15,7 +15,7 @@ export function RoutingPreviewPanel({ user, input, disabled = false, configurati
   });
   return <div className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center gap-3">
-      <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-body text-cyan-200 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"
+      <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-body focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40 btn-raised btn-edged"
         disabled={!user || disabled || query.isFetching} onClick={() => void query.refetch()}>
         {query.isFetching ? <Loader2 size={16} className="animate-spin" /> : <Route size={16} />}Preview selection
       </button>

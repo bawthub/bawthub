@@ -103,7 +103,7 @@ function SecretForm({ request }: { request: SecretRequest }) {
             </label>
             <SecretSaveButton disabled={!value} saving={saving}>Save</SecretSaveButton>
             {editing && (
-              <button type="button" onClick={() => { setEditing(false); setValue(""); }} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
+              <button type="button" onClick={() => { setEditing(false); setValue(""); }} className="min-h-[44px] rounded-lg border btn-raised px-3 text-body">
                 Cancel
               </button>
             )}
@@ -112,7 +112,7 @@ function SecretForm({ request }: { request: SecretRequest }) {
         </form>
       ) : current ? (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setEditing(true)} className="min-h-[44px] rounded-lg border border-white/10 px-3 text-body text-white/80">
+          <button type="button" onClick={() => setEditing(true)} className="min-h-[44px] rounded-lg border btn-raised px-3 text-body">
             Update
           </button>
           <Link to="/settings/secrets" className="inline-flex min-h-[44px] items-center px-2 text-caption text-white/55 underline-offset-2 hover:underline">

@@ -24,10 +24,8 @@ export function showSavedMessage({ bot_id: bot, user_id: user, message }: SavedM
     id: message.id, role: message.role, content: message.content, timestamp: message.timestamp,
     historyTimestamp: message.timestamp, sessionId: message.session_id,
     ...(message.tells_message_id ? { tellsMessageId: message.tells_message_id } : {}),
-    ...(message.interrupt_source_message_id ? {
-      interruptSourceMessageId: message.interrupt_source_message_id,
-      interruptContentOffset: message.interrupt_content_offset ?? undefined,
-    } : {}),
+    ...(message.interrupt_source_message_id ? { interruptSourceMessageId: message.interrupt_source_message_id } : {}),
+    ...(message.interrupt_content_offset != null ? { interruptContentOffset: message.interrupt_content_offset } : {}),
     // The event names an author that is neither its person nor its bot, as Narrator.
     // A user line without a sender would show "Unknown participant" until history
     // reloads (TASK-4329).

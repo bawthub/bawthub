@@ -105,6 +105,18 @@ test("thinking after a tool run with no text bubble keeps one shell", () => {
   assert.equal(shellCount(html), 1);
 });
 
+test("a finished reply flagged with no tool calls carries one mark, on its last bubble", () => {
+  const marks = (props: Partial<TurnProps>) => (render(props).match(/No tool calls recorded/g) ?? []).length;
+  const flagged = { content: "I checked. All good.", streaming: false, noToolsRecorded: true };
+  assert.equal(marks(flagged), 1);
+  const split = { ...flagged, interrupts: [{ ...steer, offset: 10 }] };
+  assert.equal(marks(split), 1);
+  const html = render(split);
+  assert.ok(html.indexOf("No tool calls recorded") > html.indexOf("All good."));
+  assert.equal(marks({ ...flagged, noToolsRecorded: undefined }), 0);
+  assert.equal(marks({ ...flagged, streaming: true }), 0);
+});
+
 test("a committed turn ending on a steer renders no shell", () => {
   assert.equal(shellCount(render({ interrupts: [steer], streaming: false, content: "" })), 0);
 });

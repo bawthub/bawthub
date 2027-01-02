@@ -127,6 +127,47 @@ test("directory responses are bounded, lazy and explicitly paginated", async () 
   assert.equal((await app.request(`${url("tree")}&offset=100001`)).status, 400);
 });
 
+test("a long folder is one ordered list across its pages, and says how much is left", async () => {
+  const dir = path.join(root, "long");
+  await mkdir(path.join(dir, "zz-folder"), { recursive: true });
+  const name = (i: number) => `file-${String(i).padStart(4, "0")}`;
+  await Promise.all(Array.from({ length: DIRECTORY_PAGE_SIZE + 2 }, (_, i) => writeFile(path.join(dir, name(i)), "")));
+  const first = await json<TreeBody & { remaining: number }>(await app.request(url("tree", "long")));
+  assert.equal(first.entries[0].name, "zz-folder");
+  assert.equal(first.entries.at(-1)!.name, name(DIRECTORY_PAGE_SIZE - 2));
+  assert.equal(first.remaining, 3);
+  const second = await json<TreeBody & { remaining: number }>(await app.request(`${url("tree", "long")}&offset=${first.nextOffset}`));
+  assert.deepEqual(second.entries.map((entry) => entry.name), [-1, 0, 1].map((i) => name(DIRECTORY_PAGE_SIZE + i)));
+  assert.equal(second.remaining, 0);
+});
+
+test("one repository's folders list from its own root and never lead outside it", async () => {
+  const listing = (id: string, folder: string) => app.request(`/api/repos/${id}/files/tree?${new URLSearchParams({ path: folder })}`);
+  const top = await listing("project", "");
+  assert.equal(top.headers.get("cache-control"), "no-store");
+  assert.deepEqual((await json<TreeBody>(top)).entries.map((entry) => [entry.path, entry.kind]),
+    [[".git", "directory"], ["sub", "directory"], [".env", "file"], [".gitignore", "file"], ["git-link", "symlink"]]);
+  assert.deepEqual((await json<TreeBody>(await listing("project", "sub"))).entries.map((entry) => entry.path).sort(),
+    ["sub/code1.ts", "sub/code[1].ts"]);
+  assert.equal((await listing("project", "gone")).status, 404);
+  assert.equal((await listing("project", "../unregistered")).status, 400);
+  assert.equal((await listing("project", "git-link")).status, 400);
+  assert.equal((await listing("outside", "")).status, 404);
+});
+
+test("searching a repository finds tracked and new files, not ignored or deleted ones", async () => {
+  const search = (q: string, id = "project") => app.request(`/api/repos/${id}/files/search?${new URLSearchParams({ q })}`);
+  assert.deepEqual(await json(await search("SUB/code")), { paths: ["sub/code[1].ts", "sub/code1.ts"].sort((a, b) => a.localeCompare(b)), total: 2 });
+  assert.deepEqual(await json(await search(".env")), { paths: [], total: 0 });
+  const tracked = path.join(root, "project", "sub", "code[1].ts");
+  await rename(tracked, `${tracked}-kept`);
+  try {
+    assert.deepEqual((await json<{ paths: string[] }>(await search("code[1].ts"))).paths, ["sub/code[1].ts-kept"]);
+  } finally { await rename(`${tracked}-kept`, tracked); }
+  assert.equal((await search(" ")).status, 400);
+  assert.equal((await search("a", "outside")).status, 404);
+});
+
 test("someone who isn't an admin opens only files Git tracks", async () => {
   const tracked = await member.request(url("content", "project/sub/code[1].ts"));
   assert.equal((await json<FileBody>(tracked)).text, "tracked\n");

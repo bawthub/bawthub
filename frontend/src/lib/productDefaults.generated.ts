@@ -466,6 +466,15 @@ export const PRODUCT_DEFAULTS: {
               "tone": "cyan"
             },
             {
+              "icon": "lucide:Newspaper",
+              "id": "main-ops-reports",
+              "target": {
+                "destinationKey": "ops.reports",
+                "kind": "DESTINATION"
+              },
+              "tone": "violet"
+            },
+            {
               "icon": "lucide:Coins",
               "id": "main-settings-quotas",
               "target": {
@@ -486,6 +495,14 @@ export const PRODUCT_DEFAULTS: {
               "id": "main-settings-system",
               "target": {
                 "destinationKey": "ops.system",
+                "kind": "DESTINATION"
+              }
+            },
+            {
+              "icon": "lucide:Bug",
+              "id": "main-ops-bug-reports",
+              "target": {
+                "destinationKey": "ops.bug-reports",
                 "kind": "DESTINATION"
               }
             },
@@ -578,6 +595,14 @@ export const PRODUCT_DEFAULTS: {
               "id": "main-settings-host-access",
               "target": {
                 "destinationKey": "settings.host-access",
+                "kind": "DESTINATION"
+              }
+            },
+            {
+              "icon": "lucide:Cpu",
+              "id": "main-settings-helper-pcs",
+              "target": {
+                "destinationKey": "settings.helper-pcs",
                 "kind": "DESTINATION"
               }
             },

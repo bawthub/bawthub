@@ -65,7 +65,7 @@ export function AccountStep({ admin }: { admin: FirstAdmin }) {
       <button
         type="submit"
         disabled={adminSaving}
-        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-cyan-300/30 bg-cyan-300/10 px-5 text-reading font-semibold text-cyan-100 transition-colors hover:bg-cyan-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border btn-raised btn-lead px-5 text-reading font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
       >
         {adminSaving && <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" />}
         {adminSaving ? "Saving…" : "Save and continue"}

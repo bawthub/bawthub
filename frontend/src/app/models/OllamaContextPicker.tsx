@@ -104,7 +104,7 @@ export function OllamaContextPicker({ access, model, maximum, fallback, value, o
       </p>
       {failed || nothingFits ? (
         <button type="button" disabled={saving} onClick={() => { setCheck(null); setFailed(null); setRound(round + 1); }}
-          className="mt-2 inline-flex min-h-11 items-center rounded-lg border border-white/10 bg-white/5 px-4 text-body text-white/75 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40">Check again</button>
+          className="mt-2 inline-flex min-h-11 items-center rounded-lg border btn-raised px-4 text-body focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40">Check again</button>
       ) : null}
     </div>
   );

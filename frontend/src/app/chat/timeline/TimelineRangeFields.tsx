@@ -49,7 +49,7 @@ export default function TimelineRangeFields({
         <label htmlFor={`${id}-to-time`} className="min-w-0 text-white/70">End time (exclusive)
           <input id={`${id}-to-time`} type="time" value={toTime} className={field} onChange={(e) => setToTime(e.target.value)} />
         </label>
-        <button type="submit" className="col-span-2 min-h-11 rounded-md bg-white/10 px-2 text-white/90 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-50">Apply date/time range</button>
+        <button type="submit" className="col-span-2 min-h-11 rounded-md btn-raised btn-edged px-2 focus-visible:ring-2 focus-visible:ring-white/70 disabled:opacity-50">Apply date/time range</button>
       </fieldset>
       <p className="mt-1 text-white/50">Times in {tz}. Blank clocks include whole days. Repeated DST hours use the earlier start and later end; skipped times are rejected.</p>
       {error && <p role="alert" className="mt-1 text-amber-200">{error}</p>}

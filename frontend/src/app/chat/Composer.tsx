@@ -475,12 +475,11 @@ function Composer(props: ComposerProps): React.ReactElement {
           />
           <input
             ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
+            type="file" multiple className="hidden"
             onChange={imageAttach.handleFileSelect}
           />
           {mediaElements}
+          <div data-call-notice-slot className="empty:hidden mb-1.5" />
           {/* TASK-3130 layout C: text on top, controls in the row below.
               TASK-3213: Send sits at the right end of the text line, so the
               controls row (timer, call controls) can never push it off screen. */}

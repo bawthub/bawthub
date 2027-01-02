@@ -9,6 +9,8 @@ import { MemoryRouter } from "react-router-dom";
 import { resetShellInfoForTests } from "@/lib/nativeShell";
 import { BackupKeyPanel } from "./BackupKeyPanel";
 import { BackupKeyReminder } from "./BackupKeyReminder";
+import { PreferencesContext } from "@/lib/preferences";
+import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { BACKUP_KEY_PAGE, backupKeyBlocker, useBackupKey, type BackupKeyStatus } from "./useBackupKey";
 
 const SAMPLE = "sample-recovery-contents";
@@ -215,8 +217,41 @@ test("closing the iPhone's share sheet saves nothing", async (t) => {
   assert.ok(!ui.button(CONFIRM));
 });
 
-test("Home reminds an admin until the file is saved, and nobody else", async (t) => {
-  const shown = async () => { const ui = await open(t, <BackupKeyReminder />); return ui.host.querySelector("a")?.getAttribute("href") ?? null; };
+test("Settings highlights the second step without confirming for the user", async (t) => {
+  const ui = await open(t, <BackupKeyPanel inSettings status={now} />);
+  await ui.tap(DOWNLOAD);
+  assert.match(ui.text(), /Step 2 of 2: Confirm before you leave/);
+  assert.ok(ui.button(CONFIRM));
+  assert.equal(sent.length, 1);
+});
+
+test("Home only reminds admins with enabled nightly backups and respects account dismissal", async (t) => {
+  const stored = new Map<string, unknown>();
+  function Home() {
+    const [, redraw] = React.useReducer((n: number) => n + 1, 0);
+    return <PreferencesContext.Provider value={{
+      get: <T,>(key: string, fallback: T) => stored.has(key) ? stored.get(key) as T : fallback,
+      set: (key, value) => { stored.set(key, value); redraw(); },
+      remove: () => {}, setEntry: () => {}, owner: null, loadError: false, loading: false,
+      initialize: async () => { throw new Error("not used"); },
+    }}><BackupKeyReminder /></PreferencesContext.Provider>;
+  }
+  const fetch = globalThis.fetch;
+  let report: { enabled: boolean } | null = null;
+  globalThis.fetch = async (input, init) => String(input) === "/api/backup-key/nightly" ? Response.json({ report }) : fetch(input, init);
+  const shown = async () => { const ui = await open(t, <Home />); return ui.host.querySelector("a")?.getAttribute("href") ?? null; };
+  assert.equal(await shown(), null);
+  report = { enabled: false };
+  assert.equal(await shown(), null);
+  report = { enabled: true };
+  const first = await open(t, <Home />);
+  const dismiss = first.host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]');
+  assert.ok(dismiss);
+  await act(async () => dismiss.click());
+  assert.equal(first.text(), "");
+  assert.equal(stored.get(ACCOUNT_PREF_KEYS.backupReminderHidden), true);
+  assert.equal(await shown(), null);
+  stored.clear();
   assert.equal(await shown(), BACKUP_KEY_PAGE);
   now = status({ canDownload: false, reason: "Run the sample command in a terminal." });
   assert.equal(await shown(), BACKUP_KEY_PAGE);

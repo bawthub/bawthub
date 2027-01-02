@@ -16,7 +16,7 @@ export function MaintenancePanel({ cleanup }: { cleanup: OrphanCleanup }) {
           type="button"
           onClick={() => void scan()}
           disabled={previewing || cleaning}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 text-body font-medium text-white/80 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised px-3 text-body font-medium focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Search className="h-4 w-4" />
           {previewing ? "Scanning..." : "Preview"}
@@ -28,7 +28,7 @@ export function MaintenancePanel({ cleanup }: { cleanup: OrphanCleanup }) {
           type="button"
           onClick={() => setConfirmOpen(true)}
           disabled={cleaning || previewing}
-          className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-red-400/25 bg-red-500/15 px-3 text-body font-medium text-red-200 hover:bg-red-500/25 focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-40"
+          className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border btn-raised btn-danger px-3 text-body font-medium focus-visible:ring-2 focus-visible:ring-red-200 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Trash2 className="h-4 w-4" />
           {cleaning ? "Cleaning..." : `Drop ${proposed} partition${proposed === 1 ? "" : "s"}`}

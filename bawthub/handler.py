@@ -152,6 +152,9 @@ logger = getLogger(__name__)
 SPEECH_WAIT_NOTICE_S = 3.0
 # TASK-4807: an answer this slow lets what was written before it be said first.
 LEAD_IN_WAIT_S = 1.0
+# A line goes into the chat this long after its last word should have played: a phone
+# plays a little behind, and must not show words before they are heard.
+HEARD_MARGIN_S = 1.0
 # An answer another turn owes the caller is no longer waited for after this.
 OWED_MAX_S = 120.0
 
@@ -990,6 +993,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 reply.told = ToldReply(
                     tells=llm.user_message_id,
                     scope=line_scope(llm.bot, llm.user_id, llm.session_id),
+                    written=llm.written,
                 )
             elif reply.told is not None:
                 heard.told_to = len(heard.raw)  # the reply's own words follow
@@ -1270,7 +1274,7 @@ class BawtHubHandler(AsyncStreamHandler):
 
                 if time_to_first_token is None:
                     time_to_first_token = llm_stopwatch.time()
-                    logger.info("First LLM word: %s", delta)
+                    logger.info("First LLM word received")
                     # TASK-299 — first LLM token arrived; now streaming text and
                     # waiting on TTS first audio (distinct from the LLM wait).
                     await self.set_phase("streaming_text")
@@ -2092,6 +2096,7 @@ class BawtHubHandler(AsyncStreamHandler):
                         if reply.heard.next_word_is_told():
                             told = reply.told
                         reply.heard.add_timing(message.text, message.stop_s)
+                    line = None
                     # When this word plays, from its place in the reply audio.
                     ahead = message.stop_s - audio_s
                     now = self.playback_clock()
@@ -2099,13 +2104,25 @@ class BawtHubHandler(AsyncStreamHandler):
                     if end is None or (ahead > 0 and now > end):
                         end = now
                     self.barge_in.echo.add(message.text, end + ahead)
+                    if told is not None and reply.heard is not None:
+                        starts_in = end + message.start_s - audio_s - now
+                        line = told.add_word(
+                            message.text, reply.heard, time.time() + max(0, starts_in)
+                        )
+                        if line.whole:
+                            # In the chat as soon as it is heard, not when all of it was.
+                            asyncio.get_running_loop().call_later(
+                                max(0, end + ahead - now) + HEARD_MARGIN_S,
+                                functools.partial(self._keep_told, reply, last=False),
+                            )
                     await output_queue.put(
                         ora.ResponseTextDelta(
                             delta=message.text,
                             at=message.start_s - audio_s,
                             end=message.stop_s - audio_s,
-                            line_id=told.id if told else reply.line_id,
+                            line_id=line.id if line else reply.line_id,
                             tells=told.tells if told else "",
+                            began=line.began if line else None,
                         )
                     )
                     await self.add_chat_message_delta(
@@ -2595,23 +2612,16 @@ class BawtHubHandler(AsyncStreamHandler):
         task.add_done_callback(self._heard_posts.discard)
         return task
 
-    def _keep_told(self, reply: Reply, offset: int | None = None) -> None:
+    def _keep_told(
+        self, reply: Reply, offset: int | None = None, *, last: bool = True
+    ) -> None:
         """Save the short version said of ``reply`` in the chat, as far as it was heard."""
         told, heard = reply.told, reply.heard
-        if told is None or heard is None or told.saved:
+        if told is None or heard is None:
             return
-        told.saved = True
         if offset is None:
             offset = heard.heard_offset(self._unplayed_sec(reply))
-        if content := heard.told_text(offset):
-            line = {
-                **told.scope,
-                "id": told.id,
-                "role": "assistant",
-                "content": content,
-                "timestamp": told.began,
-                **({"tells": told.tells} if told.tells else {}),
-            }
+        for line in told.unsaved(heard, offset, last=last):
             self._post_heard(save_call_line(line))
 
     async def stop_talking(self) -> None:

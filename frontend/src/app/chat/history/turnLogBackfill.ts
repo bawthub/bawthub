@@ -249,8 +249,8 @@ export async function backfillFromTurnLogs(
           }
         }
         // Re-sort so timestamps interleave correctly
-        mappedMessages = merged
-          .slice()
+        const loaded = new Set(mappedMessages);
+        merged
           .sort((a, b) => {
             // History normalization stores numeric timestamps as epoch seconds,
             // while synthetic turn-log rows keep ISO strings. `new Date(number)`
@@ -259,8 +259,13 @@ export async function backfillFromTurnLogs(
             const ta = toEpochSeconds(a.timestamp) ?? 0;
             const tb = toEpochSeconds(b.timestamp) ?? 0;
             return ta - tb;
-          })
-          .slice(-HISTORY_INITIAL_MAX_MESSAGES);
+          });
+        // The limit is for turn-log rows only. Every loaded message stays: a page
+        // holds more than the limit when Narrator told its replies (TASK-4865).
+        mappedMessages = merged.slice(Math.min(
+          merged.findIndex((m) => loaded.has(m)),
+          Math.max(0, merged.length - HISTORY_INITIAL_MAX_MESSAGES),
+        ));
       }
     }
   } catch {

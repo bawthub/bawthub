@@ -5,7 +5,9 @@ import { Window } from "happy-dom";
 import {
   reloadSavedAttachmentsForTest, savedAttachmentsSettled, useSavedAttachments, type SavedAttachment,
 } from "./savedAttachments";
-import { useImageAttachments, type ImageAttachment } from "./useImageAttachments";
+import {
+  canUploadOriginal, MAX_ORIGINAL_BYTES, uploadAttachment, uploadAttachmentsForSend, useImageAttachments, type ImageAttachment,
+} from "./useImageAttachments";
 import { useChatUiStore } from "./useChatUiStore";
 
 // TASK-4002: unsent attachments come back after a reload; sent and removed ones never do.
@@ -93,6 +95,56 @@ test("each chat gets back its own pictures and files, in order and ready to send
   assert.equal(file.kind, "file");
   await f.reload();
   assert.equal(box(main.bot).length, 3, "still there after a second reload");
+});
+
+test("a big picture is attached small, uploaded as it was picked, and still is after a reload (TASK-5127)", async (t) => {
+  class PhoneImage {
+    onload: (() => void) | null = null;
+    naturalWidth = 1290;
+    naturalHeight = 2796;
+    set src(_: string) { queueMicrotask(() => this.onload?.()); }
+  }
+  const realImage = globalThis.Image, realFormData = globalThis.FormData;
+  const realCreate = document.createElement.bind(document);
+  Object.defineProperty(globalThis, "Image", { configurable: true, writable: true, value: PhoneImage });
+  Object.defineProperty(globalThis, "FormData", { configurable: true, writable: true, value: win.FormData });
+  t.mock.method(document, "createElement", ((tag: string) => (tag !== "canvas" ? realCreate(tag) : {
+    getContext: () => ({ drawImage() {} }),
+    toBlob: (done: (blob: Blob) => void, type: string) => done(new Blob(["small"], { type })),
+  })) as typeof document.createElement);
+  t.mock.method(console, "info", () => {});
+  const sent: File[] = [], modelCopies: File[] = [];
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    const form = init.body as FormData;
+    sent.push(form.get("file") as File);
+    modelCopies.push(form.get("model_copy") as File);
+    return Response.json({ asset_id: `up${sent.length}`, kind: "image", sha256: "s", mime_type: "image/webp", size_bytes: 5,
+      urls: { original: "/v1/uploads/up", full: "/v1/uploads/up/full" } });
+  });
+  t.after(() => { globalThis.Image = realImage; globalThis.FormData = realFormData; });
+
+  const f = await fixture(t, [main]);
+  await act(async () => f.apis[main.bot].addFiles([new File(["every pixel"], "screen.png", { type: "image/png" })]));
+  await settle();
+  const [attached] = box(main.bot);
+  assert.equal(attached.file.name, "screen.webp");
+  assert.match(attached.dataUrl, /^data:image\/webp/, "a private bot still gets the small copy");
+  const { results: [result] } = await uploadAttachmentsForSend([attached]);
+  assert.equal(result.urls.full, "/api/chat/uploads/up/full");
+  await f.reload();
+  await uploadAttachment(box(main.bot)[0]);
+  assert.deepEqual(await Promise.all(sent.map(async (file) => [file.name, await file.text()])),
+    [["screen.png", "every pixel"], ["screen.png", "every pixel"]]);
+  assert.deepEqual(await Promise.all(modelCopies.map(async (file) => [file.type, await file.text()])),
+    [["image/webp", "small"], ["image/webp", "small"]], "models read the copy made here");
+});
+
+test("a picture the server can't take whole goes as the small copy", () => {
+  const png = { size: 5e6, type: "image/png" };
+  assert.ok(canUploadOriginal(png, 1290, 2796));
+  assert.ok(!canUploadOriginal({ ...png, size: MAX_ORIGINAL_BYTES + 1 }, 1290, 2796));
+  assert.ok(!canUploadOriginal(png, 10_000, 6_000));
+  assert.ok(canUploadOriginal({ ...png, type: "image/jpeg" }, 12_000, 9_000), "the server reads a JPEG at reduced size");
 });
 
 test("removed and sent attachments never come back", async (t) => {

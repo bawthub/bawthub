@@ -8,7 +8,7 @@ import {
   RETRO_NOTES, byCost, canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, withLinks,
   type RetroFilter, type QuotaRead, type RetroTurn, type TaskRetro, type WeeklyRetro,
 } from "../../src/lib/taskRetro";
-import { usageTimeline } from "../../src/lib/usageTimeline";
+import { timeSlots, usageByBot, usageTimeline, type TimeSlots } from "../../src/lib/usageTimeline";
 import { spendRows, withBilling, type UsageCharges } from "../../src/lib/usageSpend";
 
 const LIMIT = 20_000;
@@ -180,9 +180,11 @@ export async function loadTaskRetro(ref: string): Promise<TaskRetro> {
   };
 }
 
-/** Who pays for each access path, and the charges that chat turns don't hold (TASK-4556). */
-async function readCharges({ start, end }: Window): Promise<UsageCharges> {
-  const response = await llmFetch(null, `/v1/usage/charges?${new URLSearchParams({ start, end })}`, { timeoutMs: 20_000 });
+/** Who pays for each access path, and the charges that chat turns don't hold (TASK-4556), by time slot. */
+async function readCharges({ start, end }: Window, { edges }: TimeSlots): Promise<UsageCharges> {
+  const query = new URLSearchParams({ start, end });
+  for (const edge of edges.slice(0, -1)) query.append("edge", new Date(edge).toISOString());
+  const response = await llmFetch(null, `/v1/usage/charges?${query}`, { timeoutMs: 20_000 });
   if (!response.ok) throw new TaskRetroReadError("Usage charges are unavailable.");
   return await response.json() as UsageCharges;
 }
@@ -190,8 +192,9 @@ async function readCharges({ start, end }: Window): Promise<UsageCharges> {
 export async function loadWeeklyRetro(
   start: string, end: string, filter: RetroFilter = { bots: [], roles: [] }, timeZone = "UTC",
 ): Promise<WeeklyRetro> {
+  const slots = timeSlots(start, end, timeZone);
   const [{ data, tags, tasks }, charges] = await Promise.all([
-    readUsage(undefined, { start, end }), readCharges({ start, end })]);
+    readUsage(undefined, { start, end }), readCharges({ start, end }, slots)]);
   const known = new Set(tasks.map((t) => t.shortId));
   // A renamed bot is one bot (TASK-4556): its old name counts, and filters, as its current one.
   const { deleted } = charges.bots;
@@ -208,17 +211,19 @@ export async function loadWeeklyRetro(
     const list = byTask.get(turn.task_ref!);
     if (list) list.push(turn); else byTask.set(turn.task_ref!, [turn]);
   }
+  const everyone = !filter.bots.length && !filter.roles.length;
+  const ofBot = (bot: string) => match({ bot_id: bot, message_kind: null });
   return {
     start, end, ...summarizeRetro(assigned, turns.length, 0, tags, data.claude_quota),
     tasks: tasks.map((t) => ({ shortId: t.shortId, title: t.title, status: t.status,
       totals: retroTotals(byTask.get(t.shortId) ?? []) }))
       .filter((t) => t.totals.turns > 0)
       .sort(byCost),
-    timeline: usageTimeline(assigned, start, end, timeZone),
+    timeline: usageTimeline(assigned, slots),
     unattributed: retroTotals(unassigned), warnings: warnings(data),
     // Every matching turn, linked to a task or not.
-    spend: spendRows(turns, charges, (bot) => match({ bot_id: bot, message_kind: null }),
-      !filter.bots.length && !filter.roles.length),
+    spend: spendRows(turns, charges, ofBot, everyone),
+    ...usageByBot(turns, charges.background.filter((row) => row.bot_id ? ofBot(row.bot_id) : everyone), slots),
     deletedBots: deleted,
   };
 }

@@ -276,3 +276,28 @@ test("container scratch paths are cleared, other unbound paths stay unknown", as
   assert.equal((await verifySnapshot(snapshot(0, "x\n", { path: "/tmp/clone/file.txt" }), repos)).state, "cleared");
   assert.equal((await verifySnapshot(snapshot(0, "x\n", { path: "/srv/clone/file.txt" }), repos)).state, "unknown");
 });
+
+test("snapshots of one path share a history read and keep their own commits", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const abs = repos[0].abs;
+  const now = Math.floor(Date.now() / 1000);
+  const commitAt = async (time: number, text: string) => {
+    await writeFile(path.join(abs, "file.txt"), text);
+    execFileSync("git", ["commit", "-qam", text.trim()], { cwd: abs,
+      env: { ...process.env, GIT_AUTHOR_DATE: `@${time} +0000`, GIT_COMMITTER_DATE: `@${time} +0000` } });
+    return git(abs, "rev-parse", "HEAD");
+  };
+  const at = (time: number) => new Date(time * 1000).toISOString();
+  const first = await commitAt(now + 100, "one\n");
+  await commitAt(now + 200, "two\n");
+  const again = await commitAt(now + 300, "one\n");
+  const result = await verifySnapshots([
+    snapshot(0, "one\n", { id: "early", created_at: at(now + 50) }),
+    snapshot(0, "one\n", { id: "late", created_at: at(now + 250) }),
+    snapshot(0, "two\n", { id: "after", created_at: at(now + 250) }),
+  ], repos);
+  assert.equal(result.early.commit_hash, first);
+  assert.equal(result.late.commit_hash, again);
+  // "two" was committed before this snapshot, which the shared read must not count.
+  assert.equal(result.after.state, "unknown");
+});

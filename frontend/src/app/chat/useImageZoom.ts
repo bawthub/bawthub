@@ -60,7 +60,7 @@ export function useImageZoom(
   surfaceRef: RefObject<HTMLElement | null>,
   frameRef: RefObject<HTMLElement | null>,
   enabled: boolean,
-): { zoom: ZoomState; zoomed: boolean; reset: () => void; consumeDrag: () => boolean } {
+): { zoom: ZoomState; zoomed: boolean; reset: () => void; zoomIn: () => void; consumeDrag: () => boolean } {
   const [zoom, setZoom] = useState<ZoomState>(FIT);
   const zoomRef = useRef(zoom);
   const apply = useCallback((next: ZoomState) => {
@@ -68,6 +68,8 @@ export function useImageZoom(
     setZoom(next);
   }, []);
   const reset = useCallback(() => apply(FIT), [apply]);
+  /** On the image's middle, for a button. */
+  const zoomIn = useCallback(() => apply({ ...FIT, scale: DOUBLE_TAP_ZOOM }), [apply]);
   const draggedRef = useRef(false);
   const consumeDrag = useCallback(() => {
     const dragged = draggedRef.current;
@@ -197,5 +199,5 @@ export function useImageZoom(
     };
   }, [apply, enabled, frameRef, surfaceRef]);
 
-  return { zoom, zoomed: zoom.scale > MIN_ZOOM, reset, consumeDrag };
+  return { zoom, zoomed: zoom.scale > MIN_ZOOM, reset, zoomIn, consumeDrag };
 }

@@ -56,6 +56,7 @@ import { taskRoutes } from "./routes/tasks";
 import { taskCountRoutes } from "./routes/task-counts";
 import { releaseRoutes } from "./routes/releases";
 import { internalTaskReviewRoutes, taskReviewRoutes } from "./routes/task-reviews";
+import { createAdminUserRoutes } from "./routes/internal-admin-user";
 import { createBrowserCheckRoutes } from "./routes/internal-browser-check";
 import { createInspectionConsentRoutes } from "./routes/inspection-consent";
 import { createInspectionObservationRoutes } from "./routes/inspection-observation";
@@ -103,7 +104,10 @@ import { createSystemFreezeRoutes } from "./routes/system-freeze";
 import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
 import { awayRoutes } from "./routes/away";
+import { outsideAiRoutes } from "./routes/outside-ai";
 import { computerAccessRoutes } from "./routes/computer-access";
+import { createAccountDeletionRoutes } from "./routes/account-deletion";
+import { bugReportHostRoutes } from "./routes/bug-report-host";
 import { createBackupKeyRoutes, createBackupKeySetupGuard } from "./routes/backup-key";
 import { pageHandoffRoutes } from "./routes/page-handoffs";
 import { adminAccessRoutes } from "./routes/admin-access";
@@ -262,6 +266,11 @@ app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSig
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
 app.route("/", computerAccessRoutes);
+// TASK-4766: a person deletes their own account.
+app.route("/", createAccountDeletionRoutes({
+  runtime: authRuntime, signIn: sessionsOn, db: () => prisma, setup: () => bootstrapDeps(authRuntime, prisma),
+}));
+app.route("/", bugReportHostRoutes);
 // The recovery file for encrypted backups: an admin's own sign-in only (TASK-5096)
 app.route("/", createBackupKeyRoutes({ signIn: sessionsOn }));
 app.route("/", pageHandoffRoutes);
@@ -330,6 +339,7 @@ app.route("/", homeLookAtRoutes);
 // TASK-2532: Settings › Updates (release feed status, channel, skill bundles).
 app.route("/", updatesRoutes);
 app.route("/", awayRoutes);
+app.route("/", outsideAiRoutes);
 // TASK-3041: Settings › Name service (install names issued under the operator's domain).
 app.route("/", installCapabilitiesRoutes);
 app.route("/", nameServiceRoutes);
@@ -471,5 +481,7 @@ internalApp.route("/", internalTaskReviewRoutes);
 internalApp.route("/", createBrowserCheckRoutes(authRuntime, () => prisma));
 // TASK-2426: MCP server validates OAuth bearers here (404 without MCP resources).
 internalApp.route("/", createMcpIntrospectRoutes(authRuntime, () => prisma));
+// TASK-5139: whether a bot's user is an admin.
+internalApp.route("/", createAdminUserRoutes(authRuntime, () => prisma));
 
 export { app, authRuntime, internalApp, isProd, originPolicy, sessionsOn, trustProxy, voiceUpgrade };

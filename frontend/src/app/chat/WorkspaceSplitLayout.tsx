@@ -26,7 +26,7 @@ const ChatUI = memo(LazyChatUI);
 const ChatVoiceEngine = dynamic<{ selectedBot: string }>(() => import("./voice/ChatVoiceEngine"), { loading: () => null });
 
 const paneButton =
-  "flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/55 text-white/70 shadow-lg shadow-black/25 backdrop-blur-md transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80";
+  "flex h-11 w-11 items-center justify-center rounded-full border btn-raised btn-floating transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80";
 
 /** A corner button's place in the pane the menus lie over: under the top menu
  *  and its rows (jobs, notices), clear of the bot rail on the right. The menu

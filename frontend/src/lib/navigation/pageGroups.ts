@@ -17,7 +17,7 @@ export const SECTION_PAGE_GROUPS: Readonly<Record<string, ReadonlyArray<{ id: st
     { id: "system", label: "System", pages: ["users", "settings.phone-app", "settings.updates", "settings.name-service"] },
     { id: "look", label: "Look & layout", pages: ["settings.appearance", "settings.navigation"] },
     { id: "voice", label: "Voice & avatar", pages: ["voice.voices", "voice.mixer", "avatar.animations"] },
-    { id: "connections", label: "Connections", pages: ["settings.integrations", "settings.search", "settings.mcp-servers", "settings.computer-access", "settings.host-access"] },
+    { id: "connections", label: "Connections", pages: ["settings.integrations", "settings.search", "settings.mcp-servers", "settings.computer-access", "settings.host-access", "settings.helper-pcs"] },
   ],
 };
 

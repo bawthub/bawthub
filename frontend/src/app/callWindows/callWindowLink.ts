@@ -59,6 +59,7 @@ interface SharedCall {
   liveUserPartial: string;
   botReply: string;
   voiceLine: Store["voiceLine"];
+  saidLines: Store["saidLines"];
   heardItems: Store["heardItems"];
   botHeard: boolean;
   botSpeaking: boolean;
@@ -70,7 +71,7 @@ interface SharedCall {
 const NO_WORDS = {
   switchRefused: null,
   liveUserText: "", sentMessageId: null, heardUserText: "", liveUserPartial: "", botReply: "", botHeard: false, botSpeaking: false,
-  voiceLine: null, heardItems: [],
+  voiceLine: null, saidLines: [], heardItems: [],
   pendingSubmit: null, droppedUtterance: null,
 };
 
@@ -87,7 +88,7 @@ function sharedCall(s: Store): SharedCall | null {
     callThread: s.callThread,
     speaker: s.speaker,
     liveUserText: s.liveUserText, sentMessageId: s.sentMessageId, heardUserText: s.heardUserText, liveUserPartial: s.liveUserPartial,
-    voiceLine: s.voiceLine, heardItems: s.heardItems, botReply: s.botReply, botHeard: s.botHeard, botSpeaking: s.botSpeaking, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
+    voiceLine: s.voiceLine, saidLines: s.saidLines, heardItems: s.heardItems, botReply: s.botReply, botHeard: s.botHeard, botSpeaking: s.botSpeaking, pendingSubmit: s.pendingSubmit, droppedUtterance: s.droppedUtterance,
     switchRefused: s.switchRefused,
   };
 }

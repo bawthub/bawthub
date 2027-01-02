@@ -8,7 +8,7 @@
  * - DELETE /api/notifications/web-push/subscriptions   forget this device ({endpoint})
  * - POST   /api/notifications/web-push/test            push a test notification to the user's devices
  * - GET    /api/notifications/bot-picture?bot=        the bot's avatar as a PNG, for a call or picture text
- * - GET    /api/notifications/apple-push               can this server push to the iPhone app?
+ * - GET    /api/notifications/apple-push               can this server push to the iPhone app, or which relay could?
  * - PUT    /api/notifications/apple-push               the owner's Apple push key ({keyId, teamId, key}); never sent back
  *
  * Internal port, service-authenticated:
@@ -23,7 +23,7 @@ import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
 import { mayUse } from "../middleware/routeGuard";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
-import { isAppleDevice, parseAppleKey, readAppleKey, STORE_APP, UnusableAppleKey, writeAppleKey } from "../lib/applePush";
+import { isAppleDevice, parseAppleKey, PUSH_RELAY, readAppleKey, STORE_APP, UnusableAppleKey, writeAppleKey } from "../lib/applePush";
 import { botPicture, botPicturePath } from "../lib/botPicture";
 import { readRoster, seesEveryBot } from "../lib/hiddenBots";
 import { llmUnavailable } from "../lib/llmFetch";
@@ -197,8 +197,10 @@ webPushRoutes.get("/api/notifications/apple-push",async (c) => {
   const owner = mayUse(c, "PUT", "/api/notifications/apple-push");
   try {
     const key = await readAppleKey();
-    if (!owner) return c.json({ ready: !!key });
-    return c.json({ ready: !!key, owner: true, keyId: key?.keyId ?? null, teamId: key?.teamId ?? null });
+    // The App Store app says this address before anyone turns it on.
+    const relay = key ? {} : { relay: new URL(PUSH_RELAY).host };
+    if (!owner) return c.json({ ready: !!key, ...relay });
+    return c.json({ ready: !!key, ...relay, owner: true, keyId: key?.keyId ?? null, teamId: key?.teamId ?? null });
   } catch (err) {
     // Its owner has to replace it; that is no reason to offer the relay.
     if (err instanceof UnusableAppleKey) return c.json({ ready: false, broken: true, ...(owner ? { owner, keyId: null, teamId: null } : {}) });

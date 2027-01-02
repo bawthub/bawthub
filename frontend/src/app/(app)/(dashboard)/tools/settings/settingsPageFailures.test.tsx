@@ -13,6 +13,7 @@ import NextcloudTalkPanel from "@/app/integrations/NextcloudTalkPanel";
 import OAuthIntegrationPanel from "@/app/integrations/OAuthIntegrationPanel";
 import type { IntegrationDescriptor } from "@/app/integrations/api";
 import { ApiKeyFlow } from "@/app/providers/ProviderConnections";
+import HelperPcsPage from "./helper-pcs/page";
 import HostAccessPage from "./host-access/page";
 import McpServersPage from "./mcp-servers/page";
 
@@ -76,6 +77,7 @@ const asks = () => /without saving\?/.test(document.body.textContent ?? "");
 for (const [name, Page, path, missing, empty] of [
   ["Integrations", IntegrationConnections, /\/integrations(\?|$)/, /Apps couldn't be loaded/, /0 connected/],
   ["Host access", HostAccessPage, /host/, /couldn't be loaded/, /No hosts yet/],
+  ["Helper PCs", HelperPcsPage, /helper-pcs/, /couldn't be loaded/, /No helper PCs yet/],
   ["MCP servers", McpServersPage, /mcp/, /couldn't be loaded/, /No (custom )?(MCP )?servers/i],
 ] as const) test(`${name}: a failed load says so, offers Retry and claims nothing is there`, async () => {
   reply = (url) => path.test(url) ? refused() : null;

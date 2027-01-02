@@ -118,7 +118,7 @@ export default function RuleEditor({
             type="button"
             onClick={onDelete}
             disabled={saving}
-            className="flex min-h-11 items-center gap-1.5 rounded-lg border border-red-500/20 px-3 py-1.5 text-caption text-red-400 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
+            className="flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised btn-danger px-3 py-1.5 text-caption disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
           >
             <Trash2 className="h-3.5 w-3.5" /> Delete
           </button>
@@ -127,7 +127,7 @@ export default function RuleEditor({
           type="button"
           onClick={onCancel}
           disabled={saving}
-          className="min-h-11 rounded-lg border border-white/10 px-3 py-1.5 text-caption text-white/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
+          className="min-h-11 rounded-lg border btn-raised px-3 py-1.5 text-caption disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-0"
         >
           Cancel
         </button>

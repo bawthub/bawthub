@@ -19,7 +19,7 @@ export default function CatalogDriftPanel() {
   const rows = report ? driftRows(report) : [];
   return <section aria-label="Catalog drift" className="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-caption text-white/70">
     <button type="button" onClick={() => { setState({}); setOpen((v) => !v); }} aria-expanded={open}
-      className="min-h-11 rounded border border-white/10 px-3 hover:text-white">
+      className="min-h-11 rounded border btn-raised px-3">
       {open ? "Hide" : "Compare with"} code seeds
     </button>
     {open && <div className="mt-2 space-y-2">

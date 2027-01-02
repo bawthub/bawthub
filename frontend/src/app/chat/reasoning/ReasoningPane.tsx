@@ -296,7 +296,7 @@ export function ReasoningPane({
             type="button"
             onClick={() => setSheet(true)}
             aria-label="Expand reasoning"
-            className="touch-hit flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-caption text-white/70 hover:bg-white/[0.08]"
+            className="touch-hit flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-caption btn-raised btn-edged"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />Expand
           </button>

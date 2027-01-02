@@ -182,7 +182,7 @@ export default function TaskAttachments({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="touch-hit inline-flex items-center gap-1 rounded-md px-2 py-1 text-caption text-white/55 transition hover:text-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+              className="touch-hit inline-flex items-center gap-1 rounded-md px-2 py-1 text-caption btn-raised btn-edged transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
             >
               <ImagePlus className="h-3 w-3" /> Add
             </button>
@@ -248,7 +248,7 @@ export default function TaskAttachments({
                             type="button"
                             onClick={() => setEditing(item.url)}
                             aria-label={`Edit attachment ${i + 1} in ${group.title}${item.caption ? `: ${item.caption}` : ""}`}
-                            className="mt-2 min-h-11 w-full rounded-lg border border-white/10 px-2 text-caption font-medium text-white/80 transition hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-sky-300"
+                            className="mt-2 min-h-11 w-full rounded-lg border btn-raised px-2 text-caption font-medium transition focus-visible:outline-2 focus-visible:outline-sky-300"
                           >
                             Edit attachment
                           </button>

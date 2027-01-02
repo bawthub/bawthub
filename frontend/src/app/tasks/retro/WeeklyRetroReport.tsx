@@ -11,7 +11,7 @@ import { useBotColors } from "@/lib/bots/useBotColors";
 import { withTaskModalParam } from "@/app/tasks/taskModalUrl";
 import { getPalette } from "@/lib/botColorUtils";
 import { MOBILE_CHROME_ATTR } from "@/lib/mobileChrome";
-import { RETRO_NOTES, tokenTotal, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
+import { RETRO_NOTES, tokenParts, tokenTotal, type RetroTotals, type WeeklyRetro } from "@/lib/taskRetro";
 import { formatShortTimestamp } from "@/lib/dates";
 import { useBots } from "@/lib/useBots";
 import { spendOf, type Spend } from "@/lib/usageSpend";
@@ -19,10 +19,11 @@ import { useProviders, type ProviderDescriptor } from "@/app/providers/useProvid
 import { PRICED_KINDS, PRICE_COLOR, Price, PriceLegend, Prices, SPOKEN } from "./prices";
 import { retroMoney } from "./RetroView";
 import { USAGE_VIEWS, type UsageView } from "./retroFilters";
+import { SortButton } from "./SortButton";
 import { UsageOverTime } from "./UsageOverTime";
 import { SpendBreakdown, spendGroups, spendItems } from "./SpendBreakdown";
 import {
-  MISSING, SORT_METRICS, compact, costItem, costSlices, count, metricOf, nextSort, percentText, plural, ringOf, roleRows, shareOf,
+  MISSING, SORT_METRICS, TOKEN_KINDS, compact, costItem, costSlices, count, metricOf, percentText, plural, ringOf, roleRows, shareOf,
   sortRows, taskRow, timeRange, type CostItem, type RetroRow, type Sort, type SortMetric,
 } from "./weeklyRetroRows";
 import styles from "./WeeklyRetroReport.module.css";
@@ -32,11 +33,6 @@ const NO_PROVIDERS: ProviderDescriptor[] = [];
 const BY_COST: Sort = { metric: "cost", descending: true };
 type People = "bot" | "role";
 const PEOPLE: { key: People; label: string }[] = [{ key: "bot", label: "Bots" }, { key: "role", label: "Roles" }];
-const TOKEN_KINDS = [
-  { key: "cache_read_tokens", label: "Cache reads", color: "#4ad6c3" },
-  { key: "fresh_input_tokens", label: "Fresh input", color: "#a895ff" },
-  { key: "output_tokens", label: "Output", color: "#ffb978" },
-] as const;
 
 const percent = (n: number | null) => n === null ? MISSING : percentText(n);
 const CELL: Record<Exclude<SortMetric, "cost">, (n: number | null) => string> = { tokens: compact, turns: count, requests: count };
@@ -56,24 +52,25 @@ const Dot = ({ color }: { color: string }) => <i className={styles.dot} style={{
 
 function TokenStripe({ totals }: { totals: RetroTotals }) {
   const whole = tokenTotal(totals);
+  const parts = tokenParts(totals);
   return <div className={styles.stripe} aria-hidden>
     {TOKEN_KINDS.map(({ key, color }) => <i key={key}
-      style={{ background: color, width: `${shareOf(totals.metrics[key].value, whole) ?? 0}%` }} />)}
+      style={{ background: color, width: `${shareOf(parts[key], whole) ?? 0}%` }} />)}
   </div>;
 }
 
 /** Exact figures. Inside a row, where cost and requests already show, it gives cost share and cache reuse instead. */
 function Breakdown({ totals, whole }: { totals: RetroTotals; whole?: Spend }) {
   const m = totals.metrics;
+  const parts = tokenParts(totals);
   const shares = PRICED_KINDS.filter((kind) => totals.spend[kind] !== null);
   const facts: { label: string; value: ReactNode; color?: string }[] = [
     { label: "Total tokens", value: count(tokenTotal(totals)) },
-    ...TOKEN_KINDS.map(({ key, label, color }) => ({ label, value: count(m[key].value), color })),
+    ...TOKEN_KINDS.map(({ key, label, color }) => ({ label, value: count(parts[key]), color })),
     ...(whole === undefined
       ? [{ label: "Cost", value: <Prices spend={totals.spend} /> }, { label: "Requests", value: count(m.model_requests.value) }]
       : [{ label: "Cost share", value: shares.length ? shares.map((kind) => <span key={kind} className="block" style={{ color: PRICE_COLOR[kind] }}>
         <span className="sr-only">{SPOKEN[kind]}: </span>{percent(shareOf(totals.spend[kind], whole[kind]))}</span>) : MISSING }, { label: "Cache reuse", value: percent(totals.cacheReadPct) }]),
-    { label: "Cache writes", value: count(m.cache_write_tokens.value) },
     { label: "Unpriced turns", value: count(totals.turns - m.cost_usd.measured) },
   ];
   return <div className={styles.breakdown}>
@@ -93,12 +90,7 @@ function Rows({ heading, rows, sort, onSort, whole, limit = rows.length, name, t
   return <>
     <div className={styles.cols} {...{ [MOBILE_CHROME_ATTR]: "sticky" }}>
       <span>{heading}</span>
-      {SORT_METRICS.map(({ key, label }) => {
-        const active = sort.metric === key;
-        return <button key={key} type="button" className={active ? styles.sorted : undefined}
-          aria-label={`Sort by ${label}${active ? `, ${sort.descending ? "descending" : "ascending"}` : ""}`}
-          onClick={() => onSort(nextSort(sort, key))}>{active && (sort.descending ? "↓ " : "↑ ")}{label}</button>;
-      })}
+      {SORT_METRICS.map(({ key, label }) => <SortButton key={key} metric={key} label={label} sort={sort} onSort={onSort} sorted={styles.sorted} />)}
     </div>
     {sortRows(rows, sort).slice(0, limit).map((row) => {
       const cost = metricOf(row.totals, "cost");
@@ -153,8 +145,8 @@ function CostChart({ of, items, whole, name, scope, className }: ChartOf & { sco
 }
 
 /** `narrow` takes the chart's place while narrow panes show another table than wide ones. The other panels
- *  always count task work; beside a chart of `all` usage they say so. */
-function Overview({ data, chart, narrow, all }: { data: WeeklyRetro; chart: ChartOf; narrow?: ChartOf; all: boolean }) {
+ *  always count task work; beside a chart of `all` usage they say so. `graph` is off where the table has its own. */
+function Overview({ data, chart, narrow, all, graph }: { data: WeeklyRetro; chart: ChartOf; narrow?: ChartOf; all: boolean; graph: boolean }) {
   const { totals } = data;
   const scope = all ? "All usage" : "Task work only";
   const { assigned, candidates } = data.attribution;
@@ -169,7 +161,7 @@ function Overview({ data, chart, narrow, all }: { data: WeeklyRetro; chart: Char
       <div className={styles.mix}>
         <TokenStripe totals={totals} />
         <dl>{TOKEN_KINDS.map(({ key, label, color }) => <div key={key}>
-          <dt><Dot color={color} />{label}</dt><dd>{compact(totals.metrics[key].value)}</dd>
+          <dt><Dot color={color} />{label}</dt><dd>{compact(tokenParts(totals)[key])}</dd>
         </div>)}</dl>
       </div>
     </section>
@@ -184,7 +176,8 @@ function Overview({ data, chart, narrow, all }: { data: WeeklyRetro; chart: Char
         <Gauge label="Linked turns" value={shareOf(assigned, candidates)} whole={assigned === candidates} color="#a895ff" />
       </div>
     </section>
-    <UsageOverTime timeline={data.timeline} all={all} className={`${styles.slab} ${styles.overTime}`} />
+    {graph && <UsageOverTime timeline={data.timeline} title={all ? "Task tokens" : "Tokens"} note={all ? undefined : "Task work only"}
+      className={`${styles.slab} ${styles.overTime}`} />}
   </div>;
 }
 
@@ -245,6 +238,7 @@ export function WeeklyRetroReport({ data, query, by }: { data: WeeklyRetro; quer
   const groups = useMemo(() => spendGroups(data.spend, data.deletedBots, providers), [data, providers]);
 
   const notices = data.warnings.filter((w) => !RETRO_NOTES.includes(w));
+  const botName = (slug: string) => bots.find((b) => b.slug === slug)?.name ?? slug;
   const botChip = useCallback((slug: string | null) => {
     if (slug === null) return "No bot recorded";
     const bot = bots.find((b) => b.slug === slug);
@@ -253,7 +247,7 @@ export function WeeklyRetroReport({ data, query, by }: { data: WeeklyRetro; quer
   }, [bots, colors]);
   const roles = roleRows(data.byRole);
   const botRows: RetroRow[] = data.byBot.map(({ key, totals }) =>
-    ({ key, bot: key, label: bots.find((b) => b.slug === key)?.name ?? key, totals }));
+    ({ key, bot: key, label: botName(key), totals }));
   const tasks = data.tasks.map(taskRow);
 
   // The graph shows what the table beside it lists, out of that table's own total.
@@ -275,9 +269,9 @@ export function WeeklyRetroReport({ data, query, by }: { data: WeeklyRetro; quer
     <PriceLegend className="mt-2 mb-3" />
     {notices.map((notice) => <p key={notice} role="status" className={styles.notice}>{notice}</p>)}
     <div className={`${styles.workspace} ${by === "overview" ? "" : styles.beside}`}>
-      <Overview data={data} chart={chart[by]} all={by !== "overview"}
+      <Overview data={data} chart={chart[by]} all={by !== "overview"} graph={by !== "bots"}
         narrow={by === "overview" && showTasks ? { of: "task", items: tasks.map(costItem), whole } : undefined} />
-      <SpendBreakdown view={by === "overview" ? null : by} groups={groups} rows={data.spend} providers={providers} bot={botChip} />
+      <SpendBreakdown view={by === "overview" ? null : by} groups={groups} data={data} providers={providers} bot={botChip} botName={botName} slab={styles.slab} />
 
       <div hidden={by !== "overview"}>
         <Switch label="Compare" className={styles.phone} value={showTasks ? "task" : people}
@@ -320,7 +314,7 @@ export function WeeklyRetroReport({ data, query, by }: { data: WeeklyRetro; quer
             <summary>How the numbers work <small /></summary>
             <div>
               Totals include only reported amounts; a dash means nothing was
-              reported. Tokens add fresh input, cache reads and output. Cache writes are already part of fresh input. Roles
+              reported. Tokens add cache reads, cache writes, fresh input and output. Roles
               here are inferred from review messages and current tags.
             </div>
           </details>

@@ -129,12 +129,15 @@ test("a team offers a second coordinator only where it is already chosen (TASK-4
     { ...helper, tags: ["coordinator"], coordinates: true },
     { ...critic, tags: ["coordinator"], coordinates: true },
   ] }];
-  const team = (selection: string[]) => renderToStaticMarkup(createElement(TeamPanel, {
-    state: { ...state, packs, coordinator_required: true }, purpose: "everyday", size: "full", onSize: () => undefined,
+  const team = (selection: string[], purpose: "everyday" | "solo" = "everyday") => renderToStaticMarkup(createElement(TeamPanel, {
+    state: { ...state, packs, coordinator_required: true }, purpose, size: "full", onSize: () => undefined,
     selection, onToggle: () => undefined, identities: {}, onIdentityChange: () => undefined, models: [], endpoints: {}, onEndpoint: () => undefined,
   }));
   const alone = team(["stock/helper"]);
   assert.ok(!alone.includes("Critic") && !alone.includes("More you can add"));
   assert.ok(alone.includes(ONLY_COORDINATOR_NOTE) && !alone.includes(LOCKED_COORDINATOR_NOTE), "it names no other coordinator to check");
   assert.ok(team(["stock/critic"]).includes(LOCKED_COORDINATOR_NOTE), "both are on screen, so it can be swapped");
+  const solo = team(["stock/helper"], "solo");
+  assert.ok(solo.includes("Helper"));
+  assert.doesNotMatch(solo, /coordinator|always included/i, "one bot alone needs no team role (TASK-4498)");
 });

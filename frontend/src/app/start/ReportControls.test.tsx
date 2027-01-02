@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
+import { MemoryRouter } from "react-router-dom";
 import type { ReportWatch } from "@/lib/topicReports";
 
 const window = new Window({ url: "http://localhost/start" });
@@ -36,6 +37,9 @@ test("the controls save each change and show what the server kept", async (t) =>
   let refuse = false;
   const changes: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/topics/sources")) {
+      return Response.json({ sources: [{ id: "feeds", label: "Publisher feeds", state: "used", paid: false }] });
+    }
     assert.equal(url, "/api/chat/proxy/v1/topic-reports/jo?user_id=casey");
     if (init?.method === "PUT") {
       if (refuse) return Response.json({ detail: "That time isn’t on the clock." }, { status: 422 });
@@ -54,11 +58,12 @@ test("the controls save each change and show what the server kept", async (t) =>
   const root = createRoot(host);
   const button = (label: string) => [...host.querySelectorAll("button")].find((el) => el.textContent === label)!;
   try {
-    await act(async () => root.render(<Fixture />));
+    await act(async () => root.render(<MemoryRouter><Fixture /></MemoryRouter>));
     await act(async () => button("Pause").click());
     assert.match(host.textContent ?? "", /No reports until you resume/);
     await act(async () => button("Resume").click());
     await act(async () => button("Change").click());
+    assert.match(host.textContent ?? "", /Sources for this report: Publisher feeds\./);
     await act(async () => button("Save").click());
     await act(async () => button("Stop").click());
     assert.match(host.textContent ?? "", /Past reports and tasks are still here/);

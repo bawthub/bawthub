@@ -144,10 +144,16 @@ export function useBoardParams() {
  * row on a phone. Touch still gets 44px via an invisible hit area that
  * overlaps the bar's padding (touch-hit), not by growing the boxes.
  */
-export const CONTROL = "touch-hit h-8 shrink-0 rounded-lg border text-caption transition-colors";
+const CONTROL = "touch-hit h-8 shrink-0 rounded-lg border text-caption transition-colors";
 
+const TOOL = `${CONTROL} inline-flex items-center justify-center gap-1.5 px-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40`;
+
+/** A header button that does something (Refresh, Reset, Columns): raised. */
+export const headerAction = `${TOOL} btn-raised disabled:cursor-not-allowed`;
+
+/** A header filter or switch: flat. */
 export const toolButton = (on: boolean) =>
-  `${CONTROL} inline-flex items-center justify-center gap-1.5 px-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+  `${TOOL} ${
     on
       ? "border-white/15 bg-white/10 text-white/90"
       : "border-white/[0.08] bg-white/[0.03] text-white/65 hover:text-white/90"
@@ -231,7 +237,7 @@ interface FiltersProps {
 function ResetFilters({ filters, clearFilters }: Pick<FiltersProps, "filters" | "clearFilters">) {
   if (activeTaskRowFilterCount(filters) === 0) return null;
   return (
-    <button type="button" onClick={clearFilters} className={toolButton(false)} title="Clear project, agent, priority, waiting and label filters">
+    <button type="button" onClick={clearFilters} className={headerAction} title="Clear project, agent, priority, waiting and label filters">
       <RotateCcw className="h-3.5 w-3.5" aria-hidden />
       Reset
     </button>
@@ -343,7 +349,7 @@ function ColumnsMenu({ view }: { view: BoardView }) {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={toolButton(open)}
+        className={headerAction}
       >
         <Columns3 className="h-3.5 w-3.5" aria-hidden />
         Columns
@@ -389,14 +395,14 @@ function ColumnsMenu({ view }: { view: BoardView }) {
             <button
               type="button"
               onClick={() => reset(view)}
-              className="min-h-11 rounded-lg px-3 text-body text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
+              className="min-h-11 rounded-lg px-3 text-body transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70 btn-raised btn-edged"
             >
               Reset
             </button>
             <button
               type="button"
               onClick={close}
-              className="min-h-11 rounded-lg bg-white/[0.08] px-4 text-body font-medium text-white/90 transition-colors hover:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
+              className="min-h-11 rounded-lg btn-raised btn-edged px-4 text-body font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
             >
               Done
             </button>

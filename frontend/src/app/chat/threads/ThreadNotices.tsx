@@ -15,10 +15,10 @@ import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStor
 const EMPTY: ThreadMeta[] = [];
 
 const ROW = "@container/notice mb-1 flex w-full min-w-0 basis-full items-center gap-2 border-b pb-1 text-caption";
-const LINK = "flex min-h-9 shrink-0 items-center gap-1 rounded-md px-2 font-medium hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300";
+const LINK = "flex min-h-9 shrink-0 items-center gap-1 rounded-md px-2 font-medium btn-raised btn-edged focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300";
 /** Taller than its line, so the negative margin keeps the row's height. Its tap
  *  area grows upwards only: Send is right below, and ending can't be undone. */
-const END = "relative -my-1 flex h-6 shrink-0 items-center whitespace-pre rounded-md border border-amber-300/30 bg-amber-300/10 px-2 font-medium after:absolute after:inset-x-0 after:-top-2 after:bottom-0 after:content-[''] hover:bg-amber-300/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200";
+const END = "relative -my-1 flex h-6 shrink-0 items-center whitespace-pre rounded-md border btn-raised btn-warn px-2 font-medium after:absolute after:inset-x-0 after:-top-2 after:bottom-0 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200";
 
 export function ThreadNotices({ botId, userId, threadId }: {
   botId: string;
@@ -73,7 +73,7 @@ export function ThreadNotices({ botId, userId, threadId }: {
         sessionId={parent?.status === "active" ? null : thread.forkedFrom.sessionId}
         messageId={thread.forkedFrom.atMessageId}
         title="Open the conversation at the message this fork started from"
-        className={`${LINK} text-violet-100`}>
+        className={LINK}>
         View original
       </SessionBackLink>
     </div>

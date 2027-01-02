@@ -14,7 +14,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
  * somewhere safe. Setup and Settings show the same one. Only the second press
  * locks the nightly backups, and any failure starts over from the download.
  */
-export function BackupKeyPanel({ status }: { status: BackupKeyStatus }) {
+export function BackupKeyPanel({ status, inSettings = false }: { status: BackupKeyStatus; inSettings?: boolean }) {
   const client = useQueryClient();
   const [downloaded, setDownloaded] = useState<{ downloadId: string; name: string } | null>(null);
   const [busy, setBusy] = useState<"download" | "confirm" | null>(null);
@@ -72,7 +72,11 @@ export function BackupKeyPanel({ status }: { status: BackupKeyStatus }) {
       {status.canDownload ? (
         <div className="space-y-3">
           {problem ? <Notice tone="error">{problem}</Notice> : null}
-          {downloaded ? (
+          {inSettings && downloaded && !confirmedAt ? (
+            <Notice tone="warning" live title="Step 2 of 2: Confirm before you leave">
+              Find <strong className="[overflow-wrap:anywhere]">{downloaded.name}</strong> where you saved it, separate from your backups. Then choose “I’ve saved it somewhere safe” below. Downloading alone doesn’t turn on encryption.
+            </Notice>
+          ) : downloaded ? (
             <p role="status" className="[overflow-wrap:anywhere]">
               Check that you can find <strong className="font-semibold text-white/90">{downloaded.name}</strong> where you saved it. Keep it separate from your backups.
               {confirmedAt ? null : " Then confirm it here."}

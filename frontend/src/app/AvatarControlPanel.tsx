@@ -286,7 +286,7 @@ export function SceneTab({
       {/* Reset */}
       <button
         onClick={() => onChange(defaultSceneSettings(modelPath))}
-        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-caption text-cyan-400/60 hover:text-cyan-400 hover:bg-white/[0.04] border border-dashed border-white/10 hover:border-cyan-400/30 transition"
+        className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-caption border btn-raised transition"
       >
         <RotateCcw className="h-3 w-3" /> Reset to Defaults
       </button>
@@ -839,7 +839,7 @@ export default function AvatarControlPanel({
                   <button
                     key={label}
                     onClick={run}
-                    className="flex items-center gap-2 rounded-lg border border-white/10 px-3 min-h-9 pointer-coarse:min-h-11 text-caption text-white/70 hover:bg-white/[0.05]"
+                    className="flex items-center gap-2 rounded-lg border btn-raised px-3 min-h-9 pointer-coarse:min-h-11 text-caption"
                   >
                     <RotateCcw className="h-3 w-3" /> {label}
                   </button>
@@ -924,7 +924,7 @@ export default function AvatarControlPanel({
                       setNewCamName("");
                     }}
                     disabled={!hasCameraView}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-caption font-medium border border-cyan-500/40 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-caption font-medium border btn-raised btn-lead disabled:opacity-40 disabled:cursor-not-allowed"
                     title="Save current view as a custom angle"
                   >
                     <Save className="h-3 w-3" /> Save
@@ -967,7 +967,7 @@ export default function AvatarControlPanel({
                 <button
                   onClick={() => void handleSnap()}
                   disabled={snapping || !onSnap}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-white/10 bg-white/5 text-caption text-white/70 hover:bg-white/10 hover:text-white transition disabled:opacity-40"
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border btn-raised text-caption transition disabled:opacity-40"
                 >
                   {snapping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Aperture className="h-3.5 w-3.5" />}
                   {snapping ? "Capturing…" : "Snap Photo"}
@@ -1028,7 +1028,7 @@ export default function AvatarControlPanel({
                         </button>
                       );
                       if (!savedClipNames?.has(name)) return pick;
-                      const icon = "shrink-0 inline-flex h-8 w-8 max-sm:h-11 max-sm:w-11 items-center justify-center rounded-lg border border-white/10 bg-black/30 text-white/50 hover:border-white/30 hover:text-white/90";
+                      const icon = "shrink-0 inline-flex h-8 w-8 max-sm:h-11 max-sm:w-11 items-center justify-center rounded-lg border btn-raised";
                       return (
                         <div key={name} className="flex items-center gap-1" data-saved-clip={name}>
                           {pick}
@@ -1038,7 +1038,7 @@ export default function AvatarControlPanel({
                             </button>
                           )}
                           {onDeleteSaved && (
-                            <button type="button" aria-label={`Delete ${name}`} title="Delete this animation" className={`${icon} hover:text-red-300`} onClick={() => onDeleteSaved(name)}>
+                            <button type="button" aria-label={`Delete ${name}`} title="Delete this animation" className={`${icon} btn-danger`} onClick={() => onDeleteSaved(name)}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
@@ -1105,7 +1105,7 @@ export default function AvatarControlPanel({
                 type="button"
                 onClick={() => void handleDeleteModel()}
                 disabled={deletingModel || availableModels.length <= 1}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-rose-400/20 bg-rose-500/8 text-caption text-rose-100/85 hover:bg-rose-500/14 transition disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border btn-raised btn-danger text-caption transition disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {deletingModel ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
                 {availableModels.length <= 1 ? "Keep at least one avatar" : deletingModel ? "Deleting Avatar…" : "Delete Avatar"}

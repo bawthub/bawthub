@@ -31,9 +31,9 @@ const LABEL = "text-caption font-semibold uppercase tracking-[0.14em] text-white
 const INPUT =
   "w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-label text-white/90 placeholder-white/25 focus-visible:border-cyan-300/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/40";
 const PRIMARY_BUTTON =
-  "inline-flex items-center gap-1.5 rounded-lg border border-cyan-300/40 bg-cyan-500/20 px-3 py-1.5 text-caption font-semibold text-cyan-100 transition hover:border-cyan-300/60 hover:bg-cyan-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex items-center gap-1.5 rounded-lg border btn-raised btn-lead px-3 py-1.5 text-caption font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40";
 const SECONDARY_BUTTON =
-  "inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-caption text-white/70 transition hover:border-white/30 hover:bg-white/[0.06] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
+  "inline-flex items-center gap-1.5 rounded-lg border btn-raised px-3 py-1.5 text-caption transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
 
 interface RawSession {
   id: string;

@@ -92,8 +92,9 @@ Two opt-out overlays join any row: `ops.yml` (unless `TENANT_OPS=0`) and
 
 `MODE=dev` appends `docker-compose.dev.yml` **after** the usual DB/voice overlays.
 Set absolute `DEV_SOURCE_DIR` in the manifest; it must contain llm-bawt
-`src/`, `pyproject.toml`, `uv.lock`, and `server.sh` on the Docker host.
-The images still provide runtime tools; source/metadata is mounted. The app's
+`src/`, `pyproject.toml`, `uv.lock`, `server.sh`, `alembic.ini` and
+`migrations/` on the Docker host. The images still provide runtime tools;
+source, metadata and database migrations are mounted. The app's
 named venv volume retains synchronized dependencies; the bridge uses its image
 venv so an image repin updates its curated bridge dependencies. `up` syncs the
 app lockfile before startup; the bridge image already has an editable install

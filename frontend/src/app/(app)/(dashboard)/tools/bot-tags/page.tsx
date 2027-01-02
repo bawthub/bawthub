@@ -255,7 +255,7 @@ export default function ToolsBotTagsPage() {
                       <span role="alertdialog" aria-label={`Delete ${tag.name}`} className="flex flex-wrap items-center justify-end gap-1">
                         <span className="text-label text-red-100">{inUse ? `Remove from ${tag.used_by.length} bot${tag.used_by.length === 1 ? "" : "s"} and delete?` : "Delete?"}</span>
                         <Button size="sm" variant="danger" autoFocus loading={busy === `delete:${tag.slug}`} disabled={busy !== null} onClick={() => void remove(tag)}>Delete</Button>
-                        <Button size="sm" variant="ghost" disabled={busy === `delete:${tag.slug}`} onClick={() => setDeleting(null)}>Cancel</Button>
+                        <Button size="sm" variant="secondary" disabled={busy === `delete:${tag.slug}`} onClick={() => setDeleting(null)}>Cancel</Button>
                       </span>
                     ))
                   ) : (
@@ -263,19 +263,19 @@ export default function ToolsBotTagsPage() {
                         <>
                           {/* Icon-only in the card layout; the words come back beside the bots column. */}
                           {tag.prompt_key && (
-                            <Button size="sm" variant="ghost" disabled={busy !== null} className="touch-target"
+                            <Button size="sm" variant="secondary" disabled={busy !== null} className="touch-target"
                               aria-label={`Instructions for ${tag.name}`} title={`Instructions for ${tag.name}`}
                               onClick={() => openDialog(tag.slug, "instructions")}>
                               <FileText className="h-3.5 w-3.5" /><span className="hidden @[64rem]:inline">Instructions</span>
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" disabled={busy !== null} className="touch-target"
+                          <Button size="sm" variant="secondary" disabled={busy !== null} className="touch-target"
                             aria-label={`Edit ${tag.name}`} title={`Edit ${tag.name}`}
                             onClick={() => openDialog(tag.slug, null)}>
                             <Pencil className="h-3.5 w-3.5" /><span className="hidden @[64rem]:inline">Edit</span>
                           </Button>
-                          <Button size="sm" variant="ghost" disabled={busy !== null} aria-label={`Delete ${tag.name}`} title={`Delete ${tag.name}`}
-                            className="touch-target text-white/45 hover:text-red-300"
+                          <Button size="sm" variant="danger" disabled={busy !== null} aria-label={`Delete ${tag.name}`} title={`Delete ${tag.name}`}
+                            className="touch-target"
                             onClick={() => setDeleting(tag.slug)}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>

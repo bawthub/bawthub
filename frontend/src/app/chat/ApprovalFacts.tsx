@@ -60,7 +60,7 @@ function CopyButton({ value }: { value: string }) {
           window.setTimeout(() => setCopied(false), 1200);
         }
       }}
-      className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-caption text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white/90"
+      className="inline-flex items-center gap-1 rounded-md border btn-raised px-2 py-1 text-caption transition-colors"
     >
       {copied ? <Check className="h-3 w-3" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
       {copied ? "Copied" : "Copy"}
@@ -119,7 +119,7 @@ function FactPopup({ fact }: { fact: ApprovalFact }) {
             href={fact.value}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-md border border-sky-400/30 px-2 py-1 text-caption text-sky-200/85 transition-colors hover:bg-sky-500/10 hover:text-sky-100"
+            className="inline-flex items-center gap-1 rounded-md border btn-raised btn-info px-2 py-1 text-caption transition-colors"
           >
             <ExternalLink className="h-3 w-3" aria-hidden /> Open
           </a>
@@ -206,7 +206,7 @@ function OperationDetail({ slug }: { slug: string }) {
       <div className="flex justify-end">
         <Link
           href="/ops/approvals"
-          className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-caption text-white/65 transition-colors hover:bg-white/[0.06] hover:text-white/90"
+          className="inline-flex items-center gap-1 rounded-md border btn-raised px-2 py-1 text-caption transition-colors"
         >
           <ExternalLink className="h-3 w-3" aria-hidden /> Governance
         </Link>

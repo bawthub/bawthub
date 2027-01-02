@@ -138,7 +138,7 @@ function EditorButtons({ fields, invalid = false, children }: {
       {children}
       <button type="button" onClick={discard} disabled={!dirty || state.saving} className={`${TOOL_BUTTON} disabled:opacity-40`}>Discard</button>
       <button type="button" onClick={() => void save()} disabled={!dirty || invalid || state.saving}
-        className={`${TOOL_BUTTON} border-emerald-300/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-40`}>
+        className={`${TOOL_BUTTON} btn-raised btn-go disabled:opacity-40`}>
         {state.saving ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <Save aria-hidden="true" className="h-3.5 w-3.5" />}Save
       </button>
     </div>

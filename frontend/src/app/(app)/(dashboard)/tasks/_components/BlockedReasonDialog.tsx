@@ -43,8 +43,8 @@ export function BlockedReasonDialog({ shortId, onClose, onSubmit }: {
         maxLength={BLOCKED_REASON_MAX} autoFocus placeholder="e.g. Approve the shared-DB migration, then ship."
         className="w-full rounded-xl border border-white/20 bg-white/5 p-3 text-reading text-white/90 placeholder:text-white/25 focus-visible:outline-2 focus-visible:outline-orange-300" />
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-white/80 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">Cancel</button>
-        <button type="submit" disabled={!trimmed} className="min-h-11 rounded-lg bg-orange-500/20 px-4 font-medium text-orange-100 hover:bg-orange-500/30 focus-visible:outline-2 focus-visible:outline-orange-300 disabled:cursor-not-allowed disabled:opacity-40">Mark blocked</button>
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 focus-visible:outline-2 focus-visible:outline-white btn-raised btn-edged">Cancel</button>
+        <button type="submit" disabled={!trimmed} className="min-h-11 rounded-lg btn-raised btn-edged btn-warn px-4 font-medium focus-visible:outline-2 focus-visible:outline-orange-300 disabled:cursor-not-allowed disabled:opacity-40">Mark blocked</button>
       </div>
     </form>
   </FormSheet>;
@@ -89,8 +89,8 @@ export function WaitingReasonDialog({ shortId, onClose, onSubmit }: {
         maxLength={WAITING_REASON_MAX} placeholder="e.g. claude-code-bridge restart"
         className="w-full rounded-xl border border-white/20 bg-white/5 p-3 text-reading text-white/90 placeholder:text-white/25 focus-visible:outline-2 focus-visible:outline-sky-300" />
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-white/80 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">Cancel</button>
-        <button type="submit" disabled={!waitingOn || !trimmed} className="min-h-11 rounded-lg bg-sky-500/20 px-4 font-medium text-sky-100 hover:bg-sky-500/30 focus-visible:outline-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">Mark waiting</button>
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 focus-visible:outline-2 focus-visible:outline-white btn-raised btn-edged">Cancel</button>
+        <button type="submit" disabled={!waitingOn || !trimmed} className="min-h-11 rounded-lg btn-raised btn-edged btn-info px-4 font-medium focus-visible:outline-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">Mark waiting</button>
       </div>
     </form>
   </FormSheet>;

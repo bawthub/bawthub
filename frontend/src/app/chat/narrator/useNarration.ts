@@ -6,7 +6,7 @@ import { isAppNarrator } from "./narratorLine";
 import { placeNarration } from "./placeNarration";
 
 /** The transcript with Narrator's words placed, the line being said included.
- *  `afterCaller` is that line while it answers words that aren't in the chat. */
+ *  `afterCaller` are the lines that answer words that aren't in the chat. */
 export function useNarration(bot: string, viewer: string, { all, rows, inFlight, hasMoreNewer }: {
   /** Every loaded message, the ones inside replies included. */
   all: readonly Message[];
@@ -14,26 +14,37 @@ export function useNarration(bot: string, viewer: string, { all, rows, inFlight,
   inFlight: ReadonlySet<string>;
   hasMoreNewer: boolean;
 }) {
-  const { line, afterCaller } = useLiveNarration(bot, all);
-  const live = afterCaller || hasMoreNewer ? null : line;
+  const { inChat, afterCaller } = useLiveNarration(bot, all);
+  const live = hasMoreNewer ? NO_LINES : inChat;
   const placed = useMemo(() => placeNarration(rows, { loaded: all, inFlight, viewer, live }), [rows, all, inFlight, viewer, live]);
   // Narrator lights its own words in its bubble, so no reply's are lit.
   const narrating = useVoiceCallControls((s) => !!s.voiceLine && !s.voiceLine.over);
-  return { ...placed, narrating, afterCaller: live ? null : line };
+  return { ...placed, narrating, afterCaller: hasMoreNewer ? [...inChat, ...afterCaller].slice(-1) : afterCaller };
 }
 
-/** The line Narrator is saying, until the chat has it, and whether it answers
- *  words of the caller's that aren't in the chat yet. Its own words are left
- *  out: only the bubble follows those. */
-export function useLiveNarration(bot: string, messages: readonly Message[]): { line: Message | null; afterCaller: boolean } {
-  const id = useVoiceCallControls((s) => (s.voiceLine?.bot === bot && s.voiceLine.text ? s.voiceLine.id : null));
-  const tells = useVoiceCallControls((s) => s.voiceLine?.tells);
-  const at = useVoiceCallControls((s) => s.voiceLine?.at);
-  const afterCaller = useVoiceCallControls((s) => s.heardItems.some(({ item }) => s.voiceLine?.answers.includes(item)));
-  const saved = !!id && messages.some((message) => message.id === id);
-  return useMemo(() => ({
-    line: id && !saved ? { id, role: "assistant" as const, content: "", timestamp: at, ...(tells ? { tellsMessageId: tells } : {}),
-      ...(isAppNarrator(id) ? { author: canonicalMessageAuthor("system", "narrator") } : {}) } : null,
-    afterCaller,
-  }), [id, saved, at, tells, afterCaller]);
+const NO_LINES: Message[] = [];
+
+/** What Narrator said and the chat doesn't have yet, oldest first: the lines that
+ *  go in the chat, and those that answer words of the caller's that aren't in it
+ *  yet. */
+export function useLiveNarration(bot: string, messages: readonly Message[]): { inChat: Message[]; afterCaller: Message[] } {
+  // A window that only watches the call gets a new copy with every word, so these
+  // compare by value. The words being said change with each one, and are left out.
+  const lines = useVoiceCallControls((s) => JSON.stringify([...s.saidLines, ...(s.voiceLine?.text ? [{ ...s.voiceLine, text: "" }] : [])]
+    .filter((line) => line.bot === bot)
+    .map(({ id, tells, at, text, answers }): WaitingLine => ({ id, tells, at, text, unsent: s.heardItems.some(({ item }) => answers.includes(item)) }))));
+  return useMemo(() => {
+    const waiting = (JSON.parse(lines) as WaitingLine[]).filter((line) => !messages.some(({ id }) => id === line.id));
+    if (!waiting.length) return NOTHING;
+    const shown = (unsent: boolean) => waiting.filter((line) => line.unsent === unsent).map(({ id, tells, at, text }): Message => ({
+      id, role: "assistant", content: text, timestamp: at, interruptContentOffset: Infinity,
+      ...(tells ? { tellsMessageId: tells } : {}),
+      ...(isAppNarrator(id) ? { author: canonicalMessageAuthor("system", "narrator") } : {}),
+    }));
+    return { inChat: shown(false), afterCaller: shown(true) };
+  }, [messages, lines]);
 }
+
+interface WaitingLine { id: string; tells?: string; at: number; text: string; unsent: boolean }
+
+const NOTHING = { inChat: NO_LINES, afterCaller: NO_LINES };

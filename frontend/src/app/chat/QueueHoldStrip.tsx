@@ -67,7 +67,7 @@ export function QueueHoldStripView({ hold, pending, confirming, onResume, onCanc
           type="button"
           onClick={onCancelAll}
           disabled={busy}
-          className={`${BUTTON} ${confirming ? "bg-red-500/25 text-red-100" : "text-amber-100/70"} hover:bg-red-500/20 hover:text-red-100 focus-visible:ring-red-300/70`}
+          className={`${BUTTON} ${confirming ? "btn-raised btn-edged btn-danger" : ""} focus-visible:ring-red-300/70`}
           title="Drop every held message; each sending bot is told"
         >
           <X aria-hidden="true" className="h-3 w-3" />

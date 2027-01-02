@@ -162,7 +162,7 @@ export default function PersonaSwitcher({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white"
+              className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border btn-raised transition"
               aria-label="Close"
               title="Close (Esc)"
             >
@@ -182,7 +182,7 @@ export default function PersonaSwitcher({
                   type="button"
                   onClick={() => void resetSession()}
                   disabled={resetting}
-                  className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/40 px-2.5 py-1 text-caption font-medium transition hover:bg-amber-500/20 disabled:opacity-50"
+                  className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border btn-raised btn-warn px-2.5 py-1 text-caption font-medium transition disabled:opacity-50"
                 >
                   {resetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
                   Reset now
@@ -261,7 +261,7 @@ export default function PersonaSwitcher({
                             type="button"
                             onClick={() => void deletePersona(persona.id)}
                             disabled={deletingId === persona.id}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-400/40 px-2 py-1 text-caption text-red-200 transition hover:bg-red-500/15 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-lg border btn-raised btn-danger px-2 py-1 text-caption transition disabled:opacity-50"
                           >
                             {deletingId === persona.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
                             Delete

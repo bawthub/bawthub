@@ -421,3 +421,25 @@ test("empty history with an empty store keeps the full turn-log backlog", async 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a merge keeps every loaded message, however many a page brought", async () => {
+  const at = 1_790_000_000;
+  // Twelve rows, two past the limit: a prompt whose reply Narrator told in eleven lines.
+  const page: Message[] = Array.from({ length: 12 }, (_, n) => ({
+    id: n ? `lv-${n}` : "prompt", role: n ? "assistant" as const : "user" as const, content: `row ${n}`, timestamp: at + n,
+  }));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ turns: [
+    { id: "turn-older", trigger_message_id: "older", user_prompt: "older prompt", response_preview: "older", created_at: new Date((at - 60) * 1000).toISOString(), ended_at: new Date((at - 50) * 1000).toISOString() },
+    { id: "turn-newer", trigger_message_id: "newer", user_prompt: "newer prompt", response_preview: "newer", created_at: new Date((at + 60) * 1000).toISOString(), ended_at: new Date((at + 70) * 1000).toISOString() },
+  ] });
+  try {
+    const { mappedMessages } = await backfillFromTurnLogs({
+      selectedBot: "snark", selectedUser: "operator", usedUserFilter: true, mappedMessages: page.map((m) => ({ ...m })),
+      nextHasMore: false, nextOldestTimestamp: null, synthesizeMissingMessages: true,
+    });
+    assert.deepEqual(mappedMessages.slice(0, 12).map((m) => m.id), page.map((m) => m.id));
+    assert.ok(mappedMessages.some((m) => m.content === "newer prompt"));
+    assert.ok(!mappedMessages.some((m) => m.content === "older prompt"));
+  } finally { globalThis.fetch = originalFetch; }
+});

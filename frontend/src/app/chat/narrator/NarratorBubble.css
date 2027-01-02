@@ -1,4 +1,4 @@
-/* TASK-4696: Narrator's words under the reply they tell. One look for every bot,
+/* TASK-4696: Narrator's words in the reply they tell. One look for every bot,
    so it never reads as the bot's own bubble. */
 .narrator-bubble {
   box-sizing: border-box;
@@ -24,6 +24,15 @@
 .narrator-label small { font-size: max(var(--text-caption), 14px); font-weight: 500; }
 .narrator-label small::before { content: "·"; margin-right: 8px; }
 [data-narrator="speaking"] .narrator-label { color: #8af5d6; }
+
+/* TASK-4865: the last lines, the newest at the bottom, whatever came before them. */
+.narrator-words { --shown: 3; display: flex; flex-direction: column; justify-content: flex-end; max-height: calc(var(--shown) * 1lh); overflow: hidden; }
+.narrator-words[data-open] { max-height: none; }
+.narrator-words > div { flex: none; }
+/* A full-size tap target in the label's own height. */
+.narrator-more { display: inline-flex; align-items: center; min-height: 44px; margin: -11px -8px -11px auto; padding: 0 8px; border-radius: 8px; color: #b9edff; font-size: max(var(--text-caption), 14px); font-weight: 600; }
+.narrator-more:hover { text-decoration: underline; }
+.narrator-more:focus-visible { outline: 2px solid #67e8f9; outline-offset: -4px; }
 
 .narrator-now { border-radius: 5px; background: rgba(0, 0, 0, 0.25); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .narrator-word { color: #fde047; }

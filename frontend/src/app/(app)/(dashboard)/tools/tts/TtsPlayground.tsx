@@ -342,7 +342,7 @@ export default function TtsPlayground({
                     setText(sample.text);
                     setGenerationError(null);
                   }}
-                  className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-3 text-caption text-white/62 transition hover:border-white/18 hover:bg-white/9 hover:text-white/85 focus:outline-none focus:ring-2 focus:ring-cyan-400/35"
+                  className="min-h-11 rounded-lg border btn-raised px-3 text-caption transition focus:outline-none focus:ring-2 focus:ring-cyan-400/35"
                 >
                   {sample.label}
                 </button>
@@ -363,7 +363,7 @@ export default function TtsPlayground({
               type="button"
               onClick={() => void loadVoices()}
               disabled={voicesLoading}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 text-caption text-white/55 transition hover:bg-white/9 hover:text-white/80 focus:outline-none focus:ring-2 focus:ring-cyan-400/35 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised px-3 text-caption transition focus:outline-none focus:ring-2 focus:ring-cyan-400/35 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${voicesLoading ? "animate-spin" : ""}`} />
               Refresh
@@ -557,7 +557,7 @@ export default function TtsPlayground({
               <button
                 type="button"
                 onClick={cancelGeneration}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/14 bg-white/7 px-4 text-body font-medium text-white/78 transition hover:bg-white/12 focus:outline-none focus:ring-2 focus:ring-white/25"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border btn-raised px-4 text-body font-medium transition focus:outline-none focus:ring-2 focus:ring-white/25"
               >
                 <Square className="h-4 w-4" />
                 Cancel
@@ -567,7 +567,7 @@ export default function TtsPlayground({
                 type="button"
                 onClick={() => void generate()}
                 disabled={!canGenerate}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-cyan-200/35 bg-cyan-400/16 px-4 text-body font-semibold text-cyan-50 shadow-[0_8px_28px_rgba(6,182,212,0.12)] transition hover:bg-cyan-400/23 focus:outline-none focus:ring-2 focus:ring-cyan-300/35 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border btn-raised btn-lead px-4 text-body font-semibold shadow-[0_8px_28px_rgba(6,182,212,0.12)] transition focus:outline-none focus:ring-2 focus:ring-cyan-300/35 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {audio ? <WandSparkles className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
                 {audio ? "Generate again" : "Generate & play"}
@@ -582,8 +582,8 @@ export default function TtsPlayground({
               }}
               className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 text-body font-medium transition focus:outline-none focus:ring-2 focus:ring-emerald-300/30 ${
                 audio
-                  ? "border-emerald-300/30 bg-emerald-400/12 text-emerald-50 hover:bg-emerald-400/20"
-                  : "cursor-not-allowed border-white/8 bg-white/4 text-white/25"
+                  ? "btn-raised btn-go"
+                  : "cursor-not-allowed btn-raised"
               }`}
             >
               <Download className="h-4 w-4" />

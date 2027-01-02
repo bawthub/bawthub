@@ -105,7 +105,7 @@ export default function JsonTree({
             <button
               type="button"
               onClick={() => setTreeCollapsed(false)}
-              className={`rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-caption font-medium text-white/45 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white/70 ${header ? "max-sm:min-h-8" : ""}`}
+              className={`rounded border btn-raised px-2 py-0.5 text-caption font-medium transition-colors ${header ? "max-sm:min-h-8" : ""}`}
             >
               Expand all
             </button>

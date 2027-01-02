@@ -39,8 +39,8 @@ type Voice = TtsVoice<MoshiVoiceConfig>;
 const SAMPLE_TEXT = "Morning! I had a look at the calendar, and you've got a pretty clear day.";
 const COLORS = ["#7dd3fc", "#c4b5fd", "#fdba74"];
 const btn = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-body font-medium disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
-const flat = `${btn} text-white/75 hover:bg-white/10 hover:text-white`;
 const soft = `${btn} bg-white/5 text-white/85 hover:bg-white/10`;
+const raised = `${btn} btn-raised btn-edged`;
 const primary = `${btn} bg-emerald-700 text-white hover:bg-emerald-600`;
 
 type Dialog =
@@ -296,11 +296,11 @@ export default function VoiceMixerPage() {
   return (
     <ToolsPageShell className="@container/mixer" header={
       <header className="flex items-center gap-3">
-        <button type="button" className={flat} onClick={() => navigate("/voice/voices")}>
+        <button type="button" className={raised} onClick={() => navigate("/voice/voices")}>
           <ArrowLeft className="h-4 w-4" /> Voices
         </button>
         <h1 className="border-l border-white/15 pl-4 text-xl font-semibold text-white">Voice mixer</h1>
-        <button type="button" className={`${soft} ml-auto @min-[790px]/mixer:hidden`} aria-expanded={libraryOpen}
+        <button type="button" className={`${raised} ml-auto @min-[790px]/mixer:hidden`} aria-expanded={libraryOpen}
           aria-controls="mix-library" onClick={() => setLibraryOpen((o) => !o)}>My mixes</button>
       </header>
     }>
@@ -358,7 +358,7 @@ export default function VoiceMixerPage() {
             <div className="@container/preview rounded-xl border border-white/10 bg-slate-950/60 p-3 @min-[520px]/mixer:p-4">
               <div className="flex items-center justify-between">
                 <label htmlFor="mix-text" className="text-body font-semibold text-white">Preview text</label>
-                <button type="button" className={`${flat} px-1 text-caption text-sky-200`} disabled={text === SAMPLE_TEXT}
+                <button type="button" className={`${raised} px-1 text-caption`} disabled={text === SAMPLE_TEXT}
                   onClick={() => { player.stop(); setText(SAMPLE_TEXT); }}>Use sample</button>
               </div>
               <textarea id="mix-text" rows={3} value={text} maxLength={400} placeholder="Type what you want to hear…"
@@ -397,7 +397,7 @@ export default function VoiceMixerPage() {
 
             <div className="flex items-center justify-between pb-1 pt-3">
               <h2 className="text-base font-semibold text-white">Moshi voices</h2>
-              {triple && <button type="button" className={`${flat} text-sky-200`} onClick={() => setShares(evenShares(3))}>Even split</button>}
+              {triple && <button type="button" className={raised} onClick={() => setShares(evenShares(3))}>Even split</button>}
             </div>
             {draft.parts.map((p, i) => {
               const solo = player.playingKey === `solo:${p.voiceId}` || player.loadingKey === `solo:${p.voiceId}`;
@@ -422,7 +422,7 @@ export default function VoiceMixerPage() {
                     {player.loadingKey === `solo:${p.voiceId}` ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : solo ? <Square className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
                   </button>
                   {triple
-                    ? <button type="button" aria-label={`Remove ${name}`} onClick={() => removeSlot(i)} className={`${flat} w-11 px-0`}><X className="h-4 w-4" /></button>
+                    ? <button type="button" aria-label={`Remove ${name}`} onClick={() => removeSlot(i)} className={`${raised} w-11 px-0`}><X className="h-4 w-4" /></button>
                     : <span />}
                 </div>
               );
@@ -437,7 +437,7 @@ export default function VoiceMixerPage() {
                 </div>
               )}
               {!triple && sources.length > 2 && (
-                <button type="button" className={`${flat} text-caption text-sky-200`} onClick={() => setDialog({ kind: "pick", slot: draft.parts.length })}>
+                <button type="button" className={`${raised} text-caption`} onClick={() => setDialog({ kind: "pick", slot: draft.parts.length })}>
                   <Plus className="h-4 w-4" /> Third voice
                 </button>
               )}
@@ -445,8 +445,8 @@ export default function VoiceMixerPage() {
 
             <div className="sticky bottom-0 -mx-4 grid grid-cols-[1fr_auto_auto] items-center gap-1 rounded-b-2xl border-t border-white/10 bg-slate-900/95 px-3 py-2.5 backdrop-blur @min-[520px]/mixer:flex @min-[790px]/mixer:-mx-6 @min-[790px]/mixer:px-5">
               <small role="status" className="col-span-full min-h-5 break-words text-caption text-white/60 @min-[520px]/mixer:flex-1">{hint}</small>
-              <button type="button" className={`${flat} justify-self-start`} disabled={!draft.id || busy} onClick={() => setDialog({ kind: "saveAs" })}>Save as…</button>
-              <button type="button" className={flat} disabled={!dirty || busy} onClick={() => base && load(base)}>Discard</button>
+              <button type="button" className={`${raised} justify-self-start`} disabled={!draft.id || busy} onClick={() => setDialog({ kind: "saveAs" })}>Save as…</button>
+              <button type="button" className={raised} disabled={!dirty || busy} onClick={() => base && load(base)}>Discard</button>
               <button type="button" className={`${primary} min-w-20`} disabled={busy || (!dirty && !!draft.id)} onClick={() => void save()}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : renamed ? "Save new" : "Save"}
               </button>
@@ -464,7 +464,7 @@ export default function VoiceMixerPage() {
         <SmallDialog title={dialog.title} onClose={() => setDialog(null)}>
           <p className="my-3 break-words text-body text-white/75">{dialog.message}</p>
           <div className="flex justify-end gap-2">
-            <button type="button" className={soft} onClick={() => setDialog(null)}>Cancel</button>
+            <button type="button" className={raised} onClick={() => setDialog(null)}>Cancel</button>
             <button type="button" className={`${btn} bg-rose-800 text-rose-100 hover:bg-rose-700`} onClick={() => { setDialog(null); dialog.run(); }}>{dialog.label}</button>
           </div>
         </SmallDialog>
@@ -482,7 +482,7 @@ function SmallDialog({ title, onClose, children }: { title: string; onClose: () 
     <PopupShell onClose={onClose} label={title} panelClassName="!bg-slate-800 w-[min(420px,95vw)] rounded-2xl p-4">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold text-white">{title}</h2>
-        <button type="button" aria-label="Close" onClick={onClose} className={`${flat} w-11 px-0`}><X className="h-4 w-4" /></button>
+        <button type="button" aria-label="Close" onClick={onClose} className={`${raised} w-11 px-0`}><X className="h-4 w-4" /></button>
       </div>
       {children}
     </PopupShell>
@@ -505,7 +505,7 @@ function SaveAsDialog({ initial, error, busy, onClose, onSave }: { initial: stri
         className="min-h-11 w-full rounded-lg border border-white/15 bg-slate-950 px-3 text-base font-semibold text-white" />
       {error && <p role="status" className="mt-2 text-caption text-amber-200">{error}</p>}
       <div className="mt-3 flex justify-end gap-2">
-        <button type="button" className={soft} onClick={onClose}>Cancel</button>
+        <button type="button" className={raised} onClick={onClose}>Cancel</button>
         <button type="button" className={primary} disabled={busy} onClick={() => onSave(name)}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </SmallDialog>

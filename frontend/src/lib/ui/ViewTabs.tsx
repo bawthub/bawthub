@@ -200,9 +200,9 @@ export function ViewTabs<K extends string>({ label, idBase, items, value, onChan
 }
 
 /** The panel the active view renders into. */
-export function ViewTabPanel({ idBase, value, children }: { idBase: string; value: string; children: ReactNode }) {
+export function ViewTabPanel({ idBase, value, className = "min-w-0", children }: { idBase: string; value: string; className?: string; children: ReactNode }) {
   return (
-    <div role="tabpanel" id={viewPanelId(idBase)} aria-labelledby={viewTabId(idBase, value)} className="min-w-0">
+    <div role="tabpanel" id={viewPanelId(idBase)} aria-labelledby={viewTabId(idBase, value)} className={className}>
       {children}
     </div>
   );

@@ -111,7 +111,7 @@ def report(needs: dict, logs: dict[str, str], env: dict) -> tuple[str, str, list
     run = f"{server}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
     section = (
         f"{START}\n## Tests\n\n{verdict} on this version: {numbers}. "
-        f"[See the results]({run}).\n{END}"
+        f"[See the results]({run}). {source}\n{END}"
     )
     notices.append(f"::notice title=Not run here::{NOT_RUN.split(': ', 1)[1]}")
     return summary, section, notices

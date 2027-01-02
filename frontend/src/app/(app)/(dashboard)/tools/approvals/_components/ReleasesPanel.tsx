@@ -206,9 +206,9 @@ export default function ReleasesPanel({ now, stale = false, onToolbar }: {
       <div className="flex flex-wrap items-center gap-3 text-body text-white/70">
         <span>{total === null ? "Release total unavailable" : `${Math.min(offset + 1, total)}–${Math.min(offset + releases.length, total)} of ${total} releases`}</span>
         <button type="button" onClick={() => { choose(null); setOffset(Math.max(0, offset - RELEASE_PAGE_SIZE)); }} disabled={loading || offset === 0}
-          className="min-h-11 rounded-lg border border-white/15 px-3 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+          className="min-h-11 rounded-lg border btn-raised px-3 focus-visible:outline-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
         <button type="button" onClick={() => { choose(null); setOffset(offset + RELEASE_PAGE_SIZE); }} disabled={loading || total === null || offset + releases.length >= total}
-          className="min-h-11 rounded-lg border border-white/15 px-3 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
+          className="min-h-11 rounded-lg border btn-raised px-3 focus-visible:outline-2 focus-visible:outline-sky-300 disabled:cursor-not-allowed disabled:opacity-40">Next</button>
       </div>
     </section>
   );

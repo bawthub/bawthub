@@ -173,8 +173,8 @@ export function FirstBotPanel({ draft, onChange, connectionIssue, onFixConnectio
           </p>
         )}
         {draft.endpointId !== null && connectionIssue && <Notice tone="warning" live action={<>
-            <button type="button" onClick={onFixConnection} className="min-h-11 rounded-lg border border-white/20 px-3">Fix connection</button>
-            <button type="button" onClick={onRecheck} className="min-h-11 rounded-lg border border-white/20 px-3">Check again</button>
+            <button type="button" onClick={onFixConnection} className="min-h-11 rounded-lg border btn-raised px-3">Fix connection</button>
+            <button type="button" onClick={onRecheck} className="min-h-11 rounded-lg border btn-raised px-3">Check again</button>
           </>}>
           <p>{connectionIssue}</p>
           <p>Your bot details are kept. Reconnect the provider or choose another model.</p>

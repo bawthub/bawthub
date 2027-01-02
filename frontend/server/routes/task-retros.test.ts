@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { setRequestUser } from "../lib/identity/requestUser";
 import { createTaskRetroRoutes } from "./task-retros";
-import { usageTimeline } from "../../src/lib/usageTimeline";
+import { timeSlots, usageTimeline } from "../../src/lib/usageTimeline";
 import { retroProcess, summarizeRetro, type TaskRetro } from "../../src/lib/taskRetro";
 
 const fixture: TaskRetro = { ...summarizeRetro([], 0, 0, new Map(), null),
@@ -19,8 +19,10 @@ function appFor(user: string | null, calls: unknown[]) {
   app.route("/", createTaskRetroRoutes({
     loadTaskRetro: async (...args) => { calls.push(args); return fixture; },
     loadWeeklyRetro: async (...args) => {
-      calls.push(args); return { ...summarizeRetro([], 0, 0, new Map(), null),
-        start: args[0], end: args[1], timeline: usageTimeline([], args[0], args[1], "UTC"), warnings: [], tasks: [], unattributed: fixture.totals, spend: [], deletedBots: [] };
+      calls.push(args);
+      const timeline = usageTimeline([], timeSlots(args[0], args[1], "UTC"));
+      return { ...summarizeRetro([], 0, 0, new Map(), null),
+        start: args[0], end: args[1], timeline, usage: timeline, botTokens: {}, warnings: [], tasks: [], unattributed: fixture.totals, spend: [], deletedBots: [] };
     },
   }));
   return app;

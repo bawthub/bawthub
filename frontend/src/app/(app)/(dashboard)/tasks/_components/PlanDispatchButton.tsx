@@ -71,7 +71,7 @@ export default function PlanDispatchButton({
           }
         }}
         disabled={!selectedUser || dispatching || sent || disabled}
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/15 px-3 text-caption font-semibold text-violet-200 transition-all hover:bg-violet-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300/60 disabled:opacity-30 disabled:cursor-not-allowed"
+        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border btn-raised btn-violet px-3 text-caption font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300/60 disabled:opacity-30 disabled:cursor-not-allowed"
         title={!selectedUser ? "Select a user first" : "Shift+click to dispatch without note"}
       >
         {dispatching ? (

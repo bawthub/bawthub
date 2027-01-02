@@ -178,7 +178,7 @@ function PageSaveBar({ children }: { children: ReactNode }) {
               <span className="truncate">{saving ? "Saving…" : blocked || "Unsaved changes"}</span>
               {failed && <span role="alert" className="truncate text-caption text-red-300">{failed}</span>}
             </span>
-            <Button variant="ghost" className="min-h-11" disabled={saving} onClick={() => discard(true)}>Discard</Button>
+            <Button variant="secondary" className="min-h-11" disabled={saving} onClick={() => discard(true)}>Discard</Button>
             <Button variant="primary" className="min-h-11" disabled={saving || !!blocked} onClick={() => void save()}>Save</Button>
           </div>
         </div>

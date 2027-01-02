@@ -116,7 +116,7 @@ function TokenForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () =
         <Button type="submit" variant="primary" disabled={busy || !value.trim()}>
           {busy ? <><Loader2 className="h-4 w-4 animate-spin" /> Checking with Hugging Face…</> : "Check and turn on cloning"}
         </Button>
-        {onCancel && <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button>}
+        {onCancel && <Button type="button" variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>}
       </div>
     </form>
   );
@@ -195,13 +195,13 @@ function TokenActions({ onReplace, onRemoved }: { onReplace: () => void; onRemov
           <p>Remove the token? Pocket goes back to its built-in voices only, and you can&apos;t copy new voices until you turn cloning on again.</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Remove token</Button>
-            <Button type="button" variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>Keep it</Button>
+            <Button type="button" variant="secondary" onClick={() => setConfirming(false)} disabled={busy}>Keep it</Button>
           </div>
         </>
       ) : (
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="secondary" onClick={onReplace}>Replace token</Button>
-          <Button type="button" variant="ghost" onClick={() => setConfirming(true)}>Remove token</Button>
+          <Button type="button" variant="secondary" onClick={() => setConfirming(true)}>Remove token</Button>
         </div>
       )}
       {error && <p role="alert" className="text-body text-rose-200">{error}</p>}

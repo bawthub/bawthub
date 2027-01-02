@@ -112,6 +112,24 @@ test("shared viewer prefers the full-size image and supports a composer object U
   }
 });
 
+test("an opened chat picture swaps to the full-size one; a slide of unknown size waits for zoom (TASK-5127)", async (t) => {
+  const { default: ImageLightbox } = await import("@/app/chat/ImageLightbox");
+  const { createRoot } = await import("react-dom/client");
+  Object.defineProperty(browser.HTMLImageElement.prototype, "decode", { configurable: true, value: async () => {} });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  t.after(async () => { await act(async () => root.unmount()); host.remove(); });
+  const urls = { thumb: "/a/thumb", preview: "/a/preview", original: "/a", full: "/a/full" };
+  const image = { assetId: "a", kind: "image" as const, mimeType: "image/webp", urls };
+  const shown = () => dialog()?.querySelector("img")?.getAttribute("src");
+  await act(async () => root.render(<ImageLightbox attachments={[image]} onClose={() => {}} />));
+  assert.equal(shown(), "/a/preview");
+  assert.equal(originalLink()?.getAttribute("href"), "/a/full");
+  await act(async () => root.render(<ImageLightbox attachments={[{ ...image, width: 723, height: 1568 }]} onClose={() => {}} />));
+  assert.equal(shown(), "/a/full");
+  assert.equal(dialog()?.querySelector("img")?.getAttribute("width"), "723", "the same box as before the swap");
+});
+
 const click = (button: HTMLButtonElement | undefined | null) => act(async () => { assert.ok(button); button.click(); });
 const editorButton = (host: HTMLElement, i = 0) => host.querySelectorAll<HTMLButtonElement>('li button[aria-label^="Edit attachment"]')[i];
 const action = (name: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === name);

@@ -206,6 +206,8 @@ const WRITES: readonly (readonly [pattern: RegExp, allowed: readonly string[]])[
   // Decisions a person makes, or an admin.
   [/ \/api\/chat\/approvals\/:id\/resolve$/, ["member", "admin"]],
   [/ \/api\/playground\/:id\/approve$/, ["member", "admin"]],
+  // Deleting an account: only the person themselves.
+  [/^POST \/api\/account\/deletion$/, ["member", "admin"]],
   [/ \/api\/computer-access\/dismiss$/, ["member", "admin"]],
   // Their own phone's test; a bot can't say it passed.
   [/ \/api\/system\/away\/check$/, ["member", "admin"]],
@@ -219,6 +221,8 @@ const WRITES: readonly (readonly [pattern: RegExp, allowed: readonly string[]])[
   // The installation: its health checks (bots keep them too), files and names.
   [/ \/api\/system\/health\/checks/, ["admin", "bot", "acting bot"]],
   [/ \/api\/system\/freeze/, PEOPLE_AND_ACTING_BOTS],
+  // Anyone may add an avatar, as in chat; renaming or deleting one changes it for everybody.
+  [/^POST \/api\/avatar\/models$/, PEOPLE_AND_ACTING_BOTS],
   [/ \/api\/(avatar\/models|notifications\/apple-push)\b/, ["admin", "acting bot"]],
   // A person's own chat, preferences and looks.
   [/^POST \/api\/repos\/work\/refresh$/, PEOPLE_AND_ACTING_BOTS],

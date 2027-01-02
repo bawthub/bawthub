@@ -6,7 +6,7 @@ import { DeviceOauthFlow, HealthLine } from "@/app/providers/ProviderConnections
 import { providerDisplayName } from "@/app/models/modelProviders";
 import { formatTimeUntil as formatRenewal, isClaudeAccountId, vendorForAccount, type ProviderDescriptor, type ProviderHealthEntry } from "@/app/providers/useProviders";
 import { balanceWithheld, canSetManualBalance, reportsOwnBalance, type ProviderUsage, type UsageLimit } from "@/app/chat/useUsage";
-import { formatUsd } from "@/app/chat/usage/providerQuota";
+import { formatUsd } from "@/lib/format";
 import BalanceCostNotice from "@/app/chat/usage/BalanceCostNotice";
 import ProviderBalanceControl from "@/app/providers/ProviderBalanceControl";
 import { formatDuration } from "@/lib/dates";

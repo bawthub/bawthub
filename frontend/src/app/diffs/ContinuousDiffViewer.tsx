@@ -1,12 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronUp, FileStack, PanelLeftOpen, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, FileStack, PanelLeftOpen, SlidersHorizontal, X } from "lucide-react";
 import DiffDocumentSection from "./DiffDocumentSection";
 import DiffFileNavigator, { type DiffFileListActions } from "./DiffFileNavigator";
 import DiffViewMenu from "./DiffViewMenu";
 import { documentSignature, documentTotals, splitDiffPath, type DiffDocumentEntry } from "./document";
 import { createFetchLimiter } from "./fetchLimiter";
+import { diskKey } from "./fileTreeApi";
+import FolderCrumbs from "./FolderCrumbs";
+import FullFileViewer from "./FullFileViewer";
+import { repoFileSource } from "./fullFileSource";
+import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
+import { useDirectoryBrowser, type RepoPlace } from "./useDirectoryBrowser";
 import { useDiffDocumentNavigation } from "./useDiffDocumentNavigation";
 import { useDiffViewPrefs } from "./useDiffViewPrefs";
 import { useNearSections } from "./useNearSections";
@@ -41,8 +47,7 @@ export interface ContinuousDiffViewerProps {
   hideFilesButton?: boolean;
   leadingControl?: ReactNode;
   headerActions?: ReactNode;
-  /** A second row under the title for scope controls, e.g. a repo filter. */
-  toolbar?: ReactNode;
+  repoPicker?: ReactNode;
   /** Actions in the file list. They keep the list reachable with no files left. */
   fileActions?: DiffFileListActions;
   /** Open on the file list where it covers the document (no room for the rail). */
@@ -75,6 +80,13 @@ function useContainerSize(ref: RefObject<HTMLElement | null>) {
   return size;
 }
 
+/** How many of a file's folders its header has room for, and whether they need a line of their own. */
+function folderRoom(documentWidth: number) {
+  const below = documentWidth < SPLIT_MIN_DOCUMENT_WIDTH;
+  const keep = documentWidth < 368 ? 1 : documentWidth < 530 ? 2 : !below && documentWidth < 1020 ? 3 : Infinity;
+  return { below, keep };
+}
+
 const iconButton = "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-30 motion-reduce:transition-none";
 
 /** Keep the previous entries array while the rendered document is unchanged. */
@@ -100,7 +112,7 @@ export default function ContinuousDiffViewer({
   hideFilesButton = false,
   leadingControl,
   headerActions,
-  toolbar,
+  repoPicker,
   fileActions,
   startWithFiles = false,
   onActiveChange,
@@ -174,6 +186,39 @@ export default function ContinuousDiffViewer({
   }, [observe, registerSection]);
 
   const { jumpTo } = nav;
+  const browser = useDirectoryBrowser(entries, nav.activeId);
+  const { preview } = browser;
+  const { keep, below } = folderRoom(documentWidth);
+  const closeFiles = () => {
+    setFilesOpen(false);
+    // What opened the sheet may be gone or under a file by now: focus must not fall to the page.
+    requestAnimationFrame(() => { if (document.activeElement === document.body) scrollRef.current?.focus({ preventScroll: true }); });
+  };
+  const openFolder = (folder: RepoPlace) => {
+    browser.openFolder(folder);
+    if (railFits) setRailOpen(true);
+    else setFilesOpen(true);
+  };
+  // Sections are memoized: hand them one function that never changes.
+  const openFolderRef = useRef(openFolder);
+  useEffect(() => { openFolderRef.current = openFolder; });
+  const onOpenFolder = useCallback((folder: RepoPlace) => openFolderRef.current(folder), []);
+  const openFile = (file: RepoPlace) => {
+    setFilesOpen(false);
+    browser.openFile(file);
+  };
+  const closeFile = () => {
+    browser.closeFile();
+    requestAnimationFrame(() => scrollRef.current?.focus({ preventScroll: true }));
+  };
+  useOverlayEscape(preview != null, closeFile);
+
+  // The host asked for a changed file: the unchanged one on top makes way.
+  const [seenJump, setSeenJump] = useState(jumpRequest?.nonce);
+  if (seenJump !== jumpRequest?.nonce) {
+    setSeenJump(jumpRequest?.nonce);
+    browser.showChange();
+  }
   const lastJumpNonce = useRef<number | null>(null);
   useEffect(() => {
     if (!jumpRequest || jumpRequest.nonce === lastJumpNonce.current) return;
@@ -190,11 +235,15 @@ export default function ContinuousDiffViewer({
     setAnnouncement(`Changes updated — ${entries.length} file${entries.length === 1 ? "" : "s"}`);
   }, [entries.length]);
 
+  /** Reading on: the Directory tab goes along again. */
+  const resumeFollowing = () => browser.setBrowsing(false);
   const activeIndex = nav.activeId != null ? indexById.get(nav.activeId) ?? -1 : -1;
   const activeEntry = activeIndex >= 0 ? entries[activeIndex] : null;
   const selectFromNavigator = (id: string) => {
     setFilesOpen(false);
-    // Let the sheet unmount (and its focus trap restore focus) before jumping.
+    browser.showChange();
+    // Let the sheet unmount (and its focus trap restore focus) before jumping,
+    // and the document come out from under an open file.
     requestAnimationFrame(() => jumpTo(id));
   };
   const showFilesButton = !hideFilesButton && !showRail && (entries.length > 0 || !!fileActions);
@@ -265,96 +314,123 @@ export default function ContinuousDiffViewer({
           </button>
         )}
       </header>
-      {toolbar && (
-        <div inert={titleBarHidden} className={`relative z-20 flex shrink-0 items-center gap-2 overflow-hidden bg-slate-900 px-3 sm:px-4 ${titleBarHidden ? "h-0" : "border-b border-white/10 py-1"}`}>
-          {toolbar}
-        </div>
-      )}
 
       <div className="flex min-h-0 flex-1">
         {showRail && (
           <div className="min-h-0 shrink-0" style={{ width: RAIL_WIDTH }}>
             <DiffFileNavigator
               presentation="rail"
-              actions={fileActions}
+              repoPicker={repoPicker} actions={fileActions}
               entries={entries}
               activeId={nav.activeId}
-              onSelect={(id) => jumpTo(id)}
+              onSelect={selectFromNavigator}
+              browser={browser}
+              onOpenFolder={openFolder}
+              onOpenFile={openFile}
               onCollapse={() => setRailOpen(false)}
             />
           </div>
         )}
-        <div
-          ref={scrollRef}
-          tabIndex={-1}
-          aria-label={`${title} — diff document`}
-          className="diff-pinch-zoom relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain outline-none [overflow-anchor:none]"
-        >
-          {entries.length > 0 && (
-            <div ref={stickyRef} className="floating-glass-surface sticky top-0 z-20 flex min-h-11 items-center gap-1 rounded-b-lg border-b px-1">
-              <button type="button" onClick={() => nav.jumpRelative(-1)} disabled={activeIndex <= 0} aria-label="Previous file" className={iconButton}>
-                <ChevronUp aria-hidden className="h-5 w-5" />
-              </button>
-              {canOpenFiles ? (
-                <button type="button" onClick={() => setFilesOpen(true)}
-                  aria-label={activeEntry ? `Current file ${activeEntry.path}, ${activeIndex + 1} of ${entries.length}. Open file list` : "Open file list"}
-                  className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 hover:bg-white/[0.05]">
-                  <span className="shrink-0 text-caption tabular-nums text-white/55">{activeIndex + 1}/{entries.length}</span>
-                  <span className="min-w-0 truncate font-mono text-body font-semibold text-white/90">{activeEntry ? splitDiffPath(activeEntry.path).basename : ""}</span>
-                  {activeEntry && <span className="hidden min-w-0 truncate text-caption text-white/45 min-[400px]:inline">{activeEntry.repoLabel}</span>}
-                </button>
-              ) : (
-                <div aria-label={activeEntry ? `Current file ${activeEntry.path}, ${activeIndex + 1} of ${entries.length}` : undefined}
-                  className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2">
-                  <span className="shrink-0 text-caption tabular-nums text-white/55">{activeIndex + 1}/{entries.length}</span>
-                  <span className="min-w-0 truncate font-mono text-body font-semibold text-white/90">{activeEntry ? splitDiffPath(activeEntry.path).basename : ""}</span>
-                  {activeEntry && <span className="hidden min-w-0 truncate text-caption text-white/45 min-[400px]:inline">{activeEntry.repoLabel}</span>}
-                </div>
-              )}
-              <button type="button" onClick={() => nav.jumpRelative(1)} disabled={activeIndex < 0 || activeIndex >= entries.length - 1} aria-label="Next file" className={iconButton}>
-                <ChevronDown aria-hidden className="h-5 w-5" />
-              </button>
-            </div>
-          )}
-          <div ref={contentRef}>
-            {entries.length === 0 ? (
-              emptyState ?? <div className="px-4 py-12 text-center text-body text-white/50">No changed files in this scope</div>
-            ) : (
-              entries.map((entry, index) => (
-                <DiffDocumentSection
-                  key={entry.id}
-                  entry={entry}
-                  index={index}
-                  total={entries.length}
-                  onElement={onSectionElement}
-                  near={near.has(entry.id)}
-                  isJumpTarget={nav.jumpTargetId === entry.id}
-                  isActive={nav.activeId === entry.id}
-                  sideBySide={sideBySide}
-                  lineWrap={prefs.wrap}
-                  limiter={limiter}
-                />
-              ))
-            )}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            inert={preview != null}
+            onPointerDownCapture={resumeFollowing}
+            onWheelCapture={resumeFollowing}
+            onTouchStartCapture={resumeFollowing}
+            onKeyDownCapture={resumeFollowing}
+            tabIndex={-1}
+            aria-label={`${title} — diff document`}
+            className="diff-pinch-zoom relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain outline-none [overflow-anchor:none]"
+          >
             {entries.length > 0 && (
-              // Natural height: the document ends at its content. At the bottom
-              // the navigation treats the last file as active instead.
-              <div className="border-t border-white/10 px-4 py-6 text-center text-caption text-white/40">
-                End of {entries.length} changed file{entries.length === 1 ? "" : "s"}
+              <div ref={stickyRef} className="floating-glass-surface sticky top-0 z-20 flex min-h-11 items-center gap-1 rounded-b-lg border-b px-1">
+                <button type="button" onClick={() => nav.jumpRelative(-1)} disabled={activeIndex <= 0} aria-label="Previous file" className={iconButton}>
+                  <ChevronUp aria-hidden className="h-5 w-5" />
+                </button>
+                {canOpenFiles ? (
+                  <button type="button" onClick={() => setFilesOpen(true)}
+                    aria-label={activeEntry ? `Current file ${activeEntry.path}, ${activeIndex + 1} of ${entries.length}. Open file list` : "Open file list"}
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 hover:bg-white/[0.05]">
+                    <span className="shrink-0 text-caption tabular-nums text-white/55">{activeIndex + 1}/{entries.length}</span>
+                    <span className="min-w-0 truncate font-mono text-body font-semibold text-white/90">{activeEntry ? splitDiffPath(activeEntry.path).basename : ""}</span>
+                    {activeEntry && <span className="hidden min-w-0 truncate text-caption text-white/45 min-[400px]:inline">{activeEntry.repoLabel}</span>}
+                  </button>
+                ) : (
+                  <div aria-label={activeEntry ? `Current file ${activeEntry.path}, ${activeIndex + 1} of ${entries.length}` : undefined}
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2">
+                    <span className="shrink-0 text-caption tabular-nums text-white/55">{activeIndex + 1}/{entries.length}</span>
+                    <span className="min-w-0 truncate font-mono text-body font-semibold text-white/90">{activeEntry ? splitDiffPath(activeEntry.path).basename : ""}</span>
+                    {activeEntry && <span className="hidden min-w-0 truncate text-caption text-white/45 min-[400px]:inline">{activeEntry.repoLabel}</span>}
+                  </div>
+                )}
+                <button type="button" onClick={() => nav.jumpRelative(1)} disabled={activeIndex < 0 || activeIndex >= entries.length - 1} aria-label="Next file" className={iconButton}>
+                  <ChevronDown aria-hidden className="h-5 w-5" />
+                </button>
               </div>
             )}
+            <div ref={contentRef}>
+              {entries.length === 0 ? (
+                emptyState ?? <div className="px-4 py-12 text-center text-body text-white/50">No changed files in this scope</div>
+              ) : (
+                entries.map((entry, index) => (
+                  <DiffDocumentSection
+                    key={entry.id}
+                    entry={entry}
+                    index={index}
+                    total={entries.length}
+                    onElement={onSectionElement}
+                    near={near.has(entry.id)}
+                    isJumpTarget={nav.jumpTargetId === entry.id}
+                    isActive={nav.activeId === entry.id}
+                    sideBySide={sideBySide}
+                    lineWrap={prefs.wrap}
+                    limiter={limiter}
+                    onOpenFolder={onOpenFolder}
+                    openFolder={browser.target && diskKey(browser.target)}
+                    keepFolders={keep}
+                    foldersBelow={below}
+                  />
+                ))
+              )}
+              {entries.length > 0 && (
+                // Natural height: the document ends at its content. At the bottom
+                // the navigation treats the last file as active instead.
+                <div className="border-t border-white/10 px-4 py-6 text-center text-caption text-white/40">
+                  End of {entries.length} changed file{entries.length === 1 ? "" : "s"}
+                </div>
+              )}
+            </div>
           </div>
+          {preview && (
+            // Over the document, which keeps its place underneath.
+            <div className="absolute inset-0 z-20">
+              <FullFileViewer
+                key={diskKey(preview)}
+                source={repoFileSource(preview, browser.index.files.has(diskKey(preview)) ? "On disk now" : `On disk now · Not changed in these ${entries.every((entry) => entry.source.kind === "commit") ? "commits" : "diffs"}`)}
+                back={<button type="button" autoFocus onClick={closeFile} className="flex min-h-11 items-center gap-2 rounded-lg pr-2 text-body text-sky-200 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
+                  <ArrowLeft aria-hidden className="h-4 w-4" /> Back to changes
+                </button>}
+                folders={<FolderCrumbs repoLabel={browser.index.repos.find((repo) => repo.repoId === preview.repoId)?.label ?? ""} path={preview.path} copyPath={preview.path}
+                  keep={keep} openFolder={browser.target?.repoId === preview.repoId ? browser.target.path : null}
+                  onOpen={(path) => openFolder({ repoId: preview.repoId, path })} />}
+              />
+            </div>
+          )}
         </div>
       </div>
 
       {filesOpen && width > 0 && !showRail && (
         <DiffFileNavigator
           presentation="sheet"
-          actions={fileActions}
+          repoPicker={repoPicker} actions={fileActions}
           entries={entries}
           activeId={nav.activeId}
           onSelect={selectFromNavigator}
-          onClose={() => setFilesOpen(false)}
+          browser={browser}
+          onOpenFolder={openFolder}
+          onOpenFile={openFile}
+          onClose={closeFiles}
         />
       )}
       <div aria-live="polite" className="sr-only">{announcement}</div>

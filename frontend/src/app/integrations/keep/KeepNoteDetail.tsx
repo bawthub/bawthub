@@ -84,7 +84,7 @@ export default function KeepNoteDetail({ integrationId, note, busy, onEdit, onDu
       {confirming
         ? <div role="alertdialog" aria-label="Confirm delete" className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
           <p className="flex-1 text-caption text-red-100">Permanently delete “{note.title || "Untitled"}”? This skips Keep’s trash, can’t be undone, and removes access for collaborators.</p>
-          <div className="flex gap-2"><Button variant="ghost" size="md" disabled={!!busy} onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" size="md" loading={busy === "delete"} disabled={!!busy} onClick={onDelete}>Delete forever</Button></div>
+          <div className="flex gap-2"><Button variant="secondary" size="md" disabled={!!busy} onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" size="md" loading={busy === "delete"} disabled={!!busy} onClick={onDelete}>Delete forever</Button></div>
         </div>
         : <div className="flex flex-wrap gap-2">
           {!note.trashed && <Button variant="secondary" size="md" onClick={onEdit} disabled={!!busy}><Pencil className="h-3.5 w-3.5" />Edit</Button>}

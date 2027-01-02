@@ -233,6 +233,8 @@ class ResponseTextDelta(BaseEvent[Literal["response.text.delta"]]):
     line_id: str = ""
     # The chat message whose reply that line tells, when it tells one (TASK-4742).
     tells: str = ""
+    # When that line is heard, as the chat will have it (TASK-4865).
+    began: float | None = None
 
 
 class ResponseAudioDelta(BaseEvent[Literal["response.audio.delta"]]):

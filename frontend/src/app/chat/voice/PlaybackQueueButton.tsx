@@ -56,7 +56,7 @@ function Row({ row, index, onSkip, onOpen }: { row: QueueRow; index?: number; on
         ) : null}
       </div>
       <button type="button" onClick={onSkip} aria-label="Skip this reply"
-        className="min-h-8 shrink-0 rounded-lg border border-[var(--border-default)] px-2.5 text-caption hover:bg-[var(--surface-hover)]">
+        className="min-h-8 shrink-0 rounded-lg border btn-raised px-2.5 text-caption">
         Skip
       </button>
     </div>
@@ -124,7 +124,7 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
           <div className="flex items-center justify-between border-b border-[var(--border-default)] px-3 py-2.5 text-label font-semibold">
             <span>Playback queue</span>
             <span className="flex gap-2">
-              <button type="button" onClick={() => arbiter.clear()} className="min-h-8 rounded-lg border border-[var(--border-default)] px-2.5 text-caption">Clear all</button>
+              <button type="button" onClick={() => arbiter.clear()} className="min-h-8 rounded-lg border btn-raised px-2.5 text-caption">Clear all</button>
               <button type="button" onClick={() => setAnchor(null)} aria-label="Close" className="min-h-8 min-w-8 rounded-lg text-caption">✕</button>
             </span>
           </div>

@@ -401,14 +401,14 @@ export default function BonesTab({
         <div className="flex gap-1.5">
           <button
             onClick={handleAutoDetect}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption text-white/50 border border-white/10 hover:bg-white/5 transition"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption btn-raised border transition"
           >
             <Wand2 className="h-3 w-3" /> Auto
           </button>
           <button
             onClick={handleSave}
             disabled={saving || !dirty}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption font-medium border transition disabled:opacity-30 bg-emerald-500/10 border-emerald-400/20 text-emerald-200 hover:bg-emerald-500/20"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption font-medium border transition disabled:opacity-30 btn-raised btn-go"
           >
             {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
             Save
@@ -416,7 +416,7 @@ export default function BonesTab({
           <button
             onClick={handleReset}
             disabled={saving || !dirty}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption text-white/50 border border-white/10 hover:bg-white/5 transition disabled:opacity-30"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-caption btn-raised border transition disabled:opacity-30"
           >
             <RotateCcw className="h-3 w-3" /> Reset
           </button>

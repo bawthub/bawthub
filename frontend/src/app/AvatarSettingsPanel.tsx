@@ -291,7 +291,7 @@ export function PresetBar({
         {activePreset && modified && (
           <button
             onClick={() => onSave(activePreset.id)}
-            className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded text-caption font-medium bg-amber-500/20 text-amber-300/90 hover:bg-amber-500/30 hover:text-amber-200 border border-amber-400/30 transition"
+            className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded text-caption font-medium btn-raised btn-warn border transition"
             title="Save current changes to this outfit"
           >
             <Save className="h-2.5 w-2.5" /> Save
@@ -348,7 +348,7 @@ export function PresetBar({
                   <span className="text-caption text-red-300/80 flex-1">Delete &ldquo;{p.name}&rdquo;?</span>
                   <button
                     onClick={() => { onDelete(p.id); setConfirmDeleteId(null); }}
-                    className="px-2 py-0.5 rounded text-caption font-medium bg-red-500/20 text-red-300 hover:bg-red-500/30 border border-red-400/30 transition"
+                    className="px-2 py-0.5 rounded text-caption font-medium btn-raised btn-danger border transition"
                   >
                     Delete
                   </button>
@@ -387,7 +387,7 @@ export function PresetBar({
                     onClick={() => { setEditingId(p.id); setEditName(p.name); setEditDescription(p.description ?? ""); }}
                     title="Rename or describe"
                     aria-label={`Edit ${p.name}`}
-                    className="flex items-center gap-1 rounded border border-white/15 px-2 min-h-7 pointer-coarse:min-h-11 text-caption text-white/60 hover:bg-white/10 hover:text-white/85 transition"
+                    className="flex items-center gap-1 rounded border btn-raised px-2 min-h-7 pointer-coarse:min-h-11 text-caption transition"
                   >
                     <Pencil className="h-2.5 w-2.5" /> Edit
                   </button>
@@ -427,7 +427,7 @@ export function PresetBar({
       ) : (
         <button
           onClick={() => { setCreating(true); setNewName(""); }}
-          className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-caption text-cyan-400/60 hover:text-cyan-400 hover:bg-white/[0.04] border border-dashed border-white/10 hover:border-cyan-400/30 transition"
+          className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-caption border btn-raised transition"
         >
           <Plus className="h-3 w-3" /> Save current as new outfit
         </button>

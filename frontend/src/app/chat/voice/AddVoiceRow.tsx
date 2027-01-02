@@ -82,18 +82,18 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
   const own = row.added || row.hidden ? manage : undefined;
   const actions = row.added ? onUse && !unavailable && (
     <button type="button" disabled={busy} onClick={onUse}
-      className={`${button} ml-1 border-emerald-300/30 text-emerald-200 hover:bg-emerald-500/15`}>
+      className={`${button} ml-1 btn-raised btn-go`}>
       Use
     </button>
   ) : !consenting && (
     <span className="ml-1 flex gap-1.5">
       <button type="button" disabled={busy} onClick={() => start("add")}
-        className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>
+        className={`${button} btn-raised`}>
         {busy && !onUse ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add"}
       </button>
       {onUse && !(row.hidden && unavailable) && (
         <button type="button" disabled={busy} onClick={() => start("use")}
-          className={`${button} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
+          className={`${button} btn-raised btn-lead`}>
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add & use"}
         </button>
       )}
@@ -119,15 +119,15 @@ export default function AddVoiceRow({ row, unavailable, selected, playing, loadi
           <PocketConsent checked={consent} onChange={setConsent} source={referenceSource(row.entry)} />
           <div className="flex flex-wrap gap-1.5">
             <button type="button" disabled={!consent || busy} onClick={() => onAdd("add")}
-              className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>Add clone</button>
+              className={`${button} btn-raised`}>Add clone</button>
             {onUse && (
               <button type="button" disabled={!consent || busy} onClick={() => onAdd("use")}
-                className={`${button} border-violet-300/35 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20`}>
+                className={`${button} btn-raised btn-violet`}>
                 {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add clone & use"}
               </button>
             )}
             <button type="button" disabled={busy} onClick={() => { setConsenting(false); setConsent(false); }}
-              className={`${button} border-transparent text-white/50 hover:text-white/80`}>Cancel</button>
+              className={`${button} btn-raised`}>Cancel</button>
           </div>
         </div>
       )}

@@ -21,9 +21,12 @@ export function transcriptOf(el: Element): HTMLElement | null {
 const isAbove = (el: Element, container: Element) =>
   el.getBoundingClientRect().bottom <= container.getBoundingClientRect().top;
 
+const isBelow = (el: Element, container: Element) =>
+  el.getBoundingClientRect().top >= container.getBoundingClientRect().bottom;
+
 /** Calls `fold` once, when `el` is fully above the visible area and the reader
- *  isn't scrolling. Returns a cancel function. */
-export function whenAboveView(el: Element, container: Element, fold: () => void): () => void {
+ *  isn't scrolling; with `below`, also when it is fully below it. Returns a cancel function. */
+export function whenAboveView(el: Element, container: Element, fold: () => void, below = false): () => void {
   let above = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const attempt = () => {
@@ -31,7 +34,7 @@ export function whenAboveView(el: Element, container: Element, fold: () => void)
     if (!above) return;
     const wait = (gestureEnds.get(container)?.() ?? 0) - Date.now();
     if (wait > 0) { retry = setTimeout(attempt, wait + 1); return; }
-    if (!isAbove(el, container)) return;
+    if (!isAbove(el, container) && !(below && isBelow(el, container))) return;
     cancel();
     fold();
   };
@@ -40,7 +43,7 @@ export function whenAboveView(el: Element, container: Element, fold: () => void)
   const observer = new IntersectionObserver((entries) => {
     above = !entries[entries.length - 1].isIntersecting;
     attempt();
-  }, { root: container, rootMargin: "0px 0px 10000000px 0px" });
+  }, { root: container, rootMargin: below ? undefined : "0px 0px 10000000px 0px" });
   const cancel = () => { observer.disconnect(); clearTimeout(retry); };
   observer.observe(el);
   return cancel;

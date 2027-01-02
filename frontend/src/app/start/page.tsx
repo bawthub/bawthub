@@ -24,7 +24,7 @@ import ReportCard from "./ReportCard";
 import ReportPicker from "./ReportPicker";
 import { loadReport, useReportLoader, useReportStore, useReportWatch } from "./reportStore";
 import { useStartPane } from "./startPane";
-import { PRIMARY } from "./styles";
+import { PRIMARY, TEXT_LINK } from "./styles";
 import { useFirstRun } from "./useFirstRun";
 
 /** The first report and what this install runs on, beside the bot's chat. */
@@ -55,13 +55,14 @@ export default function StartPage() {
   return <BotStart key={`${user}\n${bot.slug}`} bot={bot} user={user} />;
 }
 
-function Shell({ heading, children, bar }: { heading: ReportHeading; children: React.ReactNode; bar?: React.ReactNode }) {
+function Shell({ heading, children, bar, past }: { heading: ReportHeading; children: React.ReactNode; bar?: React.ReactNode; /** There may be earlier reports to look back at. */ past?: boolean }) {
   return (
     <div className="@container">
       <main className="mx-auto max-w-[1240px] px-3 pb-8 pt-4 text-white sm:px-6 sm:pb-10 sm:pt-6">
         <header>
           <h1 className="text-heading font-semibold text-white/95">{heading.title}</h1>
           <p className="mt-1 text-body leading-6 text-white/60">{heading.subtitle}</p>
+          {past && <Link href="/ops/reports" className={`inline-flex min-h-11 items-center text-body ${TEXT_LINK}`}>Past reports and costs</Link>}
         </header>
         <div className="mt-4 grid gap-4 @min-[1000px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] @min-[1000px]:items-start @min-[1000px]:[&>:first-child]:row-span-4">
           {children}
@@ -110,7 +111,7 @@ function BotStart({ bot, user }: { bot: BotRecord; user: string }) {
   const heading = reporting ? reportHeading(watch, { bot: bot.name, localModel: !!use?.local })
     : { title: "Your install is ready", subtitle: `${today}. Here’s what BawtHub found.` };
   return (
-    <Shell heading={heading} bar={<HelloBar bot={bot} hello={helloLine(watch, bot.name)} />}>
+    <Shell heading={heading} past={!!report} bar={<HelloBar bot={bot} hello={helloLine(watch, bot.name)} />}>
       {reporting ? <ReportCard watch={watch} bot={bot.name} /> : <ReportPicker bot={bot.slug} />}
       {offerPhone && watch && <PhoneOffer bot={bot} declined={watch.phone_declined} />}
       <InstallCard use={use} bot={bot.slug} />

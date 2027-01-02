@@ -3,7 +3,7 @@ import { CALL_PRESS } from "./composerRowStyles";
 import { useCallAction } from "../useCallAction";
 
 const BUTTON =
-  "inline-flex min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-2 rounded-lg border border-sky-300/15 bg-sky-400/[0.07] px-3 text-caption font-medium text-sky-100/85 transition-colors hover:border-sky-300/30 hover:bg-sky-400/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-2 rounded-lg border btn-raised btn-info px-3 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-45";
 
 /**
  * TASK-2804: the bar at the bottom of the composer menu. TASK-3131: it sits

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
@@ -209,6 +209,132 @@ test("a project carried on with computer access keeps its one place; another dow
   await until(() => paths().includes("app"), "the copy was never listed");
   await settle();
   assert.deepEqual(paths(), ["app", "mine", "other"]);
+});
+
+test("a copy still being made is not listed beside the project it came from", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await mkdir(path.dirname(from), { recursive: true });
+  git(path.dirname(from), "clone", "-q", source, "app");
+  await server();
+
+  const to = path.join(root, "app");
+  const logs = path.join(from, ".git", "logs");
+  await cp(from, to, { recursive: true, preserveTimestamps: true, filter: (file) => !file.startsWith(logs) });
+  await settle();
+  assert.deepEqual(paths(), [from], "the log is not copied yet");
+  await cp(logs, path.join(to, ".git", "logs"), { recursive: true, preserveTimestamps: true });
+  await until(() => paths().includes("app"), "the finished copy was never listed");
+  await settle();
+  assert.deepEqual(paths(), ["app"]);
+});
+
+test("a copy is recognised under another name and with half its index", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await mkdir(path.dirname(from), { recursive: true });
+  git(path.dirname(from), "clone", "-q", source, "app");
+  await server();
+
+  const index = await readFile(path.join(from, ".git", "index"));
+  const to = path.join(root, "renamed");
+  await mkdir(path.join(to, ".git"), { recursive: true });
+  await writeFile(path.join(to, ".git", "index"), index.subarray(0, index.length / 2));
+  await settle();
+  assert.deepEqual(paths(), [from], "half the index is copied");
+  await cp(from, to, { recursive: true, preserveTimestamps: true });
+  await until(() => paths().includes("renamed"), "the finished copy was never listed");
+  await settle();
+  assert.deepEqual(paths(), ["renamed"]);
+});
+
+test("a new project with no commit is listed, also when a bot's project has its name and files", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await project(from);
+  await server();
+
+  const own = path.join(root, "app");
+  await mkdir(own);
+  git(own, "init", "-q", "-b", "main");
+  await writeFile(path.join(own, "a.txt"), "a\n");
+  git(own, "add", "a.txt");
+  await assert.rejects(readFile(path.join(own, ".git", "logs", "HEAD")), "git keeps no log before the first commit");
+  await until(() => paths().includes("app"), "the new project was never listed");
+  await settle();
+  assert.deepEqual(paths(), [from, "app"].sort());
+});
+
+test("a copied project that never had a commit is listed", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await mkdir(from, { recursive: true });
+  git(from, "init", "-q", "-b", "main");
+  await writeFile(path.join(from, "a.txt"), "a\n");
+  git(from, "add", "a.txt");
+  await server();
+  await cp(from, path.join(root, "app"), { recursive: true, preserveTimestamps: true });
+  await until(() => paths().includes("app"), "the copy was never listed");
+});
+
+test("an index or log that is a link, a pipe or too short to tell is not read as a copy, and holds nothing up", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await mkdir(path.dirname(from), { recursive: true });
+  git(path.dirname(from), "clone", "-q", source, "app");
+  await server();
+
+  const index = path.join(from, ".git", "index");
+  const make = async (name: string, fill: (gitDir: string) => unknown) => {
+    const dir = path.join(root, name, ".git");
+    await mkdir(dir, { recursive: true });
+    await fill(dir);
+  };
+  await make("linked-index", (dir) => symlink(index, path.join(dir, "index")));
+  await make("piped-index", (dir) => execFileSync("mkfifo", [path.join(dir, "index")]));
+  await make("empty-index", (dir) => writeFile(path.join(dir, "index"), ""));
+  await make("short-index", async (dir) => writeFile(path.join(dir, "index"), (await readFile(index)).subarray(0, 20)));
+  // Its log leads to the bot's project, which must not give up its place for it.
+  await make("linked-logs", async (dir) => {
+    await symlink(path.join(from, ".git", "logs"), path.join(dir, "logs"));
+    await writeFile(path.join(dir, "index"), "");
+  });
+  await project(path.join(root, "plain"));
+  const all = [from, "empty-index", "linked-index", "linked-logs", "piped-index", "plain", "short-index"].sort();
+  await until(() => paths().length === all.length, "something was held up");
+  await settle();
+  assert.deepEqual(paths(), all);
+});
+
+test("projects with no files yet, or an index made without looking at them, are not taken for copies", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await project(from);
+  git(from, "read-tree", "--empty");
+  const made = path.join(botRoot, "ada", "sam", "made");
+  await project(made);
+  await rm(path.join(made, ".git", "index"));
+  git(made, "read-tree", "HEAD");
+  await server();
+  for (const [name, original] of [["none", from], ["same", made]]) {
+    await mkdir(path.join(root, name));
+    git(path.join(root, name), "init", "-q");
+    await cp(path.join(original, ".git", "index"), path.join(root, name, ".git", "index"));
+  }
+  await until(() => paths().includes("none") && paths().includes("same"), "a new project was never listed");
+});
+
+test("a copy of a project with a very large index is recognised by its start", async () => {
+  const from = path.join(botRoot, "ada", "sam", "app");
+  await project(from);
+  await Promise.all(Array.from({ length: 1_500 }, (_, n) => writeFile(path.join(from, `file-${n}.txt`), "")));
+  git(from, "add", ".");
+  const index = await readFile(path.join(from, ".git", "index"));
+  assert.ok(index.length > 64 * 1024);
+  await server();
+  const to = path.join(root, "app");
+  await mkdir(path.join(to, ".git"), { recursive: true });
+  await writeFile(path.join(to, ".git", "index"), index.subarray(0, 80_000));
+  await settle();
+  assert.deepEqual(paths(), [from]);
+  await cp(from, to, { recursive: true, preserveTimestamps: true });
+  await until(() => paths().includes("app"), "the finished copy was never listed");
+  await settle();
+  assert.deepEqual(paths(), ["app"]);
 });
 
 test("when two bots' folders hold the same project, neither loses its place to a copy", async () => {

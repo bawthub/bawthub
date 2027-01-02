@@ -110,7 +110,7 @@ export default function DispatchNoteDialog({
             onClick={onCancel}
             disabled={dispatching}
             aria-label="Close dispatch dialog"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-30"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-30"
           >
             <X className="h-4 w-4" />
           </button>
@@ -239,10 +239,10 @@ export default function DispatchNoteDialog({
             disabled={!canConfirm}
             className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-4 text-caption font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-30 ${
               mode === "plan"
-                ? "border-violet-400/35 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25"
+                ? "btn-raised btn-violet"
                 : mode === "execute"
-                  ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                  : "border-sky-400/35 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25"
+                  ? "btn-raised btn-go"
+                  : "btn-raised btn-info"
             }`}
           >
             {dispatching ? (

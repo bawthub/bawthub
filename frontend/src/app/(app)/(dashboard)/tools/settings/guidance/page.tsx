@@ -71,7 +71,7 @@ function PendingCard({ p, onDecide, busy }: { p: Proposal; onDecide: (approve: b
         <button disabled={busy} onClick={() => onDecide(true)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body text-white disabled:opacity-50">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Approve
         </button>
-        <button disabled={busy} onClick={() => onDecide(false)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-4 text-body text-white/80 disabled:opacity-50">
+        <button disabled={busy} onClick={() => onDecide(false)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border btn-raised px-4 text-body disabled:opacity-50">
           <X className="h-4 w-4" /> Reject
         </button>
       </div>

@@ -111,7 +111,7 @@ export function ProviderAccessLanes({ canManage, lanes, movingSlug, onMoveBot, o
             {!lane.ready ? <span className="text-amber-300/85"> · not ready</span> : null}
           </p>
         </div>
-        {canManage ? <button type="button" onClick={() => onAddToLane(lane.access)} aria-label={`Add model to ${lane.label}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption font-medium text-cyan-200 hover:bg-cyan-400/10">
+        {canManage ? <button type="button" onClick={() => onAddToLane(lane.access)} aria-label={`Add model to ${lane.label}`} className="inline-flex min-h-10 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-caption font-medium btn-raised btn-edged">
           <Plus className="h-3.5 w-3.5" /> Add model
         </button> : null}
       </header>
@@ -148,7 +148,7 @@ export function UnusedAccessShortcuts({ lanes, onAddToLane }: { lanes: AccessLan
   return <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] px-3 py-2">
     <span className="text-caption text-white/40">Add a model to</span>
     {lanes.map((lane) => <button key={lane.access.key} type="button" onClick={() => onAddToLane(lane.access)} aria-label={`Add model to ${lane.label}`} title={`${lane.kindText} · ${lane.access.key}`}
-      className="inline-flex min-h-9 items-center gap-1 rounded-md border border-white/10 px-2 text-caption text-white/65 hover:border-cyan-300/30 hover:text-cyan-100">
+      className="inline-flex min-h-9 items-center gap-1 rounded-md border btn-raised px-2 text-caption">
       <Plus className="h-3 w-3" /> {lane.label}
     </button>)}
   </div>;
@@ -177,7 +177,7 @@ export function ModelRouteOptions({ lane, row, removing, onEditModel, onRouteSet
 }) {
   const name = row.model.display_name || row.model.key;
   const inUse = row.bots.length;
-  const action = "inline-flex min-h-11 w-full items-center gap-2.5 rounded-lg border border-white/10 px-3 text-left text-body text-white/80 hover:bg-white/[0.06]";
+  const action = "inline-flex min-h-11 w-full items-center gap-2.5 rounded-lg border btn-raised px-3 text-left text-body";
   // This model's own kind: the lane's text can name both of Ollama's.
   const subtitle = new Set([providerDisplayName(endpointVendor(row.route)), lane.label, accessLaneKindText(lane.access, [row.route])]);
   return <DialogFrame title={name} subtitle={[...subtitle].join(" · ")} onClose={onClose} busy={removing}>
@@ -190,7 +190,7 @@ export function ModelRouteOptions({ lane, row, removing, onEditModel, onRouteSet
         ? `Move ${inUse === 1 ? "this bot" : `these ${inUse} bots`} (${row.bots.map((bot) => bot.name).join(", ")}) before removing the model.`
         : `Remove ${name} from ${lane.label} only? Other accounts and the model itself won't change.`}</p>
       <button type="button" disabled={inUse > 0 || removing} onClick={onRemove} aria-label={`Remove ${lane.label} route for ${name}`}
-        className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-red-400/30 bg-red-500/10 px-3 text-body text-red-100 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40">
+        className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border btn-raised btn-danger px-3 text-body disabled:cursor-not-allowed disabled:opacity-40">
         <Trash2 className="h-4 w-4" /> {removing ? "Removing…" : `Remove from ${lane.label}`}
       </button>
     </div>

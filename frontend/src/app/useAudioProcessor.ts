@@ -4,7 +4,7 @@ import { createMicOpusRecorder, releaseMicOpusRecorder } from "./micOpusRecorder
 import { keepCallAudioRunning, micSnapshot, restartStuckAudio, silentLoop } from "./callAudioKeepAlive";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
 import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
-import { useVoiceCallControls } from "./voiceCallControls";
+import { useVoiceCallControls, type HeardLine } from "./voiceCallControls";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 import { openCallMic, type CallMic } from "./callMic";
 import { getAudioWorkletNode, type ProcessorNode } from "./audioWorklet";
@@ -40,7 +40,7 @@ export interface AudioProcessor {
   /** TASK-3385: the call's mic, owned here and fed to the encoder on audioContext. */
   mic?: CallMic;
   /** TASK-3870: shows the reply's words as their audio is heard. */
-  words?: CallWordClock;
+  words?: CallWordClock<HeardLine>;
   /** TASK-3915: the server cut the reply. Silences what is queued, and what is
    *  still being decoded, until `replyStarted`. */
   cutReply?: () => void;
@@ -160,8 +160,8 @@ export const useAudioProcessor = (
           }) : null,
           micAnalyser: () => resources.micAnalyser,
         });
-        const words = resources.words = new CallWordClock({
-          onWord: (text) => useVoiceCallControls.getState().appendBotSpeech(text),
+        const words = resources.words = new CallWordClock<HeardLine>({
+          onWord: (text, line) => useVoiceCallControls.getState().botWordHeard(text, line),
           onHeard: (hearing) => useVoiceCallControls.getState().setBotHeard(hearing),
           onSpeaking: (botSpeaking) => useVoiceCallControls.setState({ botSpeaking }),
           outputLatency: () => (audioContext.baseLatency || 0) + (audioContext.outputLatency || 0) + (nativeSpeech ? NATIVE_LEAD_SECONDS : 0),

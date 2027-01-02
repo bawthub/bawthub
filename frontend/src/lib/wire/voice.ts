@@ -51,7 +51,7 @@ export type ServerVoiceEvent =
   /** Who speaks from the next line on; `error`: why what was asked for can't be. */
   | { type: "bawthub.speaker"; speaker: Speaker; error: string }
   | { type: "response.created"; event_id: string; response: { object: "realtime.response"; status: string; voice: string } }
-  | { type: "response.text.delta"; delta: string; at: number | null; end: number | null; spaced: boolean; line_id: string; tells: string }
+  | { type: "response.text.delta"; delta: string; at: number | null; end: number | null; spaced: boolean; line_id: string; tells: string; began: number | null }
   | { type: "response.audio.delta"; delta: string }
   | { type: "response.audio.done" }
   | { type: "conversation.item.input_audio_transcription.delta"; delta: string; start_time: number; item_id: string; spaced: boolean }

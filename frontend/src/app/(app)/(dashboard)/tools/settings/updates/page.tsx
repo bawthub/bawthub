@@ -140,7 +140,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
         <button
           type="button"
           onClick={() => { setEditing(true); setLabel(""); setCheck(null); }}
-          className="mt-2 min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
+          className="mt-2 min-h-9 pointer-coarse:min-h-11 rounded-lg border btn-raised px-3 text-caption"
         >
           Rename
         </button>
@@ -179,7 +179,7 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
                 >
                   Change to {label}{suffix}
                 </button>
-                <button type="button" onClick={() => setConfirming(false)} className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
+                <button type="button" onClick={() => setConfirming(false)} className="min-h-9 pointer-coarse:min-h-11 rounded-lg border btn-raised px-3 text-caption">
                   Back
                 </button>
               </div>
@@ -190,11 +190,11 @@ function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolea
                 type="button"
                 disabled={busy || !ready}
                 onClick={() => setConfirming(true)}
-                className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                className="min-h-9 pointer-coarse:min-h-11 rounded-lg border btn-raised btn-go px-3 text-caption font-semibold disabled:opacity-50"
               >
                 Rename
               </button>
-              <button type="button" onClick={() => setEditing(false)} className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
+              <button type="button" onClick={() => setEditing(false)} className="min-h-9 pointer-coarse:min-h-11 rounded-lg border btn-raised px-3 text-caption">
                 Cancel
               </button>
             </div>
@@ -262,7 +262,7 @@ function UpgradeCard({ view, busy, onAsk, onUpgrade }: {
               <button
                 type="button"
                 onClick={() => setConfirming(null)}
-                className="min-h-9 pointer-coarse:min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
+                className="min-h-9 pointer-coarse:min-h-11 rounded-lg border btn-raised px-3 text-caption"
               >
                 Cancel
               </button>
@@ -272,7 +272,7 @@ function UpgradeCard({ view, busy, onAsk, onUpgrade }: {
               type="button"
               disabled={busy}
               onClick={() => { setConfirming(offer); onAsk(); }}
-              className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+              className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg border btn-raised btn-go px-3 text-caption font-semibold disabled:opacity-50"
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Update to {offer}
@@ -324,7 +324,7 @@ function RecoveryFileCard({ settled }: { settled: boolean }) {
     <Card title="Recovery file" id={BACKUP_KEY_ANCHOR} ref={section}>
       <LoadError what="Recovery file details" kept="details" load={query} className="mb-3" />
       {query.isPending ? <p className="text-caption text-white/50">Checking…</p> : null}
-      {query.data ? <BackupKeyPanel status={query.data} /> : null}
+      {query.data ? <BackupKeyPanel status={query.data} inSettings /> : null}
     </Card>
   );
 }
@@ -371,7 +371,7 @@ export default function UpdatesPage() {
             type="button"
             onClick={checkNow}
             disabled={busy !== null}
-            className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10 disabled:opacity-50"
+            className="inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-2 rounded-lg border btn-raised px-3 text-caption disabled:opacity-50"
           >
             {busy === "check" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
             Check now

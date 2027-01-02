@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createReleaseRoutes, releaseEventId } from "./releases";
-import { arrangeReleases, parseTaskTags, parseVersions, ReleaseInputError, type ReleaseView } from "../lib/releases";
+import { arrangeReleases, parseTaskTags, parseVersions, RELEASE_COMPONENTS, ReleaseInputError, tagTasks, type ReleaseView } from "../lib/releases";
 
 const view = (name: string, status: "PLANNED" | "RELEASED", at: string | null): ReleaseView => ({
   id: name, name, status, targetAt: status === "PLANNED" ? at : null, pickedAt: null, releasedAt: status === "RELEASED" ? at : null,
@@ -29,6 +29,27 @@ test("task tags merge duplicates and reject unknown components and bad ids", () 
     [{ task: "TASK-1", components: ["app"] }, { task: "TASK-2", components: ["frontend"] }]);
   assert.throws(() => parseTaskTags([{ task: "TASK-1", components: ["nope"] }]), ReleaseInputError);
   assert.throws(() => parseTaskTags(["1; drop"]), ReleaseInputError);
+});
+
+test("the component names match the ones llm-bawt lists for bots (TASK-5145)", () => {
+  assert.deepEqual([...RELEASE_COMPONENTS].sort(), [
+    "agent-bridge", "app", "cpu-stt", "docconv", "embed", "frontend", "installer",
+    "moshi-server", "ops-worker", "pocket-tts", "voice-backend",
+  ], "also change ReleaseComponent in llm-bawt's mcp_server/task_step_types.py and its test");
+});
+
+test("an unknown release name is answered with the open planned ones (TASK-5145)", async () => {
+  const dbWith = (open: string[]) => {
+    const release = { findFirst: async () => null, findMany: async (q: { where: unknown }) => {
+      assert.deepEqual(q.where, { status: "PLANNED", pickedAt: null });
+      return open.map((name) => ({ name }));
+    } };
+    return { $transaction: (run: (tx: unknown) => unknown) => run({ release }) } as unknown as Parameters<typeof tagTasks>[2];
+  };
+  const tags = [{ task: "TASK-1", components: [] }];
+  await assert.rejects(tagTasks("v0.1.9", tags, dbWith(["v0.1.11", "v0.1.12"])), (e: ReleaseInputError) =>
+    e.status === 404 && e.message === 'release "v0.1.9" not found; open planned: v0.1.11, v0.1.12; release="next" tags the next one');
+  await assert.rejects(tagTasks("v0.1.9", tags, dbWith([])), /not found; no planned release is open$/);
 });
 
 test("versions need a known component once each", () => {

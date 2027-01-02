@@ -116,7 +116,7 @@ export default function ThreadCard({
         <p className="truncate text-body font-medium text-white/90">Remove “{thread.title}”?</p>
         <p className="mt-0.5 text-caption text-white/55">Hidden from this list, not erased from storage.</p>
         <div className="mt-2 flex justify-end gap-2">
-          <button type="button" onClick={onCancelDelete} className="min-h-11 rounded-lg px-3 text-body text-white/70 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-white/40">Cancel</button>
+          <button type="button" onClick={onCancelDelete} className="min-h-11 rounded-lg px-3 text-body focus:outline-none focus:ring-2 focus:ring-white/40 btn-raised btn-edged">Cancel</button>
           <button type="button" aria-label={saving ? "Removing" : undefined} disabled={saving} onClick={onConfirmDelete} className="relative min-h-11 rounded-lg bg-red-400/15 px-3 text-body font-medium text-red-200 hover:bg-red-400/25 focus:outline-none focus:ring-2 focus:ring-red-300/60 disabled:cursor-not-allowed disabled:opacity-60">
             {/* The word keeps its room under the spinner, so the button keeps its width. */}
             <span className={saving ? "invisible" : undefined}>Remove</span>

@@ -296,14 +296,14 @@ export function ProjectCard({
                     <button
                       type="button"
                       onClick={() => setDetailsOpen(true)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-default)] bg-[var(--surface-0)] px-3 py-1.5 text-caption font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white"
+                      className="inline-flex items-center gap-1 rounded-xl border btn-raised px-3 py-1.5 text-caption font-medium transition"
                     >
                       <PanelLeft className="h-3 w-3" /> Project Details
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowCreateDialog(true)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-blue-400/20 bg-blue-500/10 px-3 py-1.5 text-caption font-medium text-blue-300 transition hover:bg-blue-500/20"
+                      className="inline-flex items-center gap-1 rounded-xl border btn-raised btn-info px-3 py-1.5 text-caption font-medium transition"
                     >
                       <Plus className="h-3 w-3" /> New task
                     </button>

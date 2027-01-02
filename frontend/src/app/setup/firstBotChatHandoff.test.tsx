@@ -17,7 +17,7 @@ import { AWAY_PAGE } from "@/lib/awayAccess";
 const slug = "first-chat";
 const firstBot: BotRecord = { slug, name: "First Chat", aliases: null, tags: [] };
 
-function SetupFixture({ start, away }: { start?: boolean; away?: boolean }) {
+function SetupFixture({ start, away, look }: { start?: boolean; away?: boolean; look?: string }) {
   const navigate = useNavigate();
   const { isLoading } = useBots(); // The optional integration panels load this during Setup.
   const openSetupChat = useOpenSetupChat(() => {}, (to) => { void navigate(to, { replace: true }); });
@@ -25,7 +25,7 @@ function SetupFixture({ start, away }: { start?: boolean; away?: boolean }) {
     await createOrResumeFirstBot({ slug, name: firstBot.name, endpointId: 42, systemPrompt: "Be helpful", voiceEnabled: false }, null);
     emitAppEvent("app:bots-updated"); // App shell listeners are not mounted yet.
     const status = await detectFirstRun();
-    if (status.state === "configured") await openSetupChat(slug, { start, away });
+    if (status.state === "configured") await openSetupChat(slug, { start, away, look });
   }}>Create and open</button>;
 }
 
@@ -37,13 +37,14 @@ function ChatFixture() {
 }
 
 const WIDE = 1440, PHONE = 400;
-for (const { start = false, away = false, width = WIDE, had = null, pin = null } of [
+for (const { start = false, away = false, width = WIDE, had = null, pin = null, look = undefined } of [
   {},
   { start: true, pin: slug },
   { start: true, away: true, pin: slug },
   { start: true, width: PHONE },
   { start: true, had: "their-pin", pin: "their-pin" },
-]) test(width === PHONE ? "a phone's setup pins nothing" : had ? "setup keeps a pin that is already there" : away ? "setup ends on the away from home card when they asked for it" : start ? "a new install's setup ends on the start page"
+  { start: true, away: true, pin: slug, look: "/models/sample.vrm" },
+]) test(look ? "a companion opens in its chat, wearing the look they chose" : width === PHONE ? "a phone's setup pins nothing" : had ? "setup keeps a pin that is already there" : away ? "setup ends on the away from home card when they asked for it" : start ? "a new install's setup ends on the start page"
   : "the fresh Setup roster hands off to the exact first-bot route and stream scope", async (t) => {
   const win = new Window({ url: "http://localhost/setup", width, height: 900 });
   useSplitView.setState({ pinnedBot: had });
@@ -68,7 +69,7 @@ for (const { start = false, away = false, width = WIDE, had = null, pin = null }
     if (path === "/api/chat/proxy/v1/profiles?entity_type=user") {
       return Response.json({ profiles: [{ entity_id: "owner" }] });
     }
-    if (path === "/api/preferences") {
+    if (path === "/api/preferences/entry" || path === "/api/preferences") {
       saved.push(JSON.parse(String(init?.body)));
       return Response.json({ ok: true });
     }
@@ -85,7 +86,7 @@ for (const { start = false, away = false, width = WIDE, had = null, pin = null }
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={["/setup"]}>
           <Routes>
-            <Route path="/setup" element={<SetupFixture start={start} away={away} />} />
+            <Route path="/setup" element={<SetupFixture start={start} away={away} look={look} />} />
             <Route path={AWAY_PAGE.split("#")[0]} element={<p>phone page</p>} />
             <Route path="/start" element={<FirstRunGate><p>start page</p></FirstRunGate>} />
             <Route path="/chat/:bot" element={<FirstRunGate><ChatFixture /></FirstRunGate>} />
@@ -97,9 +98,9 @@ for (const { start = false, away = false, width = WIDE, had = null, pin = null }
     const create = host.querySelector("button");
     assert.ok(create && !create.disabled);
     await act(async () => create.click());
-    assert.deepEqual(saved, start ? [{ "chat-reasoning-fold-at-end": true }] : [], "only a new install folds thinking when a reply ends");
+    assert.deepEqual(saved, start ? [...(look ? [{ key: "avatar-bot-pins", entry: slug, value: look }] : []), { "chat-reasoning-fold-at-end": true }] : [], "only a new install folds thinking when a reply ends");
     assert.equal(useSplitView.getState().pinnedBot, pin, "only a new install pins its first bot, where the chat fits");
-    if (start) {
+    if (start && !look) {
       assert.equal(host.textContent, away ? "phone page" : "start page");
       return;
     }

@@ -8,7 +8,8 @@ import ProviderIcon from "../models/ProviderIcon";
 import { useChatStore } from "./useChatStore";
 import { balanceWithheld, canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import type { QuotaSnapshot } from "./messageTypes";
-import { bannerQuotas, quotaWindowWord, formatUsd, formatUsdShort, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
+import { bannerQuotas, quotaWindowWord, formatUsdShort, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
+import { formatUsd } from "@/lib/format";
 import { turnProviderLabel, type TurnProvider } from "./usage/turnProvider";
 import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_CONTEXT_PCT_INLINE, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_QUOTA_TEXT, STATS_WIDE_INLINE, STATS_NARROW_CHROME, STATS_NARROW_ONLY, STATS_BALANCE_ROOM, STATS_PROVIDER_GAP, compactStatsRoute, statsShowFrom, statsTextWidth } from "./turnStatsLayout";
 

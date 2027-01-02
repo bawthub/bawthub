@@ -203,7 +203,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
       {login && <div className="mt-4 space-y-3 rounded-lg border border-sky-300/20 bg-sky-400/5 p-3">
         <a href={login.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-sky-300 px-4 text-body font-semibold text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-200">Approve in Nextcloud<ArrowUpRight className="h-4 w-4" /></a>
         <p role="status" className="flex items-center gap-2 text-body text-white/70"><Loader2 className="h-4 w-4 shrink-0 animate-spin" />Waiting for approval. This page updates automatically.</p>
-        <Button variant="ghost" size="lg" onClick={() => { generation.current++; setLogin(null); }}>Stop waiting</Button>
+        <Button variant="secondary" size="lg" onClick={() => { generation.current++; setLogin(null); }}>Stop waiting</Button>
       </div>}
       {shownIn === "account" && answer && <div className="mt-4">{answer}</div>}
     </section>
@@ -211,7 +211,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
     <section className={pane} aria-labelledby="talk-room-title">
       <h4 id="talk-room-title" className="mb-2 text-body font-semibold text-white/90">2. Reconnect an existing room</h4>
       {!connected ? <p className="text-body leading-relaxed text-white/60">Authorize your account to see your rooms. Nothing is created or replaced automatically.</p> : <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2"><p className="text-body text-white/60">Your rooms and message history stay intact.</p><Button variant="ghost" size="lg" aria-label="Refresh rooms" onClick={() => void rooms.refetch()} disabled={rooms.isFetching}><RefreshCw className="h-4 w-4" /></Button></div>
+        <div className="flex items-center justify-between gap-2"><p className="text-body text-white/60">Your rooms and message history stay intact.</p><Button variant="secondary" size="lg" aria-label="Refresh rooms" onClick={() => void rooms.refetch()} disabled={rooms.isFetching}><RefreshCw className="h-4 w-4" /></Button></div>
         <LoadError what="Talk rooms" load={rooms} />
         {!rooms.data && rooms.isError ? null : rooms.isPending ? <p role="status" className="text-body text-white/60">Loading your Talk rooms…</p> : <div className="grid gap-4 @[36rem]:grid-cols-2">
           <label className={field}>Nextcloud room<select value={roomToken} onChange={(e) => setRoomToken(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-slate-900 px-3 text-reading text-white focus-visible:outline-2 focus-visible:outline-sky-300"><option value="">Choose an existing room…</option>{rooms.data.rooms.map((room) => <option key={room.token} value={room.token} disabled={!room.can_moderate}>{room.name}{!room.can_moderate ? " · moderator access needed" : ""}</option>)}</select>{rooms.data.rooms.length === 0 && <span className="text-body text-white/60">This account has no Talk rooms.</span>}</label>
@@ -234,7 +234,7 @@ export default function NextcloudTalkPanel({ onChanged, client = nextcloudApi, s
           <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/40 p-3 font-mono text-caption text-white/85">{reveal.commands.join("\n")}</pre>
           <ul className="list-disc space-y-1 pl-5 text-caption leading-relaxed text-white/60">{reveal.notes.map((n) => <li key={n}>{n}</li>)}</ul>
           <label className={field}>Bot id from <code>talk:bot:list</code><Input type="number" inputMode="numeric" min={1} required value={registration} onChange={(e) => setRegistration(e.target.value)} disabled={!!busy} className="min-h-11 text-reading" /></label>
-          <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" size="lg" loading={busy === "install"} disabled={!!busy || !(Number(registration) > 0)}>Verify and connect</Button><Button variant="ghost" size="lg" disabled={!!busy} onClick={() => void hideCommands()}>Hide commands</Button></div>
+          <div className="flex flex-wrap gap-2"><Button type="submit" variant="primary" size="lg" loading={busy === "install"} disabled={!!busy || !(Number(registration) > 0)}>Verify and connect</Button><Button variant="secondary" size="lg" disabled={!!busy} onClick={() => void hideCommands()}>Hide commands</Button></div>
         </form>)}
         {selectedRoom && botId && mode === "existing" && <form onSubmit={(e) => void submitReconnect(e)} className="space-y-3 rounded-lg border border-sky-300/20 bg-sky-400/5 p-3">
           <p className="text-body text-white/75">Reconnect <strong>{selectedRoom.name}</strong> using the bot's existing signing secret. BawtHub checks it with one short message in the room before saving anything.</p>

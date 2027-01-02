@@ -124,7 +124,7 @@ export default function TaskStepsSection({ steps, closedTask = false }: { steps:
         <button
           type="button"
           onClick={() => setShowAll(true)}
-          className="min-h-11 rounded-lg px-3 text-body text-blue-200 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70"
+          className="min-h-11 rounded-lg px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70 btn-raised btn-edged"
         >
           Show {hiddenCount} earlier {hiddenCount === 1 ? "step" : "steps"}
         </button>
@@ -136,7 +136,7 @@ export default function TaskStepsSection({ steps, closedTask = false }: { steps:
         <button
           type="button"
           onClick={() => setShowAll(false)}
-          className="min-h-11 rounded-lg px-3 text-body text-blue-200 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70"
+          className="min-h-11 rounded-lg px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70 btn-raised btn-edged"
         >
           Show recent steps only
         </button>

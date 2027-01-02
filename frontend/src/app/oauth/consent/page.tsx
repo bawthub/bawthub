@@ -65,11 +65,11 @@ export default function OAuthConsentPage() {
       </ul>
       {error ? <p role="alert" className="mt-4 text-body text-red-300">{error}</p> : null}
       <div className="mt-6 flex gap-3">
-        <button type="button" disabled={busy !== null} onClick={() => void decide(false)} className={`${BUTTON} bg-white/10 text-white/90 hover:bg-white/15`}>
+        <button type="button" disabled={busy !== null} onClick={() => void decide(false)} className={`${BUTTON} btn-raised btn-edged`}>
           {busy === "deny" ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : null}
           Deny
         </button>
-        <button type="button" disabled={busy !== null} onClick={() => void decide(true)} className={`${BUTTON} bg-cyan-500/20 text-cyan-50 ring-1 ring-cyan-300/30 hover:bg-cyan-500/30`}>
+        <button type="button" disabled={busy !== null} onClick={() => void decide(true)} className={`${BUTTON} btn-raised btn-edged btn-lead`}>
           {busy === "allow" ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : null}
           Allow
         </button>

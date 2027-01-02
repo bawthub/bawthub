@@ -13,6 +13,9 @@ import {
 } from "./document";
 import type { FetchLimiter } from "./fetchLimiter";
 import OwnershipStrip from "./OwnershipStrip";
+import { diskKey } from "./fileTreeApi";
+import FolderCrumbs from "./FolderCrumbs";
+import type { RepoPlace } from "./useDirectoryBrowser";
 import FullFileAction from "./FullFileAction";
 
 /**
@@ -64,6 +67,14 @@ export interface DiffDocumentSectionProps {
   sideBySide: boolean;
   lineWrap: boolean;
   limiter: FetchLimiter;
+  /** Stable callback. The path's folders open in the Directory tab. */
+  onOpenFolder: (folder: RepoPlace) => void;
+  /** `diskKey` of the folder that tab was opened at. */
+  openFolder: string | null;
+  /** How many of the innermost folders there is room for. */
+  keepFolders: number;
+  /** The folders get their own line under the name. */
+  foldersBelow: boolean;
 }
 
 function DiffDocumentSection({
@@ -77,6 +88,10 @@ function DiffDocumentSection({
   sideBySide,
   lineWrap,
   limiter,
+  onOpenFolder,
+  openFolder,
+  keepFolders,
+  foldersBelow,
 }: DiffDocumentSectionProps) {
   const headingId = useId();
   const [mounted, setMounted] = useState(false);
@@ -103,11 +118,18 @@ function DiffDocumentSection({
   });
 
   const { basename } = splitDiffPath(entry.path);
+  const disk = entry.disk;
   // Full path — the real host location when known (/home/<user>/dev/bawthub/…),
   // else repo/…. Rendered like chat's tool stream: one line, the directory
   // ellipsizes first so the filename stays visible, copy button trailing.
   const root = (entry.pathRoot ?? entry.repoLabel).replace(/\/+$/, "");
   const fullPath = `${root}/${entry.path}`;
+  const repoPrefix = disk && diskKey({ repoId: disk.repoId, path: "" });
+  const crumbs = disk && repoPrefix != null && (
+    <FolderCrumbs repoLabel={entry.repoLabel} path={disk.path} copyPath={fullPath} keep={keepFolders}
+      openFolder={openFolder?.startsWith(repoPrefix) ? openFolder.slice(repoPrefix.length) : null}
+      onOpen={(path) => onOpenFolder({ repoId: disk.repoId, path })} />
+  );
   const renamedFrom = entry.oldPath && entry.oldPath !== entry.path ? entry.oldPath : null;
   const kind = entry.changeKind;
   const changedLinesHint = entry.additions != null && entry.deletions != null
@@ -135,25 +157,30 @@ function DiffDocumentSection({
             id={headingId}
             tabIndex={-1}
             data-diff-section-heading
-            className="min-w-0 flex-1 truncate rounded font-mono text-reading font-semibold leading-6 text-white/95 outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 sm:max-w-[45%] sm:flex-none"
+            className={`min-w-0 truncate rounded font-mono text-reading font-semibold leading-6 text-white/95 outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
+              crumbs ? (foldersBelow ? "flex-1" : "max-w-[45%] flex-none") : "flex-1 sm:max-w-[45%] sm:flex-none"}`}
             title={basename}
           >
             {basename}
             <span className="sr-only">, file {index + 1} of {total}</span>
           </h3>
           {/* Desktop: full path fills the title row's spare width. */}
-          <div className="mt-[3px] hidden min-w-0 flex-1 sm:flex">
-            <PathDetail path={fullPath} className="font-mono text-caption leading-5 text-white/60" />
-          </div>
+          {crumbs ? !foldersBelow && <div className="min-w-0 flex-1">{crumbs}</div> : (
+            <div className="mt-[3px] hidden min-w-0 flex-1 sm:flex">
+              <PathDetail path={fullPath} className="font-mono text-caption leading-5 text-white/60" />
+            </div>
+          )}
           <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-caption font-medium ${KIND_TONE[kind] ?? "bg-white/10 text-white/70"}`}>
             {changeKindLabel(kind)}
           </span>
           <FullFileAction entry={entry} />
         </div>
         {/* Mobile: the same single-line path on its own row under the name. */}
-        <div className="mt-0.5 flex pl-[26px] sm:hidden">
-          <PathDetail path={fullPath} className="font-mono text-caption leading-5 text-white/60" />
-        </div>
+        {crumbs ? foldersBelow && <div className="-mb-2 -mt-3 pl-[13px] pr-12 pointer-fine:my-0 pointer-fine:pl-[22px]">{crumbs}</div> : (
+          <div className="mt-0.5 flex pl-[26px] sm:hidden">
+            <PathDetail path={fullPath} className="font-mono text-caption leading-5 text-white/60" />
+          </div>
+        )}
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-[26px] text-caption text-white/55">
           <span className="font-medium text-white/70">{entry.repoLabel}</span>
           <SourceBadge entry={entry} />

@@ -702,6 +702,92 @@ html[data-typing-short="chat"] {
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
 
+/* TASK-4959: an ordinary button looks raised at rest, so it reads as a button and
+   not as a filter chip or a card, which stay flat. Put `btn-raised` where a button's
+   border, fill and text colours would go; it changes no size. A tone (`btn-lead`,
+   `btn-go`, ...) keeps an action's own hue, and `btn-edged` draws the edge inside a
+   button that has no border. Actions in a page's header row use it too
+   (`headerAction`); section tabs, filters, chips, pickers and rows never do.
+   The page shows through the fill, a little less through a tone so it keeps its
+   colour. `btn-floating` is solid, for a button lying over a picture or over
+   scrolling content, where its label would be lost. */
+@utility btn-raised {
+  --btn-line: color-mix(in srgb, var(--btn-edge, #778fb4) var(--btn-solid, 60%), transparent);
+  --btn-fill: var(--btn-solid, var(--btn-tint, 40%));
+  border-color: var(--btn-line);
+  background-image: linear-gradient(180deg,
+    color-mix(in srgb, var(--btn-top, #33466a) var(--btn-fill), transparent),
+    color-mix(in srgb, var(--btn-bottom, #263755) var(--btn-fill), transparent));
+  background-origin: border-box;
+  color: var(--btn-label, #eaf1fb);
+  --tw-inset-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  --tw-shadow: 0 2px 4px rgb(0 0 0 / 0.45);
+  box-shadow: var(--btn-ring, 0 0 #0000), var(--tw-inset-shadow), var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      filter: brightness(1.12);
+    }
+  }
+  /* Unavailable is flat again; a button that is only busy keeps its look. */
+  &:is(:disabled, [aria-disabled="true"]):not([data-working]) {
+    border-color: rgb(255 255 255 / 0.15);
+    background-image: none;
+    background-color: rgb(255 255 255 / 0.05);
+    --btn-ring: 0 0 #0000;
+    --tw-inset-shadow: 0 0 #0000;
+    --tw-shadow: 0 0 #0000;
+  }
+}
+@utility btn-edged {
+  --btn-ring: inset 0 0 0 1px var(--btn-line);
+}
+@utility btn-floating {
+  --btn-solid: 100%;
+}
+@utility btn-lead {
+  --btn-tint: 75%;
+  --btn-top: #126b7f;
+  --btn-bottom: #0b5067;
+  --btn-edge: #67e8f9;
+  --btn-label: white;
+}
+@utility btn-go {
+  --btn-tint: 75%;
+  --btn-top: #17694f;
+  --btn-bottom: #0f4e3c;
+  --btn-edge: #6ee7b7;
+  --btn-label: white;
+}
+@utility btn-info {
+  --btn-tint: 75%;
+  --btn-top: #22598c;
+  --btn-bottom: #18436c;
+  --btn-edge: #7dbcf5;
+  --btn-label: white;
+}
+@utility btn-danger {
+  --btn-tint: 75%;
+  --btn-top: #703245;
+  --btn-bottom: #502136;
+  --btn-edge: #ce8091;
+  --btn-label: #ffe4e6;
+}
+@utility btn-warn {
+  --btn-tint: 75%;
+  --btn-top: #6b4c1e;
+  --btn-bottom: #4f3714;
+  --btn-edge: #d6a95a;
+  --btn-label: #fef3c7;
+}
+@utility btn-violet {
+  --btn-tint: 75%;
+  --btn-top: #574784;
+  --btn-bottom: #403468;
+  --btn-edge: #aa92df;
+  --btn-label: #faf5ff;
+}
+
 /* TASK-4540: every button answers the tap (lib/pressFeedback.ts sets these).
    The button lights up inside its own edge and its label gets brighter, never
    fainter: a faded label reads as disabled. Nothing moves or resizes, and
@@ -1420,6 +1506,14 @@ html[data-primary-nav-hidden][data-bot-rail-hidden] {
    ops jobs strip shows, it takes that place beside them itself. */
 html[data-primary-nav-hidden]:not([data-bot-rail-hidden]):not([data-ops-row-shown]) {
   --app-nav-cover: calc(env(safe-area-inset-top, 0px) + 2.75rem);
+}
+
+/* A page scrolls under the app's bars, so a sticky bar in it stops here. The
+   phone tabs' offset is written on each sticky bar (lib/mobileChrome), so it is
+   worked out again on those: inherited from the page, it would never change. */
+[data-ops-page],
+[data-ops-page] [data-mobile-chrome="sticky"] {
+  --app-bars-bottom: calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + max(var(--app-secondary-nav-height, 0px) - var(--mobile-chrome-offset, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px));
 }
 
 @media (min-width: 640px) {

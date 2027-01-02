@@ -62,9 +62,9 @@ export interface ImageLightboxProps {
 }
 
 interface NormalizedSlide {
-  /** URL shown in the lightbox (the 1024px `preview` variant when available). */
+  /** URL shown first (the 1024px `preview` variant when available). */
   src: string;
-  /** Optional "view original" link (the 1568px original WebP). */
+  /** The picture as it was sent: takes over from `src` once loaded, and the "view original" link. */
   original?: string;
   alt: string;
   caption?: string;
@@ -127,7 +127,7 @@ export default function ImageLightbox({
     if (attachments && attachments.length > 0) {
       return attachments.map((a, i) => ({
         src: a.urls.preview ?? a.urls.original,
-        original: a.urls.original,
+        original: a.urls.full ?? a.urls.original,
         alt: `Attached image ${i + 1}`,
         width: a.width,
         height: a.height,
@@ -266,11 +266,14 @@ export default function ImageLightbox({
   /** Originals already downloaded and decoded, swapped in while zoomed. */
   const [decodedOriginals, setDecodedOriginals] = useState<ReadonlySet<string>>(() => new Set());
 
-  // Zoomed past 1.25x, the preview-size copy blurs: fetch the original in the
-  // background and swap it in once decoded. It has the same aspect ratio, so
-  // the fitted box and the zoom transform stay put.
+  // The preview-size copy shows at once; the original is fetched in the
+  // background and swapped in once decoded. It has the same aspect ratio, so
+  // the fitted box and the zoom transform stay put. A slide without a known
+  // size could grow with the swap, so its original waits until it is zoomed
+  // past 1.25x, where the smaller copy blurs.
   const zoomOriginal = slides[current]?.original;
-  const wantsOriginal = zoom.scale > 1.25 && Boolean(zoomOriginal) && zoomOriginal !== slides[current]?.src;
+  const wantsOriginal = (zoom.scale > 1.25 || slides[current]?.width !== undefined)
+    && Boolean(zoomOriginal) && zoomOriginal !== slides[current]?.src;
   useEffect(() => {
     if (!wantsOriginal || !zoomOriginal || decodedOriginals.has(zoomOriginal)) return;
     let cancelled = false;
@@ -381,7 +384,7 @@ export default function ImageLightbox({
         type="button"
         onClick={(e) => { e.stopPropagation(); handleClose(); }}
         aria-label="Close image viewer"
-        className="absolute top-4 right-4 h-11 w-11 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
+        className="absolute top-4 right-4 h-11 w-11 rounded-full border btn-raised btn-floating flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
       >
         <X className="h-4 w-4" />
       </button>
@@ -393,7 +396,7 @@ export default function ImageLightbox({
             type="button"
             onClick={(e) => { e.stopPropagation(); goPrev(); }}
             aria-label="Previous image"
-            className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 h-12 w-12 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
+            className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 h-12 w-12 rounded-full border btn-raised btn-floating flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -401,7 +404,7 @@ export default function ImageLightbox({
             type="button"
             onClick={(e) => { e.stopPropagation(); goNext(); }}
             aria-label="Next image"
-            className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 h-12 w-12 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
+            className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 h-12 w-12 rounded-full border btn-raised btn-floating flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
           >
             <ChevronRight className="h-5 w-5" />
           </button>
@@ -414,7 +417,7 @@ export default function ImageLightbox({
         <div className="flex flex-col items-center gap-3 text-body text-white/70" onClick={(e) => e.stopPropagation()}>
           <p>This file can&apos;t be shown here.</p>
           {canDownload() && (
-            <a href={slide.original ?? slide.src} download="" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/15 bg-white/10 px-4 text-white">
+            <a href={slide.original ?? slide.src} download="" className="inline-flex min-h-11 items-center gap-2 rounded-lg border btn-raised px-4">
               <Download aria-hidden="true" className="h-4 w-4" />
               {canShareDownloads() ? "Save or share" : "Download"}
             </a>

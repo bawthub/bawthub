@@ -26,11 +26,13 @@ export interface BackgroundJobsPane {
   store: StoreApi<PaneState>;
   /** Go to a job's tool card. `reveal` opens whatever hides it. */
   jump: (job: LandedJob, reveal?: () => void) => void;
+  /** Put a card at the top of the view and hold it there. */
+  landOn: (card: HTMLElement) => void;
 }
 
 const newStore = () => createStore<PaneState>(() => ({ lists: {}, landed: null }));
 
-export const BackgroundJobsPaneContext = createContext<BackgroundJobsPane>({ store: newStore(), jump: () => {} });
+export const BackgroundJobsPaneContext = createContext<BackgroundJobsPane>({ store: newStore(), jump: () => {}, landOn: () => {} });
 
 export function useBackgroundJobsPane(
   scrollerRef: RefObject<HTMLElement | null>,
@@ -40,6 +42,7 @@ export function useBackgroundJobsPane(
     const store = newStore();
     return {
       store,
+      landOn,
       jump: ({ key, name }, reveal) => {
         // Drawn first: a card far from the view is only a box until it is landed on.
         flushSync(() => { reveal?.(); store.setState({ landed: { key, name } }); });

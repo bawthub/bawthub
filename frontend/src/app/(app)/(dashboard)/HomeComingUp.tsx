@@ -4,11 +4,12 @@
  * TASK-4086: "Coming up", the reminders and topic reports the person asked for.
  *
  * Loads on page load and app:resync; `coming_up_changed` frames carry the whole
- * list and are written straight into the cache. A reminder opens its bot's chat,
- * a report opens the report page. The X cancels a reminder, or dismisses one that
- * didn't go off, and leaves Undo in its place for a few seconds. A new install
- * also gets things to try, until the first reminder. With nothing to show, a wide
- * Home gets one line and other widths nothing.
+ * list and useComingUpChanges writes them into the cache. A reminder opens its bot's chat,
+ * a scheduled report opens the page with its controls, and a finished one nobody
+ * has opened is listed until it is, and opens in Reports. The X cancels a
+ * reminder, or dismisses one that didn't go off, and leaves Undo in its place for
+ * a few seconds. A new install also gets things to try, until the first reminder.
+ * With nothing to show, a wide Home gets one line and other widths nothing.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,11 +18,11 @@ import Link from "@/lib/AppLink";
 import { useChatUiStore } from "@/app/chat/useChatUiStore";
 import { useFirstRun } from "@/app/start/useFirstRun";
 import { useAppStore } from "@/lib/useAppStore";
-import { onAppEvent } from "@/lib/appEvents";
 import { BotChip } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette, type BotColorPalette } from "@/lib/botColorUtils";
-import { COMING_UP_EXAMPLES, COMING_UP_SHOWN, comingUpWhen, parseComingUpChanged, sortComingUp, type ComingUp, type ComingUpItem } from "@/lib/comingUp";
+import { COMING_UP_EXAMPLES, COMING_UP_SHOWN, comingUpKey, comingUpWhen, sortComingUp, type ComingUp, type ComingUpItem } from "@/lib/comingUp";
+import { reportHref } from "@/lib/savedReports";
 import { usePreferences } from "@/lib/preferences";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { useRouter } from "@/lib/routing";
@@ -37,7 +38,7 @@ const SCHEDULES_PATH = "/ops/schedules";
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-cyan-300";
 const X_BUTTON = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white ${FOCUS} active:scale-95`;
 
-const ICONS: Record<ComingUpItem["kind"], LucideIcon> = { once: Bell, repeat: Repeat2, report: Newspaper, missed: TriangleAlert };
+const ICONS: Record<ComingUpItem["kind"], LucideIcon> = { once: Bell, repeat: Repeat2, report: Newspaper, new_report: Newspaper, missed: TriangleAlert };
 
 export interface ComingUpBot { name: string; avatar?: string | null; avatarRender?: string | null; palette: BotColorPalette | null }
 
@@ -54,7 +55,9 @@ interface RowProps {
 function ComingUpRow({ item, bot, timeZone, now, focusX, onRemove }: RowProps) {
   const missed = item.kind === "missed";
   const Icon = item.kind === "once" && item.ring ? Phone : ICONS[item.kind];
-  const [href, opens] = item.kind === "report" ? ["/start", "Opens the report page, where you can pause, change or stop it."]
+  const reported = item.kind === "report" || item.kind === "new_report";
+  const [href, opens] = item.kind === "new_report" ? [reportHref(item.report_id), "Opens the report."]
+    : item.kind === "report" ? ["/start", "Opens the report page, where you can pause, change or stop it."]
     : item.bot_id ? [`/chat/${encodeURIComponent(item.bot_id)}`, `Opens the chat with ${bot?.name ?? item.bot_id}.`]
       : [SCHEDULES_PATH, "Opens your schedules."];
   const when = comingUpWhen(item, timeZone, now);
@@ -74,9 +77,9 @@ function ComingUpRow({ item, bot, timeZone, now, focusX, onRemove }: RowProps) {
               size="sm" variant="plain" uppercase={false} className="ml-1 whitespace-nowrap align-middle font-normal" /> : null}
           </span>
         </span>
-        <ChevronRight className={`h-4 w-4 shrink-0 text-white/30 ${item.kind === "report" ? "home-coming-up__chevron--last" : ""}`} aria-hidden />
+        <ChevronRight className={`h-4 w-4 shrink-0 text-white/30 ${reported ? "home-coming-up__chevron--last" : ""}`} aria-hidden />
       </Link>
-      {item.kind === "report" ? null : (
+      {reported ? null : (
         <button type="button" autoFocus={focusX} onClick={onRemove} aria-label={`${remove}: ${item.title}`} title={remove} className={X_BUTTON}>
           <X className="h-4 w-4" aria-hidden />
         </button>
@@ -124,7 +127,7 @@ export function HomeComingUpPanel({ items, removed, restored, botOf, timeZone, n
                 <div role="status" className="flex min-h-12 w-full items-center gap-3 px-1 text-body text-slate-300">
                   <span className="min-w-0 flex-1 truncate">{item.kind === "missed" ? "Dismissed" : "Cancelled"}: {item.title}</span>
                   <button type="button" autoFocus onClick={() => onUndo(item)}
-                    className={`min-h-11 rounded-lg px-2 font-semibold text-violet-200 hover:bg-white/[0.05] ${FOCUS}`}>Undo</button>
+                    className={`min-h-11 rounded-lg px-2 font-semibold ${FOCUS} btn-raised btn-edged`}>Undo</button>
                 </div>
               ) : (
                 <ComingUpRow item={item} bot={botOf(item.bot_id)} timeZone={timeZone} now={now}
@@ -165,7 +168,7 @@ export function HomeComingUpPanel({ items, removed, restored, botOf, timeZone, n
 }
 
 function saveRemoved(user: string, item: ComingUpItem, removed: boolean): Promise<unknown> {
-  if (item.kind === "report") return Promise.resolve();
+  if (item.kind === "report" || item.kind === "new_report") return Promise.resolve();
   const schedule = `/${encodeURIComponent(item.schedule_id)}`;
   if (item.kind === "missed") return scheduleMutation(user, `${schedule}/runs/${encodeURIComponent(item.run_id)}/dismiss`, { dismissed: removed });
   return removed ? scheduleMutation(user, schedule, undefined, "DELETE") : scheduleMutation(user, `${schedule}/restore`);
@@ -174,7 +177,7 @@ function saveRemoved(user: string, item: ComingUpItem, removed: boolean): Promis
 /** The list, and removing a row with Undo in its place. */
 export function useComingUp(user: string) {
   const qc = useQueryClient();
-  const key = useMemo(() => ["home", "coming-up", user] as const, [user]);
+  const key = useMemo(() => comingUpKey(user), [user]);
   const query = useQuery({
     queryKey: key, enabled: !!user, staleTime: 30_000, retry: false,
     queryFn: ({ signal }) => scheduleRequest<ComingUp>(user, "/coming-up", { signal, cache: "no-store" }),
@@ -189,14 +192,6 @@ export function useComingUp(user: string) {
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // An Undo waits for its cancel, so the two can't arrive the wrong way round.
   const saving = useRef(new Map<string, Promise<unknown>>());
-
-  useEffect(() => {
-    return onAppEvent("app:coming-up-changed", (detail) => {
-      const changed = parseComingUpChanged(detail);
-      if (!changed || changed.user_id !== user.toLowerCase()) return;
-      qc.setQueryData<ComingUp>(key, (current) => current && current.at > changed.at ? current : changed);
-    });
-  }, [qc, key, user]);
 
   useEffect(() => {
     const running = timers.current;

@@ -9,7 +9,7 @@ import type { AddedVoice } from "./useAddVoice";
 
 const LIMIT = 10 * 1024 * 1024;
 const input = "min-h-11 w-full rounded-md border border-white/15 bg-black/20 px-3 text-reading text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
-const button = "min-h-11 rounded-md border border-cyan-300/35 px-3 text-body text-cyan-100 hover:bg-cyan-500/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40";
+const button = "min-h-11 rounded-md border btn-raised btn-lead px-3 text-body focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40";
 
 export function pocketUploadError(file: File | null): string | null {
   return !file || !file.size || file.size > LIMIT || !file.name.toLowerCase().endsWith(".wav")

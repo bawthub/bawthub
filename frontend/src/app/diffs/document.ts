@@ -47,6 +47,8 @@ export interface DiffDocumentEntry {
   pathRoot?: string | null;
   path: string;
   oldPath: string | null;
+  /** Where the file sits in a tracked repository, so its folders can be opened. Absent: not in one. */
+  disk?: { repoId: string | null; path: string } | null;
   changeKind: string;
   /** null = unknown; unknown counts stay unknown in totals. */
   additions: number | null;
@@ -197,6 +199,7 @@ export function documentSignature(entries: readonly DiffDocumentEntry[]): string
     entry.id,
     entry.path,
     entry.oldPath,
+    entry.disk ?? null,
     entry.repoLabel,
     entry.changeKind,
     entry.additions,

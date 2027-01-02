@@ -10,8 +10,9 @@
   min-width: 0;
   border: var(--rule);
   border-radius: 16px;
-  padding: 0 16px;
-  overflow: hidden;
+  --side: 16px;
+  padding: 0 var(--side);
+  overflow: clip;
 }
 
 .spend .columns,.spend .foot,.spend .inner p {
@@ -46,12 +47,79 @@
   padding: 11px 0;
 }
 
-/* The rows: a name, then API and subscription */
+.spend .tokens {
+  font-weight: 560;
+  text-align: right;
+  white-space: nowrap;
+  color: #dbe9f8;
+}
+
+.spend .missing {
+  font-weight: 400;
+  color: #8192aa;
+}
+
+.spend .part {
+  font-weight: 450;
+}
+
+/* A figure's own name, shown where there is no room for column names */
+.spend :is(.tokens,.money) em {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  font-style: normal;
+}
+
+/* The bots' graph stays in view while their rows scroll, so picking one far down shows */
+.spend .lead {
+  position: sticky;
+  top: var(--app-bars-bottom,0px);
+  z-index: 3;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: #0b1730;
+  box-shadow: 0 8px 18px #050c1cb0;
+  --figures-height: 40dvh;
+}
+
+/* Column names stay too, right under the graph where there is one. --lead-height is its measured height. */
+.spend .columns {
+  --pinned: calc(var(--app-bars-bottom,0px) + var(--lead-height,0px));
+  position: sticky;
+  top: var(--pinned);
+  z-index: 2;
+  margin: 0 calc(-1*var(--side));
+  padding: 0 var(--side);
+  background: #0d1931;
+  box-shadow: 0 1px #c4daff24;
+}
+
+/* Fills in behind the graph's round corners, so no row shows through there */
+.spend .columns:before {
+  content: '';
+  position: absolute;
+  inset: -16px 0 100%;
+  background: inherit;
+}
+
+.spend summary {
+  scroll-margin-top: calc(var(--app-bars-bottom,0px) + var(--lead-height,0px) + 84px);
+}
+
+.spend [data-picked]>summary {
+  background: #2496ed2b;
+  box-shadow: 0 0 0 4px #2496ed2b;
+}
+
+/* The rows: a name, then tokens and what they are made of, then API and subscription */
 .spend :is(summary,.columns,.total) {
   display: grid;
-  grid-template-columns: minmax(0,1fr) 23% 23% 15px;
+  grid-template-columns: minmax(0,1fr) 62px 84px 88px 82px 62px 76px 98px 15px;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .spend summary {
@@ -67,13 +135,21 @@
   border-top: var(--rule);
 }
 
-.spend .columns {
-  align-items: baseline;
-  padding: 10px 0;
+.spend .columns button {
+  padding: 0;
+  text-align: right;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--dim);
 }
 
-.spend .columns :not(:first-child) {
-  text-align: right;
+.spend .columns button:hover {
+  text-decoration: underline;
+}
+
+.spend .columns .sorted {
+  color: var(--link);
+  font-weight: 600;
 }
 
 .spend .total {
@@ -83,27 +159,18 @@
   font-weight: 650;
 }
 
-/* By account */
-.spend header {
-  padding: 11px 0 9px;
+/* By account: each is paid one way, so a row has one cost */
+.spend .paid {
+  grid-template-columns: minmax(0,1fr) 62px 84px 88px 82px 62px 98px 15px;
 }
 
 .spend .group {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
   align-items: center;
   gap: 8px;
   background: #a1cdff07;
   padding: 8px 0;
   font-weight: 600;
-}
-
-.spend .account summary:not(.item) {
-  grid-template-columns: minmax(0,1fr) auto auto 15px;
-}
-
-.spend .other summary:not(.item) {
-  grid-template-columns: minmax(0,1fr) auto 15px;
 }
 
 .spend .meter {
@@ -154,8 +221,8 @@
 .spend :is(.item,.itemhead) {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0,1.05fr) minmax(0,1.3fr) 74px 74px minmax(90px,1.1fr) 90px;
-  gap: 10px;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.1fr) 68px 52px 54px 54px 54px 52px 48px 80px;
+  gap: 8px;
   min-height: 36px;
   padding: 3px 0;
   font-size: var(--text-label);
@@ -213,32 +280,12 @@
   text-align: right;
 }
 
-.spend .unpriced {
-  color: var(--dim);
-}
-
-.spend .item em {
+.spend .unit {
   display: none;
-  font-style: normal;
-}
-
-.spend .item .mixed {
-  display: inline;
 }
 
 .spend .fraction {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  color: var(--ink,var(--dim));
-}
-
-.spend .fraction i {
-  flex: 1;
-  height: 5px;
-  border-radius: 5px;
-  background: linear-gradient(90deg,var(--ink,transparent) var(--value,0%),#91b7ef22 var(--value,0%));
+  color: var(--dim);
 }
 
 @container retro (min-width:1040px) {
@@ -249,97 +296,121 @@
 
 @container retro (max-width:930px) {
   .spend .panel {
-    padding: 0 12px;
+    --side: 12px;
   }
 }
 
-@container spendpanel (max-width:700px) {
-  .spend :is(.item,.itemhead) {
-    grid-template-columns: minmax(0,1fr) minmax(0,1fr) 66px 66px 76px 76px;
-    gap: 6px;
-  }
-  .spend .fraction i {
-    display: none;
+@container retro (max-width:665px) {
+  .spend .lead {
+    --plot-height: 92px;
+    --tip-display: none;
   }
 }
 
-@container spendpanel (max-width:568px) {
-  .spend .inner {
-    padding-left: 6px;
+/* On a window this low the graph would leave no room for the rows */
+@media (max-height:600px) {
+  .spend .lead {
+    position: static;
   }
-  .spend .itemhead {
-    display: none;
+  .spend .columns {
+    --pinned: var(--app-bars-bottom,0px);
   }
-  .spend .item,.spend summary.item {
-    grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(72px,auto);
-    gap: 4px 6px;
+}
+
+/* A name, then its total and costs, then the kinds of token, each figure under its own name */
+@container spendpanel (max-width:760px) {
+  .spend :is(summary,.columns,.total,.group,.item) {
+    grid-template-columns: repeat(12,minmax(0,1fr));
+    gap: 3px 6px;
+  }
+  .spend :is(summary,.total,.group,.item) {
     padding: 8px 0;
   }
-  .spend .item .figure {
-    grid-area: 1/3;
-  }
-  .spend .item .qty {
-    grid-area: 2/1;
-    text-align: left;
+  .spend :is(.tokens,.money) em {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    font-size: var(--text-caption);
+    font-weight: 400;
+    line-height: 1.25;
     color: var(--dim);
   }
-  .spend summary.item~.item .qty {
-    padding-left: 12px;
-  }
-  .spend .item .unpriced {
-    grid-area: 2/2;
+  .spend :is(summary,.columns,.total,.group)>* {
+    grid-row: 2;
+    grid-column: span 4;
     text-align: left;
   }
-  .spend .item .none {
-    visibility: hidden;
+  .spend :is(summary,.columns,.total,.group)>:first-child {
+    grid-area: 1/1/2/-1;
   }
-  .spend .item em {
-    display: inline;
+  .spend summary:not(.item)>:first-child {
+    padding-right: 24px;
   }
-  .spend .fraction {
-    grid-area: 2/3;
+  .spend summary:not(.item):after {
+    grid-area: 1/12;
+    place-self: center end;
   }
-  .spend .fraction i {
-    display: block;
-    min-width: 16px;
+  .spend :is(summary,.total,.group)>.part,.spend .columns>button:nth-of-type(n+2):nth-of-type(-n+5) {
+    grid-row: 3;
+    grid-column: span 3;
   }
-}
-
-@container spendpanel (max-width:460px) {
-  .spend .children summary:not(.item) {
-    grid-template-columns: minmax(0,1fr) auto 15px;
-    gap: 4px 10px;
+  /* Only the names stay: the table's title goes up behind what is above it */
+  .spend .columns {
+    top: calc(var(--pinned) - 34px);
+    padding: 10px var(--side) 4px;
   }
-  .spend .children summary:not(.item)>span:first-child {
-    grid-area: 1/1/3/2;
+  .spend .columns h2 {
+    height: 24px;
   }
-  .spend .children summary:not(.item)>.money {
-    grid-column: 2;
+  .spend .columns button {
+    min-height: 36px;
+    text-align: left;
   }
-  .spend .children summary:not(.item):after {
-    grid-area: 1/3/3/4;
+  .spend .inner {
+    padding-left: 8px;
   }
-}
-
-@container spendpanel (max-width:425px) {
-  .spend :is(summary,.columns,.total) {
-    grid-template-columns: minmax(0,1fr) 72px 92px 15px;
-    gap: 5px;
-  }
-  .spend .counts {
+  .spend .itemhead,.spend .item .figure em {
     display: none;
   }
-  .spend :is(.account,.other) summary:not(.item) {
-    grid-template-columns: minmax(0,1fr) auto 15px;
+  .spend .item>:nth-child(n) {
+    text-align: left;
+  }
+  .spend .item>:first-child {
+    grid-area: 1/1/2/10;
+  }
+  .spend .item .figure {
+    grid-area: 1/10/2/-1;
+    text-align: right;
+  }
+  .spend .item>:nth-child(2) {
+    grid-area: 2/1/3/-1;
+  }
+  .spend .item .tokens {
+    grid-row: 4;
+    grid-column: span 3;
+  }
+  .spend .item .tokens:not(.part) {
+    grid-area: 3/1/4/4;
+  }
+  .spend .item .qty {
+    grid-area: 3/4/4/10;
+    align-self: end;
+    color: var(--dim);
+  }
+  .spend .item .fraction {
+    grid-area: 3/10/4/-1;
+    align-self: end;
+    text-align: right;
+  }
+  .spend .unit {
+    display: inline;
   }
 }
 
-@container spendpanel (max-width:310px) {
-  .spend :is(summary,.columns,.total) {
-    grid-template-columns: minmax(0,1fr) 61px 84px 13px;
-    gap: 4px;
-  }
-  .spend .money,.spend .columns {
+@container spendpanel (max-width:330px) {
+  .spend :is(.money,.tokens,.columns,.columns button) {
     font-size: var(--text-caption);
   }
 }

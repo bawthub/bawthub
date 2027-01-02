@@ -24,7 +24,9 @@ export interface IntegrationDescriptor {
   /** Other integrations whose saved Workspace key this one can reuse server-side. */
   workspace_sources?: string[];
   client: { client_id: string; redirect_uri: string; has_client_secret: boolean };
-  connection: { connected: boolean; account: string | null; status: string; connected_at: string | null; auth_method?: string | null };
+  connection: { connected: boolean; account: string | null; status: string; connected_at: string | null; auth_method?: string | null;
+    /** What was saved beside the secrets. `link_error`: the calendar link stopped working. */
+    meta?: Record<string, unknown> };
   /** Credential-entry integrations (auth_method "credentials"). Secrets report only `set`, never a value. */
   fields?: CredentialField[];
   requires_one_of?: string[];
@@ -223,6 +225,8 @@ export function describeMoshiTest(r: MoshiTest): ConnectionTestResult {
 export const integrationTests: Partial<Record<string, () => Promise<ConnectionTestResult>>> = {
   // Signs in to the saved mailbox's servers; reads and sends nothing.
   email: () => request("/email/test", "POST") as Promise<ConnectionTestResult>,
+  // Reads today's events through the saved link.
+  calendar: () => request("/calendar/test", "POST") as Promise<ConnectionTestResult>,
   moshi: async () => {
     const response = await fetch("/api/v1/tts/moshi/test", { cache: "no-store" });
     if (!response.ok) throw failureInWords(response, new Error(`The voice service didn't answer (HTTP ${response.status}).`));

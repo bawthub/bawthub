@@ -18,9 +18,9 @@ export function Btn({
   children: ReactNode; busy?: boolean; tone?: "neutral" | "danger" | "accent";
 }) {
   const c: Record<string, string> = {
-    neutral: "border-white/12 bg-white/[0.05] text-white/75 hover:bg-white/[0.08]",
-    accent: "border-cyan-400/30 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/15",
-    danger: "border-red-400/25 bg-red-500/10 text-red-100 hover:bg-red-500/15",
+    neutral: "btn-raised",
+    accent: "btn-raised btn-lead",
+    danger: "btn-raised btn-danger",
   };
   return (
     <button

@@ -28,7 +28,7 @@ type Direction = "up" | "down" | Side;
 const SIDES: readonly Side[] = ["left", "right"];
 const ARROWS: Partial<Record<string, Direction>> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 
-const BAR_BUTTON = "inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/5 px-3 text-body font-medium text-white/85 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:pointer-events-none disabled:opacity-50";
+const BAR_BUTTON = "inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border btn-raised px-3 text-body font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:pointer-events-none disabled:opacity-50";
 
 /** Holding a section near the top or bottom scrolls the page, never sideways. */
 const EDGE_SCROLL = { threshold: { x: -1, y: 0.2 }, acceleration: 6 };

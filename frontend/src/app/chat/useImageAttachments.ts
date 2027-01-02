@@ -23,8 +23,10 @@ import type { MessageAttachment } from "./messageTypes";
 export interface ImageAttachment {
   /** Unique ID for React keys / removal */
   id: string;
-  /** Original file (kept for size display) */
+  /** What the composer shows and models read; a big picture is a shrunk copy. */
   file: File;
+  /** The picture as it was picked, when `file` is a shrunk copy: uploaded beside it, for people (TASK-5127). */
+  original?: File;
   /**
    * "image" previews as a thumbnail and goes inline to the model; "file"
    * (PDF, text, archive, …) shows as a file chip and uploads as-is (TASK-2795).
@@ -63,11 +65,15 @@ const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB
 /** Downscale resizable images whose encoded bytes exceed this. */
 const RESIZE_TARGET_BYTES = 4 * 1024 * 1024; // 4 MB (headroom under the 5 MB vision-API cap)
 /**
- * Longest-edge cap after downscale. Matches llm-bawt MediaStore's
- * MAX_LONG_EDGE (1568) so we don't upload bytes the server will only
- * re-encode away — the stored original is capped there regardless.
+ * Longest-edge cap after downscale: the size models read, llm-bawt
+ * MediaStore's MAX_LONG_EDGE. The picture itself is uploaded as it was picked,
+ * up to the two limits below; past them the shrunk copy goes instead.
  */
 const MAX_DIMENSION = 1568;
+/** Largest picture uploaded as it is. Matches llm-bawt's image cap (routes/uploads.py). */
+export const MAX_ORIGINAL_BYTES = 40 * 1024 * 1024;
+/** Most pixels the server decodes (media/asset_kinds.py). It reads a JPEG at reduced size, so that can have more. */
+const maxOriginalPixels = (type: string) => (type === "image/jpeg" ? 170_000_000 : 50_000_000);
 const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 /** Types we can re-encode via canvas without losing essential information. */
 const RESIZABLE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -182,15 +188,31 @@ function canvasToBlob(
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), type, quality));
 }
 
+/** Whether the server takes this picture as it is. */
+export function canUploadOriginal(file: Pick<File, "size" | "type">, width: number, height: number): boolean {
+  return file.size <= MAX_ORIGINAL_BYTES && width * height <= maxOriginalPixels(file.type);
+}
+
+/** The picked file held by the page: a phone can take the one on disk away before the message is sent. */
+async function heldCopy(file: File): Promise<File | undefined> {
+  try {
+    return new File([await file.arrayBuffer()], file.name, { type: file.type });
+  } catch (err) {
+    console.warn(`[ImageAttach] couldn't keep the full-size ${file.name}:`, err);
+    return undefined;
+  }
+}
+
 /**
  * Downscale/re-encode an image File so it fits under RESIZE_TARGET_BYTES and
  * MAX_DIMENSION, or the larger limits of a tall picture (a whole page), whose
- * text a smaller copy would lose. Returns the ORIGINAL file untouched when it's already small
+ * text a smaller copy would lose. A shrunk one comes with its `original` when
+ * that can be uploaded. Returns the given file untouched when it's already small
  * enough, when the type isn't safely resizable, or if decoding/encoding fails
  * (fail-open — a slightly-too-big attachment beats a dropped one).
  */
-async function downscaleImageFile(file: File): Promise<File> {
-  if (!RESIZABLE_TYPES.has(file.type)) return file;
+async function downscaleImageFile(file: File): Promise<Pick<ImageAttachment, "file" | "original">> {
+  if (!RESIZABLE_TYPES.has(file.type)) return { file };
 
   const url = URL.createObjectURL(file);
   try {
@@ -200,7 +222,7 @@ async function downscaleImageFile(file: File): Promise<File> {
     const maxEdge = tall ? TALL_MAX_EDGE : MAX_DIMENSION;
     const maxBytes = tall ? TALL_MAX_BYTES : RESIZE_TARGET_BYTES;
     if (file.size <= maxBytes && longEdge <= maxEdge) {
-      return file; // already fine — keep exact original bytes/type
+      return { file }; // already fine — keep exact original bytes/type
     }
 
     let scale = Math.min(1, maxEdge / longEdge);
@@ -211,7 +233,7 @@ async function downscaleImageFile(file: File): Promise<File> {
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return file;
+      if (!ctx) return { file };
       ctx.drawImage(img, 0, 0, w, h);
 
       // Prefer WebP (smaller, preserves alpha); fall back to JPEG if the
@@ -222,7 +244,7 @@ async function downscaleImageFile(file: File): Promise<File> {
         outType = "image/jpeg";
         blob = await canvasToBlob(canvas, outType, 0.85);
       }
-      if (!blob) return file;
+      if (!blob) return { file };
 
       if (blob.size <= maxBytes || scale <= 0.25) {
         const ext = outType === "image/webp" ? "webp" : "jpg";
@@ -232,14 +254,15 @@ async function downscaleImageFile(file: File): Promise<File> {
             `(${(file.size / 1024 / 1024).toFixed(1)} MB) -> ${w}x${h} ` +
             `(${(blob.size / 1024 / 1024).toFixed(1)} MB, ${outType})`,
         );
-        return new File([blob], `${base}.${ext}`, { type: outType });
+        const original = canUploadOriginal(file, img.naturalWidth, img.naturalHeight) ? await heldCopy(file) : undefined;
+        return { file: new File([blob], `${base}.${ext}`, { type: outType }), ...(original ? { original } : {}) };
       }
       scale *= 0.75; // still too big — shrink further and retry
     }
-    return file;
+    return { file };
   } catch (err) {
     console.warn(`[ImageAttach] downscale failed for ${file.name}, using original:`, err);
-    return file;
+    return { file };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -248,6 +271,17 @@ async function downscaleImageFile(file: File): Promise<File> {
 let _nextId = 0;
 function nextId(): string {
   return `img-${Date.now()}-${_nextId++}`;
+}
+
+/** Upload one attachment: a file, or a picture at the size it was picked. */
+export async function uploadAttachment(img: ImageAttachment, opts?: ChatUploadOptions): Promise<ChatUploadResult> {
+  if (img.kind === "file") return chatUploadFile(img.file, opts);
+  const result = img.original
+    ? await chatUploadFile(img.original, { ...opts, modelCopy: img.dataUrl })
+    : await chatUploadImage(img.dataUrl, img.file.name, opts);
+  // TASK-3693: the sent bubble keeps this local copy until the server thumb decodes.
+  rememberLocalPreview(result.assetId, img.dataUrl);
+  return result;
 }
 
 /** TASK-3867: a call uploads the box early; a typed send then reuses that upload. */
@@ -259,13 +293,7 @@ function uploadOnce(img: ImageAttachment, opts?: ChatUploadOptions): Promise<Cha
   uploadsByFile.set(img.file, uploads);
   const earlier = uploads.get(target);
   if (earlier) return earlier;
-  const upload = (async () => {
-    if (img.kind === "file") return chatUploadFile(img.file, opts);
-    const result = await chatUploadImage(img.dataUrl, img.file.name, opts);
-    // TASK-3693: the sent bubble keeps this local copy until the server thumb decodes.
-    rememberLocalPreview(result.assetId, img.dataUrl);
-    return result;
-  })();
+  const upload = uploadAttachment(img, opts);
   uploads.set(target, upload);
   upload.catch(() => uploads.delete(target));
   return upload;
@@ -361,13 +389,13 @@ export function useImageAttachments(
 
     let unreadable = false;
     const processed = await Promise.all(
-      valid.map(async ({ file: original, kind, shareKey }): Promise<ImageAttachment | null> => {
+      valid.map(async ({ file: picked, kind, shareKey }): Promise<ImageAttachment | null> => {
         if (kind === "file") {
           // Files upload as-is (multipart); no preview or base64 copy.
-          return { id: nextId(), file: original, kind, previewUrl: "", dataUrl: "", shareKey };
+          return { id: nextId(), file: picked, kind, previewUrl: "", dataUrl: "", shareKey };
         }
         // Shrink oversized/huge raster images instead of dropping them.
-        const file = await downscaleImageFile(original);
+        const { file, original } = await downscaleImageFile(picked);
         // Only unshrinkable types (animated GIF) can still be over the cap.
         if (file.size > MAX_IMAGE_SIZE) {
           skipped.push(file);
@@ -381,6 +409,7 @@ export function useImageAttachments(
         return {
           id: nextId(),
           file,
+          ...(original ? { original } : {}),
           kind,
           previewUrl: URL.createObjectURL(file),
           dataUrl: measureLocalImage(dataUrl),

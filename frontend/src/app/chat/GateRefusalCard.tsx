@@ -56,7 +56,7 @@ export function GateRefusalCard({ messageId, refused }: { messageId: string; ref
           type="button"
           disabled={sending}
           onClick={() => { setSending(true); action.onClick?.(); }}
-          className="mt-2 min-h-9 rounded-md border border-amber-200/50 bg-amber-300/15 px-3 py-1 font-semibold text-amber-50 transition-colors hover:bg-amber-300/25 disabled:opacity-60"
+          className="mt-2 min-h-9 rounded-md border btn-raised btn-warn px-3 py-1 font-semibold transition-colors disabled:opacity-60"
         >
           {action.label}
         </button>

@@ -20,7 +20,7 @@ export default function RevisionsPanel({ kind, id }: { kind: "policy" | "operati
   }, [kind, id, key, open, offset]);
   const shown = state.key === key ? state : null;
   return <div className="mt-2 text-caption text-white/60">
-    <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="min-h-11 rounded border border-white/10 px-3">{open ? "Hide" : "Show"} {kind === "policy" ? "policy revisions" : "operation revisions"}</button>
+    <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="min-h-11 rounded border btn-raised px-3">{open ? "Hide" : "Show"} {kind === "policy" ? "policy revisions" : "operation revisions"}</button>
     {open && <div className="mt-2 space-y-2">
       <p>Audit event type: {kind === "policy" ? "policy revision" : "operation revision"} (configuration changes, not runs or approval decisions).</p>
       {shown?.error ? <p className="text-amber-300">Revision history unavailable: {asSentence(shown.error)} Audit is partial.</p> : !shown?.rows ? <p>Loading revisions…</p> : shown.rows.length === 0 ? <p>No revisions returned.</p> : shown.rows.map((row, i) => <details key={String(row.id ?? i)} className="rounded border border-white/10 p-2">
@@ -30,8 +30,8 @@ export default function RevisionsPanel({ kind, id }: { kind: "policy" | "operati
       {shown?.rows && <div className="flex flex-wrap items-center gap-2">
         <span>{shown.rows.length} revisions loaded{shown.total != null ? ` of ${shown.total}` : " · total unknown"}{!shown.paginated ? " · legacy response, completeness not guaranteed" : ""}</span>
         {shown.paginated && <>
-          <button type="button" disabled={offset === 0} onClick={() => setOffset((v) => Math.max(0, v - 50))} className="min-h-11 rounded border border-white/10 px-3 disabled:opacity-40">Previous revisions</button>
-          <button type="button" disabled={offset + shown.rows.length >= (shown.total ?? 0)} onClick={() => setOffset((v) => v + 50)} className="min-h-11 rounded border border-white/10 px-3 disabled:opacity-40">Next revisions</button>
+          <button type="button" disabled={offset === 0} onClick={() => setOffset((v) => Math.max(0, v - 50))} className="min-h-11 rounded border btn-raised px-3 disabled:opacity-40">Previous revisions</button>
+          <button type="button" disabled={offset + shown.rows.length >= (shown.total ?? 0)} onClick={() => setOffset((v) => v + 50)} className="min-h-11 rounded border btn-raised px-3 disabled:opacity-40">Next revisions</button>
         </>}
       </div>}
     </div>}

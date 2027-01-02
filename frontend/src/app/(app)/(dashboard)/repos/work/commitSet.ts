@@ -49,6 +49,7 @@ export function commitEntries(row: WorkRow, repoName: string, set: CommitSet | u
       repoLabel: repoName,
       path: file.path,
       oldPath: file.oldPath,
+      disk: { repoId: row.repoId, path: file.path },
       changeKind: file.changeKind,
       additions: file.additions,
       deletions: file.deletions,

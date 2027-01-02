@@ -74,7 +74,7 @@ export interface ChatUploadResult {
   sizeBytes: number;
   filename?: string;
   /** Frontend-facing URLs (already rewritten to the bawthub proxy). */
-  urls: { original: string; thumb?: string; preview?: string; download?: string };
+  urls: { original: string; full?: string; thumb?: string; preview?: string; download?: string };
 }
 
 interface ChatUploadResponse {
@@ -86,7 +86,7 @@ interface ChatUploadResponse {
   height?: number | null;
   size_bytes: number;
   filename?: string | null;
-  urls: { original: string; thumb?: string; preview?: string; download?: string };
+  urls: { original: string; full?: string; thumb?: string; preview?: string; download?: string };
 }
 
 function chatUploadHeaders(entityId: string | undefined): Record<string, string> {
@@ -146,6 +146,7 @@ async function readChatUploadResponse(res: Response, filename: string | undefine
     filename: data.filename ?? filename,
     urls: {
       original: proxifyUploadUrl(data.urls.original),
+      ...(data.urls.full ? { full: optional(data.urls.full) } : {}),
       ...(data.urls.thumb ? { thumb: optional(data.urls.thumb) } : {}),
       ...(data.urls.preview ? { preview: optional(data.urls.preview) } : {}),
       ...(data.urls.download ? { download: optional(data.urls.download) } : {}),
@@ -159,13 +160,20 @@ async function readChatUploadResponse(res: Response, filename: string | undefine
  * `library` adds it to the media library instead: a picture keeps its full
  * resolution, and it stays until its owner deletes it. The library page lists
  * each picture it couldn't add; chat leaves a server error to the global toast.
+ * `modelCopy` is the data URL of the same picture as it was shrunk here: models
+ * get exactly that one, and `file` is kept for people (TASK-5127).
  */
 export async function chatUploadFile(
   file: File,
-  opts?: ChatUploadOptions & { library?: boolean },
+  opts?: ChatUploadOptions & { library?: boolean; modelCopy?: string },
 ): Promise<ChatUploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
+  if (opts?.modelCopy) {
+    const [head, body] = opts.modelCopy.split(",", 2);
+    const type = head.slice("data:".length).split(";")[0];
+    form.append("model_copy", new File([Uint8Array.from(atob(body), (c) => c.charCodeAt(0))], file.name, { type }));
+  }
   const init: RequestInit = { method: "POST", headers: chatUploadHeaders(opts?.entityId), body: form };
   const res = await fetch(chatUploadUrl(opts), opts?.library ? failureShownByCaller(init) : init);
   return readChatUploadResponse(res, file.name);

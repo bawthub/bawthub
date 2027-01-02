@@ -116,7 +116,7 @@ export default function CredentialErrorCard({
               <button
                 type="button"
                 onClick={() => setChatgptFlow("flow")}
-                className="min-h-9 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-3 text-caption font-medium text-cyan-300 transition-colors hover:bg-cyan-400/20"
+                className="min-h-9 rounded-md border btn-raised btn-lead px-3 text-caption font-medium transition-colors"
               >
                 Reconnect ChatGPT
               </button>

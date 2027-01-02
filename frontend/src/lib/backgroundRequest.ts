@@ -22,7 +22,7 @@ function marked(init: RequestInit, value: string): RequestInit {
   return { ...init, headers };
 }
 
-function markOf(input: RequestInfo | URL, init?: RequestInit): string | null {
+function markOf(input: Parameters<typeof fetch>[0], init?: RequestInit): string | null {
   const headers = init?.headers ?? (typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined);
   return headers ? new Headers(headers).get(BACKGROUND_REQUEST_HEADER) : null;
 }
@@ -33,7 +33,7 @@ export function backgroundRequest(init: RequestInit = {}): RequestInit {
 }
 
 /** Whether a fetch call was marked as a background request. */
-export function isBackgroundRequest(input: RequestInfo | URL, init?: RequestInit): boolean {
+export function isBackgroundRequest(input: Parameters<typeof fetch>[0], init?: RequestInit): boolean {
   return markOf(input, init) === BACKGROUND;
 }
 
@@ -47,6 +47,6 @@ export function failureShownByCaller(init: RequestInit = {}): RequestInit {
 }
 
 /** Whether the caller of a fetch shows its failure itself. */
-export function isFailureShownByCaller(input: RequestInfo | URL, init?: RequestInit): boolean {
+export function isFailureShownByCaller(input: Parameters<typeof fetch>[0], init?: RequestInit): boolean {
   return markOf(input, init) === SHOWN_BY_CALLER;
 }

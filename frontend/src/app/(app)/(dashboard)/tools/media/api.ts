@@ -11,6 +11,7 @@ export type MediaAsset = {
   height: number | null;
   source: string;
   owner_user_id: string | null;
+  can_delete?: boolean;
   created_at: string;
   storage_key: string | null;
   public_url: string | null;
@@ -20,7 +21,7 @@ export type MediaAsset = {
 /** `as_of` is when the server read the list, in its own clock's milliseconds. */
 export type MediaPage = { items: MediaAsset[]; total: number; total_bytes: number; limit: number; offset: number; as_of: number };
 
-export function assetUrl(asset: MediaAsset, variant?: "thumb" | "preview"): string {
+export function assetUrl(asset: MediaAsset, variant?: "thumb" | "preview" | "full"): string {
   return `/api/chat/uploads/${encodeURIComponent(asset.asset_id)}${variant && asset.kind === "image" ? `/${variant}` : ""}`;
 }
 export function shareUrl(asset: MediaAsset, origin: string): string {
@@ -35,7 +36,7 @@ export function sourceLabel(asset: MediaAsset): string {
   return inLibrary(asset) ? "uploaded here" : asset.source.replaceAll("_", " ");
 }
 export function canDelete(asset: MediaAsset, user: string): boolean {
-  return !!user && user !== "_anonymous" && (asset.owner_user_id === null || asset.owner_user_id === user);
+  return !!user && user !== "_anonymous" && (asset.can_delete === true || asset.owner_user_id === null || asset.owner_user_id === user);
 }
 export async function browseMedia(params: URLSearchParams, signal: AbortSignal): Promise<MediaPage> {
   return requestJson<MediaPage>(`/api/chat/uploads?${params}`, failureShownByCaller({ signal }), "Media request failed");

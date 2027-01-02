@@ -8,14 +8,15 @@
 
 import { useEffect, useId, useRef } from "react";
 import TaskQuickNav from "./TaskQuickNav";
+import { JumpBar } from "@/lib/ui/JumpBar";
 import { PopupShell } from "@/lib/ui/PopupShell";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import dynamic from "@/lib/lazyImport";
 import { TaskLoadError, useTaskLoad } from "./TaskLoad";
 
 function LoadingTask() {
   return (
-    <div className="flex items-center justify-center gap-2 py-16 text-body text-white/40">
+    <div data-jump-pending="*" className="flex items-center justify-center gap-2 py-16 text-body text-white/40">
       <Loader2 className="h-4 w-4 animate-spin" /> Loading task…
     </div>
   );
@@ -58,18 +59,9 @@ export default function TaskModal({
       <h2 id={titleId} className="sr-only">
         {task ? `${task.shortId}: ${task.title}` : isLoading ? "Loading task" : "Task"}
       </h2>
-      <div className="flex h-11 shrink-0 items-stretch border-b border-sky-300/20 bg-[#1c3049] sm:pl-4 [@media(min-width:640px)_and_(pointer:fine)]:h-[34px]">
+      <JumpBar onClose={onClose} closeLabel="Close task">
         {task && <TaskQuickNav key={task.id} task={task} body={body} />}
-        <button
-          type="button"
-          onClick={onClose}
-          className="ml-auto inline-flex w-11 shrink-0 items-center justify-center text-white/70 hover:bg-white/10 focus-visible:outline-sky-300"
-          title="Close (Esc)"
-          aria-label="Close task"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      </JumpBar>
       <div ref={body} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 py-4 sm:px-8">
         {isLoading ? (
           <LoadingTask />

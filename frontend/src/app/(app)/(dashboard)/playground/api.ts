@@ -283,9 +283,9 @@ export const MEDIA_MAX_BYTES = 256 * 1024 * 1024;
 /**
  * `src`/`poster` values that point at one of the user's uploads, on any host
  * (bots often write the prod origin while the reader is on dev), optionally a
- * thumb/preview variant. Query strings are dropped.
+ * thumb/preview/full variant. Query strings are dropped.
  */
-const UPLOAD_ATTR_RE = /(\s)(src|poster)(\s*=\s*)(["'])(?:https?:\/\/[^"'\s/]+)?\/api\/chat\/uploads\/(ma_[0-9A-Za-z]{10,40})(\/thumb|\/preview)?(?:\?[^"']*)?\4/gi;
+const UPLOAD_ATTR_RE = /(\s)(src|poster)(\s*=\s*)(["'])(?:https?:\/\/[^"'\s/]+)?\/api\/chat\/uploads\/(ma_[0-9A-Za-z]{10,40})(\/thumb|\/preview|\/full)?(?:\?[^"']*)?\4/gi;
 
 /**
  * TASK-3164: the frame is sandboxed without allow-same-origin, so its own
@@ -327,7 +327,7 @@ export async function fetchUploadBlob(path: string, signal?: AbortSignal): Promi
 }
 
 /** The same attributes inside a mockup's own frames (`<bh-page>`), whose documents sit escaped in an attribute. */
-const FRAMED_UPLOAD_RE = /(\s(?:src|poster)\s*=\s*&quot;)(?:https?:\/\/[^"'\s/&]+)?(\/api\/chat\/uploads\/ma_[0-9A-Za-z]{10,40}(?:\/thumb|\/preview)?)(?:\?(?:(?!&quot;)[^"'\s])*)?(?=&quot;)/gi;
+const FRAMED_UPLOAD_RE = /(\s(?:src|poster)\s*=\s*&quot;)(?:https?:\/\/[^"'\s/&]+)?(\/api\/chat\/uploads\/ma_[0-9A-Za-z]{10,40}(?:\/thumb|\/preview|\/full)?)(?:\?(?:(?!&quot;)[^"'\s])*)?(?=&quot;)/gi;
 
 /** The uploads a mockup's own frames show. The media bridge can't reach into those. */
 export function framedUploads(html: string): string[] {

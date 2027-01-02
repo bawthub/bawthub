@@ -263,7 +263,7 @@ function ProfileSummaryEditor({ target, profile, saving, error, draft, setDraft 
           <Textarea className="mt-1" rows={6} value={draft} disabled={saving} onChange={(event) => setDraft(event.target.value)} />
         </label>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" className="min-h-11" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button>
+          <Button variant="secondary" className="min-h-11" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button>
         </div>
         {error && <p role="alert" className="text-body text-red-300">{error}</p>}
       </div>

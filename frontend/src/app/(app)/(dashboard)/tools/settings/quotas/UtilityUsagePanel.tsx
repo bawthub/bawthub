@@ -3,7 +3,7 @@
 import { failureInWords } from "@/lib/requestError";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { formatUsd } from "@/app/chat/usage/providerQuota";
+import { formatUsd } from "@/lib/format";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { BarValue, ColumnLabels, DetailDialog, formatTokens, Pairs, ReportRow, RowChevron, Sheet, SheetFooter, SheetNote } from "./usageParts";
 

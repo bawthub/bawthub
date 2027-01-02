@@ -265,12 +265,38 @@ drop_stale_release_mounts() { # $1 = tenant name, $2 = the release's compose fol
 # only downloads; everything that changes the computer runs from the signed
 # folder. BAWTHUB_RELEASE_URL replaces the download address (mirrors, tests);
 # the signature check still requires $RELEASE_SIGNER's release workflow.
+release_base() { # where this release's files are
+  local repo="${RELEASE_SIGNER:-bawthub/bawthub}"
+  if [[ -n "${BAWTHUB_RELEASE_URL:-}" ]]; then printf '%s' "${BAWTHUB_RELEASE_URL%/}"
+  elif [[ -n "$RELEASE_TAG" ]]; then printf 'https://github.com/%s/releases/download/%s' "$repo" "$RELEASE_TAG"
+  else printf 'https://github.com/%s/releases/latest/download' "$repo"
+  fi
+}
+
+# "Help another computer" is its own small installer, and needs no BawtHub here.
+help_another() {
+  local script="" folder="" beside rc=0
+  for beside in "${BASH_SOURCE[0]:-}" "${DIR%/}/deploy/install.sh"; do
+    beside="${beside%/*}/install-helper.sh"
+    if [[ -f "$beside" ]]; then script="$beside"; break; fi
+  done
+  if [[ -z "$script" ]]; then
+    command -v curl >/dev/null 2>&1 || die "Install curl, then run the install line again."
+    folder="$(mktemp -d "${TMPDIR:-/tmp}/bawthub-helper.XXXXXXXX")"
+    script="$folder/install-helper.sh"
+    curl -fsSL --proto '=https,file' --retry 2 -o "$script" "$(release_base)/install-helper.sh" || {
+      rm -rf -- "$folder"
+      die "Could not download the helper from $(release_base). Check the internet connection and run the install line again."
+    }
+  fi
+  bash "$script" < /dev/null || rc=$?
+  [[ -z "$folder" ]] || rm -rf -- "$folder"
+  exit "$rc" # it has said what went wrong
+}
+
 run_release_from_github() {
   local base folder reason file rc=0 tty=/dev/null
-  if [[ -n "${BAWTHUB_RELEASE_URL:-}" ]]; then base="${BAWTHUB_RELEASE_URL%/}"
-  elif [[ -n "$RELEASE_TAG" ]]; then base="https://github.com/$RELEASE_SIGNER/releases/download/$RELEASE_TAG"
-  else base="https://github.com/$RELEASE_SIGNER/releases/latest/download"
-  fi
+  base="$(release_base)"
   command -v curl >/dev/null 2>&1 || die "Install curl, then run the install line again."
   folder="$(mktemp -d "${TMPDIR:-/tmp}/bawthub-release.XXXXXXXX")"
   chmod 700 "$folder"
@@ -442,7 +468,7 @@ ask_fresh() {
 }
 
 usage() {
-  printf '%s\n' 'Usage: install.sh [install|update|configure|uninstall|open] [options]'
+  printf '%s\n' 'Usage: install.sh [install|update|configure|uninstall|open|help-another] [options]'
   printf '%s\n' '  install --core-only: first install with chat and bots only (no voice or agent tools)'
   printf '%s\n' '  install --bot-pack FILE: add the bots in a pack exported from another install'
   printf '%s\n' '  update: install, applying newer published image pins without asking'
@@ -469,6 +495,7 @@ usage() {
   printf '%s\n' '             --lose-backup-keys (erase even if encrypted backups can never be opened again)'
   printf '%s\n' '  open: show the address and open it in the browser; until the owner account exists,'
   printf '%s\n' '             with the setup link and code'
+  printf '%s\n' '  help-another: let this computer run code tests for a BawtHub on another computer'
   printf '%s\n' '  install|update|uninstall --cli-only: only the bh command, for a BawtHub on another'
   printf '%s\n' '             computer (no Docker needed; asks for its address and a connection token,'
   printf '%s\n' '             or set BAWTHUB_URL and BAWTHUB_TOKEN)'
@@ -1620,8 +1647,23 @@ run_bootstrap() {
 # One start for first_up. When bootstrap says BawtHub's own core failed, no
 # choice of the user's is to blame, so start once more with the same settings
 # (once per install: a core that keeps failing goes on to the fallbacks).
+# A main part that will not download is the same, but stops there: every
+# fallback needs that download too, so switching parts off cannot help.
 try_up() {
   bootstrap_call up && return 0
+  if [[ -f "$TEMP_DIR/core-download" ]]; then
+    if (( core_retry )); then
+      core_retry=0
+      detail "Could not download $(< "$TEMP_DIR/core-download"); retrying with the same settings."
+      step_note "A main part of BawtHub did not download; trying again with the same settings"
+      bootstrap_call up && return 0
+    fi
+    [[ -f "$TEMP_DIR/core-download" ]] || return 1
+    # Keep the chosen parts for the rerun.
+    [[ ! -f "$TEMP_DIR/settings-before" ]] || cp -p "$TEMP_DIR/settings-before" "$env_file"
+    OPTIONAL_OFF=""
+    die_start "BawtHub did not start."
+  fi
   [[ -f "$TEMP_DIR/core-failed" ]] && (( core_retry )) || return 1
   core_retry=0
   detail "Core failed to start ($(< "$TEMP_DIR/core-failed")); retrying with the same settings."
@@ -1776,7 +1818,7 @@ bootstrap_call() {
   local rc
   # update runs up inside bootstrap, so both need the forward first.
   case "${1:-}" in up|update) mac_https_forward ;; esac
-  rm -f "$TEMP_DIR/core-failed" "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions" "$TEMP_DIR/computer-access" "$TEMP_DIR/failed" "$TEMP_DIR/failed-next" "$TEMP_DIR/last"
+  rm -f "$TEMP_DIR/core-failed" "$TEMP_DIR/core-download" "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions" "$TEMP_DIR/computer-access" "$TEMP_DIR/failed" "$TEMP_DIR/failed-next" "$TEMP_DIR/last"
   if BAWTHUB_PROGRESS_INTERVAL=2 BAWTHUB_FIRST_INSTALL="$FIRST_INSTALL" "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { last=""; while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
       'bootstrap: @progress'*) text="${line#bootstrap: @progress}"; progress_show "${text# }" ;;
@@ -1787,6 +1829,7 @@ bootstrap_call() {
         printf '%s\n' "${line#bootstrap: @failed }" | tee -a "$LOG_FILE" >> "$TEMP_DIR/failed" ;;
       'bootstrap: @failed-next '*) printf '%s\n' "${line#bootstrap: @failed-next }" | tee -a "$LOG_FILE" > "$TEMP_DIR/failed-next" ;;
       'bootstrap: @core-failed '*) printf '%s\n' "${line#bootstrap: @core-failed }" > "$TEMP_DIR/core-failed" ;;
+      'bootstrap: @core-download '*) printf '%s\n' "${line#bootstrap: @core-download }" > "$TEMP_DIR/core-download" ;;
       'bootstrap: @access '*) printf '%s\n' "${line#bootstrap: @access }" > "$TEMP_DIR/access" ;;
       'bootstrap: @sessions '*) printf '%s\n' "${line#bootstrap: @sessions }" > "$TEMP_DIR/sessions" ;;
       'bootstrap: @computer-access '*) printf '%s\n' "${line#bootstrap: @computer-access }" > "$TEMP_DIR/computer-access" ;;
@@ -1822,13 +1865,17 @@ project_resources() {
   local kind="$1" ids id
   case "$kind" in
     container) ids="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")" ;;
+    # Host job workers share one project label across installations; the receipt
+    # volume says whose they are. Even a finished one keeps that volume in use,
+    # and the reconciler that clears them is gone by now.
+    worker) ids="$(docker ps -aq --filter label=com.docker.compose.project=llm-bawt-ops-worker --filter "volume=$TENANT_NAME-ops-receipts")" ;;
     volume) ids="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")" ;;
     network) ids="$(docker network ls -q --filter "label=com.docker.compose.project=$PROJECT")" ;;
   esac
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     case "$kind" in
-      container) docker rm -f "$id" >> "$LOG_FILE" 2>&1 ;;
+      container|worker) docker rm -f "$id" >> "$LOG_FILE" 2>&1 ;;
       volume) docker volume rm "$id" >> "$LOG_FILE" 2>&1 ;;
       network) docker network rm "$id" >> "$LOG_FILE" 2>&1 ;;
     esac
@@ -2025,10 +2072,12 @@ remove_away() { # $1 = tenant, $2 = 1 to erase
 # containers still exist: the key is read from the agents' container, running
 # or not.
 remove_host_setup() {
-  local tenant="$1" bridge key="" keys="$HOME/.ssh/authorized_keys" file ssh_used=0
+  local tenant="$1" bridge key name keys="$HOME/.ssh/authorized_keys" file ssh_used=0
   bridge="$(docker ps -aq --filter "label=com.docker.compose.project=$tenant" --filter "label=com.docker.compose.service=agent-bridge" 2>/dev/null | head -n 1)"
-  [[ -z "$bridge" ]] || key="$(docker cp "$bridge:/home/bridge/.ssh/id_ed25519.pub" - 2>/dev/null | tar -xOf - 2>/dev/null | awk 'NR == 1 { print $2 }' || true)"
-  if [[ -n "$key" && -f "$keys" ]] && grep -qF -- "$key" "$keys"; then
+  for name in id_ecdsa id_ed25519; do  # id_ed25519: installed before TASK-5097
+    [[ -n "$bridge" && -f "$keys" ]] || break
+    key="$(docker cp "$bridge:/home/bridge/.ssh/$name.pub" - 2>/dev/null | tar -xOf - 2>/dev/null | awk 'NR == 1 { print $2 }' || true)"
+    [[ -n "$key" ]] && grep -qF -- "$key" "$keys" || continue
     # Written through the same file, so its owner and permissions stay.
     { grep -vF -- "$key" "$keys" || true; } > "$TEMP_DIR/authorized-keys"
     if cat "$TEMP_DIR/authorized-keys" > "$keys"; then
@@ -2037,7 +2086,7 @@ remove_host_setup() {
     else
       log "Could not remove the bots' SSH key from $keys; delete the line containing $key yourself."
     fi
-  fi
+  done
   if [[ "$(uname -s)" == Darwin ]]; then
     launchctl bootout "gui/$(id -u)/com.bawthub.update-runner.$tenant" >/dev/null 2>&1 || true
     rm -f -- "$HOME/Library/LaunchAgents/com.bawthub.update-runner.$tenant.plist"
@@ -2228,6 +2277,7 @@ uninstall() {
   # Label inventory also covers houses and works after a partially finished
   # wipe, when bootstrap's normal secret/database preconditions no longer hold.
   project_resources container
+  project_resources worker
   project_resources volume
   project_resources network
   left="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")"
@@ -2333,14 +2383,21 @@ setup_code_valid() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ && ${#1} -le 512 ]]; }
 # ── The address itself (TASK-4900) ──────────────────────────────────────────
 # Whether BawtHub answers at $1 for a browser on this computer. In Linux inside
 # Windows that is a Windows browser, with its own DNS and network path, so
-# Windows' own curl asks (through /init, as in device_id). --ssl-no-revoke: like
-# a browser, don't fail when only the certificate's revocation list is missing.
+# Windows PowerShell asks (through /init, as in device_id). Not Windows' curl.exe:
+# 8.8.0, in Windows 11 24H2 before its updates, fails on most HTTPS sites.
 address_answers() {
-  local exe code
+  local exe code ask
   if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
-    for exe in /mnt/*/Windows/System32/curl.exe; do
-      code="$(WSL_INTEROP=/run/WSL/1_interop timeout 15 /init "$exe" "$exe" -q --silent --ssl-no-revoke --output NUL \
-        --write-out '%{http_code}' --connect-timeout 4 --max-time 8 "$1/api/health" </dev/null 2>/dev/null | tr -d '\r')" || true
+    # PowerShell waits on localhost's IPv6 address, which may never answer; a
+    # browser moves on to 127.0.0.1. $1 matches ORIGIN_RE, so can't end the quotes.
+    ask="\$ProgressPreference = 'SilentlyContinue'
+      try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch { }
+      try { \$code = [int](Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 -Uri '${1/#http:\/\/localhost:/http:\/\/127.0.0.1:}/api/health').StatusCode }
+      catch { \$code = [int]\$_.Exception.Response.StatusCode }
+      '{0:d3}' -f \$code"
+    for exe in /mnt/*/Windows/System32/WindowsPowerShell/v1.0/powershell.exe; do
+      code="$(WSL_INTEROP=/run/WSL/1_interop timeout 20 /init "$exe" "$exe" -NoProfile -NonInteractive \
+        -Command "$ask" </dev/null 2>/dev/null | tr -d '\r\n')" || true
       # Anything but a status means Windows didn't run it: ask from here instead.
       [[ "$code" =~ ^[0-9]{3}$ ]] || continue
       [[ "$code" == 2?? ]]; return
@@ -2537,7 +2594,7 @@ existing_menu() {
   if [[ -n "$REFUSED" && ( "$INSTALL_STATE" == running || "$INSTALL_STATE" == stopped ) ]]; then
     names+=("$(retry_choice)"); actions+=(retry)
   fi
-  names+=("$repair" "Change settings" Uninstall Quit); actions+=(install configure uninstall quit)
+  names+=("$repair" "Change settings" Uninstall "Help another computer" Quit); actions+=(install configure uninstall help-another quit)
   printf '\n' >&3
   for i in "${!names[@]}"; do printf '  %s) %s\n' $((i + 1)) "${names[i]}" >&3; done
   printf '\n' >&3
@@ -2560,7 +2617,7 @@ main() {
   TTY_AVAILABLE=0
   if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; return 0; fi
   if (( $# )); then ACTION="$1"; explicit=1; shift; fi
-  case "$ACTION" in install|update|configure|uninstall|open) ;; *) usage >&2; die "Unknown action: $ACTION" ;; esac
+  case "$ACTION" in install|update|configure|uninstall|open|help-another) ;; *) usage >&2; die "Unknown action: $ACTION" ;; esac
   while (( $# )); do
     option="$1"; shift
     case "$option" in
@@ -2626,6 +2683,7 @@ main() {
   # Opening a controlling terminal works even with a piped launcher stdin.
   if { exec 3<>/dev/tty; } 2>/dev/null; then TTY_AVAILABLE=1; fi
   if [[ "$ACTION" == open ]]; then open_bawthub; return 0; fi
+  if [[ "$ACTION" == help-another ]]; then help_another; fi
   # The downloading copy already showed the banner and menu; keep its choice.
   handoff="${BAWTHUB_MENU_ACTION:-}"
   unset BAWTHUB_MENU_ACTION
@@ -2652,7 +2710,7 @@ main() {
       if [[ "$ACTION" == open ]]; then open_bawthub; return 0; fi
     elif cli_connected || cli_recorded; then
       # A CLI-only install: there are no services here to set up or change.
-      printf '  1) Update the bh command\n  2) Connect bh to another BawtHub\n  3) Uninstall the bh command\n  4) Install BawtHub on this computer\n  5) Quit\n\n' >&3
+      printf '  1) Update the bh command\n  2) Connect bh to another BawtHub\n  3) Uninstall the bh command\n  4) Install BawtHub on this computer\n  5) Quit\n  6) Help another computer\n\n' >&3
       ask 'Choose [1]: '
       CLI_ONLY=1
       case "${REPLY:-1}" in
@@ -2660,18 +2718,22 @@ main() {
         2) exec 3>&-; BAWTHUB_DIR="$DIR" exec bash "$DIR/deploy/bh" connect ;;
         # The full install upgrades this CLI-only checkout in place.
         4) ACTION=install; CLI_ONLY=0 ;;
-        *) die "Choose 1, 2, 3, 4 or 5." ;;
+        6) ACTION=help-another; CLI_ONLY=0 ;;
+        *) die "Choose 1 to 6." ;;
       esac
     else
       printf '  1) Install\n  2) Change settings\n  3) Uninstall\n  4) Quit\n' >&3
-      printf '  5) Only the bh command, for a BawtHub running on another computer\n\n' >&3
+      printf '  5) Only the bh command, for a BawtHub running on another computer\n' >&3
+      printf '  6) Help another computer: run code tests for the BawtHub there\n\n' >&3
       ask 'Choose [1]: '
       case "${REPLY:-1}" in
         1) ACTION=install ;; 2) ACTION=configure ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;;
         5) ACTION=install; CLI_ONLY=1 ;;
-        *) die "Choose 1, 2, 3, 4 or 5." ;;
+        6) ACTION=help-another ;;
+        *) die "Choose 1 to 6." ;;
       esac
     fi
+    if [[ "$ACTION" == help-another ]]; then help_another; fi
   fi
   if (( CLI_ONLY )); then
     cli_only "${original[@]+"${original[@]}"}"
@@ -3177,7 +3239,10 @@ refresh_managed_https() {
 # On a PC still busy from the update, Windows can miss WSL's 10-second limit for
 # answering a call (UtilAcceptVsock ... 110), so a failed one is tried again;
 # doing this twice is harmless. One that ran out its own 90 seconds is not.
+# A task that runs with nobody signed in keeps doing so; the closing note of an
+# update says what that allows and how to change it.
 PORTS_PUBLIC=0
+ALWAYS_RUNNING=0
 refresh_windows_side() {
   local marker=/etc/bawthub-wsl channel=/run/WSL/1_interop source="$DIR/deploy/install.ps1"
   local powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe block script size try rc
@@ -3205,7 +3270,9 @@ try {
       else { Set-NetFirewallHyperVRule -Name \$RuleName -Profiles \$RuleProfiles; 'Firewall rule limited to private networks.' } } }
 } catch { \"Firewall rule left as it was: \$_\" }
 \$task = Get-ScheduledTask -TaskName \$TaskName -ErrorAction SilentlyContinue
-if (-not \$task -or \$task.State -eq 'Disabled' -or (Test-StartupTask \$task)) { exit 0 }
+if (-not \$task -or \$task.State -eq 'Disabled') { exit 0 }
+if (Test-AlwaysRunning \$task) { 'Startup task runs with nobody signed in.' }
+if (Test-StartupTask \$task) { exit 0 }
 Set-StartupTask
 Start-ScheduledTask -TaskName \$TaskName"
   if [[ -n "$block" ]] && base64 -w0 "$source" > "$TEMP_DIR/install.ps1.b64"; then
@@ -3217,6 +3284,7 @@ Start-ScheduledTask -TaskName \$TaskName"
         < "$TEMP_DIR/install.ps1.b64" >> "$LOG_FILE" 2>&1 || rc=$?
       if (( rc == 0 )); then
         ! grep -q '^Firewall rule left as it was: Windows treats' "$LOG_FILE" || PORTS_PUBLIC=1
+        ! grep -q '^Startup task runs with nobody signed in' "$LOG_FILE" || ALWAYS_RUNNING=1
         return 0
       fi
       printf 'Windows refresh: try %s ended with %s\n' "$try" "$rc" >> "$LOG_FILE"
@@ -4081,7 +4149,7 @@ finish() {
     case "$(cat "$TEMP_DIR/computer-access" 2>/dev/null || true)" in
       on)
         if [[ -e /etc/bawthub-wsl ]]; then
-          printf '  Your bots can run commands and Docker on this computer, with full administrator rights on Windows.\n'
+          printf '  Your bots can run commands and Docker on this computer, with up to full administrator rights on Windows.\n'
         else
           printf '  Your bots can run commands and Docker on this computer as you.\n'
         fi
@@ -4099,6 +4167,11 @@ finish() {
   (( ! GPU_FALLBACK )) || printf '\n  Note: Moshi could not start on the GPU, so voice runs on the CPU for now.\n  What went wrong is in the log named above; retry with the configure action and --gpu on.\n'
   [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: BawtHub did not start with everything on, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
   (( ! PORTS_PUBLIC )) || printf "\n  Note: BawtHub's ports are still open on public networks, such as cafe Wi-Fi. Nothing was changed, because\n  Windows treats this network as public and your phones might have lost BawtHub.\n  To close them: if this is your home or work network, set it to Private in Windows (Settings > Network & internet).\n  Then run the Windows install line again and choose Update or repair.\n"
+  if (( ALWAYS_RUNNING && ! FIRST_INSTALL )); then
+    printf "\n  Note: BawtHub runs on this PC even with nobody signed in, and Windows gives it administrator rights for that.\n  Any program you run on this PC can get administrator rights through BawtHub's Linux system, even with\n  computer access off. To start BawtHub when you sign in instead, with your usual permissions, run this\n  in PowerShell:\n"
+    printf '  & ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes -SignInOnly\n'
+    printf '  BawtHub then runs only while you are signed in to Windows.\n'
+  fi
   [[ -z "$MANAGED_NOTE" ]] || printf '\n  Note: %s\n  Phones and other computers need HTTPS for the microphone and passkeys.\n' "$MANAGED_NOTE"
   if (( INTERACTIVE )) && ! nothing_answered && open_in_browser "$link"; then printf '\n  Opening it in your browser.\n'; fi
 }

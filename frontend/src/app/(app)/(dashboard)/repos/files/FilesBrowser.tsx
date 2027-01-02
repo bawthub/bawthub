@@ -9,7 +9,7 @@ import FullFileModal from "@/app/diffs/FullFileModal";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { filesystemFileSource } from "@/app/diffs/fullFileSource";
 import { useRepoWorkspaceLayout } from "../useRepoWorkspaceLayout";
-import FileTree from "./FileTree";
+import FileTree from "@/app/diffs/FileTree";
 import { WORKSPACE_HEIGHT } from "../pageScroll";
 
 export default function FilesBrowser() {

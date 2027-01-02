@@ -84,7 +84,7 @@ export default function BotShellLayout({ surface, children }: BotShellLayoutProp
             ? "It may have been renamed or removed. Nothing was opened in its place."
             : "Reload to try again. Nothing was opened in its place."}
         </p>
-        <Link href={`/${surface}`} className="inline-block rounded-md border border-white/15 px-3 py-1.5 text-body text-white/85 hover:bg-white/5">
+        <Link href={`/${surface}`} className="inline-block rounded-md border btn-raised px-3 py-1.5 text-body">
           Choose a bot
         </Link>
       </div>

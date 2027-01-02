@@ -91,7 +91,7 @@ export default function WorkspaceCommitDialog({
           <button type="button" onClick={() => {
             setTemplate({ prompt: "", loading: true, error: null });
             setLoadAttempt((value) => value + 1);
-          }} className="min-h-11 rounded-lg px-3 text-body text-sky-200 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70">
+          }} className="min-h-11 rounded-lg px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 btn-raised btn-edged">
             Retry loading prompt
           </button>
         )}

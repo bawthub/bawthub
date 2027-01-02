@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Newspaper, Pencil, RefreshCw, Search } from "lucide-react";
 import { useSpotlight } from "../../spotlight/SpotlightContext";
 import { launcherLayout, resolveHomeRows } from "@/lib/navigation/home";
+import { BackupKeyReminder } from "@/app/backupKey/BackupKeyReminder";
 import HomeAttention from "./HomeAttention";
 import HomeNavTileCard from "./HomeNavTileCard";
 import QuotaSummary from "./tools/_components/QuotaSummary";
@@ -48,7 +49,7 @@ function BawtHubWordmark({ badge }: { badge: boolean }) {
 }
 
 /** A header button: icon and label, icon alone on a phone. */
-const HEADER_BUTTON = "inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 text-body font-medium text-white/75 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300 sm:w-auto sm:px-3";
+const HEADER_BUTTON = "inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-xl border btn-raised text-body font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 sm:w-auto sm:px-3";
 
 export default function HomeClient({
   devHost,
@@ -165,7 +166,7 @@ export default function HomeClient({
               <Newspaper className="h-4 w-4" aria-hidden="true" />
               <span className="hidden sm:inline">Daily report</span>
             </Link>
-            <Link ref={editRef} href="/?edit=1" title="Edit Home" aria-label="Edit Home" className={clsx(HEADER_BUTTON, "w-auto border-cyan-300/40 bg-cyan-400/15 px-2.5 text-cyan-100")}>
+            <Link ref={editRef} href="/?edit=1" title="Edit Home" aria-label="Edit Home" className={clsx(HEADER_BUTTON, "w-auto btn-raised btn-lead px-2.5")}>
               <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
             </Link>
             {devHost && (
@@ -178,6 +179,7 @@ export default function HomeClient({
             )}
           </div>
         </header>}
+        {editing ? null : <BackupKeyReminder />}
 
         {custom ? (
           <HomeGrid content={content} wide={wide} editing={editing} widgets={widgets} pages={pages} onDone={() => router.replace("/")} className={settling ? "invisible" : undefined} />

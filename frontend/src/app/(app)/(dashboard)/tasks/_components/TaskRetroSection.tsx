@@ -176,7 +176,7 @@ export function TaskRetroBody({ retro, initialTab = "Overview" }: { retro: TaskR
 
 export default function TaskRetroSection({ taskRef }: { taskRef: string }) {
   const query = useTaskRetro(taskRef);
-  return <section data-task-jump={query.data ? "Cost & process retro" : undefined} aria-label="Task cost and process retro" className="min-w-0 rounded-xl border border-cyan-200/15 bg-cyan-200/[0.02] p-4">
+  return <section data-jump-pending={query.isPending ? "Cost & process retro" : undefined} data-task-jump={query.data ? "Cost & process retro" : undefined} aria-label="Task cost and process retro" className="min-w-0 rounded-xl border border-cyan-200/15 bg-cyan-200/[0.02] p-4">
     <header className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
       <h3 className="text-base font-semibold tracking-wide text-white/95">Cost & process retro</h3>
       <p className="text-body text-white/55">Deterministic ledger · lifetime task work</p>

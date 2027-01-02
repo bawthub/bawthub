@@ -81,7 +81,7 @@ const STATUS_OPTIONS: SelectOption<TaskStatus>[] = PICKABLE_STATUSES.map((s) => 
 
 const SECTION_LABEL = "text-caption font-semibold uppercase tracking-[0.14em] text-white/55";
 /** Header icon actions: a 32px box with a 44px hit area (touch-hit). */
-const HEADER_ICON_BUTTON = "inline-flex h-11 min-w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-caption leading-[14px] whitespace-nowrap text-white/60 transition hover:bg-white/5 hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
+const HEADER_ICON_BUTTON = "inline-flex h-11 min-w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-caption leading-[14px] whitespace-nowrap btn-raised btn-edged transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
 /** Footer actions: full 44px height. */
 const FOOTER_BUTTON = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-caption transition focus-visible:outline-none focus-visible:ring-2";
 
@@ -520,7 +520,7 @@ export default function TaskDetailView({
           aria-expanded={dispatchOpen}
           aria-controls={dispatchPanelId}
           onClick={() => setRunAgainTaskId(dispatchOpen ? null : task.id)}
-          className={`${FOOTER_BUTTON} border-white/10 text-white/60 hover:bg-white/5 hover:text-white/90 focus-visible:ring-sky-300/70`}
+          className={`${FOOTER_BUTTON} btn-raised focus-visible:ring-sky-300/70`}
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Run again
           <ChevronDown className={`h-3.5 w-3.5 transition-transform ${dispatchOpen ? "rotate-180" : ""}`} aria-hidden />
@@ -548,14 +548,14 @@ export default function TaskDetailView({
             <>
               <div className="flex-1" />
               {!confirmDelete ? (
-                <button type="button" onClick={() => setConfirmDelete(true)} className={`${FOOTER_BUTTON} border-white/8 text-white/50 hover:border-red-400/25 hover:bg-red-500/10 hover:text-red-300 focus-visible:ring-red-300/60`}>
+                <button type="button" onClick={() => setConfirmDelete(true)} className={`${FOOTER_BUTTON} btn-raised btn-danger focus-visible:ring-red-300/60`}>
                   <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete
                 </button>
               ) : (
                 <span className="inline-flex items-center gap-2">
                   <span className="text-caption text-red-300">Delete?</span>
-                  <button type="button" onClick={handleDelete} disabled={deleting} className={`${FOOTER_BUTTON} disabled:opacity-40 border-red-400/30 bg-red-500/15 font-semibold text-red-300 hover:bg-red-500/25 focus-visible:ring-red-300/60`}>Yes</button>
-                  <button type="button" onClick={() => setConfirmDelete(false)} disabled={deleting} className={`${FOOTER_BUTTON} disabled:opacity-40 border-white/10 text-white/60 hover:bg-white/5 hover:text-white focus-visible:ring-white/40`}>No</button>
+                  <button type="button" onClick={handleDelete} disabled={deleting} className={`${FOOTER_BUTTON} disabled:opacity-40 btn-raised btn-danger font-semibold focus-visible:ring-red-300/60`}>Yes</button>
+                  <button type="button" onClick={() => setConfirmDelete(false)} disabled={deleting} className={`${FOOTER_BUTTON} disabled:opacity-40 btn-raised focus-visible:ring-white/40`}>No</button>
                 </span>
               )}
             </>

@@ -50,6 +50,7 @@ const DIRECT_STORAGE: Record<string, string> = {
   "src/app/setup/page.tsx": "setup progress",
   "src/app/setup/wizardStorage.ts": "setup progress",
   "src/app/setup/useFirstBotDraft.ts": "setup progress",
+  "src/app/setup/companion.ts": "setup progress",
   "src/app/setup/useSetupLineup.ts": "setup progress",
   "src/app/setup/useSetupSteps.ts": "setup progress",
   "src/lib/notifications/webPush.ts": "the push address Apple gave this phone",

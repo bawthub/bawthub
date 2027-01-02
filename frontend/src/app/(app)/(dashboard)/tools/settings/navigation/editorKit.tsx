@@ -357,7 +357,7 @@ export function Field({ label, hint, className, children }: { label: string; hin
 
 export function IconButton({ label, disabled, onClick, danger = false, className, children }: { label: string; disabled?: boolean; onClick: () => void; danger?: boolean; className?: string; children: ReactNode }) {
   return (
-    <Button type="button" variant="icon" size="lg" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={clsx("h-11 w-11", danger && "text-red-200/70 hover:text-red-100", className)}>
+    <Button type="button" variant="icon" size="lg" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={clsx("h-11 w-11", danger && "btn-danger", className)}>
       {children}
     </Button>
   );

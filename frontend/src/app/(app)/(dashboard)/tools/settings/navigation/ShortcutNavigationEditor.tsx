@@ -100,8 +100,8 @@ export default function ShortcutNavigationEditor() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {saving ? <span className="inline-flex items-center gap-2 text-caption text-cyan-100/60"><Loader2 className="h-3.5 w-3.5 animate-spin" />Saving</span> : null}
-          <button type="button" onClick={() => setHelpOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/15 px-4 text-body font-semibold text-white/75 transition hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300"><CircleHelp className="h-4 w-4" />View keybinds <kbd className="text-caption text-cyan-100/65">?</kbd></button>
-          <button type="button" onClick={() => setCreating(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-400/10 px-4 text-body font-semibold text-cyan-100 transition hover:bg-cyan-400/20 focus-visible:outline-2 focus-visible:outline-cyan-300 active:scale-[0.98]"><Plus className="h-4 w-4" />Add shortcut</button>
+          <button type="button" onClick={() => setHelpOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border btn-raised px-4 text-body font-semibold transition focus-visible:outline-2 focus-visible:outline-cyan-300"><CircleHelp className="h-4 w-4" />View keybinds <kbd className="text-caption text-cyan-100/65">?</kbd></button>
+          <button type="button" onClick={() => setCreating(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border btn-raised btn-lead px-4 text-body font-semibold transition focus-visible:outline-2 focus-visible:outline-cyan-300 active:scale-[0.98]"><Plus className="h-4 w-4" />Add shortcut</button>
         </div>
       </div>
 
@@ -145,7 +145,7 @@ export default function ShortcutNavigationEditor() {
                 <div className="flex items-center justify-end gap-1 border-t border-white/[0.07] pt-2 @[42rem]:border-0 @[42rem]:pt-0">
                   <RowIconButton label={shortcut.enabled ? "Disable shortcut" : "Enable shortcut"} onClick={() => toggleShortcut(shortcut)}><Power className={`h-4 w-4 ${shortcut.enabled ? "text-emerald-300" : "text-white/50"}`} /></RowIconButton>
                   {shortcut.source === "USER" || isBuiltInDefault(shortcut) ? (
-                    <button type="button" onClick={() => setEditingId(shortcut.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/15 px-3 text-body font-semibold text-white/80 transition hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"><Pencil className="h-4 w-4" />Edit</button>
+                    <button type="button" onClick={() => setEditingId(shortcut.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border btn-raised px-3 text-body font-semibold transition focus-visible:outline-2 focus-visible:outline-cyan-300"><Pencil className="h-4 w-4" />Edit</button>
                   ) : null}
                   {shortcut.source === "USER" ? <>
                     <RowIconButton label="Delete shortcut" onClick={() => void saveAll(userShortcuts.filter((entry) => entry.id !== shortcut.id))}><Trash2 className="h-4 w-4 text-rose-300" /></RowIconButton>
@@ -227,7 +227,7 @@ function ShortcutForm({ existing, payload, bots, shortcuts, onClose, onSave }: {
       toolbar={<div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
           <span className="min-w-0 text-caption leading-relaxed text-white/60" aria-live="polite">{!hasAny ? "Enter at least one shortcut to save." : !target ? "Choose an action or a destination to enable Save." : "Ready to save."}</span>
-          <button type="button" onClick={() => void submit()} disabled={submitting || !hasAny || !target} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-cyan-300/20 bg-cyan-400/10 px-4 text-body font-semibold text-cyan-100 hover:bg-cyan-400/20 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{existing ? "Save changes" : "Add shortcut"}</button>
+          <button type="button" onClick={() => void submit()} disabled={submitting || !hasAny || !target} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border btn-raised btn-lead px-4 text-body font-semibold focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}{existing ? "Save changes" : "Add shortcut"}</button>
         </div>
         {error ? <p role="alert" className="text-body text-rose-200">{error}</p> : null}
       </div>}>
@@ -348,7 +348,7 @@ function PlatformShortcutField({ platform, label, value, onChange }: {
           className="min-h-11 min-w-0 flex-1 rounded-xl border border-white/15 bg-black/15 px-3 text-reading text-white focus-visible:outline-2 focus-visible:outline-cyan-300" />
         <button type="button" data-shortcut-recorder aria-pressed={recording} aria-label={recording ? `Stop recording ${label} binding` : `Record ${label} binding`}
           onClick={() => { if (recording) { cancelRecording(); return; } originalRef.current = value; strokesRef.current = []; onChange(""); setRecording(true); }}
-          className={`min-h-11 shrink-0 rounded-xl border px-3 text-body font-semibold focus-visible:outline-2 focus-visible:outline-cyan-300 ${recording ? "border-cyan-300/45 bg-cyan-300/10 text-cyan-100" : "border-white/15 text-white/75 hover:bg-white/[0.05]"}`}>
+          className={`min-h-11 shrink-0 rounded-xl border px-3 text-body font-semibold focus-visible:outline-2 focus-visible:outline-cyan-300 ${recording ? "btn-raised btn-lead" : "btn-raised"}`}>
           {recording ? "Cancel" : "Record"}
         </button>
       </div>

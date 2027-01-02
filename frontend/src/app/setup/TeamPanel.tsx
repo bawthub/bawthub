@@ -1,6 +1,8 @@
+import { AvatarThumb } from "@/app/avatar/AvatarThumb";
 import { RadioGroup } from "@/lib/ui/RadioGroup";
 import type { BotPreset, BotPresetRow, BotPresetsState, PresetEndpoints } from "./api";
 import { PresetIdentityEditor, presetRowNote } from "./BotPresetsPanel";
+import { COMPANION_LOOKS } from "./companion";
 import { cleanEndpoints, type PresetIdentity, type TeamModelOption } from "./presetLineup";
 import {
   LOCKED_COORDINATOR_NOTE,
@@ -18,15 +20,15 @@ import {
   type TeamSize,
 } from "./teamPlan";
 
-/** "Something else": the flat preset list. */
-export type SetupPurpose = TeamPurpose | "other";
+/** "Something else" is the flat preset list; "companion" is someone to talk to, with no lineup. */
+export type SetupPurpose = TeamPurpose | "other" | "companion";
 
 export const TEAM_PURPOSE_STORAGE_KEY = "bawthub-setup-team-purpose";
 export const TEAM_SIZE_STORAGE_KEY = "bawthub-setup-team-size";
 
 export function readPurpose(storage: Pick<Storage, "getItem">): SetupPurpose | null {
   const value = storage.getItem(TEAM_PURPOSE_STORAGE_KEY);
-  return value === "solo" || value === "software" || value === "everyday" || value === "other" ? value : null;
+  return value === "solo" || value === "software" || value === "everyday" || value === "other" || value === "companion" ? value : null;
 }
 
 export function readTeamSize(storage: Pick<Storage, "getItem">): TeamSize {
@@ -51,11 +53,17 @@ export function presetsByRef(state: BotPresetsState): Map<string, BotPreset> {
 }
 
 /** Who to start with; the answer shapes the proposed team. */
-export function PurposePicker({ value, onChange, coordinator, disabled }: {
+export function PurposePicker({ value, onChange, coordinator, companion = false, disabled }: {
   value: SetupPurpose | null; onChange: (purpose: SetupPurpose) => void;
   coordinator: { name: string; icon?: string } | null; disabled?: boolean;
+  /** Offers someone to talk to, which only a new install can start with. */
+  companion?: boolean;
 }) {
-  const options = [...purposes(coordinator), { id: "other" as const, icon: "🧩", title: "Something else", detail: "Pick bots yourself from the full list" }];
+  const options = [
+    ...(companion ? [{ id: "companion" as const, icon: <AvatarThumb path={COMPANION_LOOKS[0].path} className="h-10 w-10 rounded-full" />,
+      title: "Someone to talk to", detail: "A companion who remembers you" }] : []),
+    ...purposes(coordinator), { id: "other" as const, icon: "🧩", title: "Something else", detail: "Pick bots yourself from the full list" },
+  ];
   return (
     <section className="space-y-3">
       <h3 className="text-title font-semibold text-white/85">Who do you want to start with?</h3>
@@ -152,12 +160,12 @@ export function TeamPanel(props: TeamPanelProps) {
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {(custom?.avatar || preset.icon) && <span aria-hidden="true">{custom?.avatar || preset.icon}</span>}
               <span className="font-medium text-white/90">{nameOf(m.ref)}</span>
-              <span className="rounded-full border border-white/15 px-2 py-0.5 text-caption text-white/60">{ROLE_COPY[m.role].label}</span>
+              {!solo && <span className="rounded-full border border-white/15 px-2 py-0.5 text-caption text-white/60">{ROLE_COPY[m.role].label}</span>}
               {isContact && <span className="rounded-full border border-emerald-300/30 px-2 py-0.5 text-caption text-emerald-100/80">You talk to this bot</span>}
             </span>
             <span className="block leading-6 text-white/65">{isContact && m.role !== "coordinator" ? `Your main contact. ${job}` : job}</span>
             {on && <span className="block leading-6 text-white/50">Answers to {boss ? nameOf(boss) : "you"}</span>}
-            {locked === m.ref && <span className="block leading-6 text-white/50">{coordinators > 1 ? LOCKED_COORDINATOR_NOTE : ONLY_COORDINATOR_NOTE}</span>}
+            {!solo && locked === m.ref && <span className="block leading-6 text-white/50">{coordinators > 1 ? LOCKED_COORDINATOR_NOTE : ONLY_COORDINATOR_NOTE}</span>}
             {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
           </span>
         </label>

@@ -265,7 +265,7 @@ export default function AvatarSubtitles({
           <button
             type="button"
             onClick={onStopVoice}
-            className="mt-1 rounded-full border border-white/12 bg-slate-900/70 px-2.5 py-0.5 text-caption text-white/70 hover:text-white"
+            className="mt-1 rounded-full border btn-raised btn-floating px-2.5 py-0.5 text-caption"
           >
             Stop speaking
           </button>

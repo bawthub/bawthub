@@ -6,7 +6,7 @@
  * accessibility tree. React-free.
  */
 
-import { asRecord, clip, finishedResult, num, plural, str, toolArgs, unwrapToolResult } from "./parse";
+import { asRecord, clip, finishedResult, num, plural, str, toolArgs, unwrapToolResult, type Json } from "./parse";
 import type { PageCheck, PageHandoff } from "@/lib/pageHandoff";
 import { normalizeToolName } from "../toolPresentation";
 
@@ -148,10 +148,15 @@ function browseBlocks(value: unknown): string[] {
   });
 }
 
+const browseInfo = (facts: string | undefined) => (facts === undefined ? null : asRecord(parseJson(facts)?.value));
+
+/** What a `web_browse` step reported beside the page's words: its title, or its error. */
+export const browseFacts = (result: unknown): Json | null => unwrapToolResult(result, (value) => browseInfo(browseBlocks(value)[0]));
+
 /** BawtHub's own `web_browse` tool (TASK-4657), shown like the Playwright ones. */
 function browseView(value: unknown): BrowserView | null {
   const [facts, words] = browseBlocks(value);
-  const info = facts === undefined ? null : asRecord(parseJson(facts)?.value);
+  const info = browseInfo(facts);
   if (!info || info.error != null) return null;
   const note = [str(info.note), str(info.picture) && `Picture ${info.picture}`].filter(Boolean).join(" ");
   return { sections: note ? { Note: note } : {}, result: str(words), pageTitle: str(info.title), pageUrl: str(info.url) };
@@ -167,7 +172,7 @@ function pageCheck(value: unknown): PageCheck | null {
 export function handedPage(call: { name: string; arguments: unknown; status?: string; error?: boolean; result?: unknown }): PageHandoff | null {
   if (normalizeToolName(call.name) !== "web_browse" || toolArgs(call.arguments).action !== "handoff") return null;
   return finishedResult(call, (raw) => unwrapToolResult(raw, (value) => {
-    const facts = asRecord(parseJson(browseBlocks(value)[0] ?? "")?.value);
+    const facts = browseInfo(browseBlocks(value)[0]);
     const page = asRecord(facts?.handoff);
     const [id, site, until] = [str(page?.id), str(page?.site), num(page?.until)];
     if (!id || !site || until == null || Date.now() >= until * 1000) return null;

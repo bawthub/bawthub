@@ -78,11 +78,11 @@ export default function CatalogProposalsPanel() {
         {notice?.batch === batch.batch_id && <p role="status" className="mt-2 text-amber-300">{notice.text}</p>}
         <div className="mt-3 flex gap-2">
           <button type="button" disabled={busy !== null} onClick={() => void decide(batch, true)}
-            className="min-h-11 flex-1 rounded-lg bg-emerald-500/20 px-3 font-medium text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50">
+            className="min-h-11 flex-1 rounded-lg btn-raised btn-edged btn-go px-3 font-medium disabled:opacity-50">
             {busy === batch.batch_id ? "Applying…" : n === 1 ? "Approve" : `Approve all ${n}`}
           </button>
           <button type="button" disabled={busy !== null} onClick={() => void decide(batch, false)}
-            className="min-h-11 rounded-lg border border-white/10 px-4 hover:text-white disabled:opacity-50">
+            className="min-h-11 rounded-lg border btn-raised px-4 disabled:opacity-50">
             Reject
           </button>
         </div>

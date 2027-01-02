@@ -1,4 +1,4 @@
-import { Bot, KeyRound, ListChecks, Newspaper, ServerCog, UserRoundCog } from "lucide-react";
+import { Bot, Heart, KeyRound, ListChecks, Newspaper, ServerCog, UserRoundCog } from "lucide-react";
 import { type ComponentType } from "react";
 
 export interface WizardStep {
@@ -40,6 +40,14 @@ export const STEPS: Record<StepName, WizardStep> = {
     description: "Review your choices, then create your selected bots or custom bot and enter BawtHub.",
     icon: ListChecks,
   },
+};
+
+/** The last step for someone to talk to. */
+export const COMPANION_STEP: WizardStep = {
+  title: "Meet your companion",
+  shortTitle: "Meet",
+  description: "Give them a name, a look and a personality. You can change all of it later.",
+  icon: Heart,
 };
 
 /** The last step of a new install; one that already has bots keeps the plain review. */

@@ -23,7 +23,7 @@ test("the default Settings pages sit under six headings, each page once", () => 
     ["System", "Users", "Phone app", "Updates", "Name service"],
     ["Look & layout", "Appearance", "Navigation"],
     ["Voice & avatar", "Voices", "Voice mixer", "Avatar settings"],
-    ["Connections", "Integrations", "Search", "MCP servers", "Computer access", "Host access"],
+    ["Connections", "Integrations", "Search", "MCP servers", "Computer access", "Host access", "Helper PCs"],
   ]);
 });
 

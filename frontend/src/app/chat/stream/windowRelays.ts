@@ -42,6 +42,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["look_at_changed", "app:look-at-changed"],
   // TASK-4086: one user's reminders and reports, with the whole list.
   ["coming_up_changed", "app:coming-up-changed"],
+  // TASK-4360: one user's topic report finished or was opened, with its row (Ops > Reports).
+  ["topic_report_saved", "app:topic-report-saved"],
   // TASK-4090: what a bot remembers about one user changed, with the rows and the update's state.
   ["companion_memory", "app:companion-memory-changed"],
   // TASK-4985: a bot plays a move on its avatar, or asks which it has (useBotMoves).
@@ -70,8 +72,14 @@ const WINDOW_RELAYS: ReadonlyMap<string, RelayedEventName> = new Map([
   ["playground_saved", "app:playground-saved"],
   // TASK-4701: the web search settings were saved or a source was tested, with the settings.
   ["search_settings_changed", "app:search-settings-changed"],
+  // TASK-4919: one person's bug report was drafted, sent or refused, with where it is now (BugReportHost).
+  ["bug_report_changed", "app:bug-report-changed"],
   // TASK-4777: remote access moved on a step, with what is set up (Settings › Phone app).
   ["away_network_changed", "app:away-network-changed"],
+  // TASK-4766: the outside companies whose AI the server uses, with the whole list.
+  ["outside_ai_changed", "app:outside-ai-changed"],
+  // TASK-4948: a helper PC came, went, changed or moved on a run, with every row (Settings › Helper PCs).
+  ["helper_pcs", "app:helper-pcs"],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

@@ -84,7 +84,7 @@ What this doesn't do:
 - **Ignoring a trick is up to the AI model.** The label helps; nothing forces it.
 - **Commands and files aren't labeled,** such as a page fetched with `curl`, a cloned repository or a document you attach.
 - **Codex's own web search isn't labeled** either, nor are pages a Codex bot opens with its own page reader or browser.
-- **The nightly memory update has no such block.** Each night, a bot with memory on goes over what you both said that day. If it repeated something from a web page, that can still end up in a memory. Bots are told not to keep it as a fact about you, and you can read and delete their memories.
+- **The nightly memory update has a similar block, with gaps.** Each night, a bot with memory on goes over what you both said that day. A new or reworded memory is dropped if it rests only on replies the bot wrote after reading outside content. But if the bot repeats a page in a later reply that reads nothing itself, that reply isn't marked. The model can also wrongly credit something to one of your messages, or drop a memory because of a page. You can read, delete and restore memories.
 
 So what matters most is what a tricked bot can reach. With access off, that's its workspace, the internet and whatever you connected. With access on, it's everything your account can reach. Which of the two it is, only you decide, not a bot.
 
@@ -103,7 +103,7 @@ So what matters most is what a tricked bot can reach. With access off, that's it
 | Other devices on your home network | No, except through a tool server you added and gave to the bot | Yes |
 | Saved API keys and sign-ins | No | A tricked bot could get at them |
 
-**On Windows,** computer access currently gives bots full administrator rights on the PC, and Windows doesn't ask you first.
+**On Windows,** computer access gives bots your Windows account's usual permissions. If BawtHub [runs with nobody signed in](INSTALL.md#keep-it-running-when-nobody-is-signed-in-windows), as installs from before there was a choice do, or its Linux system was started from an administrator window, it gives them full administrator rights, and Windows doesn't ask you first. Other programs under your Windows account could then become administrator through BawtHub's Linux system too, even with computer access off.
 
 **Email, other connected accounts and tool servers you added work with access off.** That includes a tool server that runs in your home or controls something there, such as Home Assistant. A tricked bot can misuse anything you give it, so connect only what it needs.
 

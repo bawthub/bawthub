@@ -17,7 +17,7 @@ const ask = async (isAdmin: boolean) => {
       "DELETE /api/media/local-video/model", "PUT /api/llm/models/catalog/models/x", "PATCH /api/llm/profiles/bot/sample", "POST /api/llm/models/ollama/pulls",
       // Settings: MCP servers, Host access, Context, Integrations and their accounts, voices, and adding a repo.
       "POST /api/chat/proxy/v1/integrations/mcp-servers", "PUT /api/chat/proxy/v1/integrations/mcp-servers/docs/grants", "POST /api/chat/ops/host-access",
-      "DELETE /api/chat/ops/host-access/1", "PUT /api/chat/proxy/v1/integrations/email/credentials", "DELETE /api/chat/proxy/v1/integrations/email",
+      "DELETE /api/chat/ops/host-access/1", "POST /api/chat/ops/helper-pcs/pairing", "PATCH /api/chat/ops/helper-pcs/1", "DELETE /api/chat/ops/helper-pcs/1", "PUT /api/chat/proxy/v1/integrations/email/credentials", "DELETE /api/chat/proxy/v1/integrations/email",
       "GET /api/chat/proxy/v1/integrations/google-keep/keep/notes", "GET /api/v1/tts/admin/config", "POST /api/repos"];
     for (const line of others) assert.equal(mayUse(c, ...line.split(" ") as [string, string]), isAdmin, line);
     await next();

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { clockLabel, DEFAULT_REPORT_TIME, reportTimes, topicChoice, zoneLabel } from "@/lib/topicReports";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
+import ReportSources from "./ReportSources";
 import { changeReport } from "./reportStore";
 import { CARD, PRIMARY, SELECT } from "./styles";
 import TopicField from "./TopicField";
@@ -32,6 +33,7 @@ export default function ReportPicker({ bot }: { bot: string }) {
       <h2 id="start-daily-report" className="text-reading font-semibold text-white/90">Daily report</h2>
       <p className="mt-1 text-body leading-6 text-white/60">Off. Your first report starts as soon as you turn it on.</p>
       <div className="mt-3"><TopicField value={text} onChange={setText} check={check} disabled={saving} /></div>
+      <div className="mt-3"><ReportSources /></div>
       {topic && (
         <div className="mt-3 flex flex-wrap items-center gap-3 text-body text-white/70">
           <span>Every day at</span>

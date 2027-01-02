@@ -70,6 +70,7 @@ function OpenScopeDocument({ files, scopeLabel, initialId, onClose }: {
   );
   return (
     <DiffDocumentModal
+      repoFilter
       entries={entries}
       title={scopeLabel}
       initialId={initialId}
@@ -268,7 +269,7 @@ export default function ChangedFilesRow({
           onClick={(event) => busyClick(event, () => onCommit(actionable))}
           aria-label="Commit only these changes"
           title="Commit only these changes"
-          className="mx-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-md border border-emerald-300/25 bg-emerald-400/10 text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[background-color,border-color,color,transform] duration-150 hover:border-emerald-300/45 hover:bg-emerald-400/20 hover:text-emerald-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none sm:h-7 sm:w-auto sm:gap-1.5 sm:px-2.5"
+          className="mx-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-md border btn-raised btn-go shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none sm:h-7 sm:w-auto sm:gap-1.5 sm:px-2.5"
         >
           <GitCommitHorizontal className="h-3.5 w-3.5" />
           <span className="hidden text-caption font-semibold sm:inline">Commit</span>

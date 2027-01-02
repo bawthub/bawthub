@@ -428,6 +428,7 @@ export interface PendingApproval {
   toolName: string;
   /** Original tool input (for echoing args if useful). */
   arguments: unknown;
+  effect?: unknown;
   /** Human-legible command/target the policy matched (the Bash command, etc.). */
   subject: string;
   /** Short normalized label (e.g. "bawthub › make rebuild-prod"). */

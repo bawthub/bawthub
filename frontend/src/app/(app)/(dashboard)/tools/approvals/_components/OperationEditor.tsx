@@ -85,7 +85,7 @@ export default function OperationEditor({
               type="button"
               onClick={onCancel}
               disabled={saving}
-              className="min-h-11 rounded-lg border border-white/10 px-3 py-1.5 text-caption text-white/60 hover:text-white disabled:opacity-40 sm:min-h-0"
+              className="min-h-11 rounded-lg border btn-raised px-3 py-1.5 text-caption disabled:opacity-40 sm:min-h-0"
             >
               Cancel
             </button>

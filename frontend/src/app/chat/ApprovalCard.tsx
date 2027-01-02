@@ -20,6 +20,9 @@ import { apiErrorFrom, readJson } from "@/lib/apiClient";
 import { notify } from "@/lib/notifications/notify";
 import { resolutionNotice } from "@/app/(app)/(dashboard)/tools/approvals/_lib/useGovernance";
 import React, { useCallback, useMemo, useState } from "react";
+import { AdminRequestCard } from "./AdminRequestCard";
+import { decisionError, isAdminRequest } from "./adminRequest";
+import { BotChip } from "@/lib/bots/BotChip";
 import {
   Loader2, ShieldAlert, Check, X, Ban, MessageSquarePlus, Send,
   ChevronLeft, ChevronDown, ChevronRight,
@@ -180,7 +183,7 @@ export function ApprovalCard({
         if (data.already_resolved) notify.info(resolutionNotice(data), { source: "approvals" });
       } catch (err) {
         onDeciding?.(false);
-        setError((err as Error).message || "Failed to resolve approval");
+        setError(isAdminRequest(pending.toolName) ? decisionError(decision, err, pending.effect) : (err as Error).message || "Failed to resolve approval");
       } finally {
         setSubmitting(null);
       }
@@ -190,6 +193,11 @@ export function ApprovalCard({
 
   // Live pending row → the actionable Approve/Deny card.
   if (pending) {
+    if (isAdminRequest(pending.toolName)) {
+      return <AdminRequestCard key={JSON.stringify([botId, requestId, selectedUserId, pending.arguments, pending.effect])}
+        pending={pending} busy={!!submitting} failed={error} decide={resolve}
+        bot={<BotChip name={bot?.name || botId} palette={botPalette} avatar={bot?.avatar} size="sm" variant="tint" />} />;
+    }
     const sev = severityStyle(pending.severity);
     const toolIconElement = React.createElement(getToolMeta(pending.toolName ?? "").icon, {
       className: "h-3.5 w-3.5 text-white/75",
@@ -201,7 +209,7 @@ export function ApprovalCard({
         type="button"
         disabled={submitting !== null}
         onClick={() => resolve("approve")}
-        className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-[1.6] border-emerald-400/40 bg-emerald-500/15 font-semibold text-emerald-100 hover:bg-emerald-500/25"
+        className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-[1.6] btn-raised btn-go font-semibold"
         title="Approve — run it."
       >
         {submitting === "approve" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Check className="h-3 w-3" aria-hidden />}
@@ -316,7 +324,7 @@ export function ApprovalCard({
                   setRespondMode(false);
                   setError(null);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-3 py-1 text-caption text-white/55 transition-colors hover:bg-white/[0.06] hover:text-white/80 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-md border btn-raised px-3 py-1 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <ChevronLeft className="h-3 w-3" aria-hidden /> Back
               </button>
@@ -324,7 +332,7 @@ export function ApprovalCard({
                 type="button"
                 disabled={submitting !== null}
                 onClick={() => resolve("respond", responseText)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/40 bg-sky-500/15 px-3 py-1 text-caption font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-md border btn-raised btn-info px-3 py-1 text-caption font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                 title="Send this response to the agent. The tool is not run."
               >
                 {submitting === "respond" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Send className="h-3 w-3" aria-hidden />}
@@ -341,7 +349,7 @@ export function ApprovalCard({
               type="button"
               disabled={submitting !== null}
               onClick={() => resolve("deny")}
-              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-1 border-white/10 text-white/70 hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-rose-100"
+              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-1 btn-raised btn-danger"
               title="Deny — the agent is told the command was refused and the turn closes (costs the agent tokens to acknowledge)."
             >
               {submitting === "deny" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <X className="h-3 w-3" aria-hidden />}
@@ -354,7 +362,7 @@ export function ApprovalCard({
                 setError(null);
                 setRespondMode(true);
               }}
-              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-1 border-sky-400/30 text-sky-200/80 hover:bg-sky-500/10 hover:text-sky-100"
+              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 flex-1 btn-raised btn-info"
               title="Respond — don't run the tool, but send the agent your own guidance (e.g. to correct a false-positive gate)."
             >
               <MessageSquarePlus className="h-3 w-3" aria-hidden />
@@ -364,7 +372,7 @@ export function ApprovalCard({
               type="button"
               disabled={submitting !== null}
               onClick={() => resolve("cancel")}
-              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 shrink-0 border-white/10 text-white/55 hover:border-white/25 hover:bg-white/[0.06] hover:text-white/80"
+              className="inline-flex items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-50 shrink-0 btn-raised"
               title="Cancel — silently drop the request. The agent is NOT told and spends no tokens."
               aria-label="Cancel"
             >

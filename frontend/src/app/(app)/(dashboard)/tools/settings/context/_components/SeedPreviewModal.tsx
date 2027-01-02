@@ -121,7 +121,7 @@ export default function SeedPreviewModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/5 text-white/55 hover:bg-white/10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border btn-raised"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -243,7 +243,7 @@ export default function SeedPreviewModal({
                   <button
                     type="button"
                     onClick={copyRaw}
-                    className="absolute right-2 top-2 flex items-center gap-1 rounded-md border border-white/10 bg-slate-800/80 px-2 py-1 text-caption text-white/60 hover:text-white/90"
+                    className="absolute right-2 top-2 flex items-center gap-1 rounded-md border btn-raised btn-floating px-2 py-1 text-caption"
                   >
                     {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                     {copied ? "Copied" : "Copy"}

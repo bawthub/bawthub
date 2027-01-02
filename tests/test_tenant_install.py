@@ -88,6 +88,13 @@ if [[ "$1" == up ]] && (( $(grep -cx up "$here/../../bootstrap-calls") <= ${FAKE
   echo 'bootstrap: @core-failed app' >&2
   exit 1
 fi
+# A main part will not download for the first FAKE_CORE_DOWNLOAD starts.
+if [[ "$1" == up ]] && (( $(grep -cx up "$here/../../bootstrap-calls") <= ${FAKE_CORE_DOWNLOAD:-0} )); then
+  echo 'bootstrap: @core-download app' >&2
+  echo 'bootstrap: @failed A main part of BawtHub (app) could not be downloaded: not found' >&2
+  echo 'bootstrap: @failed-next Check your internet connection, then run the same command again.' >&2
+  exit 1
+fi
 if [[ -n "${FAKE_BAD_PORT:-}" && "$1" == up ]] && grep -qx "FRONTEND_PORT=$FAKE_BAD_PORT" "$here/tenant.env"; then
   echo "port $FAKE_BAD_PORT is taken" >&2
   exit 9
@@ -257,9 +264,9 @@ case "$*" in
       "BAWTHUB_AUTH_URL=${FAKE_ORIGIN:-http://localhost:3000}" BAWTHUB_OWNER_SETUP_CODE=SAMP-CODE ;;
   'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
   'ps -aq '*'service=agent-bridge') [ -z "${FAKE_BRIDGE_KEY:-}" ] || echo sample-bridge ;;
-  'cp sample-bridge:/home/bridge/.ssh/id_ed25519.pub -')
-    d="$(mktemp -d)"; printf 'ssh-ed25519 %s bots\\n' "$FAKE_BRIDGE_KEY" > "$d/id_ed25519.pub"
-    tar -C "$d" -cf - id_ed25519.pub; rm -rf "$d" ;;
+  'cp sample-bridge:/home/bridge/.ssh/id_'*'.pub -')
+    f="${2##*/}"; d="$(mktemp -d)"; printf 'some-type %s%s bots\\n' "$FAKE_BRIDGE_KEY" "${f%.pub}" > "$d/$f"
+    tar -C "$d" -cf - "$f"; rm -rf "$d" ;;
   'image ls --no-trunc --quiet '*) for id in ${FAKE_IMAGE_IDS:-}; do echo "$id"; done ;;
   'image inspect --format {{.Id}} '*)
     # FAKE_IMAGE_MAP: space-separated ref=id pairs.
@@ -268,6 +275,13 @@ case "$*" in
     done
     exit 0 ;;
   'volume ls -q --filter label=com.docker.compose.project=sample') echo sample-volume ;;
+  # FAKE_WORKER: a finished host job's container, which holds the receipt volume.
+  'ps -aq --filter label=com.docker.compose.project=llm-bawt-ops-worker --filter volume=sample-ops-receipts')
+    [ -z "${FAKE_WORKER:-}" ] || echo "$FAKE_WORKER" ;;
+  'volume rm sample-volume')
+    if [ -n "${FAKE_WORKER:-}" ] && ! grep -q "^rm -f $FAKE_WORKER\\$" "$HOME/docker-calls"; then
+      echo "volume is in use - [$FAKE_WORKER]" >&2; exit 1
+    fi ;;
   'network ls -q --filter label=com.docker.compose.project=sample') echo sample-network ;;
   'ps -a --filter label=com.docker.compose.project --format '*)
     if [ "${FAKE_SHARED_CHECKOUT:-0}" = 1 ]; then
@@ -1644,6 +1658,32 @@ esac
         self.assertIn("\nVOICE=off\n", self.env_file.read_text())
         self.assertIn("BawtHub did not start with everything on", result.stdout)
 
+    def test_a_main_part_that_downloads_on_the_second_try_keeps_every_setting(self):
+        result = self.run_install(FAKE_CORE_DOWNLOAD="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls().count("up"), 2)
+        env = self.env_file.read_text()
+        self.assertIn("\nVOICE=pocket\n", env)
+        self.assertNotIn("\nAGENT_TOOLS=0\n", env)
+        out = result.stdout + result.stderr
+        self.assertIn("did not download; trying again with the same settings", out)
+        self.assertNotIn("for now", out)
+
+    def test_a_main_part_that_never_downloads_stops_with_the_reason(self):
+        result = self.run_install(FAKE_CORE_DOWNLOAD="99")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.bootstrap_calls().count("up"), 2)
+        _, _, end = result.stderr.partition("Could not finish: ")
+        self.assertIn("(app) could not be downloaded: not found", end)
+        self.assertIn("Check your internet connection", end)
+        self.assertNotIn("chat and bots only", result.stderr)
+        # Nothing was switched off, so the rerun has everything on.
+        rerun = self.run_install()
+        self.assertEqual(rerun.returncode, 0, rerun.stderr)
+        env = self.env_file.read_text()
+        self.assertIn("\nVOICE=pocket\n", env)
+        self.assertNotIn("\nAGENT_TOOLS=0\n", env)
+
     def add_bh_stub(self) -> None:
         self._exe(
             self.src / "deploy/bh",
@@ -2420,6 +2460,57 @@ esac
         self.assertEqual(status, 0, output)
         self.assertFalse(self.dir.exists())
 
+    def test_helping_another_computer_installs_nothing_here(self):
+        """The menu choice and the named action both hand over to install-helper.sh."""
+        helper = self.src / "deploy/install-helper.sh"
+        helper.write_text("echo helper ran\n")
+        status, output = self.run_terminal([("Choose [1]:", "6")])
+        self.assertEqual(status, 0, output)
+        self.assertIn("helper ran", output)
+        self.assertEqual(self.run_install("help-another").stdout.count("helper ran"), 1)
+        # Piped (curl | bash), nothing is beside it: it comes from the release.
+        release = self.root / "release"
+        release.mkdir()
+        helper.rename(release / "install-helper.sh")
+        self.file_curl()
+        status, output = self.run_terminal(
+            [("Choose [1]:", "6")],
+            piped=True,
+            BAWTHUB_RELEASE_URL=f"file://{release}",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("helper ran", output)
+        self.assertFalse(self.dir.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_stop_helping_is_only_said_once_the_container_is_gone(self):
+        """TASK-4948: Docker restarts the helper by itself, so one left behind still helps."""
+        home, tools = self.root / "helper-home", self.root / "helper-bin"
+        state = home / ".bawthub-helper/state"
+        state.mkdir(parents=True)
+        (state / "key").write_text("key")
+        tools.mkdir()
+        for name in ("systemctl", "launchctl"):
+            (tools / name).write_text("#!/bin/sh\n")
+        for name, docker, gone in (
+            ("Docker stopped", 'case "$1" in info) ;; *) exit 1 ;; esac', False),
+            ("still there", 'case "$1" in rm) exit 1 ;; ps) echo abc ;; esac', False),
+            ("removed", "exit 0", True),
+        ):
+            with self.subTest(name):
+                (tools / "docker").write_text(f"#!/bin/sh\n{docker}\n")
+                for tool in tools.iterdir():
+                    tool.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", str(DEPLOY / "install-helper.sh"), "--remove"],
+                    env={"HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, gone, result.stderr)
+                self.assertEqual("no longer helps" in result.stdout, gone)
+                self.assertEqual((state / "key").exists(), not gone)
+
     def installed(self, owner: str = "done", **extra: str) -> dict[str, Any]:
         """An installation whose web UI answers with this owner-setup state."""
         self.assertEqual(self.run_install().returncode, 0)
@@ -2473,7 +2564,7 @@ esac
         self.assertNotIn("setup isn't finished", output)
         self.assertEqual(self.opened(), "https://hub.example.test")
         # Quit is last, and changes nothing.
-        status, output = self.run_terminal([("Choose [1]:", "5")], **env)
+        status, output = self.run_terminal([("Choose [1]:", "6")], **env)
         self.assertEqual(status, 0, output)
         self.assertEqual(self.bootstrap_calls(), ["up"])
 
@@ -2491,7 +2582,7 @@ esac
         env = self.installed()
         pending = self.env_file.parent / ".first-install-pending"
         pending.write_text("sample\n")
-        status, output = self.run_terminal([("Choose [1]:", "4")], **env)
+        status, output = self.run_terminal([("Choose [1]:", "5")], **env)
         self.assertEqual(status, 0, output)
         self.assertIn("did not finish", output)
         self.assertIn("1) Finish the install", output)
@@ -2613,7 +2704,7 @@ esac
             "http://localhost:3000/setup#code=SAMP-CODE\n",
         )
         (self.root / "home/asked").unlink()
-        status, output = self.run_terminal([("Choose [1]:", "5")], **env)
+        status, output = self.run_terminal([("Choose [1]:", "6")], **env)
         self.assertEqual(status, 0, output)
         self.assertIn("still starting", output)
         self.assertIn("1) Finish setup", output)
@@ -3495,7 +3586,8 @@ esac
             elif " ls " in line or line.startswith("ps -aq "):
                 self.assertRegex(
                     line,
-                    r"label=(com\.docker\.compose\.project|com\.bawthub\.away-network)=sample( |$)",
+                    r"label=(com\.docker\.compose\.project|com\.bawthub\.away-network)=sample( |$)"
+                    r"|=llm-bawt-ops-worker --filter volume=sample-ops-receipts$",
                 )
 
     def test_wipe_removes_what_it_set_up_on_the_host(self):
@@ -3503,7 +3595,10 @@ esac
         ssh = self.root / "home/.ssh"
         ssh.mkdir()
         keys = ssh / "authorized_keys"
-        keys.write_text("ssh-ed25519 AAAAmine me\nssh-ed25519 AAAAbots bots\n")
+        keys.write_text(
+            "ssh-ed25519 AAAAmine me\necdsa-sha2-nistp384 AAAAbotsid_ecdsa bots\n"
+            "ssh-ed25519 AAAAbotsid_ed25519 bots\n"
+        )
         units = self.root / "home/.config/systemd/user"
         units.mkdir(parents=True)
         for tenant in ("sample", "other"):
@@ -3795,6 +3890,18 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("still there", result.stderr)
         self.assertTrue(self.dir.exists())
+
+    def test_wipe_removes_a_finished_host_job_that_holds_the_receipts(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_WORKER="job-worker"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.dir.exists())
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertLess(
+            calls.index("rm -f job-worker"), calls.index("volume rm sample-volume")
+        )
 
     def test_microphone_toggle_preserves_custom_image_pin(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -5757,6 +5864,7 @@ class WindowsAlreadyInstalledTests(unittest.TestCase):
         setup: str = "",
         ready: bool = True,
         retry: str = "",
+        asked: str = "",
     ):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -5776,10 +5884,12 @@ class WindowsAlreadyInstalledTests(unittest.TestCase):
         ):
             (root / name).write_text(body)
             (root / name).chmod(0o755)
+        (root / "install-helper.ps1").touch()
         log = self.PS1[self.PS1.index("# >>> install-log") :]
         log = log[: log.index("# <<< install-log")]
         helpers = self.PS1[self.PS1.index("# This script as a file") :]
         helpers = helpers[: helpers.index("# WSL 2 runs in a small virtual")]
+        mode = re.findall(r"(?m)^function Test-AlwaysRunning.*$", self.PS1)[0]
         menu = self.PS1[self.PS1.index("$windowsReady = ") :]
         menu = menu[: menu.index("# ── 3. Administrator")]
         flags = "; ".join(
@@ -5795,11 +5905,14 @@ $Home_ = '{root}/BawtHub'; $Uninstall = $false
 function Show-LogPath {{ }}
 $Url = 'https://example.test/install.sh'; $SelfUrl = 'x'
 $Yes = $false; $Elevated = $false; $Update = $false; $Quiet = $false
+$task = $null; $AlwaysRunning = $false; $SignInOnly = $false
+{f"${asked} = $true" if asked else ""}
+{mode}
 function Test-Admin {{ $false }}
 function Get-ScriptFile {{ 'saved.ps1' }}
 function Install-WindowsBh {{ }}
 function Add-BhToSession {{ }}
-$script:answers = [Collections.Queue]::new(@('{answer}', 'n'))
+$script:answers = [Collections.Queue]::new(@('{answer}', 'n', 'n'))
 function Read-Host($p) {{ Write-Host "${{p}}:"; $script:answers.Dequeue() }}
 {helpers.replace("function Get-ScriptFile {", "function Unused {")}
 {menu}
@@ -5832,7 +5945,7 @@ Write-Host "carried on to administrator, update=$Update"
     def test_an_address_that_was_refused_can_be_tried_again(self):
         out, calls = self.rerun("2", retry='Try the address "hub" again')
         self.assertIn('2) Try the address "hub" again', out)
-        self.assertIn("6) Quit", out)
+        self.assertIn("7) Quit", out)
         self.assertTrue(calls[-2].endswith("-- configure --retry-address"), calls)
         self.assertIn("install.sh open; else", calls[-1])
 
@@ -5988,12 +6101,13 @@ Write-Host "$LASTEXITCODE|$script:LinuxReason"
             ("2", "bash -s -- update"),
             ("3", "bash -s -- configure"),
             ("4", "-File saved.ps1 -Uninstall"),
+            ("5", "/install-helper.ps1"),
         ):
             with self.subTest(answer=answer):
                 out, calls = self.rerun(answer)
                 self.assertTrue(calls[-1].endswith(expected), calls)
                 self.assertNotIn("carried on", out)
-        for answer in ("5", "9", "x"):
+        for answer in ("6", "9", "x"):
             with self.subTest(answer=answer):
                 out, calls = self.rerun(answer)
                 self.assertEqual(len(calls), 1)
@@ -6005,6 +6119,20 @@ Write-Host "$LASTEXITCODE|$script:LinuxReason"
         self.assertIn("startup task", out)
         self.assertNotIn("12 GB", out)
         self.assertIn("Nothing was changed.", out)
+
+    def test_asking_for_a_startup_mode_skips_the_menu(self):
+        for asked, plan in (
+            ("AlwaysRunning", "with nobody signed in (administrator rights)"),
+            ("SignInOnly", "starts when you sign in"),
+        ):
+            with self.subTest(asked=asked):
+                out, _ = self.rerun("n", ready=False, asked=asked)
+                self.assertNotIn("Choose [1]", out)
+                self.assertIn(plan, out)
+                self.assertIn("Update or repair BawtHub itself", out)
+                self.assertIn("Nothing was changed.", out)
+                out, _ = self.rerun("y", ready=False, asked=asked)
+                self.assertIn("update=True", out)
 
     def test_a_half_finished_install_is_not_called_installed(self):
         out, _ = self.rerun("n", state="unfinished")
@@ -6261,6 +6389,85 @@ class DeviceIdTests(unittest.TestCase):
         )
 
 
+class WindowsAddressCheckTests(unittest.TestCase):
+    """TASK-5036: inside Windows, Windows itself says whether the address answers."""
+
+    FUNCTION = re.findall(
+        r"(?ms)^address_answers\(\) \{\n.*?^\}\n", (DEPLOY / "install.sh").read_text()
+    )[0]
+    URL = "https://hub.example.test"
+
+    def answers(
+        self,
+        windows: str,
+        *,
+        kernel: str = "6.18-microsoft-standard-WSL2",
+        url: str = URL,
+        asks: str = URL,
+    ):
+        """Whether it answers, and who was asked. Linux's own curl always says yes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "osrelease").write_text(kernel + "\n")
+            exe = root / "mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"MZ\x90\x00")
+            init = root / "init"
+            init.write_text(
+                "#!/bin/sh\ncat > /dev/null\n"
+                f'[ "$1 $2" = "{exe} {exe}" ] || exit 9\n'
+                '[ "$WSL_INTEROP" = /run/WSL/1_interop ] || exit 9\n'
+                f'echo windows >> "{root}/asked"\n'
+                f'case "$*" in *"\'{asks}/api/health\'"*) ;; *) exit 9 ;; esac\n'
+                + windows
+            )
+            init.chmod(0o755)
+            function = (
+                self.FUNCTION.replace(
+                    "/proc/sys/kernel/osrelease", str(root / "osrelease")
+                )
+                .replace("/mnt/*", f"{root}/mnt/*")
+                .replace(" /init ", f" {init} ")
+            )
+            done = subprocess.run(
+                [
+                    BASH,
+                    "-c",
+                    f'set -Eeuo pipefail\ncurl() {{ echo linux >> "{root}/asked"; }}\n'
+                    f"{function}\nif address_answers {url}; then echo yes; else echo no; fi",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            return done.stdout.strip(), (root / "asked").read_text().split()
+
+    def test_windows_answer_decides(self):
+        self.assertEqual(self.answers("printf '200\\r\\n'\n"), ("yes", ["windows"]))
+        # 000: Windows could not reach it, even if Linux can.
+        for code in ("000", "503"):
+            self.assertEqual(
+                self.answers(f"printf '{code}\\r\\n'\n"), ("no", ["windows"])
+            )
+
+    def test_localhost_is_asked_over_ipv4(self):
+        self.assertEqual(
+            self.answers(
+                "printf '200\\r\\n'\n",
+                url="http://localhost:3000",
+                asks="http://127.0.0.1:3000",
+            ),
+            ("yes", ["windows"]),
+        )
+
+    def test_linux_asks_when_windows_cannot_or_is_not_there(self):
+        self.assertEqual(self.answers("exit 1\n"), ("yes", ["windows", "linux"]))
+        self.assertEqual(
+            self.answers("exit 1\n", kernel="6.8.0-generic"), ("yes", ["linux"])
+        )
+
+
 @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
 class WindowsLinuxStartupTests(unittest.TestCase):
     """TASK-4249: a wsl.exe that never returns no longer freezes the install."""
@@ -6269,13 +6476,25 @@ class WindowsLinuxStartupTests(unittest.TestCase):
         r"(?ms)^# >>> linux-startup\n.*?^# <<< linux-startup\n",
         (DEPLOY / "install.ps1").read_text(),
     )[0]
+    ALWAYS_RUNNING = re.findall(
+        r"(?m)^function Test-AlwaysRunning.*$", (DEPLOY / "install.ps1").read_text()
+    )[0]
     # Like Windows' own, wsl.exe starts the real one as a child.
-    WSL = """#!/bin/bash
+    WSL = r"""#!/bin/bash
 cd "$(dirname "$0")"
 echo "wsl $*" >> calls
 starts=$(grep -c ^start-task calls)
 hang() { sleep 300 & echo $! >> children; wait; }
-case "$1" in --*) [ "$MODE" != dead ] || hang; exit 0 ;; esac
+case "$1" in --*) [ "$MODE" != dead ] || hang ;; esac
+case "$*" in
+  "--list --verbose")
+    [ "$MODE" != no-list ] || exit 1
+    [ "$starts" = 0 ] || [ "$MODE" = task-fails ] || own=Running
+    printf '  NAME  STATE  VERSION\r\n* BawtHub  %s  2\r\n' "${own:-Stopped}"
+    printf '  Ubuntu  %s  2\r\n' "${OTHER:-Stopped}"
+    exit 0 ;;
+  --*) exit 0 ;;
+esac
 [ "${*: -2:1}" = -c ] || exit 9
 case "$MODE" in
   dead) hang ;;
@@ -6294,7 +6513,13 @@ echo "taskkill $*" >> "$(dirname "$0")/calls"
 kill -9 "$4" $(pgrep -P "$4")
 """
 
-    def start(self, mode: str) -> tuple[str, list[str]]:
+    def start(
+        self,
+        mode: str,
+        logon: str = "S4U",
+        rights: tuple[str, ...] = (),
+        other: str = "",
+    ) -> tuple[str, list[str]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -6305,6 +6530,7 @@ kill -9 "$4" $(pgrep -P "$4")
         step = self.STEP
         for name, seconds in (
             ("TryLimit", 2),
+            ("TaskWait", 3),
             ("FirstWait", 5),
             ("SecondWait", 7),
             ("BootLimit", 12),
@@ -6315,9 +6541,14 @@ kill -9 "$4" $(pgrep -P "$4")
             f"""$ErrorActionPreference = 'Stop'
 $env:PATH = '{root}:' + $env:PATH
 $env:MODE = '{mode}'
+$env:OTHER = '{other}'
 $Distro = 'BawtHub'; $TaskName = 'BawtHub (sam)'
 function Say([string]$Text) {{ Write-Output "say: $Text" }}
 function Stop-Install([string]$Message) {{ Write-Output "stopped: $Message"; break }}
+{self.ALWAYS_RUNNING}
+function Get-ScheduledTask {{ [CmdletBinding()] param($TaskName) @{{ Principal = @{{ LogonType = '{logon}' }} }} }}
+$script:rights = [Collections.Queue]::new(@({", ".join(f"'{r}'" for r in rights)}))
+function Read-Linux($Command, $User) {{ $script:rights.Dequeue() }}
 function Stop-ScheduledTask {{ [CmdletBinding()] param($TaskName) Add-Content '{root}/calls' 'stop-task' }}
 function Start-ScheduledTask {{ [CmdletBinding()] param($TaskName) Add-Content '{root}/calls' 'start-task' }}
 {step}
@@ -6336,7 +6567,13 @@ Write-Output 'carried on'
         )
         self.assertEqual(done.stderr, "")
         calls = (root / "calls").read_text().splitlines()
-        self.assertFalse([c for c in calls if "--shutdown" in c])
+        # All of WSL restarts only for a sign-in task, and only when WSL says no
+        # other Linux system is running.
+        stops = {c for c in calls if "--shutdown" in c or "--terminate" in c}
+        alone = logon != "S4U" and not other and mode not in ("dead", "no-list")
+        self.assertEqual(
+            stops, {"wsl --shutdown" if alone else "wsl --terminate BawtHub"}
+        )
         self.assertNotIn("left running", done.stdout)
         return done.stdout, calls
 
@@ -6344,9 +6581,33 @@ Write-Output 'carried on'
         out, calls = self.start("fine")
         self.assertIn("carried on", out)
         self.assertEqual(
-            calls[:3], ["wsl --terminate BawtHub", "stop-task", "start-task"]
+            calls[:3], ["stop-task", "wsl --terminate BawtHub", "start-task"]
         )
         self.assertEqual(len(calls), 4)
+
+    def test_a_sign_in_task_starts_linux_before_anything_looks_inside(self):
+        out, calls = self.start("fine", "Interactive", ("ORDINARY",))
+        self.assertIn("carried on", out)
+        states = "wsl --list --verbose"
+        self.assertEqual(
+            calls[:-1], ["stop-task", states, "wsl --shutdown", "start-task", states]
+        )
+        self.assertTrue(calls[-1].startswith("wsl -d BawtHub "))
+        # Never started by the task, or WSL can't say: stop without looking inside.
+        for mode in ("task-fails", "no-list"):
+            with self.subTest(mode=mode):
+                out, calls = self.start(mode, "Interactive")
+                self.assertIn("stopped: ", out)
+                self.assertNotIn("carried on", out)
+                self.assertFalse([c for c in calls if c.startswith("wsl -d")])
+
+    def test_another_running_linux_is_left_alone(self):
+        out, calls = self.start("fine", "Interactive", ("ORDINARY",), "Running")
+        self.assertIn("carried on", out)
+        self.assertEqual(calls.count("start-task"), 1)
+        out, _ = self.start("fine", "Interactive", ("ADMIN", "ADMIN"), "Running")
+        self.assertIn("Save your work in Ubuntu, run wsl --shutdown", out)
+        self.assertNotIn("carried on", out)
 
     def test_a_slow_first_boot_is_waited_for(self):
         # Three "starting" answers take longer than the 5 s allowed for silence.
@@ -6374,6 +6635,48 @@ Write-Output 'carried on'
                 self.assertIn("Restart this PC", out)
                 self.assertNotIn("carried on", out)
                 self.assertEqual(calls.count("start-task"), 2)
+
+    def test_a_sign_in_start_goes_on_only_with_ordinary_rights(self):
+        for rights, starts, goes_on in (
+            (("ORDINARY",), 1, True),
+            (("ADMIN", "ORDINARY"), 2, True),
+            (("ADMIN", "ADMIN"), 2, False),
+            (("", ""), 2, False),  # couldn't be read
+        ):
+            with self.subTest(rights=rights):
+                out, calls = self.start("fine", "Interactive", rights)
+                self.assertEqual("carried on" in out, goes_on, out)
+                self.assertEqual("stopped: " in out, not goes_on, out)
+                self.assertEqual(calls.count("start-task"), starts)
+
+    def test_the_rights_are_read_through_wsl(self):
+        measure = re.findall(r"(?ms)^  \$measure = @'\n(.*?)\n'@", self.STEP)[0]
+        for says, code, want in (
+            ("Medium Mandatory Level S-1-16-8192", 0, "ORDINARY\n"),
+            ("High Mandatory Level S-1-16-12288", 0, "ADMIN\n"),
+            ("S-1-16-8192", 1, ""),
+            ("", 0, ""),
+        ):
+            with (
+                self.subTest(says=says, code=code),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                system = Path(tmp) / "c/Windows/System32"
+                system.mkdir(parents=True)
+                (system / "whoami.exe").write_text("")
+                init = Path(tmp) / "init"
+                init.write_text(
+                    f'#!/bin/sh\n[ "$1 $3" = "{system}/whoami.exe /groups" ] || exit 9\n'
+                    f"echo '{says}'\nexit {code}\n"
+                )
+                init.chmod(0o755)
+                script = measure.replace("/run/WSL/1_interop", str(init))
+                script = script.replace("/mnt/", f"{tmp}/")
+                script = script.replace(" /init ", f" {init} ")
+                done = subprocess.run(
+                    [BASH, "-c", script], capture_output=True, text=True, timeout=30
+                )
+                self.assertEqual(done.stdout, want, done.stderr)
 
 
 class WindowsRestartForWslTests(unittest.TestCase):
@@ -6544,7 +6847,7 @@ class WindowsStartupTaskTests(unittest.TestCase):
             [
                 BASH,
                 "-c",
-                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\nsleep() {{ :; }}\nPORTS_PUBLIC=0\n{function}\nrefresh_windows_side\necho "$PORTS_PUBLIC" > "$TEMP_DIR/public"',
+                f'set -Eeuo pipefail\nlog() {{ echo "$*"; }}\nsleep() {{ :; }}\nPORTS_PUBLIC=0\nALWAYS_RUNNING=0\n{function}\nrefresh_windows_side\necho "$PORTS_PUBLIC" > "$TEMP_DIR/public"\necho "$ALWAYS_RUNNING" > "$TEMP_DIR/always"',
             ],
             env={
                 **os.environ,
@@ -6563,6 +6866,7 @@ class WindowsStartupTaskTests(unittest.TestCase):
         self.tries = len(tries.read_text().splitlines()) if tries.exists() else 0
         if call.exists():
             self.ports_public = (root / "public").read_text().strip() == "1"
+            self.always_running = (root / "always").read_text().strip() == "1"
             self.sent = base64.b64decode((root / "stdin").read_bytes()).decode()
         return result.stdout, call.read_text().splitlines() if call.exists() else None
 
@@ -6620,6 +6924,85 @@ class WindowsStartupTaskTests(unittest.TestCase):
         assert left
         self.refresh(exit_code=0, says=left[1])
         self.assertTrue(self.ports_public)
+
+    def test_an_update_says_what_running_with_nobody_signed_in_allows(self):
+        """TASK-5087: it never switches the task, only says how to."""
+        _, call = self.refresh()
+        assert call
+        self.assertFalse(self.always_running)
+        script = base64.b64decode(call[-1]).decode("utf-16-le")
+        said = re.search(r"if \(Test-AlwaysRunning \$task\) \{ '([^']+)' \}", script)
+        assert said
+        # A task that needs no other change is reported too.
+        self.assertLess(said.start(), script.index("if (Test-StartupTask $task)"))
+        self.refresh(exit_code=0, says=said[1])
+        self.assertTrue(self.always_running)
+        found = re.search(r"(?ms)^  if \(\( ALWAYS_RUNNING && .*?^  fi\n", self.INSTALL)
+        assert found
+        for always, first, shown in ((1, 0, True), (1, 1, False), (0, 0, False)):
+            with self.subTest(always=always, first=first):
+                note = subprocess.run(
+                    [
+                        BASH,
+                        "-c",
+                        f"set -Eeuo pipefail\nALWAYS_RUNNING={always}; FIRST_INSTALL={first}\n{found[0]}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                self.assertEqual("computer access off" in note, shown)
+                self.assertEqual("-Yes -SignInOnly\n" in note, shown)
+
+    def test_an_update_looks_again_when_a_busy_start_reads_unhealthy(self):
+        """Switching the startup mode restarts every service at once."""
+        found = re.search(
+            r"(?ms)^compose_up_wait\(\) \{\n.*?^\}\n",
+            (DEPLOY / "bootstrap.sh").read_text(),
+        )
+        assert found
+        for first, failures, tries, ok in (
+            (0, 1, 2, True),
+            (0, 9, 2, False),
+            (1, 1, 1, False),
+        ):
+            with self.subTest(first=first, failures=failures):
+                run = subprocess.run(
+                    [
+                        BASH,
+                        "-c",
+                        "set -Eeuo pipefail\nlog() { :; }\nsleep() { :; }\nn=$(mktemp)\n"
+                        'compose() { echo x >> "$n"; '
+                        f"(( $(wc -l < \"$n\") > {failures} )) || {{ echo 'container a-1 is unhealthy' >&2; return 1; }}; }}\n"
+                        f'{found[0]}\nif compose_up_wait a; then echo ok; fi\nwc -l < "$n"; rm -f "$n"',
+                    ],
+                    env={**os.environ, "BAWTHUB_FIRST_INSTALL": str(first)},
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual("ok" in run.stdout.split(), ok)
+                self.assertEqual(run.stdout.split()[-1], str(tries))
+
+    def test_the_installer_and_docs_say_what_always_running_allows(self):
+        docs = (DEPLOY.parent / "docs/INSTALL.md").read_text()
+        for text in (self.PS1.replace("''", "'"), docs):
+            self.assertRegex(
+                text,
+                r"Any program you run on this PC could then get administrator rights through BawtHub's Linux system,",
+            )
+            self.assertIn("even with computer access off", text)
+        # An update's notice, in the window that closes and the one that stays.
+        done = self.PS1[self.PS1.index("function Show-Done") :]
+        done = done[: done.index("\n}\n")]
+        self.assertIn("if ($taskNobody -and $installed -and -not $Elevated)", done)
+        for text in (done.replace("''", "'"), self.INSTALL):
+            self.assertIn(
+                "Any program you run on this PC can get administrator rights through BawtHub's Linux system, even with",
+                text,
+            )
+            self.assertIn("-Yes -SignInOnly", text)
 
     def test_an_update_replaces_the_saved_uninstaller_before_the_task(self):
         """Its older copy would erase BawtHub but leave the repeating task."""
@@ -6700,6 +7083,47 @@ class WindowsStartupTaskTests(unittest.TestCase):
                     self.assertEqual(
                         (root / "opened").read_text(), "http://localhost:3000\n"
                     )
+
+
+class WindowsStartupModeTests(unittest.TestCase):
+    """TASK-5087: BawtHub starts with ordinary Windows rights unless asked."""
+
+    PS1 = (DEPLOY / "install.ps1").read_text()
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell (pwsh)")
+    def test_the_mode_changes_only_when_asked(self):
+        block = self.PS1[self.PS1.index("function Test-AlwaysRunning") :]
+        block = block[: block.index("# Whether a task (or none)")]
+        for existing, flag, want in (
+            ("$null", "", "Interactive Limited"),
+            ("$null", "$AlwaysRunning = $true", "S4U Highest"),
+            ("'S4U'", "", "S4U Highest"),
+            ("'Interactive'", "", "Interactive Limited"),
+            ("'S4U'", "$SignInOnly = $true", "Interactive Limited"),
+            ("'Interactive'", "$AlwaysRunning = $true", "S4U Highest"),
+        ):
+            with self.subTest(existing=existing, flag=flag):
+                script = (
+                    f"$ErrorActionPreference = 'Stop'; $was = {existing}; {flag}\n"
+                    "function Get-ScheduledTask { [CmdletBinding()] param($TaskName)\n"
+                    "  if ($was) { @{ Principal = @{ LogonType = $was } } } }\n"
+                    "function New-ScheduledTaskAction { 1 }\n"
+                    "function New-ScheduledTaskTrigger { 1 }\n"
+                    "function New-ScheduledTaskSettingsSet { 1 }\n"
+                    "function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel)\n"
+                    '  "$LogonType $RunLevel" }\n'
+                    "function Register-ScheduledTask { param($TaskName, $Description, $Action,\n"
+                    "  $Trigger, $Principal, $Settings, [switch]$Force) Write-Host $Principal }\n"
+                    f"{block}\nSet-StartupTask\n"
+                )
+                done = subprocess.run(
+                    ["pwsh", "-NoProfile", "-Command", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    env={**os.environ, "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"},
+                )
+                self.assertEqual(done.stdout.strip(), want, done.stderr)
 
 
 class WindowsMemoryTimerTests(unittest.TestCase):

@@ -16,6 +16,7 @@
  */
 import { UNREACHABLE } from "@/lib/apiClient";
 import { idbStore } from "@/lib/idbStore";
+import { chatUploadFile, chatUploadImage, type ChatUploadResult } from "@/lib/uploads";
 import type { MessageAttachment } from "../useChatStore";
 import type { SavedCopy } from "../savedAttachments";
 import { onAppResync } from "@/lib/appResync";
@@ -107,8 +108,8 @@ export interface HeldSend {
   sessionId: string | null;
   text: string;
   timestamp: string;
-  /** Images not yet uploaded, re-uploaded on retry. */
-  images: { dataUrl: string; filename: string }[];
+  /** Images not yet uploaded, re-uploaded on retry: the full-size `original` when there is one. */
+  images: { dataUrl: string; filename: string; original?: File }[];
   /** Images already uploaded before the outage. */
   attachments: MessageAttachment[];
   /** The box's saved copies of both, for the box if the re-send fails (TASK-5051). */
@@ -118,6 +119,13 @@ export interface HeldSend {
   inflight?: boolean;
   /** Refused while its chat was closed: only the open chat tries it again. */
   needsChat?: boolean;
+}
+
+/** Upload a held message's images, each at the size it was picked when that was kept. */
+export function uploadHeldImages(held: HeldSend): Promise<ChatUploadResult[]> {
+  const options = { source: "chat_upload" as const, entityId: held.userId, targetBot: held.botId, sessionId: held.sessionId };
+  return Promise.all(held.images.map(({ dataUrl, filename, original }) =>
+    original ? chatUploadFile(original, { ...options, modelCopy: dataUrl }) : chatUploadImage(dataUrl, filename, options)));
 }
 
 /** What the server is asked about: is this message there? */

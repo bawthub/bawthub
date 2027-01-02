@@ -53,3 +53,9 @@ export function formatWorkTime(ms: number | null): string {
   const minutes = Math.round(ms / 60_000);
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
+
+/** "$52.60", "$0.004": small amounts keep a digit that says something. */
+export function formatUsd(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  return `$${value.toLocaleString(undefined, { minimumFractionDigits: value > 0 && value < 0.01 ? 3 : 2, maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2 })}`;
+}

@@ -147,11 +147,11 @@ test("a page the install lacks the feature for is in no menu or search result, h
     { id: "path", target: { kind: "PATH", path: "/settings/name-service" } },
     { id: "page", target: { kind: "DESTINATION", destinationKey: "voice.voices" } },
   ];
-  const gated = ["/voice/voices", "/voice/voices/mixer", "/ops/services", "/settings/name-service"];
+  const gated = ["/voice/voices", "/voice/voices/mixer", "/ops/services", "/ops/bug-reports", "/settings/name-service"];
   const hrefs = () => buildLocationIndex(nav).map((item) => item.href);
   assert.ok(gated.every((href) => hrefs().includes(href)));
   const before = hrefs();
-  nav.catalog = availablePages(nav.catalog, { voice: false, ops: false, nameService: false });
+  nav.catalog = availablePages(nav.catalog, { voice: false, ops: false, nameService: false, bugReports: false });
   assert.deepEqual(before.filter((href) => !hrefs().includes(href)).sort(), [...gated].sort());
   const menu = JSON.stringify(resolveMainMenu(nav));
   assert.ok(gated.every((href) => !menu.includes(`"${href}"`)));

@@ -47,18 +47,18 @@ export default function NotificationItem({
         {(notification.action?.href || (active && (notification.action?.onClick || (!notification.relay && notification.durationMs === null)))) && (
           <div className="mt-2 flex items-center gap-2">
             {notification.action?.href && <Link href={notification.action.href}
-              className="inline-flex min-h-11 items-center rounded-lg bg-white/10 px-3 text-body text-white/90 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300">
+              className="inline-flex min-h-11 items-center rounded-lg btn-raised btn-edged px-3 text-body focus-visible:outline-2 focus-visible:outline-sky-300">
               {notification.action.label}
             </Link>}
             {active && notification.action?.onClick && (
               <button type="button" onClick={() => { notification.action?.onClick?.(); onDismiss(notification.id); }}
-                className="min-h-11 rounded-lg bg-white/10 px-3 text-body text-white/90 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300">
+                className="min-h-11 rounded-lg btn-raised btn-edged px-3 text-body focus-visible:outline-2 focus-visible:outline-sky-300">
                 {notification.action.label}
               </button>
             )}
             {active && notification.durationMs === null && (
               <button type="button" onClick={() => onDismiss(notification.id)} aria-label="Dismiss active notification"
-                className="flex min-h-11 items-center gap-1 rounded-lg px-3 text-caption text-white/70 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300">
+                className="flex min-h-11 items-center gap-1 rounded-lg px-3 text-caption focus-visible:outline-2 focus-visible:outline-sky-300 btn-raised btn-edged">
                 <X className="h-3.5 w-3.5" /> Dismiss
               </button>
             )}

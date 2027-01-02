@@ -132,6 +132,8 @@ async def test_words_in_review_go_only_when_the_caller_sends_them(
         call.send("bawthub.cancel_pending")
         held = await call.listening(held)
 
+        # A word in the very audio frame of Start over counts as said before it.
+        call.rest(0.5)
         call.say("buy more bread.")
         held = await call.event("bawthub.pending_submit", held, text="buy more bread.")
         assert call.bots.heard == []

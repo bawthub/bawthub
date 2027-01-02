@@ -334,7 +334,7 @@ export default function Spotlight({ startQuery = "" }: {
         {trimmed && !loading && !flat.length && !failed && !labelSuggestions.length && <div className="px-4 py-10 text-center">
           <Search className="mx-auto mb-3 h-6 w-6 text-white/50" aria-hidden /><p className="break-words text-reading text-white/90">No matches for “{trimmed}”</p>
           <p className="mt-2 text-body text-white/65">Try a page name, keyword, task ID, or a phrase from a conversation. Filter messages with from:&lt;bot or user&gt; and in:&lt;bot&gt;, tasks with label:&lt;name&gt;.</p>
-          {(scope !== "all" || filtered) && <button type="button" className={`${CONTROL} mt-4 inline-flex items-center gap-2 bg-white/[0.06]`} onClick={() => { changeScope("all"); resetFilters(); }}>Search everywhere <ArrowRight className="h-4 w-4" /></button>}
+          {(scope !== "all" || filtered) && <button type="button" className={`${CONTROL} mt-4 inline-flex items-center gap-2 btn-raised btn-edged`} onClick={() => { changeScope("all"); resetFilters(); }}>Search everywhere <ArrowRight className="h-4 w-4" /></button>}
         </div>}
       </div>
       <span className="sr-only" id="spotlight-help">Type to search, or use the scope tabs and filters. Arrow keys navigate results; Enter opens one; Escape closes search.</span>

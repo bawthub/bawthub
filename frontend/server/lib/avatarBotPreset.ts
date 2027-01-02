@@ -5,7 +5,8 @@
  * The avatar is the one pinned to the bot, else the user's default (the
  * `avatar-model-path` preference). The bot wears another one just for now, with
  * nothing saved (TASK-4992); asked for the default, it saves and publishes what
- * "Set default" does, so open viewers on every device follow. Applying a preset stores what a
+ * "Set default" does, so open viewers on every device follow. Asked to keep it, it pins it to
+ * this bot alone (TASK-5113), also one just sent in chat. Applying a preset stores what a
  * Presets-panel pick stores and publishes `avatar_preset_changed` so an open
  * viewer applies it live; the viewer keeps the user's locked settings (locks
  * live on the device) and saves the result.
@@ -13,11 +14,14 @@
 import type { AvatarSettingsPreset, Prisma } from "@prisma/client";
 import { AVATAR_MODEL_PREF_KEY } from "@/lib/avatarModelLive";
 import type { MaterialOverrides } from "@/lib/avatarSettings";
+import { AvatarFileError } from "@/lib/avatarFileCheck";
 import { pinnedAvatar } from "@/lib/avatarPins";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 import { listAvatarModels } from "./avatarAssets";
 import { parsePins } from "./avatarPins";
 import { saveAvatarSettings } from "./avatarSettingsStore";
+import { addUploadedAvatar } from "./avatarUpload";
+import { patchPreferenceEntry } from "./preferenceEntry";
 import { writeInOrder } from "./preferenceOrder";
 import { prisma } from "./prisma";
 import { publishAvatarModelChanged, publishAvatarPresetChanged } from "./taskWrites/publish";
@@ -26,7 +30,7 @@ export class AvatarPresetError extends Error {
   constructor(message: string, readonly status: 400 | 404) { super(message); }
 }
 
-type Db = Pick<typeof prisma, "avatarSettings" | "avatarSettingsPreset" | "userPreference" | "$transaction">;
+type Db = Pick<typeof prisma, "avatarSettings" | "avatarSettingsPreset" | "userPreference" | "$transaction" | "$queryRaw">;
 
 function parsePref(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -98,17 +102,34 @@ export async function listBotPresets(user: string, bot: string, db: Db = prisma,
 
 const PUBLISH = { model: publishAvatarModelChanged, preset: publishAvatarPresetChanged };
 
+/** A chat upload llm-bawt has checked this user sent this bot. */
+export interface AvatarUpload { asset: string; filename: string }
+
+async function addUpload(upload: AvatarUpload, add: typeof addUploadedAvatar) {
+  try {
+    return await add(upload);
+  } catch (err) {
+    if (err instanceof AvatarFileError) throw new AvatarPresetError(err.message, 400);
+    throw err;
+  }
+}
+
 /** Change the avatar, put a preset on, or both. Both names are checked before anything is saved. */
 export async function changeBotAvatar(
-  user: string, bot: string, change: { avatar?: unknown; preset?: unknown; setDefault?: unknown },
-  db: Db = prisma, publish: typeof PUBLISH = PUBLISH, listModels = listAvatarModels,
+  user: string, bot: string,
+  change: { avatar?: unknown; preset?: unknown; setDefault?: unknown; keep?: unknown; upload?: AvatarUpload },
+  db: Db = prisma, publish: typeof PUBLISH = PUBLISH, listModels = listAvatarModels, add = addUploadedAvatar,
 ) {
-  const { avatar, preset: presetName } = change;
+  const { avatar, preset: presetName, upload } = change;
   const setDefault = change.setDefault === true;
-  if (setDefault && avatar === undefined) throw new AvatarPresetError("Setting the default needs avatar=<name>", 400);
-  if (avatar === undefined && presetName === undefined) throw new AvatarPresetError("avatar or preset (a name) is required", 400);
+  const keep = change.keep === true;
+  if (upload && (avatar !== undefined || presetName !== undefined)) throw new AvatarPresetError("Add the file on its own, without avatar or preset", 400);
+  if (setDefault && !upload && avatar === undefined) throw new AvatarPresetError("Setting the default needs avatar=<name>", 400);
+  if (keep && !upload && avatar === undefined) throw new AvatarPresetError("Keeping an avatar needs avatar=<name>", 400);
+  if (!upload && avatar === undefined && presetName === undefined) throw new AvatarPresetError("avatar or preset (a name) is required", 400);
+  const sent = upload ? await addUpload(upload, add) : null;
   const models = listModels();
-  const chosen = avatar === undefined ? null : pickByName(models, avatar, "avatar");
+  const chosen = sent?.model ?? (avatar === undefined ? null : pickByName(models, avatar, "avatar"));
   const pin = await pinnedModel(db, user, bot, models);
   const usual = pin ?? await defaultModel(db, user);
   const modelPath = chosen?.path ?? usual;
@@ -128,8 +149,12 @@ export async function changeBotAvatar(
       await publish.model(user, modelPath);
     });
   }
+  if (chosen && keep) {
+    await patchPreferenceEntry(user, ACCOUNT_PREF_KEYS.avatarPins, bot, modelPath, db);
+    await publish.model(user, modelPath, { scope: "pin", bot });
+  }
   // Also after a new default: a view trying another one on goes to it. A pin stays on.
-  if (chosen && !(setDefault && pin)) await publish.model(user, modelPath, { scope: "now", bot });
+  if (chosen && (keep || !(setDefault && pin))) await publish.model(user, modelPath, { scope: "now", bot });
   if (preset) {
     const row = presetRow(preset);
     // Same shape a Presets-panel pick saves: preset mesh over the current
@@ -144,7 +169,9 @@ export async function changeBotAvatar(
   }
   return {
     avatar: chosen?.name ?? avatarName(models, modelPath),
-    ...(chosen && !setDefault && modelPath !== usual ? { just_for_now: true } : {}),
+    ...(sent ? { [sent.added ? "added" : "already_here"]: true } : {}),
+    ...(chosen && keep ? { kept: true } : {}),
+    ...(chosen && !setDefault && !keep && modelPath !== usual ? { just_for_now: true } : {}),
     ...(preset ? { applied: preset.name } : {}),
     presets: presets.map((p) => p.name),
   };

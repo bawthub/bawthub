@@ -2,6 +2,7 @@
 import { OpsHealthClient, type OpsServiceDetails } from "../opsHealth";
 import { llmFetch } from "../llmFetch";
 import { publishHealthChanged, publishServicesChanged } from "../taskWrites/publish";
+import { refreshOutsideAi } from "../outsideAi";
 import { opsServicesView } from "../opsServiceProjects";
 import type { SystemHealthPayload } from "@/lib/systemHealth";
 import { syncProviderChecks } from "./checks";
@@ -258,7 +259,10 @@ export function startSystemHealthTimer(intervalMs = SYSTEM_HEALTH_INTERVAL_MS): 
     const opsWatch = watchOpsHealthChanges({ refresh: refreshOnOpsChange }).stop;
     const llmWatch = watchOpsHealthChanges({
       ops: llmHealthChanges, label: "llm-bawt",
-      refresh: () => sync().then(() => getSystemHealth({ fresh: true })),
+      // Connecting or removing a provider also changes which companies' AI is used (TASK-4766).
+      refresh: () => Promise.all([refreshOutsideAi().catch((error: unknown) => {
+        console.warn("[outsideAi] reread failed:", error instanceof Error ? error.message : error);
+      }), sync().then(() => getSystemHealth({ fresh: true }))]),
     }).stop;
     stopOpsWatch = () => { opsWatch(); llmWatch(); };
   }

@@ -217,7 +217,7 @@ export default function HealthCheckForm({ initial, groups, saving, serverError, 
         <ToggleRow checked={critical} label="Critical" hint="Down makes the whole system Down; off = Degraded" onChange={setCritical} />
         {error ?? serverError ? <p role="alert" className="text-body text-red-300 sm:col-span-2">{error ?? serverError}</p> : null}
         <div className="flex justify-end gap-2 sm:col-span-2">
-          <Button type="button" variant="ghost" size="lg" onClick={close}>Cancel</Button>
+          <Button type="button" variant="secondary" size="lg" onClick={close}>Cancel</Button>
           <Button type="submit" variant="primary" size="lg" loading={saving}>{initial ? "Save" : "Add check"}</Button>
         </div>
       </form>

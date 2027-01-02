@@ -304,12 +304,15 @@
 
 .retro .tokenviz dl {
   display: grid;
-  grid-template-columns: 1.12fr 1fr .82fr;
-  gap: 6px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 4px 20px;
 }
 
-.retro .tokenviz dd {
-  font-size: max(var(--text-caption),16px);
+.retro .tokenviz dl div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .retro .activity dl,.retro .gauges {

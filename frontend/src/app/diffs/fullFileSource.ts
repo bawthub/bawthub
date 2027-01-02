@@ -32,6 +32,15 @@ export function filesystemFileSource(path: string): FullFileSource {
   };
 }
 
+/** A file as it is on disk in one repository right now. */
+export function repoFileSource({ repoId, path }: { repoId: string | null; path: string }, label: string): FullFileSource {
+  if (repoId == null) return { ...filesystemFileSource(path), label };
+  return {
+    key: `repo:${repoId}:${path}`, path, label,
+    load: (signal) => fetchFullFile(`/api/repos/${encodeURIComponent(repoId)}/file?${new URLSearchParams({ file: path })}`, signal),
+  };
+}
+
 /** Full captured sides only: never reconstruct from hunks or fall back to today's disk. */
 export function diffFullFileSource(entry: DiffDocumentEntry): FullFileSource {
   const deleted = entry.changeKind === "deleted";
@@ -49,7 +58,7 @@ export function diffFullFileSource(entry: DiffDocumentEntry): FullFileSource {
     load: async (signal) => {
       if (entry.binary) return { kind: "binary" };
       if (current && entry.source.kind === "workspace") {
-        return fetchFullFile(`/api/repos/${encodeURIComponent(entry.source.repoId)}/file?${new URLSearchParams({ file: entry.path })}`, signal);
+        return repoFileSource({ repoId: entry.source.repoId, path: entry.path }, label).load(signal);
       }
       if (!entry.content || !entry.hasContent) return { kind: "unavailable", reason: "No full-file bytes were captured for this version." };
       const diff = await entry.content.fetch(signal);

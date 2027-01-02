@@ -15,6 +15,10 @@ test("closed cards move conversations ahead of the description without duplicati
 });
 
 test("jump opens folded content, returns to Top and follows late section data", async (t) => {
+  Object.assign(globalThis, {
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+  });
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -26,7 +30,20 @@ test("jump opens folded content, returns to Top and follows late section data", 
     <div ref={body}><TaskHistoryDisclosure jump="Description" label="Description"><p>Details</p></TaskHistoryDisclosure></div>
   </>));
   const button = (name: string) => host.querySelector<HTMLButtonElement>(`nav button[title="${name}"]`)!;
-  assert.equal(button("Changed files").disabled, true);
+  assert.ok(button("Changed files") === null);
+  const all = host.querySelector<HTMLButtonElement>('nav button[aria-label="All sections"]')!;
+  const marker = body.current!.firstElementChild as HTMLElement;
+  await act(async () => { marker.dataset.jumpPending = "*"; });
+  assert.ok(all.disabled);
+  await act(async () => { marker.dataset.jumpPending = "Changed files"; });
+  assert.ok(!all.disabled);
+  await act(async () => all.click());
+  const menu = () => Array.from(document.querySelectorAll("body button"))
+    .filter(node => !host.contains(node)).map(node => node.textContent);
+  assert.deepEqual(menu().slice(0, 4), ["Top", "Description", "Changed filesLoading…", "What changedEmpty"]);
+  await act(async () => { delete (body.current!.firstElementChild as HTMLElement).dataset.jumpPending; });
+  assert.equal(menu().at(-1), "Changed filesEmpty");
+  await act(async () => all.click());
   const description = body.current!.firstElementChild!;
   description.getBoundingClientRect = () => new window.DOMRect(0, 310, 300, 40);
   await act(async () => button("Description").click());

@@ -6,9 +6,10 @@
  * repository. Distinct snapshots of the same repo/path (different turns) stay
  * distinct sections labelled by version; nothing is merged into a net patch.
  */
+import { mountedCapturePath } from "@/lib/workspaceCapturePath";
 import { diffEntryId, type DiffDocumentEntry } from "../../diffs/document";
 import { fetchTurnFileDiff, turnFileDiffQueryKey } from "./api";
-import { buildChangedFileGroups, displayPathForChangedFile, workspaceTag } from "./fileTree";
+import { buildChangedFileGroups, displayPathForChangedFile, resolvedIdentity, workspaceTag } from "./fileTree";
 import type { ChangedFileEntry } from "./types";
 
 export const SNAPSHOT_SOURCE_LABEL = "Saved turn snapshot";
@@ -22,6 +23,22 @@ export type SnapshotScope = {
 
 export function snapshotEntryId(file: ChangedFileEntry): string {
   return diffEntryId("snapshot", [file.turn_id, file.repo_key, file.repo_label ?? "", file.path, file.snapshot_version ?? ""]);
+}
+
+/** The tracked repository a saved edit belongs to: the turn's own record, else what the commit check matched it to. */
+function diskPlace(file: ChangedFileEntry, path: string): DiffDocumentEntry["disk"] {
+  if (file.in_repo !== false) {
+    const identity = resolvedIdentity(file);
+    if (identity?.kind === "canonical") return { repoId: identity.repoId, path };
+    const mountedPath = mountedCapturePath(file.path);
+    if (mountedPath) return { repoId: null, path: mountedPath };
+    if (identity) return null; // Never substitute a canonical file for an isolated workspace.
+    const { repo_id: repoId, repo_path: repoPath } = file.commit_evidence ?? {};
+    if (repoId && repoPath) return { repoId, path: repoPath };
+    return null;
+  }
+  const mountedPath = mountedCapturePath(file.path);
+  return mountedPath ? { repoId: null, path: mountedPath } : null;
 }
 
 function statusLabel(file: ChangedFileEntry): string | null {
@@ -95,6 +112,7 @@ export function snapshotDiffEntries(scopes: readonly SnapshotScope[]): DiffDocum
       repoLabel,
       path,
       oldPath,
+      disk: diskPlace(file, path),
       changeKind: file.change_kind,
       additions: file.additions ?? null,
       deletions: file.deletions ?? null,

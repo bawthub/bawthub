@@ -156,7 +156,7 @@ export default function ProfileAttributesPanel({
             <button
               type="button"
               onClick={() => setAddOpen((current) => !current)}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-violet-300/25 bg-violet-400/12 px-3 text-body font-semibold text-violet-100 hover:bg-violet-400/20 focus:outline-none focus:ring-2 focus:ring-violet-300/60"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border btn-raised btn-violet px-3 text-body font-semibold focus:outline-none focus:ring-2 focus:ring-violet-300/60"
             >
               {addOpen ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
               {addOpen ? "Cancel" : "Add attribute"}
@@ -185,7 +185,7 @@ export default function ProfileAttributesPanel({
               <input type="number" min="0" max="1" step="0.05" value={confidence} onChange={(event) => setConfidence(event.target.value)} className="h-11 w-full rounded-xl border border-white/12 bg-slate-950/45 px-3 text-reading text-white focus:border-cyan-300/45 focus:outline-none focus:ring-2 focus:ring-cyan-300/25" />
             </label>
             <div className="flex items-end">
-              <button type="button" onClick={() => void submitNew()} disabled={saving} className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-cyan-300/30 bg-cyan-400/15 px-4 text-body font-semibold text-cyan-100 hover:bg-cyan-400/22 focus:outline-none focus:ring-2 focus:ring-cyan-300/60 disabled:opacity-45 @sm:w-auto">
+              <button type="button" onClick={() => void submitNew()} disabled={saving} className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border btn-raised btn-lead px-4 text-body font-semibold focus:outline-none focus:ring-2 focus:ring-cyan-300/60 disabled:opacity-45 @sm:w-auto">
                 Save attribute
               </button>
             </div>
@@ -212,8 +212,8 @@ export default function ProfileAttributesPanel({
                 </div>
                 {typeof id === "number" && !editing && (
                   <div className="flex shrink-0 gap-2">
-                    <button type="button" onClick={() => { setEditingId(id); setEditValue(stringifyValue(attribute.value)); setConfirmDeleteId(null); }} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/50 hover:bg-white/8 hover:text-white focus:outline-none focus:ring-2 focus:ring-cyan-300/60" aria-label={`Edit ${attribute.key}`}><Pencil className="h-4 w-4" /></button>
-                    <button type="button" onClick={(event) => busyClick(event, () => { setConfirmDeleteId(confirming ? null : id); return confirming && runAttributeDelete(onDelete, id, setFormError); })} className={`flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-body font-medium focus:outline-none focus:ring-2 focus:ring-red-300/60 ${confirming ? "border-red-300/40 bg-red-500/20 text-red-100" : "border-white/10 text-white/50 hover:bg-red-500/12 hover:text-red-200"}`} aria-label={confirming ? `Confirm delete ${attribute.key}` : `Delete ${attribute.key}`}>
+                    <button type="button" onClick={() => { setEditingId(id); setEditValue(stringifyValue(attribute.value)); setConfirmDeleteId(null); }} className="flex h-11 w-11 items-center justify-center rounded-xl border btn-raised focus:outline-none focus:ring-2 focus:ring-cyan-300/60" aria-label={`Edit ${attribute.key}`}><Pencil className="h-4 w-4" /></button>
+                    <button type="button" onClick={(event) => busyClick(event, () => { setConfirmDeleteId(confirming ? null : id); return confirming && runAttributeDelete(onDelete, id, setFormError); })} className={`flex h-11 min-w-11 items-center justify-center rounded-xl border px-3 text-body font-medium focus:outline-none focus:ring-2 focus:ring-red-300/60 ${confirming ? "btn-raised btn-danger" : "btn-raised btn-danger"}`} aria-label={confirming ? `Confirm delete ${attribute.key}` : `Delete ${attribute.key}`}>
                       <Trash2 className="h-4 w-4" />{confirming && <span className="ml-2">Confirm</span>}
                     </button>
                   </div>
@@ -223,8 +223,8 @@ export default function ProfileAttributesPanel({
                 <div className="mt-3 space-y-3">
                   <Textarea autoGrow minRows={4} maxRows={10} value={editValue} onChange={(event) => setEditValue(event.target.value)} className="!rounded-xl !border-white/12 !bg-slate-950/45 !text-reading font-mono" />
                   <div className="flex gap-2">
-                    <button type="button" onClick={() => void submitEdit(id)} disabled={saving} className="min-h-11 rounded-xl border border-cyan-300/30 bg-cyan-400/15 px-4 text-body font-semibold text-cyan-100 disabled:opacity-45">Save</button>
-                    <button type="button" onClick={() => { setEditingId(null); setEditValue(""); }} className="min-h-11 rounded-xl border border-white/10 px-4 text-body text-white/65 hover:bg-white/8">Cancel</button>
+                    <button type="button" onClick={() => void submitEdit(id)} disabled={saving} className="min-h-11 rounded-xl border btn-raised btn-lead px-4 text-body font-semibold disabled:opacity-45">Save</button>
+                    <button type="button" onClick={() => { setEditingId(null); setEditValue(""); }} className="min-h-11 rounded-xl border btn-raised px-4 text-body">Cancel</button>
                   </div>
                 </div>
               ) : (

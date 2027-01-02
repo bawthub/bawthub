@@ -12,7 +12,6 @@ import { getActiveMotion, onClipHoldRequest, shownClips, subscribeActiveMotion, 
 import { clipOverrides } from "../clipEdit/clipOverrides";
 import { revertClipOverride } from "../clipEdit/clipEdit";
 import { canStepBack, heldClip, loopShowing, stepBack, stepForward, type Browse } from "./clipBrowse";
-import { PHONE_QUERY } from "./clipTransport";
 import { ACCOUNT_PREF_KEYS } from "@/lib/prefKeys";
 
 /** Browsing that starts on `clipId`, any idle clip this body has. */
@@ -183,20 +182,10 @@ export default function ClipReview({ botSlug, top, position, boxHeight, onEdit, 
  * TASK-3653/3661: the clip bar's on/off switch. It is a synced preference, so
  * the choice holds across reloads, tabs, the desktop window and devices until
  * the person changes it. Hidden until the saved choice has loaded, so an "off"
- * bar never flashes back on. Until someone chooses, a phone starts with it off,
- * because there it covers the face (TASK-4212); a device's older local choice
- * seeds the default too.
+ * bar never flashes back on. Default off unless this device has an older choice.
  */
 const ON_PREF = ACCOUNT_PREF_KEYS.avatarClipBar;
 const LEGACY_KEY = "bawthub.avatar.clipBar";
-
-// Read while rendering, not after, so the bar never flashes on before the answer.
-const isPhone = () => window.matchMedia(PHONE_QUERY).matches;
-function onPhoneChange(changed: () => void): () => void {
-  const media = window.matchMedia(PHONE_QUERY); // UI: a folding phone changes size when opened
-  media.addEventListener("change", changed);
-  return () => media.removeEventListener("change", changed);
-}
 
 function localChoice(): string | null {
   try { return localStorage.getItem(LEGACY_KEY); } catch { return null; }
@@ -204,9 +193,8 @@ function localChoice(): string | null {
 
 export function useClipBar(): [boolean, () => void] {
   const { get, set, loading } = usePreferences();
-  const phone = useSyncExternalStore(onPhoneChange, isPhone);
   const local = localChoice();
-  const on = get<unknown>(ON_PREF, local ? local !== "off" : !phone) !== false;
+  const on = get<unknown>(ON_PREF, local === "on") !== false;
   const toggle = useCallback(() => set(ON_PREF, !on), [set, on]);
   return [!loading && on, toggle];
 }

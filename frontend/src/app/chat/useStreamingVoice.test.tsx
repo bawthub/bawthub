@@ -110,3 +110,45 @@ test("coming back listens again and the next reply is heard", async () => {
   await readAloud("turn-3", 9);
   assert.deepEqual(speaker.filter((entry) => entry.startsWith("play")), ["play 9"]);
 });
+
+test("the iPhone app reads what is allowed again before every connect, and an unallowed company never gets one", async (t) => {
+  const { resetShellInfoForTests } = await import("@/lib/nativeShell");
+  const { useOutsideAi } = await import("../nativeShell/outsideAi");
+  const ONE = { id: "one", name: "Company One", bots: [], uses: [] };
+  const TWO = { id: "two", name: "Company Two", bots: [], uses: ["cloud voices"] };
+  const shell = win as unknown as { Capacitor?: unknown };
+  const realFetch = globalThis.fetch;
+  let list: () => Response = () => Response.json({ companies: [ONE] });
+  shell.Capacitor = { nativePromise: async () => ({ capabilities: ["outsideAi"] }), addListener: () => ({ remove() {} }) };
+  globalThis.fetch = (async () => list()) as typeof fetch;
+  resetShellInfoForTests();
+  useOutsideAi.setState({ applies: true, companies: [ONE], allowed: ["one"], asking: false });
+  t.after(() => {
+    delete shell.Capacitor;
+    globalThis.fetch = realFetch;
+    resetShellInfoForTests();
+    useOutsideAi.setState({ applies: null, companies: null, allowed: [], asking: false });
+  });
+  const pass = (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
+
+  await show("chat");
+  await pass(20);
+  assert.equal(FakeSocket.all.length, 1);
+
+  // The list can't be read: it waits and tries again.
+  list = () => Response.json({ error: "down" }, { status: 503 });
+  await act(async () => { FakeSocket.all[0].open(); FakeSocket.all[0].receive({ type: "ready" }); FakeSocket.all[0].close(); });
+  await pass(1_700);
+  assert.equal(FakeSocket.all.length, 1);
+
+  // A company was added and the page never heard: the redial finds out by itself.
+  list = () => Response.json({ companies: [ONE, TWO] });
+  await pass(3_300);
+  assert.equal(FakeSocket.all.length, 1);
+  assert.deepEqual(useOutsideAi.getState().companies, [ONE, TWO]);
+  assert.equal(useOutsideAi.getState().asking, false);
+
+  await act(async () => useOutsideAi.setState({ allowed: ["one", "two"] }));
+  await pass(20);
+  assert.equal(FakeSocket.all.length, 2);
+});

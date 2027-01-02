@@ -43,7 +43,7 @@ const HEIGHTS: Record<HtmlCardPresentation, { inert: number; min: number; max: n
 };
 
 const btn =
-  "inline-flex min-h-11 sm:min-h-8 items-center justify-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-label font-medium text-white/80 transition-colors duration-150 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex min-h-11 sm:min-h-8 items-center justify-center gap-1.5 rounded-md border btn-raised px-2.5 text-label font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:cursor-not-allowed disabled:opacity-40";
 
 function CopySourceButton({ source }: { source: string }) {
   const [copied, setCopied] = useState(false);

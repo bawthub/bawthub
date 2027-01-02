@@ -64,6 +64,7 @@ const otherViewportSurfaces: Record<string, string> = {
   "chat/PageHandoffCard.tsx": "A site's page, live and full screen to answer its human check, not a content popup; shared ViewportOverlay portals to body",
   "chat/FloatingReasoningOverlay.tsx": "Floating read-only reasoning layer",
   "chat/ImageLightbox.tsx": "Image lightbox, not a content popup",
+  "chat/browse/BrowseViewer.tsx": "A browser session's newest picture, full screen with zoom, not a content popup; shared ViewportOverlay portals to body",
   "diffs/DiffOverlay.tsx": "Shared specialized diff/full-file shell: full-height phone document with orientation-aware layout and focus trap",
   "spotlight/SearchField.tsx": "Global search palette's shared frame, not a content popup",
 };

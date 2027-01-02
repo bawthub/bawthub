@@ -50,7 +50,7 @@ export interface LlmServiceCodes<Code extends string> {
   upstream503: ReadonlySet<Code | ServiceTokenFailure>;
 }
 
-export type LlmServiceMethod = "GET" | "POST" | "PUT";
+export type LlmServiceMethod = "GET" | "POST" | "PUT" | "DELETE";
 
 export interface LlmServiceOptions {
   timeoutMs?: number;

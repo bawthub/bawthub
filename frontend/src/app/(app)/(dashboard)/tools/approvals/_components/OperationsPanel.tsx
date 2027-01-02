@@ -152,7 +152,7 @@ export default function OperationsPanel({
         <button
           type="button"
           onClick={onReload}
-          className="rounded-lg border border-white/10 p-1.5 text-white/50 hover:text-white"
+          className="rounded-lg border btn-raised p-1.5"
           title="Reload"
         >
           <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
@@ -160,7 +160,7 @@ export default function OperationsPanel({
         <button
           type="button"
           onClick={onSeed}
-          className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-caption text-white/60 hover:text-white"
+          className="flex items-center gap-1.5 rounded-lg border btn-raised px-2.5 py-1.5 text-caption"
           title="Insert any canonical seed rows that are missing. Never overwrites your edits."
         >
           <Sprout className="h-3.5 w-3.5" /> Seed
@@ -190,7 +190,7 @@ export default function OperationsPanel({
             <button
               type="button"
               onClick={() => { setSearch(""); searchInput.current?.focus(); }}
-              className="min-h-11 rounded-xl border border-white/15 px-3 text-caption text-white/75 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-sky-300"
+              className="min-h-11 rounded-xl border btn-raised px-3 text-caption focus-visible:outline-2 focus-visible:outline-sky-300"
             >
               Clear
             </button>
@@ -274,7 +274,7 @@ export default function OperationsPanel({
                 <button
                   type="button"
                   onClick={() => onToggle(op)}
-                  className="rounded-lg border border-white/15 p-1 text-white/50 hover:text-white"
+                  className="rounded-lg border btn-raised p-1"
                   title={op.enabled ? "Disable" : "Enable"}
                 >
                   <Power className="h-3 w-3" />
@@ -282,7 +282,7 @@ export default function OperationsPanel({
                 <button
                   type="button"
                   onClick={() => onEdit(op)}
-                  className="rounded-lg border border-white/15 p-1 text-white/50 hover:text-white"
+                  className="rounded-lg border btn-raised p-1"
                   title="Edit"
                 >
                   <Pencil className="h-3 w-3" />
@@ -290,7 +290,7 @@ export default function OperationsPanel({
                 <button
                   type="button"
                   onClick={() => onDelete(op)}
-                  className="rounded-lg border border-white/15 p-1 text-white/40 hover:text-red-400"
+                  className="rounded-lg border btn-raised btn-danger p-1"
                   title="Remove from catalog"
                 >
                   <Trash2 className="h-3 w-3" />

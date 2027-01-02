@@ -11,8 +11,8 @@ export interface RadioOption<T extends string = string> {
   /** Optional secondary line rendered under the label. */
   description?: ReactNode;
   disabled?: boolean;
-  /** Cards only: a decorative emoji before the label. */
-  icon?: string;
+  /** Cards only: a decorative emoji or picture before the label. */
+  icon?: ReactNode;
   /** Cards only: set on its own row, away from the others. */
   apart?: boolean;
 }

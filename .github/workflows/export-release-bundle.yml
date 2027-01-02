@@ -304,6 +304,15 @@ jobs:
           sed -e "s|^RELEASE_REPO=''\$|RELEASE_REPO='$GITHUB_REPOSITORY'|" -e "s|^RELEASE_TAG=''\$|RELEASE_TAG='$TAG'|" \
             deploy/install-avatar.sh > "$DIR/install-avatar.sh"
           grep -qxF "RELEASE_TAG='$TAG'" "$DIR/install-avatar.sh" || { echo "::error::could not stamp install-avatar.sh"; exit 1; }
+          # "Help another computer" (TASK-4948): its two installers and the small
+          # container they build.
+          sed -e "s|^\$ReleaseRepo = ''\$|\$ReleaseRepo = '$GITHUB_REPOSITORY'|" -e "s|^\$ReleaseTag = ''\$|\$ReleaseTag = '$TAG'|" \
+            deploy/install-helper.ps1 > "$DIR/install-helper.ps1"
+          grep -qxF "\$ReleaseTag = '$TAG'" "$DIR/install-helper.ps1" || { echo "::error::could not stamp install-helper.ps1"; exit 1; }
+          sed -e "s|^RELEASE_REPO=''\$|RELEASE_REPO='$GITHUB_REPOSITORY'|" -e "s|^RELEASE_TAG=''\$|RELEASE_TAG='$TAG'|" \
+            deploy/install-helper.sh > "$DIR/install-helper.sh"
+          grep -qxF "RELEASE_TAG='$TAG'" "$DIR/install-helper.sh" || { echo "::error::could not stamp install-helper.sh"; exit 1; }
+          tar -czf "$DIR/helper.tar.gz" -C deploy/helper Dockerfile helper.py
           # What installed avatars read to learn of a newer version (TASK-3803).
           jq -n --arg v "${TAG#v}" --arg base "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
             --rawfile win "$DIR/BawtHub-Avatar-Setup.exe.sig" --rawfile mac "$DIR/BawtHub-Avatar-Mac.app.tar.gz.sig" \
@@ -311,7 +320,8 @@ jobs:
              entry("BawtHub-Avatar-Mac.app.tar.gz"; $mac) as $m
              | {version: $v, platforms: {"windows-x86_64": entry("BawtHub-Avatar-Setup.exe"; $win), "darwin-aarch64": $m, "darwin-x86_64": $m}}' > "$DIR/avatar-update.json"
           (cd "$DIR" && sha256sum BawtHub-Avatar-Setup.exe BawtHub-Avatar-Mac.dmg BawtHub-Avatar-Mac.app.tar.gz \
-            avatar-update.json install-avatar.ps1 install-avatar.sh > avatar-overlay.SHA256SUMS)
+            avatar-update.json install-avatar.ps1 install-avatar.sh \
+            install-helper.ps1 install-helper.sh helper.tar.gz > avatar-overlay.SHA256SUMS)
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
       - name: Sign the desktop avatar
         uses: ./export-src/.github/actions/attest-release
@@ -364,4 +374,5 @@ jobs:
             "$DIR/SHA256SUMS" "$DIR/release.sigstore.json" \
             "$AVATAR/BawtHub-Avatar-Setup.exe" "$AVATAR/avatar-update.json" "$AVATAR/install-avatar.ps1" \
             "$AVATAR/BawtHub-Avatar-Mac.dmg" "$AVATAR/BawtHub-Avatar-Mac.app.tar.gz" "$AVATAR/install-avatar.sh" \
+            "$AVATAR/install-helper.ps1" "$AVATAR/install-helper.sh" "$AVATAR/helper.tar.gz" \
             "$AVATAR/avatar-overlay.SHA256SUMS" "$AVATAR/avatar-overlay.sigstore.json"

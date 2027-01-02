@@ -62,7 +62,7 @@ export default function ProjectDetailsDrawer({
         <button
           type="button"
           onClick={onClose}
-          className="touch-target ml-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 sm:h-9 sm:w-9"
+          className="touch-target ml-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 sm:h-9 sm:w-9"
           aria-label="Close"
           title="Close (Esc)"
         >

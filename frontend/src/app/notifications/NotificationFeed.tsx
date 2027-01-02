@@ -66,7 +66,7 @@ export default function NotificationFeed({ history, notifications, onDismiss }: 
         <span>{following ? "Following latest" : "Scroll paused"} · {scope}{ledger === "unavailable" && " · saved history unavailable"}</span>
         {!following && (
           <button type="button" onClick={() => { setReadThrough(latest); setFollowing(true); }}
-            className="flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sky-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300">
+            className="flex min-h-11 items-center gap-1.5 rounded-lg px-2 focus-visible:outline-2 focus-visible:outline-sky-300 btn-raised btn-edged">
             <ArrowDown className="h-3.5 w-3.5" />{unseen > 0 ? `${unseen} new` : "Latest"}
           </button>
         )}

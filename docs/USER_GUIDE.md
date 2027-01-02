@@ -95,7 +95,9 @@ There's no shared document library that bots search by themselves. Attach the fi
 - **Call:** press **Start voice call** to have a spoken conversation. **Mute** and **End call** are in the call controls. You can also just ask: say "put Sam on" to move the call to your bot named Sam, "turn it down", or "hang up".
 - **Read replies aloud:** turn on spoken replies in the chat **Menu**.
 
-Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings › Voices**.
+- **Have a bot call you:** ask *"Call me at 5"* or *"Call me now"*. Your phone rings like a phone call, and answering puts you on a call with that bot. It needs [the phone app](#on-your-phone) with notifications turned on.
+
+Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings › Voices**. You can also ask the bot for a different one, such as *"a British man"*. It picks from the voices that work on your install.
 
 **To hear a short version on calls** instead of the whole reply, change **Who speaks** in the call settings, or **Live calls** in **Edit bot**. On a call, say "Turn Narrator on" for short replies, or "Turn Narrator off" to hear the full reply. If the change is saved, it applies to everyone who calls this bot. The full reply is still in the chat.
 
@@ -116,6 +118,8 @@ Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings �
 - **Claude Code** and **Codex** bots are agents. They can also take on tasks, work with files and run commands, in [a space of their own](INSTALL.md#what-bots-can-reach) unless you let them use your computer.
 
 To change a bot later, open it in **Bots**, or choose **Edit bot** from the chat menu.
+
+**Give a bot a 3D look** on the **Avatar** page: pick the bot, press **Change look**, choose a character and press **Use this look**. **Add your own** takes a `.vrm` or `.glb` file. You can also attach a `.vrm` file in chat and say *"make this your avatar"*. Each bot keeps its own look.
 
 **See what a bot remembers** in **Bots › Memory**. Memory is on for chat bots from the start: they go over the day's chats each night and keep what matters about you. A chat bot whose model uses a subscription sign-in only remembers what you ask it to. You can edit, mute or forget any of it.
 
@@ -169,7 +173,7 @@ Rules are a safety net, not a wall. With access on, agent bots can change anythi
 
 **Ops › Schedules › New schedule** sends a bot a message later, once or on repeat. For a one-off reminder, use **Schedule** in the chat menu or just ask a bot: *"Remind me at 4 to call the dentist."* What's next shows on Home under **Coming up**.
 
-**For a daily news report**, type `/start` in a chat, choose **Daily report** and pick or type a topic.
+**For a daily news report**, type `/start` in a chat, choose **Daily report** and pick or type a topic. It lists the sources the report will search and which of them cost money. **Ops › Reports** keeps the last 7 days of reports, with what each one cost.
 
 ## Monitors
 
@@ -199,10 +203,12 @@ For a heartbeat, save it, then press the key button beside it to get its address
 
 - **Other tools:** add an MCP server in **Settings › MCP servers**, then choose which bots can use it.
 - **Email:** ask a bot to *"connect my email"*. It shows a form for an app password, which you make at your mail provider, and checks that it works. You can also use **Settings › Integrations**. Only an admin can connect a mailbox.
+- **Calendar:** **Settings › Integrations › Calendar** connects one calendar through its private link, with steps for Google Calendar and Outlook. Bots can then tell you what's on or include it in a scheduled summary. They can't add or change events. Only an admin can connect it, and anyone who has the link can read the calendar, so don't paste it in chat.
 - **Search accounts:** **Settings › Search**.
 - **GitHub:** **Settings › Integrations**, under **Code hosting**.
 - **This computer:** **Settings › Computer access** lets bots work on the computer BawtHub runs on, or stops them. Much of what BawtHub is for [needs it on](SECURITY_DESIGN.md#on-or-off).
 - **Other computers:** **Settings › Host access** lets bots work on another computer over SSH.
+- **Helper PCs:** **Settings › Helper PCs** shows the other computers that run code tests, each with a switch for new work and its own limits.
 
 ## On your phone
 
@@ -286,6 +292,10 @@ bh update         # get the latest release
 | **Ctrl+.** / **⌘.** | Stop reading aloud |
 
 Set your own for opening pages in **Settings › Navigation › Shortcuts**.
+
+## Delete your account
+
+Open **Settings › Users**, choose yourself, then **Account › Delete my account**. It deletes your profile, chats and saved memories from your server, and can't be undone. Your bots, tasks, projects and existing backups stay. The window lists everything that goes and stays before you confirm. To remove BawtHub itself, see [uninstalling](INSTALL.md#update-change-settings-or-remove).
 
 ## If something isn't working
 

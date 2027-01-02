@@ -24,7 +24,7 @@ export default function TimelineDailyBrief({
     <section aria-label={`${day.date} activity brief`} className="mt-2 min-w-0 space-y-2 border-t border-white/10 pt-2">
       <div className="flex items-center gap-2">
         <h3 className="min-w-0 flex-1 font-medium">Activity brief · {formatDayLabel(day.date, 0)}</h3>
-        <button type="button" onClick={onClose} className="min-h-11 shrink-0 rounded px-2 text-white/70 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-200">Close brief</button>
+        <button type="button" onClick={onClose} className="min-h-11 shrink-0 rounded px-2 focus-visible:outline-2 focus-visible:outline-cyan-200 btn-raised btn-edged">Close brief</button>
       </div>
       <p className="text-white/65">{day.message_count} messages · {day.user_prompt_count} prompts · {day.segments.length} conversations</p>
       <div className="max-h-36 overflow-y-auto" aria-label="Source conversations">
@@ -42,7 +42,7 @@ export default function TimelineDailyBrief({
           </TaskLink>
           {day.segments.flatMap((s) => s.task_anchors ?? []).filter((a) => a.task_refs.includes(ref)).map((anchor) =>
             <button key={anchor.id} type="button" aria-label={`Jump to linked turn for ${ref}`}
-              className="min-h-11 rounded px-2 text-cyan-100 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-200"
+              className="min-h-11 rounded px-2 focus-visible:outline-2 focus-visible:outline-cyan-200 btn-raised btn-edged"
               onClick={() => onJump(anchor.id)}>Linked turn →</button>)}
         </div>)}
       </div>}

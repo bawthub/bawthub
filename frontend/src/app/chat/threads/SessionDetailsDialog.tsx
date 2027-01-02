@@ -23,8 +23,9 @@ export interface SessionDetailsDialogProps {
   onClose: (reason?: "dismiss" | "navigate") => void;
 }
 
-const COMPACT = "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-caption font-medium text-white/70 hover:bg-white/10 hover:text-white/90 focus-visible:outline-2 focus-visible:outline-sky-300 disabled:opacity-40";
-const ACTION = "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-3 text-body font-medium text-white/80 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300 disabled:opacity-40";
+const COMPACT = "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-caption font-medium btn-raised btn-edged focus-visible:outline-2 focus-visible:outline-sky-300 disabled:opacity-40";
+const SWITCH = "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-caption font-medium text-white/70 hover:bg-white/10 hover:text-white/90 focus-visible:outline-2 focus-visible:outline-sky-300 disabled:opacity-40";
+const ACTION = "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-3 text-body font-medium btn-raised btn-edged focus-visible:outline-2 focus-visible:outline-sky-300 disabled:opacity-40";
 
 export function SessionDetailsDialog(props: SessionDetailsDialogProps) {
   if (!props.open) return null;
@@ -63,7 +64,7 @@ function SessionDetailsContent({ sessionId, botId, userId, onClose }: SessionDet
           <div className="flex min-w-0 items-center gap-2">
             <BotChip {...party} size="sm" variant="plain" uppercase={false} className="shrink-0" />
             <h2 id={titleId} className="min-w-0 flex-1 truncate text-body font-semibold text-white/90" title={title}>{title === "Conversation session" ? "Session context" : title}</h2>
-            <button type="button" className={`${COMPACT} bg-sky-300/15 !text-sky-100 hover:!bg-sky-300/25`} disabled={!data || query.isError} onClick={() => data && openConversation(data.session.id)}>Open<ArrowRight className="size-3.5" /></button>
+            <button type="button" className={`${COMPACT} btn-info`} disabled={!data || query.isError} onClick={() => data && openConversation(data.session.id)}>Open<ArrowRight className="size-3.5" /></button>
             <button type="button" onClick={() => onClose("dismiss")} className={`${COMPACT} !px-1.5`} aria-label="Close session details"><X className="size-4" /></button>
           </div>
           <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -72,8 +73,8 @@ function SessionDetailsContent({ sessionId, botId, userId, onClose }: SessionDet
               <span className="capitalize">{data.session.status}</span>{` · started ${sessionDateLabel(data.session.started_at, true)}`}
             </p> : <span className="flex-1" />}
             <nav aria-label="Session viewer" className="flex shrink-0 gap-0.5 rounded-md bg-slate-950/50 p-0.5">
-              <button className={`${COMPACT} ${view === "context" ? "bg-white/10 !text-white" : ""}`} aria-pressed={view === "context"} aria-controls={panelId} onClick={() => setView("context")}>Context</button>
-              <button className={`${COMPACT} ${view === "record" ? "bg-white/10 !text-white" : ""}`} aria-pressed={view === "record"} aria-controls={panelId} onClick={() => setView("record")}>Details</button>
+              <button className={`${SWITCH} ${view === "context" ? "bg-white/10 !text-white" : ""}`} aria-pressed={view === "context"} aria-controls={panelId} onClick={() => setView("context")}>Context</button>
+              <button className={`${SWITCH} ${view === "record" ? "bg-white/10 !text-white" : ""}`} aria-pressed={view === "record"} aria-controls={panelId} onClick={() => setView("record")}>Details</button>
             </nav>
           </div>
         </header>
@@ -122,8 +123,8 @@ function SessionRecord({ data, openConversation }: { data: SessionDetails; openC
       </dl>
     </div>
     {predecessors.length || successor ? <div className="mt-4 rounded-xl border border-sky-200/[0.14] bg-slate-900/60 p-4 sm:p-5"><h4 className="mb-3 text-reading font-semibold text-white/90">Related sessions</h4><div className="flex flex-wrap gap-2">
-      {predecessors.map((id, index) => <button key={id} className={`${ACTION} bg-white/5`} onClick={() => openConversation(id)}><ArrowLeft className="size-4" />Previous session{index > 0 ? ` ${index + 1}` : ""}</button>)}
-      {successor ? <button className={`${ACTION} bg-white/5`} onClick={() => openConversation(successor)}>Next session<ArrowRight className="size-4" /></button> : null}
+      {predecessors.map((id, index) => <button key={id} className={ACTION} onClick={() => openConversation(id)}><ArrowLeft className="size-4" />Previous session{index > 0 ? ` ${index + 1}` : ""}</button>)}
+      {successor ? <button className={ACTION} onClick={() => openConversation(successor)}>Next session<ArrowRight className="size-4" /></button> : null}
     </div></div> : null}
     <div className="mt-4 space-y-2 rounded-xl border border-sky-200/[0.14] bg-slate-900/40 p-4 text-body leading-relaxed text-white/65 sm:p-5">
       <h4 className="text-reading font-semibold text-white/90">About this record</h4>

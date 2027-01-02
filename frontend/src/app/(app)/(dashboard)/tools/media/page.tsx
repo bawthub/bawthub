@@ -23,7 +23,7 @@ import { notify } from "@/lib/notifications/notify";
 
 const PAGE_SIZE = 48;
 
-const control = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 px-2 text-caption text-white/80 hover:bg-white/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-sky-300";
+const control = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border btn-raised px-2 text-caption disabled:opacity-40 focus-visible:outline focus-visible:outline-sky-300";
 const field = "min-h-9 min-w-0 rounded-md border border-white/15 bg-slate-900 px-2 text-body text-white focus-visible:outline focus-visible:outline-sky-300";
 
 function Thumbnail({ asset, large = false }: { asset: MediaAsset; large?: boolean }) {
@@ -224,8 +224,8 @@ export default function MediaPage() {
   };
   const actions = (asset: MediaAsset) => <>
     <button type="button" className={control} aria-label={`Copy link for ${asset.filename || asset.asset_id}`} title="Copy share link" onClick={() => void copy(asset)}>{preview?.asset_id === asset.asset_id && viewerCopy === "copied" ? <Check size={14} className="text-emerald-300" /> : <Copy size={14} />}</button>
-    <a className={control} href={`${assetUrl(asset)}?download=1`} download={asset.filename || ""} aria-label={`Download ${asset.filename || asset.asset_id}`} title="Download"><Download size={14} /></a>
-    <button type="button" className={`${control} text-rose-300`} disabled={!canDelete(asset, user)}
+    <a className={control} href={`${assetUrl(asset, "full")}?download=1`} download={asset.filename || ""} aria-label={`Download ${asset.filename || asset.asset_id}`} title="Download"><Download size={14} /></a>
+    <button type="button" className={`${control} btn-danger`} disabled={!canDelete(asset, user)}
       aria-label={`Delete ${asset.filename || asset.asset_id}`} title={canDelete(asset, user) ? "Delete asset" : `Owned by ${asset.owner_user_id || "another user"}`}
       onClick={() => askDelete(asset)}><Trash2 size={14} /></button>
   </>;
@@ -276,7 +276,7 @@ export default function MediaPage() {
     <div {...PAGE_SCROLL_LIST_PROPS}>
     {/* No height of its own, so it never moves the list; sticky under the menu, so it shows however far down the page is. */}
     <div role="status" className={`sticky ${STICKY_ROW_TOP} z-10 flex h-0 justify-center`}>
-      {waiting > 0 && <Button className="mt-2 h-11 shrink-0 rounded-full border border-white/15 bg-slate-900 px-4 text-white shadow-lg shadow-black/40" loading={query.isFetching} onClick={showWaiting}>
+      {waiting > 0 && <Button className="mt-2 h-11 shrink-0 rounded-full px-4" loading={query.isFetching} onClick={showWaiting}>
         {waiting} new
       </Button>}
     </div>
@@ -336,7 +336,7 @@ export default function MediaPage() {
         <p className="text-white/65">Permanently delete this asset and its previews from storage. Existing chat attachments and copied links will stop working. This cannot be undone.</p>
         {deleteError && <p role="alert" className="text-rose-300">{deleteError}</p>}
         <div className="flex justify-end gap-2"><button className={control} disabled={busy} onClick={() => setDeleting(null)}>Cancel</button>
-          <button className={`${control} border-rose-400/40 bg-rose-400/15 text-rose-200`} disabled={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete permanently"}</button></div>
+          <button className={`${control} btn-raised btn-danger`} disabled={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete permanently"}</button></div>
       </div>
     </MediaDialog>}
   </main>;

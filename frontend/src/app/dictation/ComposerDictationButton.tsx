@@ -13,6 +13,7 @@ import { DICTATION_LABELS, DICTATION_LISTENING_CLASS, DictationStatusIcon } from
 import { useDictation } from "./useDictation";
 import { useNativeDictation } from "./useNativeDictation";
 import { COMPOSER_ICON_BUTTON } from "../chat/composerRowStyles";
+import { outsideAiAllowed } from "../nativeShell/outsideAi";
 import { noteMicTap, setDictating } from "./dictationTapGuard";
 import { useShellDictation } from "./useShellDictation";
 import type { AutoSendSession } from "./AutoSendControls";
@@ -63,7 +64,7 @@ export default function ComposerDictationButton({
   return (
     <button
       type="button"
-      onClick={() => { noteMicTap(); toggle(); }}
+      onClick={() => { noteMicTap(); if (status !== "idle" || outsideAiAllowed(toggle)) toggle(); }}
       onMouseDown={(e) => e.preventDefault()}
       aria-label={label}
       aria-pressed={status !== "idle"}

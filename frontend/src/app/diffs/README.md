@@ -16,7 +16,11 @@ and split view.
 | `DiffContentBody.tsx` | component | single-file states: loading, error+retry, binary, no-content, unchanged, truncated, >4k-line opt-in; delegates rendering to `app/diffs/DiffView` |
 | `DiffDocumentSection.tsx` | component | one file block: header + lazily mounted body, natural flow (no inner vertical scroll) |
 | `useDiffDocumentNavigation.ts` | hook | active section tracking (rAF, no per-pixel renders), sticky-offset jumps, prev/next, anchor preservation across resizes/refreshes |
-| `DiffFileNavigator.tsx` | component | searchable repo-grouped file list; `rail` and `sheet` presentations |
+| `DiffFileNavigator.tsx` | component | searchable repo-grouped file list; `rail` and `sheet` presentations; the Directory tab beside it |
+| `DirectoryPane.tsx` | component | the Directory tab: the changed files' repositories on disk, changes marked, whole-repository filter |
+| `useDirectoryBrowser.ts` | hook | that tab's state: open folders, following the file being read, the unchanged file on top |
+| `FileTree.tsx`, `fileTreeApi.ts` | component, API | the one tree of files on disk, shared with the Files page |
+| `FolderCrumbs.tsx` | component | a file's folders as links into the Directory tab |
 | `ContinuousDiffViewer.tsx` | component | the only vertical scroll owner; global header, sticky current-file bar, View menu, Files sheet/rail |
 | `DiffDocumentModal.tsx` | shell | portal, edge-to-edge sheet on narrow screens, focus trap, Escape layering, focus return, body scroll lock |
 
@@ -107,6 +111,23 @@ Chat on wide screens shows the shared navigator as a collapsible left rail.
 Section states: loading skeleton · error + Retry (file-local) · binary ·
 no content captured · no content changes · truncated banner · large diff
 (>4,000 changed lines) opt-in button.
+
+## Folders on disk (TASK-5077)
+
+An entry with `disk` (repository id + path inside it) has clickable folders, in
+the list and in its header. They open the Directory tab at that folder; hosts
+with their own rail get the Files sheet. Entries without `disk` (scratch files,
+repositories that aren't tracked) keep plain paths, and with none at all there
+is no tab.
+
+- The tree reads the tracked checkout as it is now; +/− come from the document.
+  A changed file jumps to its diff. An unchanged one opens over the document,
+  which stays mounted and inert underneath, so Back returns to the same line.
+- The tree follows the file being read. It stops while the reader works in the
+  tree and resumes when they touch the document again.
+- A deleted file or folder isn't in the tree, so a row above it says so.
+- Listing and search are `/api/repos/:id/files/tree` and `/files/search`
+  (first 500 matches; files Git ignores are listed but not searched).
 
 ## Read-only full files (TASK-947)
 

@@ -29,7 +29,7 @@ On Windows, `install.ps1` first prints what it will do on this PC (only steps no
 - installs Docker Engine in it, and the NVIDIA Container Toolkit when the PC has an NVIDIA card (no Docker Desktop: it only runs while someone is signed in);
 - keeps WSL from sleeping when idle and turns on mirrored networking, so other devices can reach BawtHub;
 - adds a timer inside the `BawtHub` Linux system that checks every 10 minutes and, when Linux holds more than 2 GB of file cache, gives it back to Windows;
-- adds a startup task, `BawtHub (<your user>)`, that starts it at boot with nobody signed in and brings it back within about a minute if it stops (Windows can shut WSL down when you sign out), and a firewall rule that opens ports 80, 443, 3000 and 8443 on private (home or work) networks, not public ones;
+- adds a startup task, `BawtHub (<your user>)`, that starts it when you sign in to Windows, with your usual permissions, and brings it back within about a minute if it stops ([or keeps it running with nobody signed in](#keep-it-running-when-nobody-is-signed-in-windows)), and a firewall rule that opens ports 80, 443, 3000 and 8443 on private (home or work) networks, not public ones;
 - then runs the steps above inside that Linux system, in the administrator window. When that window closes, the window you started from shows the address and the setup link, and your browser opens;
 - adds a `bh` command to your Windows PATH that runs `bh` inside that Linux system, so `bh status`, `bh chat` and `bh update` work from PowerShell or Command Prompt, including the window you installed from.
 
@@ -38,6 +38,19 @@ To stop BawtHub, run `bh stop`; it stays stopped until `bh start`. `wsl --shutdo
 Running the install line again on a PC that already has BawtHub shows its address and lets you open it, update or repair it, change settings or uninstall it. If phones and other computers can't reach BawtHub, check that Windows doesn't treat your home network as public: **Settings > Network & internet > Wi-Fi** (or **Ethernet**) **>** your network **> Private network**. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``. That doesn't set up [the free HTTPS address](#the-free-https-address); it prints the command that adds it later.
 
 **Before erasing the Windows Linux system**, save your backups and recovery files separately outside it. Erasing deletes the default backup folder and local keys.
+
+#### Keep it running when nobody is signed in (Windows)
+
+A new install asks which you want. By default BawtHub starts when you sign in and stops when you sign out. For a PC that works as a server, it can run from boot with nobody signed in. Windows then gives it **administrator rights**. Any program you run on this PC could then get administrator rights through BawtHub's Linux system, even with computer access off, and Windows doesn't ask you first. So could bots you let use the computer.
+
+Updates never change your choice. Installs from before there was a choice run with nobody signed in; an update tells you so. To switch, run one of these in PowerShell; Windows asks for permission once, and BawtHub updates and restarts:
+
+```powershell
+# Start when I sign in, with my usual permissions
+& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes -SignInOnly
+# Keep running with nobody signed in, with administrator rights
+& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes -AlwaysRunning
+```
 
 To remove it on Windows, run `bh uninstall` in PowerShell or Command Prompt. It removes BawtHub's containers and keeps your data and settings, then asks whether to remove the startup task and firewall rule (default yes). It also asks whether to erase the `BawtHub` Linux system, which deletes all BawtHub data on the PC; it only does that if you type `ERASE`. Erasing also takes out the rest of what the install added: the WSL settings it put in `.wslconfig` (settings you had before are kept; for an install made before this version, which didn't record what it added, it asks first), the `bh` command and its PATH entry, its folder in `%LOCALAPPDATA%\BawtHub`, and the BawtHub Avatar app if you installed it. It also gives back the free HTTPS name; if the name service can't be reached, it stops before erasing anything so you can try again later. WSL itself stays, since other Linux systems may use it. If `bh` is missing, run `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall` in PowerShell instead.
 
@@ -74,7 +87,7 @@ Other useful options:
 
 **BawtHub is built for bots that can use your computer,** so they can work on your projects, look after the machine and run BawtHub itself. That's how we use it every day, and how we'd rather you ran it. It's a personal tool, not built for a company environment that holds proprietary data. A new install starts with this off, so you decide first. [On or off?](SECURITY_DESIGN.md#on-or-off) lists what each choice gives you and what it risks.
 
-**An admin turns it on in BawtHub.** The installer only prepares a login for the bots. BawtHub asks when a bot first needs it, and you can change your answer any time in **Settings > Computer access**. With it on, bots can run commands and use Docker as your user, so they can change anything you can. [Approval rules](USER_GUIDE.md#approvals) make them ask before riskier commands, but a bot tricked by a web page or a repo could still get at your saved API keys and logins. **On Windows, it currently also gives them full administrator rights on the PC, without Windows asking you.** Installs from before this choice existed have it on; the installer says so when it finishes, and BawtHub asks once whether to keep it.
+**An admin turns it on in BawtHub.** The installer only prepares a login for the bots. BawtHub asks when a bot first needs it, and you can change your answer any time in **Settings > Computer access**. With it on, bots can run commands and use Docker as your user, so they can change anything you can. [Approval rules](USER_GUIDE.md#approvals) make them ask before riskier commands, but a bot tricked by a web page or a repo could still get at your saved API keys and logins. **On Windows, it also gives them full administrator rights on the PC, without Windows asking you, if BawtHub [runs with nobody signed in](#keep-it-running-when-nobody-is-signed-in-windows).** Installs from before that choice do. Installs from before this choice existed have it on; the installer says so when it finishes, and BawtHub asks once whether to keep it.
 
 **While it's off, bots work in a space of their own.** There they can make files, run commands, install packages and use the internet. This space is new: it first shipped in v0.1.232 and hasn't had months of daily use, so some things may not work there. They can't reach your computer, your router, other devices at home or your saved logins from it. One exception: for up to a minute after your internet provider changes your home's public address, they could reach what your router already opens to the internet. If your home has more than one public address, list the others as `BAWT_WORKSPACE_REFUSED` in `~/bawthub/deploy/tenant.env`. We've tested it on Linux, Windows 11 and a Mac with Apple Silicon, but [not on every system](SECURITY_DESIGN.md#what-isnt-protected).
 
@@ -121,6 +134,20 @@ A full erase also takes the name out of public DNS. If the service can't be reac
 The [user guide](USER_GUIDE.md) covers what to do next.
 
 Keep the install on the local machine or a trusted network; don't expose its ports to the internet. On a plain `http://` LAN address, sign in with your password; passkeys need HTTPS or `localhost`. See [Access and sign-in](../deploy/README.md#access-and-sign-in) before changing the address or adding a reverse proxy.
+
+## Let another computer run tests
+
+If your bots write code, a second computer can run its automated tests, so your main one stays free. It needs Docker and nothing else: no second BawtHub, no open port, and bots get no login there.
+
+1. On the other computer, start Docker, run the install line above and choose **Help another computer** (on Windows, type `H`). Type your BawtHub's address as your browser shows it. A 6-digit code appears.
+2. In BawtHub, open **Settings > Helper PCs**, choose **Add a PC** and enter the code.
+3. Turn on **New work** for it.
+
+That computer calls your BawtHub, never the other way round, so the address has to be one it can open. It receives a copy of the project code, and your BawtHub can use its Docker, which is powerful access: only pair a computer you own.
+
+**Only when idle** waits until nobody has used the keyboard or mouse for 10 minutes. It works on Windows, on a Mac, and on Linux with GNOME or `xprintidle`; other Linux desktops can't tell, so it isn't offered there.
+
+To stop, run the same thing again and choose **Stop helping**, then choose **Remove PC** in BawtHub.
 
 ## Forgot your password
 

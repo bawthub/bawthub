@@ -135,7 +135,7 @@ export default function ChatNavigatorBar({
   const latestButton = (
     <button type="button" onClick={onLatest}
       aria-label="Follow latest message" title="Return to latest and follow new messages"
-      className={`${borderedHitBox} flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-2.5 text-cyan-200 transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${narrowIconOnly}`}>
+      className={`${borderedHitBox} flex h-9 shrink-0 items-center gap-1.5 rounded-lg border btn-raised btn-lead px-2.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${narrowIconOnly}`}>
       <ArrowDownToLine aria-hidden size={14} /><span className={narrowLabel}>Latest</span>
     </button>
   );

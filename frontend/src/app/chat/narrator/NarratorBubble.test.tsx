@@ -10,7 +10,7 @@ const line = { id: "lv-2", bot: "bot-a", text: "Two are left. The door is", at: 
 const said = (id: string, content: string): Message => ({ id, role: "assistant", content });
 // Server rendering reads a store's initial state, so the tests set that.
 const state = (patch: object) => Object.assign(useVoiceCallControls.getInitialState(), patch);
-afterEach(() => state({ voiceLine: null, heardItems: [], botHeard: false, botSpeaking: false }));
+afterEach(() => state({ voiceLine: null, saidLines: [], heardItems: [], botHeard: false, botSpeaking: false }));
 const bubble = (...lines: Message[]) => renderToStaticMarkup(<NarratorBubble lines={lines} />);
 const words = (html: string) => html.replace(/<[^>]+>/g, "");
 
@@ -18,8 +18,8 @@ test("finished words read as one text under Narrator's name", () => {
   const html = bubble(said("lv-1", "One is fixed."), said("lv-2", "Two are left."));
   assert.equal(words(html), "OpenAI NarratorOne is fixed. Two are left.");
   assert.match(html, /aria-label="OpenAI Narrator"/);
-  assert.doesNotMatch(html, /Speaking|narrator-word|narrator-meter/);
-  assert.match(bubble(said("lv-own-1", "All nine pass.")), /aria-label="Narrator".*Narrator<\/div><div>All nine pass\./);
+  assert.doesNotMatch(html, /Speaking|narrator-word"|narrator-meter/);
+  assert.match(bubble(said("lv-own-1", "All nine pass.")), /aria-label="Narrator".*Narrator<\/div><div [^>]*><div>All nine pass\./);
   assert.equal(bubble(said("lv-1", "")), "");
   assert.match(bubble(said("lv-own-1", "All nine pass."), said("lv-own-2", "Next.")), /<div>All nine pass\. Next\.<\/div>/);
 });
@@ -50,12 +50,13 @@ test("a decimal doesn't end the sentence", () => {
 });
 
 function Live({ bot, messages }: { bot: string; messages: Message[] }) {
-  const { line: shown, afterCaller } = useLiveNarration(bot, messages);
-  return <>{shown ? `${shown.id} ${afterCaller ? "after the caller" : "in the chat"}` : "none"}</>;
+  const { inChat, afterCaller } = useLiveNarration(bot, messages);
+  const ids = (lines: Message[]) => lines.map((m) => m.id).join(" ");
+  return <>{[ids(inChat) && `${ids(inChat)} in the chat`, ids(afterCaller) && `${ids(afterCaller)} after the caller`].filter(Boolean).join(", ") || "none"}</>;
 }
 const live = (bot: string, messages: Message[] = []) => renderToStaticMarkup(<Live bot={bot} messages={messages} />);
 
-test("the line being said shows in its own chat until its saved message is there", () => {
+test("a line shows in its own chat until its saved message is there", () => {
   state({ voiceLine: line });
   assert.equal(live("bot-a"), "lv-2 in the chat");
   assert.equal(live("bot-b"), "none");
@@ -64,4 +65,12 @@ test("the line being said shows in its own chat until its saved message is there
   assert.equal(live("bot-a"), "lv-2 after the caller");
   state({ voiceLine: { ...line, text: "" } });
   assert.equal(live("bot-a"), "none", "nothing heard yet");
+});
+
+test("a line said before stays while its saved message is on its way (TASK-4865)", () => {
+  state({ voiceLine: line, saidLines: [{ ...line, id: "lv-0", answers: [], over: true }, { ...line, id: "lv-1", over: true }] });
+  assert.equal(live("bot-a"), "lv-0 lv-1 lv-2 in the chat");
+  assert.equal(live("bot-a", [said("lv-0", "Hi.")]), "lv-1 lv-2 in the chat");
+  state({ heardItems: [{ item: "lv-q", text: "Is it fixed?" }] });
+  assert.equal(live("bot-a"), "lv-0 in the chat, lv-1 lv-2 after the caller");
 });

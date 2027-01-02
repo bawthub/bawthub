@@ -183,7 +183,7 @@ function FocusListBody({ task, busy, error, onMove, onClose }: Props) {
 function FooterButton({ children, icon, ...rest }: { children: string; icon?: React.ReactNode; disabled?: boolean; onClick: () => void }) {
   return (
     <button type="button" {...rest}
-      className="touch-hit inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-caption text-white/75 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
+      className="touch-hit inline-flex items-center gap-1 rounded-md border btn-raised px-2 py-1 text-caption transition disabled:cursor-not-allowed disabled:opacity-40">
       {icon}{children}
     </button>
   );

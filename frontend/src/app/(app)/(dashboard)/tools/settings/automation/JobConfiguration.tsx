@@ -145,7 +145,7 @@ function JobConfigurationForm({ job, onCancel, onSaved }: {
           <h2 className="text-title font-semibold text-[var(--text-primary)]">Edit job settings</h2>
           <p className="break-words text-body text-[var(--text-secondary)]">{job.id}</p>
         </div>
-        <Button type="button" variant="ghost" size="lg" className="min-h-11 min-w-11 shrink-0"
+        <Button type="button" variant="secondary" size="lg" className="min-h-11 min-w-11 shrink-0"
           aria-label="Close job settings" disabled={mutation.isPending} onClick={requestClose}>Close</Button>
       </>}
       footer={confirmDiscard ? <>

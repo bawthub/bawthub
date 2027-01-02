@@ -14,6 +14,7 @@ import { registerChatDebugBotColors } from "./chat/chatDebug";
 import { useUnifiedEventStream } from "./chat/useUnifiedEventStream";
 import { useProviderBalanceEvents } from "./chat/usage/useProviderBalanceEvents";
 import { useAppStore } from "@/lib/useAppStore";
+import { useComingUpChanges } from "@/lib/useComingUpChanges";
 import { useTaskChangedEvents } from "./tasks/useTaskChangedEvents";
 import { useSystemEventHistory } from "./notifications/useSystemEventHistory";
 import { onAppResync } from "@/lib/appResync";
@@ -50,6 +51,7 @@ export default function AppEventStream() {
   });
   useTaskChangedEvents();
   useProviderBalanceEvents();
+  useComingUpChanges(userId);
   useSystemEventHistory(userId);
 
   useEffect(() => {

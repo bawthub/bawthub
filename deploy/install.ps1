@@ -4,6 +4,10 @@
 #
 # Unattended (no questions):
 #   & ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes
+# Unattended installs start BawtHub at sign-in with ordinary rights. Add
+# -AlwaysRunning to keep it running from boot with nobody signed in (needs, and
+# runs with, administrator rights). On a PC that already has BawtHub, -Yes with
+# -AlwaysRunning or -SignInOnly switches between the two and updates BawtHub.
 #
 # BawtHub runs in Linux containers. This script sets up everything Windows
 # needs, after one list of what it will do and one "Continue?":
@@ -12,8 +16,8 @@
 #     separate from any Linux you already have
 #   - Docker Engine inside it (no Docker Desktop: Desktop only runs while
 #     someone is signed in), plus NVIDIA GPU support when this PC has one
-#   - a Windows startup task that keeps BawtHub running like a server, from
-#     boot, with nobody signed in
+#   - a Windows startup task that starts BawtHub when you sign in (or, if you
+#     choose, keeps it running like a server from boot with nobody signed in)
 #   - mirrored WSL networking and a firewall rule so phones and computers on
 #     your network can reach it
 # Then it runs the same signed release's install.sh inside that Linux system,
@@ -28,6 +32,7 @@
 # If bh is missing (Windows refuses to run the .ps1 without -ExecutionPolicy):
 #   powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall
 param([switch]$Yes, [switch]$Elevated, [switch]$Unattended, [switch]$Resume, [switch]$Update, [string]$Owner = '', [int]$Starter = 0,
+  [switch]$AlwaysRunning, [switch]$SignInOnly,
   [switch]$Uninstall, [switch]$RemoveTask, [switch]$EraseDistro, [switch]$RemoveWslSettings)
 $ReleaseRepo = ''
 $ReleaseTag = ''
@@ -51,23 +56,42 @@ $RootfsName = 'ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz'
 $Distro = 'BawtHub'
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $TaskName = "BawtHub ($env:USERNAME)"
-# Windows shuts WSL down when the sign-in that first used it signs out, and that
-# ends the task's command too. Task Scheduler does not count that as a failure to
-# retry, so the task also starts every minute; while its command runs, that does
-# nothing. Started by the task, WSL belongs to no sign-in and later sign-outs
-# leave it alone. S4U needs nobody signed in and stores no password.
+# Whatever starts WSL lends its Windows rights to every Windows program and
+# Windows file opened from inside the Linux system, and to any bots you let use
+# this computer. So by default the task runs with your ordinary rights and starts
+# at sign-in (Interactive, Limited): nothing in there becomes administrator on
+# Windows. The task also starts every minute, in case WSL stops while you are
+# signed in; it stops when you sign out, which is fine — nobody is using it then.
+#
+# Running like a server, on from boot with nobody signed in (S4U), is a separate
+# choice (-AlwaysRunning): Windows then gives the task full administrator rights
+# whatever its RunLevel, so everything inside the Linux system is administrator
+# too. S4U needs nobody signed in and stores no password; it also runs the
+# per-minute trigger and survives later sign-outs.
+#
+# An existing task keeps its mode unless -AlwaysRunning or -SignInOnly asks for
+# the other one; an update passes neither.
+function Test-AlwaysRunning($Task) { "$($Task.Principal.LogonType)" -eq 'S4U' }
 function Set-StartupTask {
-  $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wsl.exe" -Argument "-d $Distro -u root -e sh -c `"exec sleep infinity`""
-  $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User $Me),
-    (New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)))
-  $principal = New-ScheduledTaskPrincipal -UserId $Me -LogonType S4U -RunLevel Highest
+  $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  $nobodySignedIn = if ($AlwaysRunning) { $true } elseif ($SignInOnly) { $false } else { Test-AlwaysRunning $existing }
+  # conhost --headless: signed in, wsl.exe alone would leave an empty window open.
+  $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless $env:WINDIR\System32\wsl.exe -d $Distro -u root -e sh -c `"exec sleep infinity`""
+  $everyMinute = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
+  if ($nobodySignedIn) {
+    $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -AtLogOn -User $Me), $everyMinute)
+    $principal = New-ScheduledTaskPrincipal -UserId $Me -LogonType S4U -RunLevel Highest
+  } else {
+    $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $Me), $everyMinute)
+    $principal = New-ScheduledTaskPrincipal -UserId $Me -LogonType Interactive -RunLevel Limited
+  }
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
   Register-ScheduledTask -TaskName $TaskName -Description 'Keeps BawtHub running (its WSL Linux system and containers).' `
     -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force | Out-Null
 }
-# Whether a task (or none) already starts again by itself.
+# Whether a task (or none) already starts again by itself (either mode).
 function Test-StartupTask($Task) {
   [bool]($Task.Triggers | Where-Object { $_.Repetition.Interval })
 }
@@ -110,7 +134,7 @@ function Write-Log([string[]]$Lines) {
 # What a command inside Linux prints. As base64: see Invoke-QuietStep.
 function Read-Linux([string]$Command, [string]$User) {
   $ErrorActionPreference = 'Continue'
-  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Command))
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($Command -replace "`r", '')))
   $was = $null
   try { $was = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
   & wsl.exe -d $Distro -u $User --cd '~' -e bash -c "bash <(echo $encoded | base64 -d)" 2>$null
@@ -243,6 +267,16 @@ function Open-BawtHub([switch]$BrowserOnly) {
     Write-Host '  Opening it in your browser.'
   } catch { Write-Host '  To open it, copy the address above into your browser.' }
 }
+# "Help another computer" is its own small installer: it uses Docker Desktop and
+# needs no BawtHub, Linux system or administrator permission here.
+function Invoke-HelpAnother {
+  $script = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'install-helper.ps1' } else { '' }
+  if (-not $script -or -not (Test-Path $script)) {
+    $script = Join-Path $env:TEMP 'bawthub-install-helper.ps1'
+    Save-Download "$Base/install-helper.ps1" $script 'The helper installer'
+  }
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script | Out-Host
+}
 # Runs the same signed release's install.sh, which verifies the release before
 # it changes anything. Read $LASTEXITCODE afterwards.
 function Invoke-LinuxInstaller([string]$Action) {
@@ -284,7 +318,8 @@ function Invoke-LinuxInstaller([string]$Action) {
 function Show-Done {
   Write-Host 'Done. On this computer:' -ForegroundColor Green
   Write-Host "  - BawtHub runs in its own Linux system ""$Distro"" with Docker Engine$(if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) { ' and your NVIDIA card' })."
-  Write-Host "  - The startup task ""$TaskName"" keeps it running from boot, even with nobody signed in."
+  $taskNobody = Test-AlwaysRunning (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+  Write-Host "  - The startup task ""$TaskName"" $(if ($taskNobody) { 'keeps it running from boot, even with nobody signed in (administrator rights).' } else { 'starts it when you sign in to Windows, with your usual permissions.' })"
   Write-Host '  - bh works in PowerShell and Command Prompt (bh open, bh status, bh chat, bh update).'
   if ($hvFirewall -and (Test-PublicNetwork)) {
     Write-Host '  - Phones and other computers can''t reach BawtHub yet, because Windows treats this network as public.' -ForegroundColor Yellow
@@ -292,6 +327,16 @@ function Show-Done {
   }
   Write-Host '  To remove it later: bh uninstall'
   Show-LogPath
+  # install.sh says this too, but in the administrator window, which closes.
+  if ($taskNobody -and $installed -and -not $Elevated) {
+    Write-Host ''
+    Write-Host '  Note: BawtHub runs on this PC even with nobody signed in, and Windows gives it administrator rights for that.' -ForegroundColor Yellow
+    Write-Host '  Any program you run on this PC can get administrator rights through BawtHub''s Linux system, even with'
+    Write-Host '  computer access off. To start BawtHub when you sign in instead, with your usual permissions, run this'
+    Write-Host '  in PowerShell:'
+    Write-Host "  & ([scriptblock]::Create((irm https://github.com/$ReleaseRepo/releases/latest/download/install.ps1))) -Yes -SignInOnly"
+    Write-Host '  BawtHub then runs only while you are signed in to Windows.'
+  }
 }
 
 # WSL 2 runs in a small virtual machine, which needs the processor's
@@ -551,6 +596,7 @@ if ($Uninstall) {
   return
 }
 
+if ($AlwaysRunning -and $SignInOnly) { Stop-Install 'Choose -AlwaysRunning or -SignInOnly, not both.' }
 if (-not $Elevated) { Write-Log @('', "==== BawtHub install line, $(Get-Date -Format 'yyyy-MM-dd HH:mm') ====") }
 # ── 1. What is already in place ─────────────────────────────────────────────
 if (-not $Elevated) { Say 'checking this computer...' }
@@ -577,7 +623,9 @@ if ($haveDistro -and (In-Distro 'test -e /etc/bawthub-wsl') -ne 0) {
 $haveEngine = $haveDistro -and ((In-Distro 'docker info' $LinuxUser) -eq 0)
 $hasGpu = [bool](Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue)
 $haveGpu = (-not $hasGpu) -or ($haveDistro -and ((In-Distro 'test -s /etc/cdi/nvidia.yaml') -eq 0))
-$haveTask = Test-StartupTask (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+# Asking for the other startup mode makes the task one to set up again.
+$haveTask = (Test-StartupTask $task) -and -not ($AlwaysRunning -and -not (Test-AlwaysRunning $task)) -and -not ($SignInOnly -and (Test-AlwaysRunning $task))
 $cfg = Get-WslConfigText
 $netMode = if ($cfg -match '(?im)^\s*networkingMode\s*=\s*(\w+)') { $Matches[1] } else { '' }
 $haveNet = $netMode -ne '' -and $cfg -match '(?im)^\s*vmIdleTimeout\s*='
@@ -592,7 +640,8 @@ $windowsReady = $haveDistro -and $haveEngine -and $haveGpu -and $haveTask -and $
 $found = @{ STATE = '' }
 if ($haveDistro -and -not $Elevated) { $found = Get-BawtHub }
 $installed = $Update -or ($found.STATE -in @('running', 'stopped', 'no-docker'))
-if ($installed -and -not $Yes) {
+# Asking for a startup mode already says what to do: straight to the plan.
+if ($installed -and -not $Yes -and -not $AlwaysRunning -and -not $SignInOnly) {
   $first = 'Open BawtHub'
   Write-Host ''
   if ($found.STATE -eq 'running' -and $found.SETUP) {
@@ -613,7 +662,7 @@ if ($installed -and -not $Yes) {
   $retry = if ($found.STATE -in @('running', 'stopped')) { $found.RETRY } else { '' }
   if ($retry) { $choices += $retry }
   $choices += "Update or repair$(if (-not $windowsReady) { ' (Windows will ask for administrator permission)' })"
-  $choices += 'Change settings', 'Uninstall', 'Quit'
+  $choices += 'Change settings', 'Uninstall', 'Help another computer', 'Quit'
   $i = 1; foreach ($c in $choices) { Write-Host "  $i) $c"; $i++ }
   Write-Host ''
   $answer = "$(Read-Host 'Choose [1]')".Trim()
@@ -621,6 +670,7 @@ if ($installed -and -not $Yes) {
   $pick = if ($answer -match '^[1-9]$' -and [int]$answer -le $choices.Count) { $choices[[int]$answer - 1] } else { '' }
   if (-not $pick) { Write-Host "Nothing was changed. To choose, run the install line again and type 1 to $($choices.Count)."; return }
   if ($pick -eq 'Quit') { return }
+  if ($pick -eq 'Help another computer') { Invoke-HelpAnother; return }
   if ($pick -eq $first) { Open-BawtHub; Add-BhToSession; return }
   if ($pick -eq $retry) { Invoke-LinuxInstaller 'configure --retry-address'; if ($LASTEXITCODE -eq 0) { Open-BawtHub }; return }
   if ($pick -eq 'Change settings') { Invoke-LinuxInstaller 'configure'; return }
@@ -635,7 +685,22 @@ if ($installed -and -not $Yes) {
     try { Install-WindowsBh; Add-BhToSession } catch { Write-Host "  The Windows bh command could not be updated: $_" -ForegroundColor Yellow }
     return
   }
-  $Update = $true
+}
+# As the plan below says. A plain "install" would keep the version it finds.
+if ($installed) { $Update = $true }
+
+# Startup mode. A new install starts BawtHub at sign-in with ordinary rights;
+# running it from boot with nobody signed in needs administrator and is opt-in.
+# An existing install keeps its mode, so this is only asked for a new task and
+# only when someone can answer (skipped under -Yes and in the elevated window).
+if (-not $Elevated -and -not $task -and -not $Yes -and -not $AlwaysRunning -and -not $SignInOnly) {
+  Write-Host ''
+  Write-Host 'BawtHub normally starts when you sign in to Windows and runs with your usual permissions.' -ForegroundColor Cyan
+  Write-Host 'Running it like a server, on from boot with nobody signed in, needs administrator rights.'
+  Write-Host 'Any program you run on this PC could then get administrator rights through BawtHub''s Linux system,'
+  Write-Host 'even with computer access off. So could bots you let use this computer.'
+  Write-Host 'Most people do not need that; say no unless this PC is a server.'
+  $AlwaysRunning = (Read-Host 'Keep BawtHub running with nobody signed in (administrator rights)? [y/N]') -match '^\s*(y|yes)\s*$'
 }
 
 # ── 2. Say what will happen, then ask once ──────────────────────────────────
@@ -648,7 +713,10 @@ if (-not $haveEngine) { $plan += 'Install Docker Engine inside it to run BawtHub
 if (-not $haveGpu) { $plan += 'Let those containers use your NVIDIA graphics card (for fast voices)' }
 if (-not $haveNet) { $plan += 'Keep WSL running instead of letting it sleep when idle, and share this PC''s network address with it so phones and computers on your Wi-Fi can reach BawtHub' }
 if (-not $haveLoopback) { $plan += 'Let this PC open BawtHub at its own network address too, not only phones and other computers' }
-if (-not $haveTask) { $plan += "Set up a Windows startup task (""$TaskName"") so BawtHub starts when the PC turns on and comes back if it stops, even with nobody signed in" }
+if (-not $haveTask) {
+  $plan += if ($AlwaysRunning -or (-not $SignInOnly -and (Test-AlwaysRunning $task))) { "Set up a Windows startup task (""$TaskName"") so BawtHub runs from boot with nobody signed in (administrator rights) and comes back if it stops" }
+    else { "Set up a Windows startup task (""$TaskName"") so BawtHub starts when you sign in to Windows and comes back if it stops" }
+}
 if (-not $haveRule) { $plan += "Open ports $($Ports -join ', ') to your private (home or work) networks for BawtHub, not public ones" }
 if (-not $haveDistro -and -not $Quiet) { $plan += 'Ask if you want a free HTTPS address. It comes from a BawtHub service that runs on Cloudflare, and you are told what that service sees before you choose' }
 $plan += if ($installed) { 'Update or repair BawtHub itself. Your data and settings are kept' }
@@ -664,7 +732,9 @@ if (-not $Elevated) {
   Write-Host "  $(if (-not $installed) { 'Needs about 20 GB free disk space. ' })Windows will ask for administrator permission once."
   Write-Host ''
   if (-not $Yes) {
-    $answer = Read-Host 'Continue? [Y/n]'
+    Write-Host '  To only run code tests for a BawtHub on another computer instead, type H (Help another computer).'
+    $answer = Read-Host 'Continue? [Y/n/h]'
+    if ("$answer".Trim() -match '^(h|help)$') { Invoke-HelpAnother; return }
     if ($answer -and $answer.Trim() -notmatch '^(y|yes)$') { Write-Host 'Nothing was changed.'; return }
   }
 }
@@ -677,6 +747,8 @@ if (-not (Test-Admin)) {
   try {
     $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Yes', '-Elevated', '-Starter', $PID)
     $argv += @('-Owner', "`"$Me`"")
+    if ($AlwaysRunning) { $argv += '-AlwaysRunning' }
+    if ($SignInOnly) { $argv += '-SignInOnly' }
     if ($Quiet) { $argv += '-Unattended' }
     if ($Update) { $argv += '-Update' }
     if ($Resume) { $argv += '-Resume' }
@@ -719,7 +791,7 @@ if (-not $wslReady) {
     }
     # Windows needs a restart to finish turning WSL on. Resume after sign-in.
     # Not $resume: names ignore case, and that is the -Resume switch.
-    $carryOn = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& ([scriptblock]::Create((irm '$SelfUrl'))) -Yes -Resume$(if ($Quiet) { ' -Unattended' })`""
+    $carryOn = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& ([scriptblock]::Create((irm '$SelfUrl'))) -Yes -Resume$(if ($Quiet) { ' -Unattended' })$(if ($AlwaysRunning) { ' -AlwaysRunning' })$(if ($SignInOnly) { ' -SignInOnly' })`""
     Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'BawtHubInstall' -Value $carryOn
     Write-Host ''
     Write-Host 'Windows needs to restart once to finish turning on WSL.' -ForegroundColor Yellow
@@ -818,27 +890,60 @@ Set-StartupTask
 # wsl.exe sometimes never returns while Linux starts, so every call in this step
 # has a time limit (seconds).
 $TryLimit = 30         # one wsl.exe call
+$SignInTask = -not (Test-AlwaysRunning (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue))
+$TaskWait = 60         # for the task to start Linux
 $FirstWait = 120       # no answer for this long: restart the Linux system
 $SecondWait = 300      # no answer for this long after that: give up
 $BootLimit = 600       # answering but still starting: carry on, as Docker may be up already
-# Its exit code, or -1 when it had to be stopped.
-function Invoke-WslLimited([string]$Arguments) {
+# Its exit code, or -1 when it had to be stopped. -Read puts what it said in $WslSaid.
+function Invoke-WslLimited([string]$Arguments, [switch]$Read) {
+  $script:WslSaid = @()
   $info = New-Object Diagnostics.ProcessStartInfo 'wsl.exe', $Arguments
   $info.UseShellExecute = $false
   $info.CreateNoWindow = $true
+  if ($Read) { $info.RedirectStandardOutput = $true; $info.StandardOutputEncoding = [Text.Encoding]::UTF8 }
   $process = [Diagnostics.Process]::Start($info)
-  if ($process.WaitForExit($TryLimit * 1000)) { return $process.ExitCode }
+  if ($process.WaitForExit($TryLimit * 1000)) {
+    if ($Read) { $script:WslSaid = @($process.StandardOutput.ReadToEnd() -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+    return $process.ExitCode
+  }
   # With its children: Windows' own wsl.exe only starts the real one.
   $ErrorActionPreference = 'Continue'
   & taskkill.exe /T /F /PID $process.Id 2>$null | Out-Null
   return -1
 }
-# Restart the Linux system under the task, so systemd (and Docker) come up.
-# Only BawtHub's own: wsl --shutdown would stop your other Linux systems too.
+# Each Linux system on this PC and its state (Running, Stopped...; WSL never
+# translates these), or $null when WSL didn't say.
+function Get-LinuxState {
+  $code = Invoke-WslLimited '--list --verbose' -Read
+  $states = @{}
+  foreach ($line in $script:WslSaid) { if ($line -match '^(?:\*\s*)?(\S+)\s+(\S+)\s+\d+$') { $states[$Matches[1]] = $Matches[2] } }
+  if ($code -ne 0 -or -not $states.ContainsKey($Distro)) { return $null }
+  return $states
+}
+# Restart the Linux system under the task, so systemd (and Docker) come up. False
+# when a sign-in task didn't start it.
+# Programs inside get the Windows rights of whatever started WSL's one virtual
+# machine, and this administrator window did when it added the Linux system. So
+# for a sign-in task all of WSL restarts, but only when WSL confirms that no other
+# Linux system is running. Otherwise only BawtHub's own does.
 function Restart-Distro {
-  Invoke-WslLimited "--terminate $Distro" | Out-Null
   Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+  $script:OtherLinux = @()
+  $states = if ($SignInTask) { Get-LinuxState }
+  if ($states) { $script:OtherLinux = @($states.Keys | Where-Object { $_ -ne $Distro -and $states[$_] -ne 'Stopped' } | Sort-Object) }
+  Invoke-WslLimited $(if ($states -and -not $script:OtherLinux) { '--shutdown' } else { "--terminate $Distro" }) | Out-Null
   Start-ScheduledTask -TaskName $TaskName
+  if (-not $SignInTask) { return $true }
+  # The task takes a few seconds. Looking inside before it has started Linux would
+  # start it from this window instead, with administrator rights.
+  $wait = [Diagnostics.Stopwatch]::StartNew()
+  while ($wait.Elapsed.TotalSeconds -lt $TaskWait) {
+    $states = Get-LinuxState
+    if ($states -and $states[$Distro] -eq 'Running') { return $true }
+    Start-Sleep 1
+  }
+  return $false
 }
 # False when Linux gave no answer for that many seconds. "Still starting" is an
 # answer (exit 3), so a slow first boot is waited for, not restarted.
@@ -857,14 +962,45 @@ function Wait-Distro([int]$Seconds) {
   return $false
 }
 Say 'starting the Linux system...'
-Restart-Distro
-$up = Wait-Distro $FirstWait
+$up = (Restart-Distro) -and (Wait-Distro $FirstWait)
 if (-not $up) {
   Say 'the Linux system is not answering. Restarting it and trying once more; this can take 5 minutes...'
-  Restart-Distro
-  $up = Wait-Distro $SecondWait
+  $up = (Restart-Distro) -and (Wait-Distro $SecondWait)
 }
 if (-not $up) { Stop-Install 'BawtHub''s Linux system started but is not answering. Restart this PC; that usually clears it.' }
+# The default task runs with ordinary rights, so the Linux system it started
+# must not hold administrator rights on Windows (the always-running task is meant
+# to). Measure them through init's own channel, /run/WSL/1_interop: it has the
+# rights of whatever started WSL's virtual machine, which Restart-Distro leaves to
+# the task. The install goes on only on a confirmed
+# ordinary-rights reading: a missing channel or a failed or timed-out whoami is
+# not proof of safety, so it is treated the same as a bad reading.
+if ($SignInTask) {
+  # Prints ADMIN (high integrity), ORDINARY (medium), or nothing (couldn't read).
+  # Through WSL's /init, from a Windows folder: see device_id in install.sh.
+  $measure = @'
+ch=/run/WSL/1_interop; [ -e "$ch" ] || exit 0
+for w in /mnt/*/Windows/System32/whoami.exe; do [ ! -e "$w" ] || break; done
+cd "${w%/*}" 2>/dev/null || exit 0
+g="$(WSL_INTEROP=$ch timeout 30 /init "$w" "$w" /groups </dev/null 2>/dev/null)" || exit 0
+printf '%s' "$g" | grep -q S-1-16-12288 && echo ADMIN
+printf '%s' "$g" | grep -q S-1-16-8192 && echo ORDINARY
+'@
+  function Test-StartupOrdinary {
+    $r = "$(Read-Linux $measure 'root')"
+    return ($r -match 'ORDINARY') -and ($r -notmatch 'ADMIN')
+  }
+  if (-not (Test-StartupOrdinary)) {
+    # Hand the running system back to the task and read once more.
+    if (-not ((Restart-Distro) -and (Wait-Distro $SecondWait) -and (Test-StartupOrdinary))) {
+      if ($script:OtherLinux) {
+        Stop-Install ("WSL is running with administrator rights, and BawtHub's Linux system would get them too. Save your work in $($script:OtherLinux -join ', '), " +
+          'run wsl --shutdown, then run the install line again.')
+      }
+      Stop-Install 'BawtHub''s Linux system did not come up with ordinary (non-administrator) rights under the sign-in startup task. Restart this PC, then run the install line again.'
+    }
+  }
+}
 # <<< linux-startup
 
 # ── 8. Docker Engine and GPU ────────────────────────────────────────────────

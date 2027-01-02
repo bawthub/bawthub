@@ -40,10 +40,11 @@ function states(on: { phone: boolean; saved?: unknown; local?: string }): boolea
   return [...new Set(seen)];
 }
 
-test("the clip bar starts off on a phone until someone chooses (TASK-4212)", () => {
+test("the clip bar starts off at every width until someone chooses (TASK-4212)", () => {
   assert.deepEqual(states({ phone: true }), [false], "never flashes on first");
-  assert.deepEqual(states({ phone: false }), [true]);
+  assert.deepEqual(states({ phone: false }), [false]);
   assert.deepEqual(states({ phone: true, saved: true }), [true], "a saved choice wins");
+  assert.deepEqual(states({ phone: false, saved: true }), [true]);
   assert.deepEqual(states({ phone: false, saved: false }), [false]);
   assert.deepEqual(states({ phone: true, local: "on" }), [true], "so does this device's older one");
   assert.deepEqual(states({ phone: false, local: "off" }), [false]);

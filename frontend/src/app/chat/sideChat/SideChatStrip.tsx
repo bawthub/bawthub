@@ -9,7 +9,7 @@ import { endSide, hasLaneDraft, laneKey, useHasLaneDraft, useSideChats, type Cha
 import type { SideChatView } from "./useSideChat";
 
 const DESTINATIONS = [{ key: "main", label: "Main" }, { key: "side", label: "Side chat" }] as const;
-const ACTION = "min-h-11 rounded-md px-2 text-caption hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait disabled:opacity-50";
+const ACTION = "min-h-11 rounded-md px-2 text-caption btn-raised btn-edged focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait disabled:opacity-50";
 
 /**
  * Who the message box writes to while a side chat is open (TASK-3888). Only a
@@ -54,9 +54,9 @@ export function SideChatStrip({ botId, userId, view, textareaRef }: {
           <span>Discard the unsent side draft?</span>
           {/* One group, so a narrow screen moves both choices to their own line. */}
           <span className="ml-auto flex items-center gap-2">
-            <button type="button" autoFocus className={`${ACTION} text-white/80`}
+            <button type="button" autoFocus className={ACTION}
               onClick={() => { setTarget("side"); textareaRef.current?.focus(); }}>Keep writing</button>
-            <button type="button" disabled={ending} className={`${ACTION} text-red-300`} onClick={() => void end(true)}>Discard and end</button>
+            <button type="button" disabled={ending} className={`${ACTION} btn-danger`} onClick={() => void end(true)}>Discard and end</button>
           </span>
         </div>
       )}
@@ -69,14 +69,14 @@ export function SideChatStrip({ botId, userId, view, textareaRef }: {
               <SegmentedControl<ChatLane> label="Send to" items={DESTINATIONS} value={view.lane} onChange={setTarget} />
               {/* Why Send is off while the next message is typed. Always here, so nothing moves. */}
               <span role="status" className="min-w-0 flex-1 truncate">{view.lane === "side" && view.sideReplying && drafted ? "Replying…" : ""}</span>
-              <button type="button" disabled={ending} onClick={() => void end(false)} className={`${ACTION} text-white/75`}>End side chat</button>
+              <button type="button" disabled={ending} onClick={() => void end(false)} className={ACTION}>End side chat</button>
             </>
           ) : (
             // Ended in another window while this one was writing to it: nothing
             // moves by itself, so the words being typed can't land in Main.
             <>
               <span role="status">Side chat ended</span>
-              <button type="button" onClick={() => { setTarget("main"); textareaRef.current?.focus(); }} className={`${ACTION} ml-auto text-white/75`}>Back to Main</button>
+              <button type="button" onClick={() => { setTarget("main"); textareaRef.current?.focus(); }} className={`${ACTION} ml-auto`}>Back to Main</button>
             </>
           )}
       </div>

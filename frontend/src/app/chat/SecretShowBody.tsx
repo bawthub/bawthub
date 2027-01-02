@@ -123,7 +123,7 @@ function Issue({ issue, label }: { issue: SecretIssue; label: string }) {
       <span>{text}</span>
       {action && canAct && (
         <button type="button" onClick={act} disabled={asked}
-          className="min-h-11 rounded px-2 text-caption text-cyan-300 hover:bg-white/10 disabled:opacity-50">
+          className="min-h-11 rounded px-2 text-caption disabled:opacity-50 btn-raised btn-edged">
           {action}
         </button>
       )}

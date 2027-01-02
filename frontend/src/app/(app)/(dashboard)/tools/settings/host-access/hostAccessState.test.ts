@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeFailure, hostCheckAccess } from "./hostAccessState";
+import { describeFailure, hostCheckAccess, lastUsedOldKey, needsNewKey } from "./hostAccessState";
 
 test("trusts the verified auth probe, not a locally selected user", () => {
   assert.equal(hostCheckAccess({ sign_in: "user", entity_id: "owner" }), "verified");
@@ -38,6 +38,24 @@ test("tells verify to authorize a refused key but tells remove the removal is un
   assert.match(remove.message, /removal could not be confirmed/);
   assert.doesNotMatch(remove.message, /Authorize/);
   assert.equal(remove.detail, "failed: removal not acknowledged: key_refused");
+});
+
+test("offers the key update only while a host still uses the previous key", () => {
+  const verify = "login check failed: old_key_in_use";
+  const add = "new_key_login_failed: the new key was added but signing in with it failed (key_refused); the previous key stays in use";
+  for (const error of [verify, add]) {
+    assert.equal(needsNewKey(error), true);
+    assert.equal(describeFailure("failed", error, "verify").category, "SSH login");
+    assert.match(describeFailure("failed", error, "verify").message, /Choose Update key/);
+  }
+  for (const error of ["login check failed: key_refused", "", null, undefined]) assert.equal(needsNewKey(error), false);
+});
+
+test("knows a host last used the previous key only when both keys are known", () => {
+  assert.equal(lastUsedOldKey("SHA256:old", "SHA256:new"), true);
+  for (const [login, bot] of [["SHA256:new", "SHA256:new"], [null, "SHA256:new"], ["SHA256:old", undefined]] as const) {
+    assert.equal(lastUsedOldKey(login, bot), false);
+  }
 });
 
 test("falls back to a generic sentence for an unknown error", () => {

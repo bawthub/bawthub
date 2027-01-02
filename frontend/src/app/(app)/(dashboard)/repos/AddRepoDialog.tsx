@@ -211,7 +211,7 @@ export default function AddRepoDialog({
                 <p>GitHub not connected? Connect or reconnect GitHub in provider settings before cloning private repositories.</p>
                 <a href="/settings/models" className="inline-flex min-h-11 items-center rounded-lg px-2 text-sky-200 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300">Open provider connections</a>
                 {error && <button type="button" onClick={() => { setTab("browse"); setCurrentPath(""); setError(null); }}
-                  className="flex min-h-11 w-full items-center justify-center rounded-lg border border-white/15 px-3 text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300">
+                  className="flex min-h-11 w-full items-center justify-center rounded-lg border btn-raised px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300">
                   Browse folders to recover an existing clone
                 </button>}
               </div>
@@ -308,7 +308,7 @@ export default function AddRepoDialog({
                   type="button"
                   onClick={() => void untrack()}
                   disabled={busy}
-                  className="flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-rose-400/25 bg-rose-400/10 px-4 text-body font-medium text-rose-200 transition-colors hover:border-rose-300/45 hover:bg-rose-400/15 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                  className="flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border btn-raised btn-danger px-4 text-body font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
                 >
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                   Untrack repository

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import SectionHeader from "../_components/SectionHeader";
 import HealthSection from "./health/HealthSection";
+import NightlyBackup from "./health/NightlyBackup";
 import MaintenanceSection from "./MaintenanceSection";
 import { requestJson } from "@/lib/apiClient";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
@@ -124,7 +125,7 @@ export default function SystemSettingsPage() {
           </p>
         }
         readOnly={!isAdmin}
-        maintenance={isAdmin ? <MaintenanceSection /> : null}
+        maintenance={isAdmin ? <><NightlyBackup /><MaintenanceSection /></> : null}
       />
       <p className="mx-auto mt-6 w-full max-w-3xl text-caption text-white/55 @[68rem]:max-w-[88rem]">
         BawtHub is licensed for personal, non-commercial use (

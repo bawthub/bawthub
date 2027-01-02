@@ -31,7 +31,7 @@ export default function MoshiSection({ draft, defaults, fields }: {
         <div className="flex flex-wrap items-center gap-2">
           <SaveState dirty={draft.dirty} status={draft.status} />
           <button type="button" onClick={() => keys.forEach((k) => set(k, defaults[k]))} disabled={allDefault}
-            className="rounded-md border border-amber-300/35 bg-amber-500/12 px-2 py-0.5 text-caption text-amber-100 hover:bg-amber-500/20 disabled:opacity-40 pointer-coarse:min-h-11">
+            className="rounded-md border btn-raised btn-warn px-2 py-0.5 text-caption disabled:opacity-40 pointer-coarse:min-h-11">
             Reset all to defaults
           </button>
         </div>
@@ -78,7 +78,7 @@ function PauseSlider({ meta, value, fallback, onChange }: { meta: MoshiFieldMeta
         <div className="flex items-center gap-2">
           <span className="text-body text-cyan-100">{word}</span>
           <button type="button" onClick={() => onChange(fallback)} disabled={value === fallback} aria-label="Reset pauses while speaking"
-            className="rounded border border-amber-300/35 bg-amber-500/12 px-1.5 py-0.5 text-caption text-amber-100 hover:bg-amber-500/20 disabled:opacity-40 pointer-coarse:min-h-11 pointer-coarse:px-3">
+            className="rounded border btn-raised btn-warn px-1.5 py-0.5 text-caption disabled:opacity-40 pointer-coarse:min-h-11 pointer-coarse:px-3">
             Reset
           </button>
         </div>
@@ -115,7 +115,7 @@ function Box({ label, hint, isDefault, fallback, onDefault, children }: {
           <p className="mt-0.5 text-caption text-white/55">{hint}</p>
         </div>
         <button type="button" onClick={onDefault} disabled={isDefault} title={`Reset to default (${String(fallback)})`} aria-label={`Reset ${label} to default`}
-          className="shrink-0 rounded border border-amber-300/35 bg-amber-500/12 px-1.5 py-0.5 text-caption text-amber-100 hover:bg-amber-500/20 disabled:opacity-40 pointer-coarse:min-h-11">
+          className="shrink-0 rounded border btn-raised btn-warn px-1.5 py-0.5 text-caption disabled:opacity-40 pointer-coarse:min-h-11">
           Default
         </button>
       </div>

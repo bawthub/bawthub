@@ -3,7 +3,6 @@
 import React from "react";
 import { ChevronDown, GitCommitHorizontal } from "lucide-react";
 import FileTypeIcon from "@/app/_components/FileTypeIcon";
-import { Select } from "@/lib/ui";
 import DiffDocumentModal from "../../diffs/DiffDocumentModal";
 import { DiffFileRowButton, type DiffFileListActions } from "../../diffs/DiffFileNavigator";
 import { splitDiffPath } from "../../diffs/document";
@@ -14,8 +13,6 @@ import { snapshotKey } from "./reconciliation";
 import type { ChangedFileEntry, CommitChangedFiles } from "./types";
 import { useChangedFilesActions } from "./useChangedFilesActions";
 import type { useChangedFilesDock } from "./useChangedFilesDock";
-
-const ALL_REPOS = "";
 
 /** Ignored files stay out of the diff and every commit, and can be brought back here. */
 function IgnoredFiles({ files, busy, onRestore }: {
@@ -85,20 +82,11 @@ export default function ChangedFilesDialog({ dock, files, repos, sessionId, onCo
   onClose: () => void;
 }) {
   const [scope, setScope] = React.useState(initialScope);
-  const [jump, setJump] = React.useState<{ id: string; nonce: number; focus: false } | null>(null);
   const actions = useChangedFilesActions({ dock, sessionId, onCommit, replying, onCommitted: onClose });
   const { decisions, commitAll, commitTurn } = actions;
   const active = resolveRepoScope(repos, scope);
   const entries = React.useMemo(() => snapshotDiffEntries([{ key: "all", label: "All repos", files }]), [files]);
   const fileById = React.useMemo(() => new Map(files.map((file) => [snapshotEntryId(file), file])), [files]);
-  const shown = active ? entries.filter((entry) => entry.groupKey === active.key) : entries;
-
-  const choose = (key: string) => {
-    setScope(repos.find((repo) => repo.key === key) ?? null);
-    // One repo starts at its first file; back to all keeps the file being read.
-    const first = key === ALL_REPOS ? null : entries.find((entry) => entry.groupKey === key);
-    if (first) setJump((last) => ({ id: first.id, nonce: (last?.nonce ?? 0) + 1, focus: false }));
-  };
 
   const fileActions: DiffFileListActions = {
     rowAction: (id) => {
@@ -132,11 +120,11 @@ export default function ChangedFilesDialog({ dock, files, repos, sessionId, onCo
 
   return (
     <DiffDocumentModal
-      entries={shown}
+      entries={entries}
+      repoFilter={{ key: active?.key ?? null, choose: key => setScope(repos.find(repo => repo.key === key) ?? null) }}
       title={active ? "Repo diff" : "Full diff"}
       restoreKey={restoreKey}
       startWithFiles={startWithFiles}
-      jumpRequest={jump}
       fileActions={fileActions}
       onClose={onClose}
       emptyState={
@@ -144,33 +132,18 @@ export default function ChangedFilesDialog({ dock, files, repos, sessionId, onCo
           No changes left to review.{actions.ignored.length > 0 && " Ignored files can be restored from the file list."}
         </div>
       }
-      toolbar={
-        <>
-          <Select
-            value={active?.key ?? ALL_REPOS}
-            onChange={choose}
-            options={[
-              { value: ALL_REPOS, label: "All repos" },
-              ...repos.map((repo) => ({ value: repo.key, label: repo.label, description: fileCount(repo.files) })),
-            ]}
-            menuMinWidth={220}
-            className="min-w-0 max-w-xs flex-1"
-            triggerClassName="min-h-11"
-          />
-          {commitAll && (
-            <button
-              type="button"
-              title="Review changes across all repos"
-              disabled={actions.sending}
-              onClick={() => { void commitAll.run(); }}
-              className="ml-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-300/25 bg-emerald-400/10 px-3 text-body font-semibold text-emerald-200 transition-colors hover:border-emerald-300/45 hover:bg-emerald-400/20 hover:text-emerald-100 active:bg-emerald-400/30 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none"
-            >
-              <GitCommitHorizontal aria-hidden className="h-4 w-4" />
-              {commitAll.label}
-            </button>
-          )}
-        </>
-      }
+      headerActions={commitAll && (
+        <button
+          type="button"
+          title="Review changes across all repos"
+          disabled={actions.sending}
+          onClick={() => { void commitAll.run(); }}
+          className="ml-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border btn-raised btn-go px-1.5 sm:px-3 text-body font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none"
+        >
+          <GitCommitHorizontal aria-hidden className="hidden h-4 w-4 sm:block" />
+          {commitAll.label}
+        </button>
+      )}
     />
   );
 }

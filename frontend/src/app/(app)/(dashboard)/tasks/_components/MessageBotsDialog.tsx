@@ -144,10 +144,10 @@ export default function MessageBotsDialog({ initialMessage = "", onClose }: { in
       footer={
         state.kind === "done" ? (
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={composeAnother} className="min-h-11 rounded-lg border border-white/10 px-3 py-1.5 text-caption text-white/70 hover:text-white">
+            <button type="button" onClick={composeAnother} className="min-h-11 rounded-lg border btn-raised px-3 py-1.5 text-caption">
               Send another
             </button>
-            <button type="button" onClick={onClose} className="min-h-11 rounded-lg bg-white/10 px-3 py-1.5 text-caption font-medium text-white hover:bg-white/15">
+            <button type="button" onClick={onClose} className="min-h-11 rounded-lg btn-raised btn-edged px-3 py-1.5 text-caption font-medium">
               Done
             </button>
           </div>
@@ -155,7 +155,7 @@ export default function MessageBotsDialog({ initialMessage = "", onClose }: { in
           <>
             {!userId.trim() && <span className="mr-auto text-caption text-amber-300/80">Select a user first.</span>}
             <div className="ml-auto flex items-center gap-2">
-              <button type="button" onClick={onClose} disabled={sending} className="min-h-11 rounded-lg border border-white/10 px-3 py-1.5 text-caption text-white/60 hover:text-white disabled:opacity-40">
+              <button type="button" onClick={onClose} disabled={sending} className="min-h-11 rounded-lg border btn-raised px-3 py-1.5 text-caption disabled:opacity-40">
                 Cancel
               </button>
               <button

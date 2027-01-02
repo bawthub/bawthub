@@ -55,7 +55,7 @@ export default function BotAdminAccess({ refreshPresses }: { refreshPresses: num
   const about = <span>
     <span className="block font-medium text-white/90">Let bots change admin settings</span>
     Voices, preferences, models, skills, jobs, server access, updates, and deleting messages and memory. Any bot can
-    do this for whoever is chatting with it. Approvals, sign-in and saved keys always need a person.
+    do this for an admin; for anyone else it still asks. Approvals, sign-in and saved keys always need a person.
   </span>;
   if (!isAdmin) return <div className="rounded-xl border border-white/10 p-3 text-caption text-white/60">
     {about}

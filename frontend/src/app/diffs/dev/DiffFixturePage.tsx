@@ -6,7 +6,8 @@
  * with synthetic snapshot rows; file bodies come from the real snapshot
  * endpoint, so browser tests route-mock
  * `/api/chat/proxy/v1/turn-changed-files/fx-*` to control latency and count
- * concurrency (unmocked, every section shows its file-local error state).
+ * concurrency (unmocked, every section shows its file-local error state), and
+ * `/api/repos/fx-{hub,llm}/files/*` for the Directory tab.
  *
  * Query: ?files=100 (default) — includes one >4k-changed-line file, duplicate
  * paths across repos and turns, rename, binary, no-content, ignored and scratch.
@@ -61,7 +62,7 @@ export function buildFixtureFiles(count: number): ChangedFileEntry[] {
   set(21, { path: "frontend/src/app/chat/ChatUI.tsx", turn_id: "fx-turn-1", created_at: "2026-09-25T09:30:00Z" });
   set(30, { ignored: true, path: "frontend/src/app/chat/ignored-change.ts" });
   set(31, { additions: null, deletions: null, path: "server/routes/unknown-counts.ts" });
-  return files;
+  return files.map((file) => file.in_repo ? { ...file, commit_evidence: { repo_id: file.repo_key, repo_path: file.path } } : file);
 }
 
 function summarize(turnId: string, files: ChangedFileEntry[]): ConversationChangedFilesSummary {

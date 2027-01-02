@@ -584,7 +584,7 @@ function TimelineEntryContent({
                 e.stopPropagation();
                 run(handleDirective);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 text-caption font-semibold text-sky-300 backdrop-blur-sm transition-all hover:bg-sky-500/30 hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-30"
+              className="inline-flex items-center gap-1.5 rounded-lg border btn-raised btn-info px-3 py-1.5 text-caption font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-30"
             >
               {busy ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -617,7 +617,7 @@ function TimelineEntryContent({
                     e.stopPropagation();
                     run(() => handleDispatch(entry.task!.agentBotId!));
                   }}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/20 px-3 py-2 text-caption font-semibold text-sky-300 backdrop-blur-sm transition-all hover:border-sky-400/50 hover:bg-sky-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 disabled:opacity-30 sm:min-h-0 sm:py-1.5"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised btn-info px-3 py-2 text-caption font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60 disabled:opacity-30 sm:min-h-0 sm:py-1.5"
                 >
                   {busy ? (
                     <Loader2 className="h-3 w-3 animate-spin" />

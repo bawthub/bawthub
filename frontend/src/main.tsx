@@ -16,6 +16,7 @@ import { installPressFeedback } from "./lib/pressFeedback";
 import { installQuietFocus } from "./lib/quietFocus";
 import UserGate from "./app/UserGate";
 import SignInGate from "./app/auth/SignInGate";
+import DeletedAccountGate from "./app/auth/DeletedAccountGate";
 // Code colors; before globals.css, which adjusts them.
 import "highlight.js/styles/github-dark.min.css";
 import "./app/globals.css";
@@ -96,7 +97,7 @@ if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], 
     <QueryClientProvider client={queryClient}>
       {/* No route (and so no data fetch) mounts until a user is known:
           signed in when sessions are on, then UserGate's identity. */}
-      {window.location.pathname === "/playground-picture" ? <Suspense><PlaygroundPicture /></Suspense> : <SignInGate>
+      {window.location.pathname === "/playground-picture" ? <Suspense><PlaygroundPicture /></Suspense> : <DeletedAccountGate><SignInGate>
         <UserGate>
           <AppRouter>
             <NavigationGuards>
@@ -104,7 +105,7 @@ if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], 
             </NavigationGuards>
           </AppRouter>
         </UserGate>
-      </SignInGate>}
+      </SignInGate></DeletedAccountGate>}
       {/* Answers confirmAction() from every page, setup and sign-in included. */}
       <ConfirmHost />
     </QueryClientProvider>

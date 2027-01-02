@@ -11,7 +11,7 @@ import { changeMediaDefault, isLocalMedia, KIND_WORDS, mediaCompany, mediaModels
 import { RetirementLink } from "./MediaModelPicker";
 import { useMediaProviders } from "./useMediaProviders";
 
-const ACTION = "inline-flex min-h-11 w-full items-center gap-2.5 rounded-lg border border-white/10 px-3 text-left text-body text-white/80 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40";
+const ACTION = "inline-flex min-h-11 w-full items-center gap-2.5 rounded-lg border btn-raised px-3 text-left text-body disabled:cursor-not-allowed disabled:opacity-40";
 
 /** One picture or video model: make it the default, rename it or remove it. */
 export function MediaModelOptions({ model, isDefault, onPickDefault, onClose }: {
@@ -78,7 +78,7 @@ export function MediaModelOptions({ model, isDefault, onPickDefault, onClose }: 
             : `Remove ${model.display_name} from your library? ${model.kind === "image" ? "Pictures" : "Videos"} you already made stay in Media.`}</p>
         {local ? null : <button type="button" disabled={isDefault || busy}
           onClick={() => void save(() => mediaModelsApi.remove(model.id), `${model.display_name} removed.`, "Couldn't remove the model")}
-          className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-red-400/30 bg-red-500/10 px-3 text-body text-red-100 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40">
+          className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border btn-raised btn-danger px-3 text-body disabled:cursor-not-allowed disabled:opacity-40">
           <Trash2 className="h-4 w-4" /> Remove model
         </button>}
       </div>

@@ -84,7 +84,7 @@ Choose a 3D avatar and a voice for each bot. The avatar's mouth moves as it spea
 - **Moshi is our speech engine of choice.** Your words appear while you're still talking, about half a second behind you. It also gives your bots their voices, and it all runs on your own NVIDIA GPU. The installer offers it when it finds one with 12 GB of memory free.
 - **No NVIDIA GPU?** Smaller speech models run on your processor instead. Your words appear later, and accuracy is lower.
 - **Clone a voice with Pocket TTS.** Upload a short WAV recording, hear the cloned voice read a line, then give it to any bot. It runs on your processor, and the recording stays on your computer. To turn it on, an admin accepts the model's terms on Hugging Face and adds a free access token.
-- **Use your own character.** Three models come with BawtHub, and you can add your own VRM or GLB files.
+- **Use your own character.** Four models come with BawtHub, and you can add your own VRM or GLB files.
 
 ## One ongoing chat per bot
 

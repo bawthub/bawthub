@@ -213,9 +213,9 @@ export default function TimelineRangePicker({
           : "Loading…"}. Other days are not loaded; counts describe this page, not the entire range.</p>
         <div className="flex gap-2">
           {index?.coverage?.has_more && onEarlier && <button type="button" disabled={loadingPage} onClick={onEarlier}
-            className="min-h-11 rounded px-2 text-cyan-100 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-200">Earlier conversations</button>}
+            className="min-h-11 rounded px-2 focus-visible:outline-2 focus-visible:outline-cyan-200 btn-raised btn-edged">Earlier conversations</button>}
           {page && onNewest && <button type="button" onClick={onNewest}
-            className="min-h-11 rounded px-2 text-cyan-100 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-200">Newest conversations</button>}
+            className="min-h-11 rounded px-2 focus-visible:outline-2 focus-visible:outline-cyan-200 btn-raised btn-edged">Newest conversations</button>}
         </div>
       </div>}
       {(readOnlyHint || migrationHint) && <p role="status" className="mt-2 text-caption text-amber-200">{readOnlyHint || migrationHint}</p>}

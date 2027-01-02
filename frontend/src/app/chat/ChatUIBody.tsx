@@ -75,6 +75,7 @@ import { useTurnActive } from "./turns/useTurnActive";
 import { useDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS } from "@/lib/prefKeys";
 import { CHAT_DEBUG_FORMAT } from "@/app/chat/chatDebug";
+import { useOfferBugReport } from "@/app/bugReports/useBugReport";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 
 export interface ChatUIProps {
@@ -149,6 +150,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   // TASK-709: ChatUI owns the (bot, session) derivation; the hook publishes it
   // for out-of-React SSE handlers and clears the thread's unread badge.
   usePublishDisplayedThread(selectedBot, selectedThread);
+  useOfferBugReport(selectedThread ? null : selectedBot, selectedUser);
   // Anchor-landing curtain + highlight-ring state moved into
   // history/useChatHistory.ts (TASK-193 phase 5) — only the history loaders
   // write them; ChatUI reads them from the hook's return below.

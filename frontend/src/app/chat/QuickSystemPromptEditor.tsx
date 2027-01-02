@@ -307,7 +307,7 @@ export default function QuickSystemPromptEditor({
             <button
               type="button"
               onClick={() => setFullscreen((prev) => !prev)}
-              className="hidden h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white sm:inline-flex"
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border btn-raised transition sm:inline-flex"
               aria-label={fullscreen ? "Exit full screen" : "Enter full screen"}
               aria-pressed={fullscreen}
               title={fullscreen ? "Exit full screen" : "Full screen"}
@@ -318,7 +318,7 @@ export default function QuickSystemPromptEditor({
               type="button"
               onClick={closeEditor}
               disabled={busy}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg border btn-raised transition disabled:cursor-not-allowed disabled:opacity-50"
               aria-label="Close editor"
               title="Close (Esc)"
             >
@@ -423,7 +423,7 @@ export default function QuickSystemPromptEditor({
                     type="button"
                     onClick={() => setRefinedProposal(null)}
                     disabled={busy}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-default)] px-3 py-1.5 text-body text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-lg border btn-raised px-3 py-1.5 text-body transition disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <X className="h-4 w-4" /> Discard
                   </button>
@@ -457,7 +457,7 @@ export default function QuickSystemPromptEditor({
             type="button"
             onClick={closeEditor}
             disabled={busy}
-            className="inline-flex items-center justify-center rounded-lg border border-[var(--border-default)] px-4 py-2 text-body text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center justify-center rounded-lg border btn-raised px-4 py-2 text-body transition disabled:cursor-not-allowed disabled:opacity-50"
           >
             Cancel
           </button>
@@ -468,7 +468,7 @@ export default function QuickSystemPromptEditor({
                 type="button"
                 onClick={() => void (resetFailed && !dirty ? retryReset() : handleSave("reset"))}
                 disabled={resetFailed && !dirty ? busy : !dirty || busy || refinedProposal !== null}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-400/30 bg-amber-500/12 px-4 py-2 text-body text-amber-100 transition hover:bg-amber-500/18 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border btn-raised btn-warn px-4 py-2 text-body transition disabled:cursor-not-allowed disabled:opacity-50"
                 title="Save, then reset this bot's agent session so the new prompt applies immediately."
               >
                 {savingMode === "reset" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}

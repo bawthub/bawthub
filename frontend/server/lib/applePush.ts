@@ -25,7 +25,6 @@ const ID = /^[A-Z0-9]{10}$/;
 const MAX_PAYLOAD = 4096;
 /** The relay takes 3840 base64 characters: the nonce, the text and the tag. */
 const MAX_SEALED_TEXT = 3840 / 4 * 3 - 12 - 16;
-/** The app says this address before anyone turns it on. */
 export const PUSH_RELAY = "https://push.bawthub.com/v1/push";
 /** The only app the relay sends to. */
 export const STORE_APP = "com.bawthub.app";

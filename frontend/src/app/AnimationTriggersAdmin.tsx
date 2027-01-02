@@ -327,7 +327,7 @@ export default function AnimationTriggersAdmin() {
         <button
           type="submit"
           disabled={!newName || creating}
-          className="shrink-0 px-2 py-1 rounded text-caption uppercase tracking-wider text-cyan-300 border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="shrink-0 px-2 py-1 rounded text-caption uppercase tracking-wider btn-raised btn-lead border disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
           {creating ? <Loader2 className="w-3 h-3 animate-spin" /> : "Add"}
         </button>

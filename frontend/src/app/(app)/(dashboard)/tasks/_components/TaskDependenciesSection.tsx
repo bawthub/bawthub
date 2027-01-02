@@ -174,7 +174,7 @@ export default function TaskDependenciesSection({ taskId, dependsOn, dependedOnB
           <button
             type="button"
             onClick={() => { setError(null); setPicking(true); }}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-body text-blue-200 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300/70 btn-raised btn-edged"
           >
             <Plus className="h-4 w-4" aria-hidden /> Add
           </button>

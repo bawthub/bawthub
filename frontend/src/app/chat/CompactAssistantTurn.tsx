@@ -58,7 +58,7 @@ function CompactTurnItem({ item, streaming = false, followed = false, responseSc
     );
   }
 
-  if (item.kind === "agentReport" || item.kind === "compaction") return null;
+  if (item.kind === "agentReport" || item.kind === "compaction" || item.kind === "narration") return null;
 
   return (
     <p className="text-label leading-relaxed text-white/70">

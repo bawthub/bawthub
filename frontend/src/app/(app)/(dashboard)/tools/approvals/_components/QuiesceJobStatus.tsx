@@ -90,7 +90,7 @@ export default function QuiesceJobStatus({ job, now }: { job: OpsJob; now: numbe
               <button
                 type="button"
                 onClick={() => { setResult(null); setConfirming(true); }}
-                className="flex items-center gap-1 rounded-lg border border-red-400/30 px-2 py-0.5 text-caption text-red-300 hover:bg-red-500/10"
+                className="flex items-center gap-1 rounded-lg border btn-raised btn-danger px-2 py-0.5 text-caption"
               >
                 <Ban className="h-3 w-3" /> Cancel job
               </button>

@@ -29,13 +29,13 @@ export function NewBotFooter({ needs, dirty, creating, onStartOver, onClose, onC
         <div className="flex flex-1 items-center justify-end gap-2 @[36rem]:flex-none">
           {asking ? (
             <>
-              <Button variant="ghost" size="lg" autoFocus className="min-h-11" onClick={() => setClearing(false)}>Keep it</Button>
+              <Button variant="secondary" size="lg" autoFocus className="min-h-11" onClick={() => setClearing(false)}>Keep it</Button>
               <Button variant="danger" size="lg" className="min-h-11" onClick={onStartOver}>Clear</Button>
             </>
           ) : (
             <>
-              {dirty && <Button variant="ghost" size="lg" className={quiet} onClick={() => setClearing(true)}>Start over</Button>}
-              <Button variant="ghost" size="lg" className={quiet} onClick={onClose}>Close</Button>
+              {dirty && <Button variant="secondary" size="lg" className={quiet} onClick={() => setClearing(true)}>Start over</Button>}
+              <Button variant="secondary" size="lg" className={quiet} onClick={onClose}>Close</Button>
               <Button variant="primary" size="lg" className="min-h-11 @max-[36rem]:flex-1" onClick={onCreate}>{creating ? "Creating…" : "Create bot"}</Button>
             </>
           )}

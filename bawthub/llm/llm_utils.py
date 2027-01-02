@@ -8,6 +8,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
 import httpx
 
 from bawthub.call_attachments import Taken, with_attachments
+from bawthub.call_lines import WrittenSoFar
 from bawthub.constants import LLM_MODEL
 from bawthub.llm_client import LLMEndpoint, client, sent_trace
 from bawthub.tts.call_turns import mark_call_turn
@@ -391,6 +392,7 @@ class StatelessLLMStream:
         #: Whether the whole request went out. Until then it can't be in chat,
         #: however the attempt ended (refused connect, timeout, cancellation).
         self.request_sent = False
+        self.written = WrittenSoFar()
         #: Called at that moment.
         self.on_sent: Callable[[], None] | None = None
         #: Called once llm-bawt has shown it accepted the message: a receipt or
@@ -875,6 +877,8 @@ class StatelessLLMStream:
                         self.settled = self.replaced = True
                     delta = choices[0].get("delta") or {}
                     content = delta.get("content")
+                    if content:
+                        self.written.add(content)
                     if content and self.own_narrator and self.narrating is None:
                         await self._set_narrating(False)
                     if content and self.own_narrator:

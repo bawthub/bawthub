@@ -57,6 +57,30 @@ test("live completion stamps token usage and bubble display with completion time
   );
 });
 
+for (const order of ["reply first", "completion first"] as const) {
+  test(`a completion flagged with no tool calls marks only its own reply (${order})`, () => {
+    const botId = `test-no-tools-${order}`;
+    useChatStore.setState({ bots: {}, turnCompletions: {} });
+    const store = useChatStore.getState();
+    const reply = { id: "a2", role: "assistant" as const, content: "I checked the logs.", timestamp: 4 };
+    store.setMessages(botId, [
+      { id: "u1", role: "user", content: "hi", timestamp: 1 },
+      { id: "a1", role: "assistant", content: "hello", timestamp: 2 },
+      { id: "u2", role: "user", content: "check the logs", timestamp: 3 },
+      ...(order === "reply first" ? [reply] : []),
+    ]);
+    store.setTurnMessageMapping(botId, "turn-2", "u2");
+    applyTurnCompleteMetadata({
+      _type: "turn_complete", turn_id: "turn-2", bot_id: botId, user_id: "operator",
+      status: "completed", no_tools_recorded: true, ts: 5,
+    });
+    if (order === "completion first") store.upsertMessage(botId, reply);
+
+    const flagged = useChatStore.getState().getBotState(botId).messages.filter((m) => m.noToolsRecorded);
+    assert.deepEqual(flagged.map((m) => m.id), ["a2"]);
+  });
+}
+
 test("assistant-commit cleanup timer does not keep a settled process alive", () => {
   const botId = "test-pending-assistant-timer";
   useChatStore.setState({ bots: {}, turnCompletions: {} });

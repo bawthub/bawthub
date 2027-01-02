@@ -206,7 +206,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
     <DiscardPrompt onDiscard={onClose} onKeep={() => setConfirmDiscard(false)} />
   ) : (<>
     <span className="min-w-0 flex-1 text-caption text-white/55">{plan.invalid && plan.invalid !== "No changes." && dirty ? plan.invalid : dirty ? "Unsaved changes" : ""}</span>
-    <Button size="sm" variant="ghost" disabled={saving} onClick={requestClose}>Cancel</Button>
+    <Button size="sm" variant="secondary" disabled={saving} onClick={requestClose}>Cancel</Button>
     <Button size="sm" variant="primary" loading={saving} disabled={saving || !ready || plan.invalid !== null}
       title={plan.invalid ?? undefined} onClick={() => void save()}>
       {creating ? "Create tag" : "Save"}
@@ -233,7 +233,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
         </Link>
       ) : undefined}>
         {loadError ? (
-          <Notice tone="error" action={<Button size="sm" variant="ghost" onClick={onRetry}>Retry</Button>}>Instructions didn&apos;t load: {asSentence(loadError)} Save is off until they do.</Notice>
+          <Notice tone="error" action={<Button size="sm" variant="secondary" onClick={onRetry}>Retry</Button>}>Instructions didn&apos;t load: {asSentence(loadError)} Save is off until they do.</Notice>
         ) : !ready ? (
           <div className="h-48 animate-pulse rounded-lg border border-white/10 bg-white/[0.03]" aria-label="Loading instructions" />
         ) : (<>

@@ -86,7 +86,7 @@ export default function PageShell({
         <button
           type="button"
           onClick={scrollToBottom}
-          className="fixed bottom-24 right-4 z-30 w-10 h-10 rounded-full bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-all animate-slide-up"
+          className="fixed bottom-24 right-4 z-30 w-10 h-10 rounded-full btn-raised btn-floating border flex items-center justify-center transition-all animate-slide-up"
           title="Scroll to bottom"
           data-floats-over-page=""
         >

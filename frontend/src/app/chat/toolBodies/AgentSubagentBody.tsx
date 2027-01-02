@@ -154,7 +154,7 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
         <button
           type="button"
           onClick={() => setAllChildren(true)}
-          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-caption font-medium text-white/55 transition-colors hover:border-white/15 hover:bg-white/[0.06] hover:text-white/75"
+          className="rounded border btn-raised px-2 py-0.5 text-caption font-medium transition-colors"
         >
           Show {hiddenChildCount} earlier {hiddenChildCount === 1 ? "tool" : "tools"}
         </button>

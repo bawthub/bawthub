@@ -195,6 +195,12 @@ test("the media bridge hands embedded uploads to the viewer, on any host (TASK-3
   assert.ok(out.includes(MEDIA_REQUEST));
 });
 
+test("a full-size picture loads in a page and in a mockup's own frames (TASK-5127)", () => {
+  const full = "/api/chat/uploads/ma_01ABCDEFGHJKMNPQ/full";
+  assert.deepEqual([...withMediaBridge(`<img src="${full}">`).paths], [full]);
+  assert.deepEqual(framedUploads(`<iframe srcdoc="<img src=&quot;${full}&quot;>"></iframe>`), [full]);
+});
+
 test("uploads inside a mockup's own frames are written into them", () => {
   const one = "/api/chat/uploads/ma_01ABCDEFGHJKMNPQ", two = "/api/chat/uploads/ma_01ZZZZZZZZZZZZ/thumb";
   const html = `<img src="${one}"><iframe data-bh-phone="<img alt=&quot;a&quot; src=&quot;${one}&quot;>" `

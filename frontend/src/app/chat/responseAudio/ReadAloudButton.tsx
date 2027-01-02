@@ -7,6 +7,7 @@ import { useContext, useEffect } from "react";
 import { Loader2, Pause, Play, Volume2 } from "lucide-react";
 import { isBawthubLine } from "../messageAuthor";
 import type { Message } from "../messageTypes";
+import { outsideAiAllowed } from "../../nativeShell/outsideAi";
 import { useManualSpeakContext } from "../useManualSpeak";
 import { hasSavedAudio, liveReplyKey, replyPhase } from "./responseAudioInfo";
 import { answerStart, FinalAnswerContext } from "./finalAnswer";
@@ -73,8 +74,12 @@ export function ReadAloudButton({ message, bot }: { message: Message; bot: strin
         else if (!recorded) {
           // A live read uses the text present at the tap.
           const answer = getAnswer?.();
-          if (answer?.bubble) manualSpeak.speak(speakKey, answer.text, { bubble: answer.bubble, word: 0 });
-          else manualSpeak.speak(speakKey, message.content);
+          const speak = () => {
+            if (answer?.bubble) manualSpeak.speak(speakKey, answer.text, { bubble: answer.bubble, word: 0 });
+            else manualSpeak.speak(speakKey, message.content);
+          };
+          // TASK-4766: the voice can be an outside company's, so the iPhone app asks first.
+          if (outsideAiAllowed(speak)) speak();
         } else if (!readRefusedForCall()) {
           if (speakingId || loadingId) manualSpeak.stop();
           const answer = getAnswer?.();

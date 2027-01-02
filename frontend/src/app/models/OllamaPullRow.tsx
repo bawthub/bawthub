@@ -8,8 +8,8 @@ import { removeOllamaPull, startOllamaPull, type OllamaPull } from "./ollamaPull
 import { formatDownloadBytes } from "@/lib/format";
 
 const actionClass = "inline-flex min-h-11 shrink-0 items-center rounded-lg px-2 text-caption focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";
-const quietClass = `${actionClass} text-white/70 enabled:hover:bg-white/[0.05]`;
-const mainClass = `${actionClass} font-medium text-cyan-200 enabled:hover:bg-cyan-400/10`;
+const quietClass = `${actionClass} btn-raised btn-edged`;
+const mainClass = `${actionClass} font-medium btn-raised btn-edged btn-info`;
 
 function statusText(pull: OllamaPull): string {
   if (pull.state === "failed") return pull.error ?? "The download failed.";

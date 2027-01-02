@@ -94,7 +94,7 @@ export default function DecisionActionButton({
         disabled={(!targetBotId && action.startsWith("commit-")) || !userId.trim() || state === "sending" || state === "sent"}
         title={!userId.trim() ? "Select a user first" : !targetBotId && action.startsWith("commit-") ? "No originating bot is available" : label}
         aria-label={compact ? `${statusLabel} · ${group.title}` : undefined}
-        className={`relative flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-caption font-semibold text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${compact ? "min-h-11 min-w-11" : "min-h-9 border border-white/[0.08] bg-white/[0.04]"}`}
+        className={`relative flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-caption font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${compact ? "min-h-11 min-w-11" : "min-h-9 border btn-raised"}`}
       >
         {state === "sending" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : action.startsWith("commit-") ? <GitCommitHorizontal className="h-3.5 w-3.5" /> : <Bot className="h-3.5 w-3.5" />}
         {compact ? compactLabel : statusLabel}

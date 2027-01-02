@@ -76,7 +76,7 @@ export function ToolPicker({ target, title, tally, footer, picked, locked, full,
 
   const retry = (
     <button type="button" disabled={catalog.isFetching} onClick={() => void catalog.refetch()}
-      className={`inline-flex min-h-11 items-center gap-1.5 rounded-md border border-amber-300/30 px-3 text-caption font-medium text-amber-100 hover:bg-amber-300/10 disabled:opacity-60 ${FOCUS}`}>
+      className={`inline-flex min-h-11 items-center gap-1.5 rounded-md border btn-raised btn-warn px-3 text-caption font-medium disabled:opacity-60 ${FOCUS}`}>
       <RotateCcw className={`h-3.5 w-3.5 ${catalog.isFetching ? "animate-spin" : ""}`} aria-hidden />{catalog.isFetching ? "Trying…" : "Try again"}
     </button>
   );

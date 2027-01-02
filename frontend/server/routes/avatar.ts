@@ -1,7 +1,9 @@
 /** Avatar settings, bone maps, presets, animations, models and model photos. */
+import { AvatarFileError, AvatarTooLargeError, MAX_AVATAR_BYTES } from "@/lib/avatarFileCheck";
 import { parseSettingsChange } from "@/lib/avatarSettings";
 import { parseBoneMappingChange } from "@/lib/boneMappingChange";
 import { saveAvatarSettings, saveBoneMapping } from "../lib/avatarSettingsStore";
+import { addPickedAvatar } from "../lib/avatarUpload";
 import { avatarModelsDir, avatarPhotosDir, listAvatarModels, modelPathToPhotoName, readAvatarNames, writeAvatarNames } from "../lib/avatarAssets";
 import { Hono } from "hono";
 import fs from "node:fs";
@@ -198,6 +200,21 @@ avatarRoutes.get("/api/avatar/models", (c) => {
   } catch (err) {
     console.error("GET /api/avatar/models error:", err);
     return c.json([], 500);
+  }
+});
+
+/** Adds the file in the request body, named by `filename`. Choosing it for a bot is a separate step. */
+avatarRoutes.post("/api/avatar/models", async (c) => {
+  const filename = c.req.query("filename")?.trim();
+  if (!filename) return c.json({ error: "filename is required" }, 400);
+  if (!c.req.raw.body) return c.json({ error: "That file is empty." }, 400);
+  try {
+    if (Number(c.req.header("content-length")) > MAX_AVATAR_BYTES) throw new AvatarTooLargeError();
+    return c.json(await addPickedAvatar(c.req.raw.body, filename));
+  } catch (err) {
+    if (err instanceof AvatarFileError) return c.json({ error: err.message }, err instanceof AvatarTooLargeError ? 413 : 400);
+    console.error("POST /api/avatar/models error:", err);
+    return c.json({ error: "Couldn't save that avatar. Try again." }, 500);
   }
 });
 

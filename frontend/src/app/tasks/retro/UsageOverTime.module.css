@@ -16,13 +16,65 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.graph h2>span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .graph h2 small {
   font-weight: 400;
 }
 
+/* Back from one bot to all of them */
+.graph .clear {
+  flex-shrink: 0;
+  min-height: 36px;
+  margin-right: auto;
+  padding: 0 11px;
+  border: 1px solid #89caf266;
+  border-radius: 16px;
+  background: #2496ed2b;
+  font-size: var(--text-label);
+  color: #d9f1ff;
+}
+
+/* The chosen point's kinds of token, which are also the bars' colors */
+.graph .parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin-bottom: 14px;
+  font-size: var(--text-label);
+  color: #c4d3e9;
+}
+
+.graph .parts div {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.graph .parts i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+
+.graph .parts dd {
+  min-width: 46px;
+  font-weight: 600;
+  color: #f3f7ff;
+}
+
 .graph .toggle {
+  flex-shrink: 0;
   min-width: 52px;
   margin-right: -5px;
   padding: 0 6px;
@@ -41,7 +93,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 4px 12px;
-  margin: 1px 0 14px;
+  margin: 1px 0 6px;
   font-size: var(--text-label);
   color: #d4e2f7;
 }
@@ -54,7 +106,7 @@
 
 .graph .plot {
   position: relative;
-  height: clamp(116px,16cqw,176px);
+  height: var(--plot-height,clamp(116px,16cqw,176px));
   margin: 8px 0 26px 46px;
   cursor: crosshair;
   touch-action: pan-y;
@@ -105,7 +157,7 @@
   width: min(68%,46px);
   min-height: 1px;
   border-radius: 4px 4px 0 0;
-  background: #30a5e4;
+  background: var(--parts);
 }
 
 .graph .hours .bin i {
@@ -118,8 +170,7 @@
 }
 
 .graph .bin[data-on] i {
-  background-color: #85dfff;
-  box-shadow: 0 0 0 1px #bcefff66 inset;
+  box-shadow: 0 0 0 1.5px #e6f8ff;
 }
 
 .graph .bin[data-on]:after {
@@ -133,7 +184,15 @@
 }
 
 .graph .bin[data-partial] i {
-  background-image: repeating-linear-gradient(135deg,transparent 0 4px,#09183070 4px 6px);
+  background: repeating-linear-gradient(135deg,transparent 0 4px,#09183070 4px 6px),var(--parts);
+}
+
+.graph .empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  color: var(--dim);
 }
 
 .graph .bin span {
@@ -163,14 +222,24 @@
   color: var(--dim);
 }
 
-.graph .tip span:before {
+.graph .tip .running:before {
   content: '';
   display: inline-block;
   width: 9px;
   height: 9px;
   margin-right: 5px;
   border-radius: 2px;
-  background: repeating-linear-gradient(135deg,#30a5e4 0 3px,#213c60 3px 5px);
+  background: repeating-linear-gradient(135deg,#9fc4de 0 3px,#213c60 3px 5px);
+}
+
+/* Where the graph stays in view while rows scroll under it, its place says how much room it may take */
+.graph .figures {
+  overflow: auto;
+  max-height: var(--figures-height,none);
+}
+
+.graph .tip>span:first-child {
+  display: var(--tip-display,inline);
 }
 
 .graph table {
@@ -180,12 +249,13 @@
 }
 
 .graph :is(th,td) {
-  padding: 8px 0;
+  padding: 8px 0 8px 8px;
   border-top: 1px solid #ffffff1f;
   text-align: right;
 }
 
 .graph :is(th,td):first-child {
+  padding-left: 0;
   text-align: left;
 }
 
@@ -198,12 +268,12 @@
   background: #2496ed20;
 }
 
-@container trend (min-width:720px) {
+@container trend (min-width:820px) {
   .graph .read {
     justify-content: flex-end;
     gap: 20px;
     width: max-content;
-    margin: -37px 85px 23px auto;
+    margin: -37px 85px 12px auto;
   }
 }
 
@@ -211,8 +281,22 @@
   .graph h2 small,.graph .bin .extra {
     display: none;
   }
-  .graph .read {
-    margin-bottom: 16px;
+  .graph .parts {
+    display: grid;
+    grid-template-columns: repeat(4,minmax(0,1fr));
+    gap: 6px;
+    font-size: var(--text-caption);
+  }
+  .graph .parts div {
+    display: block;
+  }
+  .graph .parts i {
+    width: 7px;
+    height: 7px;
+    margin-right: 4px;
+  }
+  .graph table {
+    font-size: var(--text-caption);
   }
   .graph .read strong {
     font-size: var(--text-label);

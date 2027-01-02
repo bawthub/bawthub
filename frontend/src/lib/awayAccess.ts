@@ -59,6 +59,7 @@ export interface AwayView extends AwayShared {
 
 export const AWAY_API = "/api/system/away";
 export const AWAY_ANCHOR = "away-from-home";
+export const AWAY_GUIDE = "https://github.com/bawthub/bawthub/blob/main/docs/USER_GUIDE.md#away-from-home";
 export const AWAY_PAGE = `/settings/phone-app#${AWAY_ANCHOR}`;
 
 export function parseAwayShared(raw: unknown): AwayShared | null {

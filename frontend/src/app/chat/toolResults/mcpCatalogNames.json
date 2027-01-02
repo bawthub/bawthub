@@ -17,6 +17,7 @@
     "bots_profile_patch",
     "bots_send_message",
     "browser_check_session",
+    "bug_report",
     "call_action",
     "call_settings",
     "call_switch",

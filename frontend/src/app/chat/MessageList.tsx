@@ -51,6 +51,7 @@ import { InFlightBubble } from "./InFlightBubble";
 import { ManualSpeakProvider } from "./useManualSpeak";
 import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { DeferredToolCards } from "./deferredToolCards";
+import { BrowseSessionsProvider } from "./browse/BrowseSessionsProvider";
 import type { Message, MessageAttachment } from "./useChatStore";
 import { useInFlightMessages } from "./turns/useInFlightMessages";
 import { QueuedTail } from "./QueuedTail";
@@ -179,6 +180,7 @@ const MessageItem = React.memo(({
         reasoningSegments={message.reasoningSegments}
         calls={interleaveCalls ?? EMPTY_CALLS}
         streaming={streamState.isStreaming}
+        noToolsRecorded={message.noToolsRecorded}
         botId={selectedBot}
         author={author}
         isSelf={isSelf}
@@ -476,7 +478,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // now isn't held: it keeps its row instead of leaving the list and returning.
   const { messages: unheld, heldTail, waiting, startedFromQueueId } = useHeldRows(timelineMessages, selectedBot, inFlightUserMessageIds, startingTurns);
 
-  // TASK-4696: Narrator's words sit under the reply they tell, saved or still being said.
+  // TASK-4696: Narrator's words sit in the reply they tell, saved or still being said.
   const { messages, lines: narration, hosts: narrationHosts, narrating, afterCaller } = useNarration(
     selectedBot, selectedUser, { all: rawMessages, rows: unheld, inFlight: inFlightUserMessageIds, hasMoreNewer });
 
@@ -711,6 +713,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // this list by its first element.
   return (
     <ToolCardExpansionMemory><DeferredToolCards scrollerRef={scrollContainerRef}><ManualSpeakProvider selectedBot={selectedBot}><WaitingMessagesContext.Provider value={waiting}>
+    <BrowseSessionsProvider messages={messages} rowMessages={rowMessages} activity={activityForMessage} inFlight={inFlightUserMessageIds} scrollerRef={scrollContainerRef} virtualizer={virtualizer}>
     <div
       ref={scrollContainerRef}
       tabIndex={0} aria-label="Conversation messages" data-composer-enter-background
@@ -795,7 +798,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                   void loadOlderMessages();
                 }}
                 disabled={isLoadingOlder}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-caption text-white/80 transition-colors hover:border-cyan-200/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-lg border btn-raised px-3 py-2 text-caption transition-colors disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isLoadingOlder ? "Loading older messages..." : "Load older messages"}
               </button>
@@ -1043,7 +1046,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
               palette={livePresentation.palette} isOutgoing={livePresentation.isOutgoing} />
           )}
           {/* With the transcript's own gap this is the 22px between rows. */}
-          {afterCaller && <div className="pt-3.5 wide-chat:pt-2.5"><NarratorRow lines={[afterCaller]} author={selectedBotAuthor} /></div>}
+          {afterCaller.length > 0 && <div className="pt-3.5 wide-chat:pt-2.5"><NarratorRow lines={afterCaller} author={selectedBotAuthor} /></div>}
           {/* TASK-3660: sends held for the next turn, below the running turn. */}
           {heldTail.length > 0 && (
             <QueuedTail key={selectedBot} messages={heldTail} belowReply={!editorShown} spaced={messages.length > 0}
@@ -1084,7 +1087,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
         </div>
       </div>
     </div>
-    </WaitingMessagesContext.Provider><ReplyReader scope={scrollContainerRef} bot={selectedBot} /></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
+    </BrowseSessionsProvider></WaitingMessagesContext.Provider><ReplyReader scope={scrollContainerRef} bot={selectedBot} /></ManualSpeakProvider></DeferredToolCards></ToolCardExpansionMemory>
   );
 }
 

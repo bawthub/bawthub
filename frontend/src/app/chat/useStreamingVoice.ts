@@ -30,6 +30,8 @@ import { isSoundBlocked } from "../useRealtimeAudioOutput";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "@/lib/useAppStore";
 import { contextStopped, nativeSpeechAvailable } from "../nativeShell/nativeSpeech";
+import { inNativeShell } from "@/lib/nativeShell";
+import { outsideAiOpenNow, useOutsideAiOpen } from "../nativeShell/outsideAi";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { notify } from "@/lib/notifications/notify";
 import { PlaybackCheck } from "./voice/playbackAudible";
@@ -116,8 +118,10 @@ export function useStreamingVoice({
   // the call's bot only (TASK-2964), and other bots' turns are skipped by the
   // queue.
   const inCallHere = isInCall && !!botId && voiceCall.callBot === botId;
+  // TASK-4766: the voice can be an outside company's. The iPhone app speaks no reply before that is allowed.
+  const outsideAiOpen = useOutsideAiOpen();
   // TASK-3794: a call running in another window on this computer is heard there only.
-  const active = enabled && (isInCall ? inCallHere && voiceCall.callIsHere : true);
+  const active = enabled && outsideAiOpen && (isInCall ? inCallHere && voiceCall.callIsHere : true);
   const instanceId = useId();
   // App-shell-scoped output pipeline (TASK-454a): shared across chat + avatar so
   // one AudioContext/worklet/decoder survives navigation between modes. NOTE:
@@ -481,8 +485,24 @@ export function useStreamingVoice({
     activeChatVoiceLeases.get(botId)?.close();
     activeChatVoiceLeases.set(botId, lease);
 
+    const retry = () => {
+      const delay = reconnectDelayMs(reconnectAttemptRef.current++);
+      clearReconnect();
+      if (!cancelled) reconnectTimerRef.current = setTimeout(connect, delay);
+      return delay;
+    };
+    // TASK-4766: the server looks the voice up again on every connect, so the iPhone
+    // app reads what is allowed right before each one. The open socket keeps its voice.
     const connect = () => {
       if (cancelled) return;
+      if (!inNativeShell()) return dial();
+      void outsideAiOpenNow().then((open) => {
+        if (cancelled) return;
+        if (open) dial();
+        else retry();
+      });
+    };
+    const dial = () => {
       closeWs();
       // TASK-3276: the socket also reports this page's sends and input, so
       // one device reads each reply aloud.
@@ -494,14 +514,12 @@ export function useStreamingVoice({
       ws.onmessage = (event: MessageEvent<string>) => { if (wsRef.current === ws) onFrame(event.data); };
       ws.onclose = (ev: CloseEvent) => {
         if (wsRef.current === ws) {
-          const delay = reconnectDelayMs(reconnectAttemptRef.current++);
+          // Any close reconnects while listening (TASK-3479), backoff resets on "ready".
+          const delay = retry();
           console.info(`[streaming-voice] listener closed code=${ev.code} ${closeReasonRef.current ?? ev.reason}; retry in ${delay}ms`);
           closeReasonRef.current = wsRef.current = wsKeyRef.current = null;
           unregisterSocket(instanceId);
           turnActiveRef.current = false; setTurnActive(false);
-          // Any close reconnects while listening (TASK-3479), backoff resets on "ready".
-          clearReconnect();
-          if (!cancelled && active) reconnectTimerRef.current = setTimeout(connect, delay);
         }
       };
       ws.onerror = () => {

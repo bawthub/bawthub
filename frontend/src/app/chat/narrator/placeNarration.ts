@@ -6,7 +6,7 @@ import { isLiveVoiceLine } from "./narratorLine";
 export interface PlacedNarration {
   /** The transcript without the lines that sit in a reply. */
   messages: Message[];
-  /** What Narrator said, by the message whose bubble shows it: the reply, the
+  /** What Narrator said, by the message whose row shows it: the reply, the
    *  prompt whose reply is still being written, or its own first line. */
   lines: ReadonlyMap<string, Message[]>;
   /** Where each line that has no row of its own is shown. */
@@ -15,8 +15,8 @@ export interface PlacedNarration {
 
 const isNarrators = (message: Message) => message.role === "assistant" && isLiveVoiceLine(message.id);
 
-/** TASK-4696: everything Narrator says about one reply is one bubble, under it. A
- *  line names the prompt of the reply it tells (TASK-4742); one that names none goes
+/** TASK-4696: everything Narrator says about one reply goes in it, between its
+ *  steps (narrationParts.ts). A line names the prompt of the reply it tells (TASK-4742); one that names none goes
  *  with the user's last message. Words that go with no reply keep a row. */
 export function placeNarration(
   messages: Message[],
@@ -26,11 +26,11 @@ export function placeNarration(
     /** Prompts whose reply is being written. */
     inFlight: ReadonlySet<string>;
     viewer: string;
-    /** The line being said, before the chat has it. */
-    live: Message | null;
+    /** The lines said, and the one being said, that the chat doesn't have yet. */
+    live: readonly Message[];
   },
 ): PlacedNarration {
-  const all = live ? [...messages, live] : messages;
+  const all = live.length ? [...messages, ...live] : messages;
   if (!all.some(isNarrators)) return { messages, lines: NONE, hosts: NO_HOSTS };
 
   const rest = all.filter((message) => !isNarrators(message));

@@ -16,9 +16,11 @@ Then it checks, from this host through the published HTTPS port:
 
 - the certificate is issued and installed, and https-edge serves the stub
   with a chain that verifies against Pebble's root for the tenant name;
-- restarting https-acme keeps the valid certificate (no reissue);
-- a forced renewal installs a new certificate and Traefik serves it without
-  a restart (the reload command rewrites its watched config);
+- an installation with P-256 keys (made before TASK-5097), once restarted with
+  the current script, keeps its valid certificate (no reissue) while its
+  account moves to a P-384 key;
+- a forced renewal then installs a new certificate with a P-384 key and Traefik
+  serves it without a restart (the reload command rewrites its watched config);
 - no DNS credential value appears in either service's logs;
 - after a name change whose issuance fails, https-acme is not healthy and
   https-edge no longer serves the old name's certificate; once the new name
@@ -91,7 +93,7 @@ class Check:
         self.results: list[dict] = []
 
     # ── plumbing ─────────────────────────────────────────────────────────
-    def write_fixtures(self) -> None:
+    def write_fixtures(self, acme_args: str = "") -> None:
         hook = self.tmp / "dns_challtest.sh"
         hook.write_text(HOOK)
         hook.chmod(0o644)
@@ -113,7 +115,7 @@ services:
     depends_on: [challtest]
   https-acme:
     environment:
-      - HTTPS_ACME_ARGS=--insecure --dnssleep 1
+      - HTTPS_ACME_ARGS=--insecure --dnssleep 1{acme_args}
     volumes: ["{hook}:/acmebin/dnsapi/dns_challtest.sh:ro"]
     depends_on: [pebble]
 """)
@@ -213,9 +215,26 @@ services:
             time.sleep(1)
         raise AssertionError(f"HTTPS fetch did not succeed: {last}")
 
+    def key_curves(self, domain: str) -> tuple[str, str]:
+        """(certificate, account) curves, read where https-acme keeps them."""
+        out = self.compose(
+            "exec",
+            "-T",
+            "https-acme",
+            "sh",
+            "-c",
+            f"openssl x509 -in /edge/certs/{domain}/fullchain.pem -noout -text | grep 'ASN1 OID';"
+            " openssl ec -in /acme.sh/ca/pebble*/dir/account.key -noout -text 2>/dev/null | grep 'ASN1 OID'",
+        ).stdout.split()
+        return out[2], out[5]
+
     # ── scenario ─────────────────────────────────────────────────────────
     def run(self) -> None:
-        self.write_fixtures()
+        # Start the way installations did before TASK-5097. The "0" also leaves a
+        # P-256 key made in advance, which the switch must not use.
+        self.write_fixtures(
+            " --keylength ec-256 --accountkeylength ec-256 --always-force-new-domain-key 0"
+        )
         up = self.compose(
             "up", "-d", "--wait", "--wait-timeout", "240", check=False, timeout=360
         )
@@ -247,7 +266,11 @@ services:
             f"serial {serial}; body {body!r}",
         )
 
-        self.compose("restart", "https-acme")
+        curves = self.key_curves(DOMAIN)
+        self.record(
+            "starts with P-256 keys", curves == ("prime256v1",) * 2, str(curves)
+        )
+        self.write_fixtures()
         self.compose(
             "up", "-d", "--wait", "--wait-timeout", "120", "https-acme", timeout=180
         )
@@ -257,6 +280,12 @@ services:
             "restart keeps the valid certificate (no reissue)",
             again == serial and "Skipping" in logs,
             f"serial {again}",
+        )
+        curves = self.key_curves(DOMAIN)
+        self.record(
+            "the account moved to P-384, the certificate waits for its renewal",
+            curves == ("prime256v1", "secp384r1"),
+            str(curves),
         )
 
         renew = self.compose(
@@ -286,6 +315,12 @@ services:
             "Traefik serves the renewed certificate without a restart",
             renewed != serial,
             f"{serial} -> {renewed}",
+        )
+        curves = self.key_curves(DOMAIN)
+        self.record(
+            "the renewed certificate has a P-384 key",
+            curves == ("secp384r1",) * 2,
+            str(curves),
         )
 
         logs = self.compose("logs", "--no-color", "https-acme", "https-edge").stdout
@@ -327,6 +362,12 @@ services:
             timeout=240,
         )
         body, _ = self.wait_fetch(root, name=NEW_DOMAIN)
+        curves = self.key_curves(NEW_DOMAIN)
+        self.record(
+            "a new certificate has a P-384 key",
+            curves == ("secp384r1",) * 2,
+            str(curves),
+        )
         listed = self.compose(
             "exec", "-T", "https-acme", "acme.sh", "--list", "--listraw"
         ).stdout

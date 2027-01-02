@@ -44,7 +44,10 @@ export interface FirstBotInput {
   slug: string;
   name: string;
   description?: string;
+  /** Empty for a companion, whose prompt the server writes. */
   systemPrompt: string;
+  /** Someone to talk to, as the person described them. */
+  companion?: { about: string };
   avatar?: string;
   color?: string;
   /** What the first bot on a new install watches for the user. */
@@ -276,7 +279,7 @@ export async function createFirstBot(input: FirstBotInput, fetcher: typeof fetch
   if (!Number.isInteger(input.endpointId) || (input.endpointId ?? 0) <= 0) {
     throw new Error("Pick a model for the agent");
   }
-  if (!input.systemPrompt.trim()) throw new Error("System prompt is required");
+  if (!input.companion && !input.systemPrompt.trim()) throw new Error("System prompt is required");
 
   const response = await fetcher("/api/chat/proxy/v1/setup/first-bot", {
     method: "POST",
@@ -286,7 +289,7 @@ export async function createFirstBot(input: FirstBotInput, fetcher: typeof fetch
       slug,
       name: input.name.trim(),
       description: input.description?.trim() ?? "",
-      system_prompt: input.systemPrompt,
+      ...(input.companion ? { companion: input.companion } : { system_prompt: input.systemPrompt }),
       ...(input.avatar?.trim() ? { avatar: input.avatar.trim() } : {}),
       ...(input.color?.trim() ? { color: input.color.trim() } : {}),
       ...(input.firstJob ? { first_job: input.firstJob } : {}),
@@ -388,13 +391,15 @@ async function savedBotProfile(slug: string, fetcher: typeof fetch): Promise<Rec
 
 /** Compares the fields `createFirstBot` writes, normalized the same way. */
 function savedBotMatches(saved: Record<string, unknown>, input: FirstBotInput): boolean {
+  // The server picks a companion's route and writes the prompt around what the person said.
+  const sameBot = input.companion ? String(saved.system_prompt ?? "").includes(input.companion.about)
+    : saved.endpoint_id === input.endpointId && saved.system_prompt === input.systemPrompt;
   return (
-    saved.endpoint_id === input.endpointId &&
+    sameBot &&
     saved.name === input.name.trim() &&
     (saved.description ?? "") === (input.description?.trim() ?? "") &&
     (!input.avatar?.trim() || saved.avatar === input.avatar.trim()) &&
-    (!input.color?.trim() || saved.color === input.color.trim()) &&
-    saved.system_prompt === input.systemPrompt
+    (!input.color?.trim() || saved.color === input.color.trim())
   );
 }
 

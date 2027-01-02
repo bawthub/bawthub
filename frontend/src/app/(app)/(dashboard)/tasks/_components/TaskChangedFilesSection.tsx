@@ -73,6 +73,7 @@ export default function TaskChangedFilesSection({ taskRef }: { taskRef: string }
       />
       {open && (
         <DiffDocumentModal
+          repoFilter
           entries={open.entries}
           title={open.title}
           initialId={open.initialId}

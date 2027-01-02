@@ -20,7 +20,7 @@ export function sourceSummary(list: Pick<SkillSource, "kind">[]): string {
   const parts = [git && plural(git, "Git source"), releases && plural(releases, "release source")].filter(Boolean);
   return parts.length ? parts.join(" · ") : "No sources";
 }
-const BUTTON = "min-h-9 rounded-lg border border-white/10 px-3 text-label text-white/80 hover:bg-white/[0.06] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70";
+const BUTTON = "min-h-9 rounded-lg border btn-raised px-3 text-label disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70";
 const INPUT = "min-h-9 w-full rounded-lg border border-white/10 bg-black/20 px-3 text-body text-white placeholder:text-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70";
 
 /** Added/changed/removed skill names from a check, update or rollback. */
@@ -81,7 +81,7 @@ function SourceRow({ source, readOnly, writes }: { source: SkillSource; readOnly
             </button>
           )}
           {!source.builtin && (
-            <button type="button" className={clsx(BUTTON, "text-rose-200/85")} disabled={busy}
+            <button type="button" className={clsx(BUTTON, "btn-danger")} disabled={busy}
               onClick={async () => {
                 if (!(await confirmAction({
                   title: `Remove ${source.label} from the skill store?`,

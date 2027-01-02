@@ -80,7 +80,7 @@ export default function EffectiveConfigDrawer({ slug, open, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-white/10 bg-white/5 p-1 text-white/55 hover:bg-white/10"
+            className="rounded-md border btn-raised p-1"
           >
             <X className="h-4 w-4" />
           </button>

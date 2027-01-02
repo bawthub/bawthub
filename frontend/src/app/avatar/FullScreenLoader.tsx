@@ -38,7 +38,7 @@ export default function FullScreenLoader({
             <button
               type="button"
               onClick={onRetry}
-              className="min-h-11 rounded-md border border-cyan-400/40 px-4 text-body text-cyan-200 hover:bg-cyan-400/10"
+              className="min-h-11 rounded-md border btn-raised btn-lead px-4 text-body"
             >
               Try again
             </button>

@@ -14,6 +14,7 @@ import { pathInside } from "./repoFileBoundary";
 import { toHostPath } from "./repoGit";
 
 const LIMITS = { timeout: 10_000, maxBuffer: 1024 * 1024 };
+const LIST_LIMITS = { timeout: 10_000, maxBuffer: 32 * 1024 * 1024 };
 
 /** The closest folder above `file`, within `root`, that is a Git checkout. */
 async function checkoutOf(root: string, file: string): Promise<string | null> {
@@ -24,14 +25,28 @@ async function checkoutOf(root: string, file: string): Promise<string | null> {
   return null;
 }
 
+/** Where to run Git for a checkout: a linked one is registered under its host path, not its /repos one. */
+async function gitFolder(checkout: string): Promise<string> {
+  const host = await toHostPath(checkout);
+  return host && checkoutArgs(host).length ? host : checkout;
+}
+
+/** Every file on disk in a checkout that Git tracks or would add; ignored files are left out. */
+export async function listCheckoutFiles(checkout: string): Promise<string[]> {
+  const cwd = await gitFolder(checkout);
+  const list = async (...flags: string[]) =>
+    (await readGit(cwd, ["ls-files", "-z", ...flags], LIST_LIMITS)).toString("utf8").split("\0").filter(Boolean);
+  const [files, deleted] = await Promise.all([list("--cached", "--others", "--exclude-standard"), list("--deleted")]);
+  const gone = new Set(deleted);
+  return [...new Set(files)].filter((file) => !gone.has(file));
+}
+
 /** Whether Git tracks this file. `real` has no symlinks left; anything unclear is a no. */
 async function isTracked(root: string, real: string): Promise<boolean> {
   const checkout = await checkoutOf(root, real);
   if (!checkout) return false;
   const file = path.relative(checkout, real);
-  // A linked checkout is registered under its host path, not its /repos one.
-  const host = await toHostPath(checkout);
-  const cwd = host && checkoutArgs(host).length ? host : checkout;
+  const cwd = await gitFolder(checkout);
   try {
     const listed = await readGit(cwd, ["ls-files", "-z", "--", file], LIMITS);
     return listed.toString("utf8").split("\0").includes(file);

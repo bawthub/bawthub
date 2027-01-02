@@ -139,5 +139,5 @@ export function Pairs({ title, rows }: { title?: string; rows: readonly Pair[] }
   );
 }
 
-export const dialogButton = "min-h-11 rounded-lg border border-white/15 px-4 text-body font-medium text-white/85 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";
-export const dialogAccentButton = "min-h-11 rounded-lg border border-cyan-300/30 bg-cyan-500/20 px-4 text-body font-medium text-cyan-100 transition-colors hover:bg-cyan-500/30 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";
+export const dialogButton = "min-h-11 rounded-lg border btn-raised px-4 text-body font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";
+export const dialogAccentButton = "min-h-11 rounded-lg border btn-raised btn-lead px-4 text-body font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";

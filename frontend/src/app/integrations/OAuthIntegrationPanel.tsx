@@ -5,7 +5,7 @@ import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { CALLBACK_BASE, integrationsApi, type IntegrationDescriptor } from "./api";
 
-const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-cyan-300/25 bg-cyan-300/10 px-4 text-body font-medium text-cyan-100 hover:bg-cyan-300/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40";
+const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border btn-raised btn-lead px-4 text-body font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-40";
 const input = "min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-white/5 px-3 text-reading text-white/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 
 /** Browser-OAuth integrations (YouTube; Keep's retained path, though Keep itself uses Workspace delegation). */

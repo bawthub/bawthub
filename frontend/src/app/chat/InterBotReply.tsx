@@ -17,7 +17,7 @@ import type { ToolActivityCall } from "./activity/agentActivity";
 import { onAppEvent } from "@/lib/appEvents";
 import { busyClick } from "@/lib/pressFeedback";
 
-const ACTION = "inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-caption font-medium text-sky-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-sky-300";
+const ACTION = "inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-caption font-medium btn-raised btn-edged focus-visible:outline-2 focus-visible:outline-sky-300";
 
 /** Show a verified answer only when the persisted waited tool call returned it.
  * Async receipts never grow a retroactive reply inside the sender's tool card. */

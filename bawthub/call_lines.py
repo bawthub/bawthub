@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import uuid
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from logging import getLogger
 from typing import Any
 
 from bawthub.connections import service_headers
+from bawthub.heard_cut import HeardTracker
 from bawthub.llm_client import FAILURES, request_json
 
 logger = getLogger(__name__)
@@ -18,6 +21,7 @@ logger = getLogger(__name__)
 SAVE_AGAIN_SEC = 1.0
 # A line of Narrator's takes about a second; past this the text is read as written.
 RETELL_SEC = 6.0
+_SENTENCE_END = re.compile(r"[.!?…。！？؟।][\"'”’」』)\]]*$")
 
 
 def line_scope(
@@ -31,19 +35,107 @@ def line_scope(
     }
 
 
+class WrittenSoFar:
+    """How much of a reply there was at any moment, in the chat's own (UTF-16) count."""
+
+    def __init__(self) -> None:
+        self._times: list[float] = []
+        self._lengths: list[int] = []
+
+    def add(self, text: str) -> None:
+        before = self._lengths[-1] if self._lengths else 0
+        self._times.append(time.time())
+        self._lengths.append(before + len(text.encode("utf-16-le")) // 2)
+
+    def by(self, moment: float) -> int:
+        n = bisect_right(self._times, moment)
+        return self._lengths[n - 1] if n else 0
+
+
+@dataclass(eq=False)
+class ToldLine:
+    """One sentence of a short version: a line of its own in the chat."""
+
+    began: float  # when it is heard
+    start: int  # its place in what the call says
+    end: int
+    # The prefix sets it apart from what OpenAI Narrator says; ids are 36 at most.
+    id: str = field(default_factory=lambda: f"lv-own-{uuid.uuid4().hex[:28]}")
+    whole: bool = False
+    saved: bool = False
+
+
 @dataclass(eq=False)
 class ToldReply:
     """The short version of one reply, said aloud in the bot's own voice (TASK-4751).
 
-    All of it is one line in the chat, by ``tells``: the message the reply answers.
+    Each sentence is a line in the chat, so the chat can show it where in the bot's
+    work it was said (TASK-4865). ``tells`` is the message the reply answers.
     """
 
     tells: str
     scope: dict[str, Any]
-    # The prefix sets it apart from what OpenAI Narrator says; ids are 36 at most.
-    id: str = field(default_factory=lambda: f"lv-own-{uuid.uuid4().hex[:28]}")
-    began: float = field(default_factory=time.time)
-    saved: bool = False
+    written: WrittenSoFar | None = None
+    lines: list[ToldLine] = field(default_factory=list)
+    over: bool = False
+
+    def add_word(self, word: str, heard: HeardTracker, began: float) -> ToldLine:
+        """The line this word, the last one timed, is part of."""
+        line = self.lines[-1] if self.lines else None
+        if line is None or line.whole:
+            start = line.end if line else heard.told_from or 0
+            line = ToldLine(began, start, start)
+            self.lines.append(line)
+        line.end = heard.timed_offset()
+        line.whole = _SENTENCE_END.search(word.rstrip()) is not None
+        return line
+
+    def unsaved(
+        self, heard: HeardTracker, offset: int, *, last: bool
+    ) -> list[dict[str, Any]]:
+        """The lines heard by ``offset`` that the chat doesn't have yet, each given once.
+
+        ``last``: nothing more of it will be heard, so a line cut short counts too.
+        """
+        if self.over:
+            return []
+        self.over = last
+        if last and heard.told_from is not None:
+            # What the voice never timed is still part of what was said.
+            rest = self.lines[-1] if self.lines else None
+            if rest is None or rest.saved:
+                start = rest.end if rest else heard.told_from
+                rest = ToldLine(time.time(), start, start)
+                self.lines.append(rest)
+            rest.end = max(rest.end, offset)
+        found = []
+        for line in self.lines:
+            if line.saved or not (last or (line.whole and line.end <= offset)):
+                continue
+            line.saved = True
+            content = heard.told_text(line.start, min(line.end, offset))
+            if not re.search(r"\w", content):
+                continue
+            found.append(
+                {
+                    **self.scope,
+                    "id": line.id,
+                    "role": "assistant",
+                    "content": content,
+                    "timestamp": line.began,
+                    **told_place(self.tells, self.written, line.began),
+                }
+            )
+        return found
+
+
+def told_place(
+    tells: str, written: WrittenSoFar | None, began: float
+) -> dict[str, Any]:
+    """Which reply a line tells and how much of it there was, for the chat to place it."""
+    if not tells:
+        return {}
+    return {"tells": tells, **({"written": written.by(began)} if written else {})}
 
 
 async def narrators_line(scope: dict[str, Any], text: str, pronoun: str) -> str | None:

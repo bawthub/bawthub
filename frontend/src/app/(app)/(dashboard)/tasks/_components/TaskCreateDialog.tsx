@@ -147,7 +147,7 @@ export default function TaskCreateDialog({
             onClick={close}
             disabled={saving}
             aria-label="Close new task"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white/50 hover:text-white hover:bg-white/10 transition disabled:opacity-40"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg border btn-raised transition disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>

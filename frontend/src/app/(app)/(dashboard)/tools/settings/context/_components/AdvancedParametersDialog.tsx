@@ -47,7 +47,7 @@ export default function AdvancedParametersDialog({ title, meta, setting, registr
         </button>
       </>}
       footer={<div className="ml-auto flex gap-2">
-        <Button variant="ghost" size="lg" onClick={close} disabled={busy}>Cancel</Button>
+        <Button variant="secondary" size="lg" onClick={close} disabled={busy}>Cancel</Button>
         <Button variant="primary" size="lg" onClick={() => void submit()} loading={busy}>Save</Button>
       </div>}
     >

@@ -69,7 +69,7 @@ export default function ContextPromptEditor({
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-caption font-medium text-emerald-300 hover:bg-emerald-500/25 transition disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg border btn-raised btn-go px-3 py-1.5 text-caption font-medium transition disabled:opacity-40"
               >
                 {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
                 Save
@@ -77,7 +77,7 @@ export default function ContextPromptEditor({
               <button
                 type="button"
                 onClick={() => { setEditing(false); setEditValue(value); }}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-caption text-white/50 hover:text-white hover:bg-white/5"
+                className="inline-flex items-center gap-1 rounded-lg border btn-raised px-3 py-1.5 text-caption"
               >
                 <X className="h-3 w-3" /> Cancel
               </button>

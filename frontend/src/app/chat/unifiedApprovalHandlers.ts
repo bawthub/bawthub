@@ -34,6 +34,7 @@ export function handleToolApprovalRequired(event: ToolApprovalRequiredEvent): vo
     toolUseId: event.tool_use_id ?? event.request_id,
     toolName: event.tool_name || "",
     arguments: event.arguments,
+    effect: event.effect,
     subject: event.subject ?? "",
     label: event.label ?? "",
     prompt: event.prompt ?? "",

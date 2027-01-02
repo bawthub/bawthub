@@ -5,7 +5,7 @@ import { takeBootUserCount } from "@/lib/auth/bootAuth";
 export interface FirstRunSnapshot {
   botCount: number | null;
   userCount: number | null;
-  /** False only when someone who isn't an admin finds no bots: they can't set any up. */
+  /** False only when someone who isn't an admin finds no bots or no user profile: setup isn't theirs to do. */
   canSetUp?: boolean;
 }
 
@@ -29,7 +29,7 @@ export function userProfileCount(value: unknown): number | null {
 }
 
 export function getFirstRunStatus(snapshot: FirstRunSnapshot): FirstRunStatus {
-  if (snapshot.userCount === 0 || (snapshot.botCount === 0 && snapshot.canSetUp !== false)) {
+  if ((snapshot.userCount === 0 || snapshot.botCount === 0) && snapshot.canSetUp !== false) {
     return { state: "setup-required", snapshot };
   }
 
@@ -71,11 +71,19 @@ async function fetchCount(
   }
 }
 
-/** Whether to send this person to setup when they see no bots. Every bot may be private (TASK-4325). */
-async function mayAddBots(): Promise<boolean> {
+/**
+ * Whether to send this person to setup when they see no bots or no user profile.
+ * Every bot may be private (TASK-4325), and a member may have no profile of their
+ * own (TASK-4766). With no profiles, a visitor who hasn't signed in may be the
+ * first administrator, so only a signed-in member is kept out.
+ */
+async function maySetUp(noUsers: boolean): Promise<boolean> {
   try {
     const response = await fetch("/api/admin-access", { cache: "no-store" });
-    return !response.ok || (await response.json() as { isAdmin?: unknown }).isAdmin !== false;
+    if (!response.ok || (await response.json() as { isAdmin?: unknown }).isAdmin !== false) return true;
+    if (!noUsers) return false;
+    const auth = await fetch("/api/chat/auth", { cache: "no-store" });
+    return !auth.ok || (await auth.json() as { sign_in?: unknown }).sign_in !== "user";
   } catch {
     return true;
   }
@@ -108,6 +116,6 @@ export async function detectFirstRun(queryClient?: QueryClient): Promise<FirstRu
         ),
   ]);
 
-  const canSetUp = botCount !== 0 || userCount === 0 || await mayAddBots();
+  const canSetUp = (botCount !== 0 && userCount !== 0) || await maySetUp(userCount === 0);
   return getFirstRunStatus({ botCount, userCount, canSetUp });
 }

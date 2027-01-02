@@ -22,20 +22,17 @@ interface ButtonProps extends ComponentPropsWithRef<"button"> {
   children?: ReactNode;
 }
 
+// The raised look lives in globals.css (btn-raised). `ghost` is the flat, unpicked
+// half of a two-way switch, never an ordinary action.
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary:
-    "border border-emerald-400/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25",
-  secondary:
-    "border border-[var(--border-default)] bg-[var(--surface-1)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--surface-2)]",
+  primary: "border btn-raised btn-go",
+  secondary: "border btn-raised",
   ghost:
     "border border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-1)] hover:text-white",
-  danger:
-    "border border-red-400/30 bg-red-400/10 text-red-300 hover:bg-red-400/20",
-  warning:
-    "border border-amber-400/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30",
-  accent:
-    "border border-blue-400/25 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20",
-  icon: "border border-[var(--border-default)] bg-[var(--surface-0)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--surface-2)] hover:border-[var(--border-emphasis)]",
+  danger: "border btn-raised btn-danger",
+  warning: "border btn-raised btn-warn",
+  accent: "border btn-raised btn-info",
+  icon: "border btn-raised",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {

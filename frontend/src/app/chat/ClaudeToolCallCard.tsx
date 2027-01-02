@@ -18,6 +18,7 @@ import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
 import { AskUserQuestionInline } from "./AskUserQuestionInline";
 import { useChatStore } from "./useChatStore";
 import { approvalRequestIdForCall } from "./approvalMatch";
+import { adminOutcome, isAdminRequest } from "./adminRequest";
 import { useChatPaneBot } from "./chatPaneBot";
 import { usePreference } from "@/lib/preferences";
 import { displayToolName, normalizeToolName } from "./toolPresentation";
@@ -40,6 +41,7 @@ import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./T
 import { isToolQueued } from "./activity/toolTiming";
 import { useToolDraft } from "./toolDrafts";
 import ComputerAccessCard, { asksForComputer, isComputerAccessRequestName } from "./ComputerAccessCard";
+import BugReportCard, { draftedBugReport } from "./BugReportCard";
 import PageHandoffCard from "./PageHandoffCard";
 import { handedPage } from "./toolResults/browserResults";
 import { asSecretShowCall } from "./secretShow";
@@ -156,6 +158,14 @@ function ClaudeToolBody({ call, expanded = false }: { call: ToolActivityCall; ex
   // re-attempt card on the continuation turn already shows `preapproved`. Here
   // we render what decision was made so the audit trail survives refresh.
   if (call.approvalStatus && !approvalRequestId) {
+    if (isAdminRequest(call.name)) {
+      return <div className="space-y-2">
+        <p role="status" className="text-label font-semibold">{call.status === "pending" && call.approvalStatus === "approved" ? "Working…" : adminOutcome(call.result, call.approvalStatus, call.arguments)}</p>
+        <details><summary className="cursor-pointer text-caption">Technical request and result</summary>
+          <ResolvedApprovalBody call={call} expanded={expanded} />
+        </details>
+      </div>;
+    }
     return <ResolvedApprovalBody call={call} expanded={expanded} />;
   }
 
@@ -234,6 +244,11 @@ function ClaudeToolCallCardEntry(given: ClaudeToolCallCardProps) {
   // Always drawn, so a link can land on it.
   if (isComputerAccessRequestName(call.name) && asksForComputer(call)) {
     return <ComputerAccessCard turnId={call.turnId} anchor={`tool:${toolReaderKey(call)}`} shapeKey={cardShapeKey(call, props.groupViewLevel)} />;
+  }
+  // One line with its own Review, at every density, and always drawn like the question above.
+  const drafted = draftedBugReport(call);
+  if (drafted) {
+    return <BugReportCard call={call} receipt={drafted} anchor={`tool:${toolReaderKey(call)}`} shapeKey={cardShapeKey(call, props.groupViewLevel)} />;
   }
   return <DeferredToolCallCard {...props} secret={call !== given.call} />;
 }

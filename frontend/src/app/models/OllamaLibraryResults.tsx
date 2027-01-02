@@ -36,7 +36,7 @@ async function lookUp(target: LibraryTarget, source: LibrarySource, access: stri
   }
 }
 
-const downloadClass = "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-cyan-300/35 bg-cyan-400/10 px-3 text-body font-medium text-cyan-100 enabled:hover:bg-cyan-400/20 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";
+const downloadClass = "inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border btn-raised btn-lead px-3 text-body font-medium focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40";
 const linkClass = "inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-caption text-white/70 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300";
 
 interface ResultsProps {

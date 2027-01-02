@@ -195,7 +195,7 @@ export default function AgentReportCard({
             <button
               type="button"
               onClick={() => setInspectId(batch.entries[0]?.id ?? null)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.06] px-2 py-0.5 text-caption font-semibold text-white/75 ring-1 ring-white/15 hover:bg-white/[0.12] hover:text-white"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full btn-raised btn-edged px-2 py-0.5 text-caption font-semibold"
               title="Open the full agent inspector"
             >
               <Maximize2 className="h-3 w-3" /> Inspect

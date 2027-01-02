@@ -10,7 +10,9 @@ import { useLatestBotUpstreamStatus } from "./status/liveUpstreamStatus";
 import { composerTurnStatus, type ComposerTurnStatus as TurnStatus, type ComposerTurnTone } from "./status/composerTurnStatus";
 import { formatTurnElapsed } from "./composerStatusFormat";
 import ComposerTurnLine, { useComposerTurnFailed } from "./ComposerTurnLine";
-import ComposerVoiceLine from "./ComposerVoiceLine";
+import ComposerVoiceLine, { callVoiceAnalyser } from "./ComposerVoiceLine";
+import { useOptionalVoiceCall } from "../VoiceCallContext";
+import { useVoiceCallControls } from "../voiceCallControls";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { useBotBySlug } from "@/lib/useBots";
 import { getPalette } from "@/lib/botColorUtils";
@@ -77,9 +79,14 @@ export default function ComposerTurnStatus({ botId, draft, active, lane }: {
   // TASK-3667: a bubble read aloud lights the line too; both play through the same output.
   const streamSpeaking = useVoicePlaybackStore((s) => !!s.stream[botId]?.speaking);
   const bubbleSpeaking = useVoicePlaybackStore((s) => !!s.bubble[botId]?.speaking);
-  const speaking = streamSpeaking || bubbleSpeaking;
-  const getAnalyser = useVoicePlaybackStore((s) => (streamSpeaking ? s.stream[botId]?.getAnalyser : s.bubble[botId]?.getAnalyser));
-  const voiceLine = speaking && getAnalyser ? <ComposerVoiceLine getAnalyser={getAnalyser} color={lineColor} /> : null;
+  const readAloud = useVoicePlaybackStore((s) => (streamSpeaking ? s.stream[botId]?.getAnalyser : bubbleSpeaking ? s.bubble[botId]?.getAnalyser : null));
+  // botSpeaking follows queued audio; botHeard stays true during tool pauses.
+  const call = useOptionalVoiceCall();
+  const speaking = useVoiceCallControls((s) => s.botSpeaking);
+  const analyser = callVoiceAnalyser(botId, speaking, call);
+  const getCallAnalyser = useCallback(() => analyser, [analyser]);
+  const getAnalyser = analyser ? getCallAnalyser : readAloud;
+  const voiceLine = getAnalyser ? <ComposerVoiceLine getAnalyser={getAnalyser} color={lineColor} /> : null;
   if (active) return <ActiveTurnStatus botId={botId} draft={draft} voiceLine={voiceLine} lineColor={lineColor} lane={lane} />;
   return voiceLine ?? (failed ? <ComposerTurnLine tone="error" color={lineColor} /> : null);
 }

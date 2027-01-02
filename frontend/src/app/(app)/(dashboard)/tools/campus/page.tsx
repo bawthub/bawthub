@@ -91,7 +91,7 @@ export default function CampusPage() {
         <button type="button" onClick={() => showPanel(!directoryOpen)}
           aria-expanded={directoryOpen} aria-controls="campus-directory"
           title={directoryOpen ? "Hide the directory" : "Show the directory"}
-          className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-full border border-white/12 px-3 py-1 text-caption text-white/75 hover:bg-white/5 hover:text-white">
+          className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-full border btn-raised px-3 py-1 text-caption">
           {directoryOpen ? <PanelRightClose size={14} aria-hidden /> : <PanelRightOpen size={14} aria-hidden />}
           {directoryOpen ? "Hide directory" : "Directory"}
         </button>

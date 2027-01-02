@@ -41,7 +41,7 @@ function CommitButton({
       type="button"
       onClick={() => { void onCommit(); }}
       disabled={busy || disabled}
-      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-emerald-300/25 bg-emerald-400/10 px-2 text-caption font-semibold text-emerald-200 transition-[background-color,border-color,color,transform] duration-150 hover:border-emerald-300/45 hover:bg-emerald-400/20 hover:text-emerald-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none"
+      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border btn-raised btn-go px-2 text-caption font-semibold transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 motion-reduce:transition-none"
     >
       <GitCommitHorizontal className="h-3 w-3" />
       {busy ? "Sending…" : label}
@@ -108,7 +108,7 @@ function ScopeSection({
           <button type="button" disabled={decisions.busy}
             aria-label={`Ignore all ${label.toLowerCase()}`}
             onClick={() => { void decisions.change(pending.files, true); }}
-            className="min-h-6 rounded px-1 text-caption text-white/70 hover:bg-white/10 hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-40">
+            className="min-h-6 rounded px-1 text-caption focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:opacity-40 btn-raised btn-edged">
             {decisions.busy ? "Saving…" : "Ignore all"}
           </button>
         </div>
@@ -210,7 +210,7 @@ export default function ConversationChangedFilesCard({
             onClick={() => setViewerSessionKey(sessionKey)}
             aria-haspopup="dialog"
             title="Read every changed file as one scrolling document"
-            className="relative inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-sky-300/25 bg-sky-400/10 px-2 text-caption font-semibold text-sky-100 transition-colors before:absolute before:-inset-y-2.5 before:inset-x-0 before:content-[''] hover:border-sky-300/45 hover:bg-sky-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 motion-reduce:transition-none"
+            className="relative inline-flex h-6 shrink-0 items-center gap-1 rounded-full border btn-raised btn-info px-2 text-caption font-semibold transition-colors before:absolute before:-inset-y-2.5 before:inset-x-0 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 motion-reduce:transition-none"
           >
             <FileStack aria-hidden className="h-3 w-3" />
             View changes

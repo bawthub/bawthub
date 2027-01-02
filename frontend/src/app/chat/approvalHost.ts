@@ -24,6 +24,7 @@ export interface ApprovalApiRow {
   turn_id?: string | null;
   tool_name?: string | null;
   tool_arguments?: unknown;
+  effect?: unknown;
   subject?: string | null;
   label?: string | null;
   policy_id?: string | null;
@@ -83,7 +84,7 @@ export function ensureApprovalHost(
 function pendingFromRow(row: ApprovalApiRow): PendingApproval {
   return {
     requestId: row.id, toolUseId: row.tool_use_id ?? row.id,
-    toolName: row.tool_name || "", arguments: row.tool_arguments,
+    toolName: row.tool_name || "", arguments: row.tool_arguments, effect: row.effect,
     subject: row.subject ?? "", label: row.label ?? "", prompt: row.prompt ?? "",
     severity: row.severity ?? "medium", policyId: row.policy_id ?? null,
     turnId: row.turn_id ?? null, triggerMessageId: row.trigger_message_id ?? null,

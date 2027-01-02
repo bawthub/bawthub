@@ -10,7 +10,7 @@ import AnchoredPopover from "@/lib/ui/AnchoredPopover";
 import { LabelFilterSelect } from "@/app/tasks/TaskLabels";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { useTaskModalStore } from "@/lib/useTaskModalStore";
-import { CONTROL, SearchControl, toolButton } from "../board/BoardViewControls";
+import { SearchControl, headerAction } from "../board/BoardViewControls";
 import BotStatusStrip from "./BotStatusStrip";
 import {
   STATUS_FILTERS,
@@ -176,7 +176,8 @@ export default function ProjectsControls() {
         disabled={refreshing}
         aria-label="Refresh"
         title="Refresh data"
-        className={`${toolButton(false)} w-8 px-0 disabled:opacity-40`}
+        className={`${headerAction} w-8 px-0`}
+        data-working={refreshing || undefined}
       >
         <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
       </button>
@@ -184,7 +185,7 @@ export default function ProjectsControls() {
         type="button"
         onClick={() => view.setCreateProjectOpen(true)}
         title="New project"
-        className={`${CONTROL} inline-flex items-center justify-center gap-1.5 border-violet-400/30 bg-violet-500/15 font-medium text-violet-200 hover:bg-violet-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 px-2.5`}
+        className={`${headerAction} btn-violet font-medium`}
       >
         <Plus className="h-3.5 w-3.5" aria-hidden />
         New project

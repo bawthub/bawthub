@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { readGit, runGit } from "./git";
+import { readBlob, readGit, runGit } from "./git";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-runner-"));
 const repo = path.join(root, "repo");
@@ -109,4 +109,24 @@ test("a filter added to a config already read is switched off too", async () => 
     process.env.PATH = PATH;
     fs.rmSync(ran, { force: true });
   }
+});
+
+test("a blob is cut at the limit, and a missing one reads as empty", async () => {
+  assert.deepEqual(await readBlob(repo, "HEAD:a.txt", 2), { text: "on", truncated: true });
+  assert.deepEqual(await readBlob(repo, "HEAD:a.txt", 4), { text: "one\n", truncated: false });
+  assert.deepEqual(await readBlob(repo, "HEAD:missing.txt", 4), { text: "", truncated: false });
+});
+
+test("calls in flight when the Git helper stops fail, and the next call starts another", async () => {
+  // Git shows its parent, the helper, which then ends while two calls wait on it.
+  const helperPid = Number((await runGit(repo, ["-c", "alias.parent=!ps -o ppid= -p $PPID", "parent"])).stdout);
+  assert.ok(helperPid > 1 && helperPid !== process.pid);
+  const waiting = [1, 2].map(() => runGit(repo, ["-c", "alias.wait=!sleep 5", "wait"]));
+  await runGit(repo, ["rev-parse", "HEAD"]);
+  process.kill(helperPid, "SIGKILL");
+  for (const result of await Promise.all(waiting)) {
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /helper process stopped/);
+  }
+  assert.equal((await runGit(repo, ["rev-parse", "HEAD"])).code, 0);
 });

@@ -68,7 +68,7 @@ test("the list says who wears what, and pins or unpins this bot's avatar (TASK-4
     const { host } = await mountTest(
       <BrowserRouter><NavigationGuards><AvatarToolbar botLabel="ADA" models={models} currentModelPath={shown}
         avatar={worn({ pinTo: (path: string) => did.push(path), unpin: () => did.push(null), ...over })} bots={bots}
-        onModelSwitch={() => {}} presets={[preset]} activePreset={preset} onPresetSelect={() => {}}
+        onModelSwitch={(path) => did.push(`wear:${path}`)} presets={[preset]} activePreset={preset} onPresetSelect={() => {}}
         conversationOpen={false} studioOpen={false} onToggleStudio={() => {}} speakBot="ada" /></NavigationGuards></BrowserRouter>,
     );
     await act(async () => { host.querySelector<HTMLElement>('[title="Change avatar model"]')!.click(); });
@@ -82,17 +82,23 @@ test("the list says who wears what, and pins or unpins this bot's avatar (TASK-4
   assert.match(at.card("One"), /Default.*ADA.*BOB\+1 more/);
   assert.match(at.card("Two"), /Not assigned/);
   assert.ok(!at.host.querySelector('[aria-label="Pinned"]'));
-  await act(async () => { at.button(/Pin One to ADA/)!.click(); });
+  await act(async () => { at.button(/Pin to ADA/)!.click(); });
 
   at = await open({ pin: "/two.vrm", pins: { ada: "/two.vrm" } }, "/two.vrm");
   assert.ok(at.host.querySelector('[aria-label="Pinned"]'));
   assert.match(at.host.textContent!, /Pinned: Two\./);
   assert.match(at.card("Two"), /ADA/);
-  assert.ok(!at.button(/Keep for ADA/), "it's already pinned");
-  await act(async () => { at.button(/Unpin · Use One/)!.click(); });
+  assert.ok(!at.button(/Pin to ADA/), "it's already pinned");
+  await act(async () => { at.button(/Unpin/)!.click(); });
 
   at = await open({ pin: "/two.vrm", pins: { ada: "/two.vrm" }, trying: "/one.vrm" }, "/one.vrm");
   assert.ok(!at.host.querySelector('[aria-label="Pinned"]'), "the one shown isn't the pinned one");
-  await act(async () => { at.button(/Keep for ADA/)!.click(); });
-  assert.deepEqual(did, ["/one.vrm", null, "/one.vrm"]);
+  await act(async () => { at.button(/Pin to ADA/)!.click(); });
+  at = await open({}, "/one.vrm");
+  await act(async () => { at.button(/Two/)!.click(); });
+  await act(async () => { at.host.querySelector<HTMLElement>('[aria-label="Close"]')!.click(); });
+  assert.deepEqual(did, ["/one.vrm", null, "/one.vrm", "wear:/two.vrm"]);
+  at = await open({ setDefault: (path: string) => did.push(`default:${path}`) }, "/two.vrm");
+  await act(async () => { at.button(/Set as default/)!.click(); });
+  assert.deepEqual(did.slice(4), ["default:/two.vrm"]);
 });

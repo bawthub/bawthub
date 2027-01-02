@@ -37,11 +37,16 @@ function FeaturePage({ feature, title, children }: { feature: InstallFeature; ti
           TENANT_OPS=1 in its tenant.env file and run the BawtHub installer again.
         </p>
       ) : null}
+      {feature === "bugReports" ? (
+        <p className={`${box} text-body text-white/70`}>
+          No report service is connected to this install. Only the team that collects bug reports about BawtHub needs this page.
+        </p>
+      ) : null}
       {feature === "nameService" ? (
         <div className={`${box} flex flex-col items-start gap-3 text-body text-white/70`}>
           <p>No name service is connected to this install. Only someone who runs a service that gives other installs their address needs this page.</p>
           <button type="button" onClick={() => setConnecting(true)}
-            className="inline-flex min-h-11 items-center rounded-lg border border-white/15 px-3 text-body text-white/80 hover:bg-white/10">
+            className="inline-flex min-h-11 items-center rounded-lg border btn-raised px-3 text-body">
             Connect a name service
           </button>
         </div>

@@ -11,6 +11,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "../prisma";
+import { readRegularFile } from "../readRepoFile";
 import { BOT_FOLDERS_ROOT, REPOS_ROOT } from "../repoGit";
 import { watchDirectory, type Closer } from "../workspaceWatcher";
 
@@ -19,6 +20,10 @@ const SEEN = { entityId_key: { entityId: "_global", key: "repos.seen" } };
 const MAX_DEPTH = 2;
 const MAX_WATCHED_DIRS = 500;
 const SETTLE_MS = 1_000;
+/** As much of a repository's log or index as is read: both say at the start which project it is. */
+const MAX_METADATA_BYTES = 64 * 1024;
+/** An index's header and its first file's times, disk and number: no two files share those. */
+const INDEX_START_BYTES = 12 + 24;
 
 type Db = Pick<PrismaClient, "trackedRepo" | "userPreference">;
 
@@ -69,10 +74,56 @@ async function findBotRepos(root: string): Promise<{ repos: string[]; watch: str
   };
 }
 
-/** When and how a repository began, by its own log; a copied folder has the same first line. */
-async function firstEntry(repo: string): Promise<string | null> {
-  const log = await fs.readFile(path.join(repo, ".git", "logs", "HEAD"), "utf8").catch(() => "");
-  return log.split("\n", 1)[0] || null;
+/**
+ * What tells one project from another, read at most once per look. Bots write these files,
+ * so only a regular file really inside that repository's .git is read, and only its start.
+ */
+class Metadata {
+  private readonly reads = new Map<string, Promise<Buffer | null>>();
+
+  /** `root` and `botRoot` have no links in them; `botFolders` is how the listed paths write `botRoot`. */
+  constructor(private readonly root: string, private readonly botRoot: string, private readonly botFolders: string) {}
+
+  private read(repo: string, file: string): Promise<Buffer | null> {
+    const git = path.join(path.isAbsolute(repo)
+      ? path.resolve(this.botRoot, path.relative(this.botFolders, repo))
+      : path.join(this.root, repo), ".git");
+    const key = path.join(git, file);
+    let read = this.reads.get(key);
+    if (!read) {
+      read = readRegularFile(git, file, MAX_METADATA_BYTES).then((found) => found.kind === "bytes" ? found.bytes : null);
+      this.reads.set(key, read);
+    }
+    return read;
+  }
+
+  /** When and how a repository began, by its own log; a copied folder has the same first line. */
+  async firstEntry(repo: string): Promise<string | null> {
+    const log = await this.read(repo, "logs/HEAD");
+    const end = log?.indexOf("\n") ?? -1;
+    // No line end: still being written.
+    return log && end > 0 ? log.toString("utf8", 0, end) : null;
+  }
+
+  /**
+   * A copy can have its index before its log. Until the log is there nothing tells which
+   * project it is, and it would be listed beside that one for good. Its index gives it away:
+   * git writes file times and numbers into it, so only a copy starts the same. A new project
+   * with no commit has no log either, but an index of its own.
+   */
+  async isPartCopied(repo: string, originals: string[]): Promise<boolean> {
+    if (await this.firstEntry(repo)) return false;
+    const index = await this.read(repo, "index");
+    // Too little to tell, no files, or none with a file number (git leaves it out of an index
+    // made without looking at the files): another project's could start the same.
+    if (!index || index.length < INDEX_START_BYTES || index.toString("latin1", 0, 4) !== "DIRC"
+      || !index.readUInt32BE(8) || !index.readUInt32BE(32)) return false;
+    for (const original of originals) {
+      // One with no log itself would be waited for forever.
+      if (await this.firstEntry(original) && (await this.read(original, "index"))?.subarray(0, index.length).equals(index)) return true;
+    }
+    return false;
+  }
 }
 
 export class NewRepos {
@@ -140,9 +191,16 @@ export class NewRepos {
 
   private async look(): Promise<void> {
     const [shared, bots] = await Promise.all([findRepos(this.root), findBotRepos(this.botRoot)]);
-    const repos = [...shared.repos, ...bots.repos];
+    const [realRoot, realBotRoot] = await Promise.all([this.root, this.botRoot].map((dir) => fs.realpath(dir).catch(() => dir)));
+    const metadata = new Metadata(realRoot, realBotRoot, this.botRoot);
+    const copying = new Set<string>();
+    for (const repo of shared.repos) {
+      if (!this.known?.has(repo) && await metadata.isPartCopied(repo, bots.repos)) copying.add(repo);
+    }
+    const copyDirs = [...copying].flatMap((repo) => [path.join(this.root, repo, ".git"), path.join(this.root, repo, ".git", "logs")]);
+    const repos = [...shared.repos.filter((repo) => !copying.has(repo)), ...bots.repos];
     // A folder made between the look and its watch would be missed, so look once more.
-    if (this.watch([...shared.watch.slice(0, MAX_WATCHED_DIRS), ...bots.watch.slice(0, MAX_WATCHED_DIRS)])) this.again = true;
+    if (this.watch([...copyDirs, ...shared.watch.slice(0, MAX_WATCHED_DIRS), ...bots.watch.slice(0, MAX_WATCHED_DIRS)])) this.again = true;
     // Read before the list: another server adds the row first, then remembers it.
     const remembered = await this.seen();
 
@@ -153,7 +211,7 @@ export class NewRepos {
     const seen = new Set(before);
     const added = repos.filter((repo) => !seen.has(repo) && !tracked.has(repo));
     for (const repo of added) {
-      if (await this.moved(db, repo, tracked)) continue;
+      if (await this.moved(db, metadata, repo, tracked)) continue;
       await db.trackedRepo.upsert({ where: { path: repo }, create: { name: path.basename(repo), path: repo }, update: {} });
     }
     // A deleted folder is forgotten, so the same project downloaded again is listed again.
@@ -178,12 +236,12 @@ export class NewRepos {
    * When several bots' folders hold that project, nothing tells which one moved,
    * so they all stay and the copy gets its own place.
    */
-  private async moved(db: Db, repo: string, tracked: ReadonlySet<string>): Promise<boolean> {
-    const began = path.isAbsolute(repo) ? null : await firstEntry(path.join(this.root, repo));
+  private async moved(db: Db, metadata: Metadata, repo: string, tracked: ReadonlySet<string>): Promise<boolean> {
+    const began = path.isAbsolute(repo) ? null : await metadata.firstEntry(repo);
     if (!began) return false;
     const from: string[] = [];
     for (const listed of tracked) {
-      if (path.isAbsolute(listed) && await firstEntry(listed) === began) from.push(listed);
+      if (path.isAbsolute(listed) && await metadata.firstEntry(listed) === began) from.push(listed);
     }
     if (from.length !== 1) return false;
     return (await db.trackedRepo.updateMany({ where: { path: from[0] }, data: { path: repo } })).count > 0;

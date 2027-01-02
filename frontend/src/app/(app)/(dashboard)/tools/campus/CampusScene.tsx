@@ -614,7 +614,7 @@ export function CampusScene({ state, bots, onMoves, reducedMotion, productionUrl
 function ZoomButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <button type="button" aria-label={label} title={label} onClick={onClick}
-      className="touch-target flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/80 text-base text-white/80 hover:bg-slate-900 hover:text-white">
+      className="touch-target flex h-11 w-11 items-center justify-center rounded-full border btn-raised btn-floating text-base">
       {children}
     </button>
   );

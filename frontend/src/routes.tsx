@@ -1,4 +1,4 @@
-import { lazy, Suspense, type CSSProperties } from "react";
+import { lazy, Suspense } from "react";
 import type { RouteObject } from "react-router-dom";
 import { Outlet, useLocation } from "react-router-dom";
 import { legacyRedirectTarget } from "@/lib/navigation/catalog";
@@ -41,6 +41,7 @@ const TasksBoardPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/board/pa
 const TasksRetroPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/retro/page"));
 const TasksReleasesPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/releases/page"));
 const TasksQueuePage = lazy(() => import("@/app/(app)/(dashboard)/tasks/queue/page"));
+const ToolsReportsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/reports/page"));
 const ToolsSchedulesPage = lazy(() => import("@/app/(app)/(dashboard)/tools/schedules/page"));
 const ToolsCampusPage = lazy(() => import("@/app/(app)/(dashboard)/tools/campus/page"));
 const ToolsGovernancePage = lazy(() => import("@/app/(app)/(dashboard)/tools/approvals/page"));
@@ -56,6 +57,7 @@ const ToolsMediaPage = lazy(() => import("@/app/(app)/(dashboard)/tools/media/pa
 const ToolsUsersPage = lazy(() => import("@/app/(app)/(dashboard)/tools/users/page"));
 const YouProfileRoute = lazy(() => import("@/app/(app)/(dashboard)/tools/users/page").then((module) => ({ default: module.YouProfileRoute })));
 const ToolsPromptsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/prompts/page"));
+const ToolsBugReportsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/bug-reports/page"));
 const ToolsRawPage = lazy(() => import("@/app/tools/RawApiPage"));
 const ToolsTtsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/tts/page"));
 const ToolsVoiceMixerPage = lazy(() => import("@/app/(app)/(dashboard)/tools/tts/VoiceMixerPage"));
@@ -73,6 +75,7 @@ const ToolsSettingsSystemPage = lazy(() => import("@/app/(app)/(dashboard)/tools
 const ToolsSettingsTuningPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/tuning/page"));
 const ToolsSettingsComputerAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/computer-access/page"));
 const ToolsSettingsHostAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/host-access/page"));
+const ToolsSettingsHelperPcsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/helper-pcs/page"));
 const StartPage = lazy(() => import("@/app/start/page"));
 const ToolsSettingsPhoneAppPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/phone-app/page"));
 const ToolsSettingsSecretsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/secrets/page"));
@@ -146,11 +149,9 @@ function DashboardLayout() {
       style={{
         minHeight: "100dvh",
         paddingTop: "calc(var(--app-nav-height, 56px) + max(var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px))",
-        // The page scrolls under the app's bars, so a sticky bar in it stops here, and follows the phone tabs up as they slide away.
-        "--app-bars-bottom": "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + max(var(--app-secondary-nav-height, 0px) - var(--mobile-chrome-offset, 0px) + var(--ops-strip-offset, 0px), var(--bot-strip-clear, 0px)) + var(--event-row-offset, 0px))",
         paddingLeft: "env(safe-area-inset-left, 0px)",
         paddingRight: "max(var(--app-bot-rail-width, 0px), env(safe-area-inset-right, 0px))",
-      } as CSSProperties}
+      }}
     >
       <Outlet />
     </div>
@@ -308,11 +309,13 @@ export const routes: RouteObject[] = [
                       { path: "approvals", element: <S><ToolsGovernancePage /></S> },
                       { path: "services", element: <S><ToolsDockerPage /></S> },
                       { path: "schedules", element: <S><ToolsSchedulesPage /></S> },
+                      { path: "reports", element: <S><ToolsReportsPage /></S> },
                       { path: "automation", element: <S><ToolsSettingsAutomationPage /></S> },
                       { path: "turn-logs", element: <S><ToolsTurnLogsPage /></S> },
                       { path: "limits", element: <S><ToolsSettingsQuotasPage /></S> },
                       { path: "usage", ...legacyPage },
                       { path: "system", element: <S><ToolsSettingsSystemPage /></S> },
+                      { path: "bug-reports", element: <S><ToolsBugReportsPage /></S> },
                       { path: "raw", element: <S><ToolsRawPage /></S> },
                     ],
                   },
@@ -332,6 +335,7 @@ export const routes: RouteObject[] = [
                       { path: "mcp-servers", element: <S><ToolsSettingsMcpServersPage /></S> },
                       { path: "computer-access", element: <S><ToolsSettingsComputerAccessPage /></S> },
                       { path: "host-access", element: <S><ToolsSettingsHostAccessPage /></S> },
+                      { path: "helper-pcs", element: <S><ToolsSettingsHelperPcsPage /></S> },
                       { path: "secrets", element: <S><ToolsSettingsSecretsPage /></S> },
                       { path: "phone-app", element: <S><ToolsSettingsPhoneAppPage /></S> },
                       { path: "updates", element: <S><ToolsSettingsUpdatesPage /></S> },

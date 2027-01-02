@@ -50,11 +50,11 @@ HTTP_TIMEOUT_S = 30.0
 #: (no re-synthesis). Beyond either bound the oldest is marked failed.
 MAX_RETAINED = 8
 RETAIN_MAX_AGE_S = 24 * 3600
+RETRY_EVERY_S = 3600.0
 BASE_PATH = "/v1/media/response-audio/reservations"
 
 _slots = asyncio.Semaphore(MAX_CONCURRENT)
 _background: set[asyncio.Task] = set()
-_swept_at_start = False
 
 
 async def wait_idle() -> None:
@@ -162,13 +162,6 @@ class ResponseRecorder:
 
     def begin(self) -> None:
         """Reserve in the background; audio buffers meanwhile."""
-        global _swept_at_start
-        if not _swept_at_start:
-            # Pick up spools retained before a restart (no timers).
-            _swept_at_start = True
-            sweep = asyncio.create_task(retry_retained(self._send, self._sleep))
-            _background.add(sweep)
-            sweep.add_done_callback(_background.discard)
         if self._start_task is None:
             self._start_task = asyncio.create_task(
                 self.start(), name=f"response_audio.start.{self.turn_id}"
@@ -437,6 +430,16 @@ async def _prune_retained(send: Sender) -> list[tuple[float, Path, dict[str, Any
     return kept
 
 
+async def retry_forever() -> None:
+    """At startup and hourly after: audio of a reply deleted since goes even if nobody speaks."""
+    while True:
+        try:
+            await retry_retained()
+        except Exception as exc:
+            logger.warning("response_audio: retry failed: %s", exc)
+        await asyncio.sleep(RETRY_EVERY_S)
+
+
 _retry_lock = asyncio.Lock()
 
 
@@ -446,8 +449,7 @@ async def retry_retained(
 ) -> None:
     """Re-upload spools kept after storage outages, from the saved bytes only.
 
-    Runs after the next successful upload and at driver start, never on a
-    timer. Spools past ``RETAIN_MAX_AGE_S`` or beyond ``MAX_RETAINED`` are
+    Runs after the next successful upload and from ``retry_forever``. Spools past ``RETAIN_MAX_AGE_S`` or beyond ``MAX_RETAINED`` are
     marked failed and deleted.
     """
     if _retry_lock.locked():

@@ -92,18 +92,71 @@ async function missing(target: string): Promise<boolean> {
   }
 }
 
-async function blobHash(repo: string, revision: string, file: string): Promise<string | null> {
+/**
+ * Git answers shared by one batch: its files mostly sit in the same few
+ * repositories and commits. Every key names an exact commit, or a HEAD read once.
+ */
+type Shared = <T>(key: string, read: () => Promise<T>) => Promise<T>;
+function shareAnswers(): Shared {
+  const answers = new Map<string, Promise<unknown>>();
+  return <T>(key: string, read: () => Promise<T>) => {
+    const kept = answers.get(key);
+    if (kept) return kept as Promise<T>;
+    const answer = read();
+    answers.set(key, answer);
+    answer.catch(() => answers.delete(key)); // a failed read is tried again
+    return answer;
+  };
+}
+
+/** What one commit holds at a path: Git's mode and object id, or null when the path is absent. */
+type TreeEntry = { mode: string; object: string } | null;
+
+async function treeEntry(repo: string, revision: string, file: string): Promise<TreeEntry> {
   // ls-tree distinguishes a proved absent path from a failed Git read.
   const listing = (await git(repo, ["ls-tree", "-z", revision, "--", file])).toString();
   if (!listing) return null;
   const entries = listing.split("\0").filter(Boolean);
   const entry = entries.find((line) => line.slice(line.indexOf("\t") + 1) === file);
-  if (!entry) throw new Error("non-file tree entry");
-  const match = /^(100644|100755) blob ([a-f0-9]{40,64})\t/.exec(entry);
-  if (!match) throw new Error("unsupported file mode");
-  const content = await git(repo, ["cat-file", "blob", match[2]]);
-  if (content.length > MAX_BYTES) throw new Error("blob exceeds verification bound");
-  return sha(content);
+  const match = entry && /^(\d+) \w+ ([a-f0-9]{40,64})\t/.exec(entry);
+  if (!match) throw new Error("non-file tree entry");
+  return { mode: match[1], object: match[2] };
+}
+
+const entryKey = (repo: string, revision: string, file: string) => `entry:${repo}:${revision}:${file}`;
+
+/**
+ * Newest-first `<commit> <time> <parents>` lines of the first-parent commits that
+ * touched `files`. The same read says what each commit changed a file from and
+ * to, which is kept so those commits need no ls-tree of their own.
+ */
+async function readHistory(repo: string, tip: string, since: number, files: string[], shared: Shared): Promise<string[]> {
+  const log = (await git(repo, ["log", "--first-parent", "--diff-merges=first-parent", `--max-count=${MAX_COMMITS + 1}`,
+    `--since=@${since}`, "--raw", "--no-abbrev", "--no-renames", "--format=%x00%H %ct %P", tip, "--", ...files])).toString();
+  return log.split("\0").slice(1).map((record) => {
+    const [line, ...changes] = record.split("\n");
+    const [commit, , parent] = line.split(" ");
+    for (const change of changes) {
+      const match = /^:(\d{6}) (\d{6}) ([a-f0-9]+) ([a-f0-9]+) [A-Z]\t(.+)$/.exec(change);
+      if (!match || !files.includes(match[5])) continue;
+      const entry = (mode: string, object: string): TreeEntry => mode === "000000" ? null : { mode, object };
+      if (parent) void shared(entryKey(repo, parent, match[5]), async () => entry(match[1], match[3]));
+      void shared(entryKey(repo, commit, match[5]), async () => entry(match[2], match[4]));
+    }
+    return line;
+  });
+}
+
+async function blobHash(repo: string, revision: string, file: string, shared: Shared): Promise<string | null> {
+  const entry = await shared(entryKey(repo, revision, file), () => treeEntry(repo, revision, file));
+  if (!entry) return null;
+  if (entry.mode !== "100644" && entry.mode !== "100755") throw new Error("unsupported file mode");
+  // The same content sits in many commits; one read answers for all of them.
+  return shared(`content:${repo}:${entry.object}`, async () => {
+    const content = await git(repo, ["cat-file", "blob", entry.object]);
+    if (content.length > MAX_BYTES) throw new Error("blob exceeds verification bound");
+    return sha(content);
+  });
 }
 
 async function worktreeHash(repo: string, file: string): Promise<string | null> {
@@ -120,7 +173,9 @@ async function worktreeHash(repo: string, file: string): Promise<string | null> 
   }
 }
 
-export async function verifySnapshot(file: SnapshotEvidenceInput, repos: EvidenceRepo[]): Promise<CommitEvidence> {
+export async function verifySnapshot(file: SnapshotEvidenceInput, repos: EvidenceRepo[], shared = shareAnswers(),
+  /** Oldest snapshot of this path in the batch, in seconds: one history read covers them all. */
+  since = Math.floor(Date.parse(file.created_at) / 1000)): Promise<CommitEvidence> {
   if (file.in_repo === false) return { state: "not_applicable", reason: "outside_git" };
   const bound = bindSnapshot(file, repos);
   if (!bound) {
@@ -140,26 +195,23 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
   }
   try {
     const root = await fs.realpath(repo.abs);
-    const top = (await git(root, ["rev-parse", "--show-toplevel"])).toString().trim();
+    const top = await shared(`top:${root}`, async () => (await git(root, ["rev-parse", "--show-toplevel"])).toString().trim());
     if (await fs.realpath(top) !== root) return { ...unknown, reason: "repository_root_mismatch" };
-    const head = (await git(root, ["rev-parse", "--verify", "HEAD"])).toString().trim();
+    const head = await shared(`head:${root}`, async () => (await git(root, ["rev-parse", "--verify", "HEAD"])).toString().trim());
     unknown.checked_head = head;
     const start = Math.floor(Date.parse(file.created_at) / 1000);
     // First-parent transitions avoid attributing a snapshot to an unmerged branch.
     // Timestamp filtering is also checked explicitly below (not just Git's traversal).
     const history = async (tip: string) => {
-      const log = (await git(root, ["log", "--first-parent", `--max-count=${MAX_COMMITS + 1}`,
-        `--since=@${start}`, "--format=%H %ct %P", tip, "--", relative, ...(oldPath ? [oldPath] : [])])).toString().trim();
-      return log ? log.split("\n") : [];
+      const files = [relative, ...(oldPath ? [oldPath] : [])];
+      const lines = await shared(`log:${root}:${tip}:${since}:${files.join("\0")}`, () => readHistory(root, tip, since, files, shared));
+      return lines.filter((line) => Number(line.split(" ")[1]) >= start);
     };
     const commits = await history(head);
     const deadline = Date.now() + 6000;
-    const cache = new Map<string, Promise<string | null>>();
     const at = (revision: string, name: string) => {
       if (Date.now() > deadline) throw new Error("verification deadline exceeded");
-      const key = `${revision}:${name}`;
-      if (!cache.has(key)) cache.set(key, blobHash(root, revision, name));
-      return cache.get(key)!;
+      return shared(`blob:${root}:${revision}:${name}`, () => blobHash(root, revision, name, shared));
     };
     const wanted = deleted ? null : file.after_sha256!;
     const findCommit = async (lines: string[]) => {
@@ -188,7 +240,8 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       try {
         if (await at(recorded, relative) !== wanted) return null;
         if (oldPath && await at(recorded, oldPath) !== null) return null;
-        const branch = await git(root, ["for-each-ref", "--count=1", `--contains=${recorded}`, "refs/heads", "refs/remotes"]);
+        const branch = await shared(`branch:${root}:${recorded}`, () =>
+          git(root, ["for-each-ref", "--count=1", `--contains=${recorded}`, "refs/heads", "refs/remotes"]));
         if (!branch.length) return null;
         const commit = (await git(root, ["log", "-1", "--format=%H", recorded, "--", relative])).toString().trim();
         return commit ? { ...unknown, state: "committed", reason: "snapshot_in_recorded_head", commit_hash: commit } : null;
@@ -204,7 +257,7 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       const recorded = file.git_head_sha;
       if (!recorded || !/^[a-f0-9]{40,64}$/.test(recorded)) return null;
       try {
-        await git(root, ["merge-base", "--is-ancestor", recorded, tip]);
+        await shared(`ancestor:${root}:${recorded}:${tip}`, () => git(root, ["merge-base", "--is-ancestor", recorded, tip]));
         return (await git(root, ["log", "--first-parent", "-1", `--until=@${start}`, "--format=%H", `${recorded}..${tip}`]))
           .toString().trim() || recorded;
       } catch {
@@ -225,7 +278,8 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       if (!await missing(worktree)) {
         // Its `.git` file can name a path only the bots' container has.
         const checkout = await openWorktree(root, worktree);
-        tip = checkout ? await git(checkout, ["rev-parse", "--verify", "HEAD"]).then((out) => out.toString().trim(), () => "") : "";
+        tip = checkout ? await shared(`head:${checkout}`, () => git(checkout, ["rev-parse", "--verify", "HEAD"])
+          .then((out) => out.toString().trim(), () => "")) : "";
         const branchCommit = /^[a-f0-9]{40,64}$/.test(tip) ? await findCommit(await history(tip)) : null;
         if (branchCommit) {
           return { ...unknown, state: "committed", reason: "snapshot_in_worktree_branch", commit_hash: branchCommit };
@@ -260,11 +314,17 @@ export async function verifySnapshots(files: SnapshotEvidenceInput[], repos: Evi
   // Bounded concurrency + total batch deadline. No Git writes, even on failure.
   let next = 0;
   const deadline = Date.now() + 8000;
-  await Promise.all(Array.from({ length: 4 }, async () => {
+  const shared = shareAnswers();
+  const oldest = new Map<string, number>();
+  for (const file of files) {
+    const at = Math.floor(Date.parse(file.created_at) / 1000);
+    if (Number.isFinite(at)) oldest.set(file.path, Math.min(at, oldest.get(file.path) ?? at));
+  }
+  await Promise.all(Array.from({ length: 16 }, async () => {
     while (next < files.length) {
       const file = files[next++];
       output[file.id] = Date.now() < deadline
-        ? await verifySnapshot(file, repos)
+        ? await verifySnapshot(file, repos, shared, oldest.get(file.path))
         : { state: "unknown", reason: "verification_budget_exceeded" };
     }
   }));

@@ -115,8 +115,9 @@ describe("browser window", () => {
 
   it("shows the avatar's call and sends it the button presses", () => {
     open(false);
-    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "speaking_tts", botReply: "Hello", voiceLine: { id: "lv-1", bot: "bot-a", text: "Hello", at: 1, answers: [], over: false }, botHeard: true, botSpeaking: true } });
+    link.receive({ type: "call", bot_id: "bot-a", running: true, state: { callDuration: 3, conversationPhase: "speaking_tts", botReply: "Hello", voiceLine: { id: "lv-1", bot: "bot-a", text: "Hello", at: 1, answers: [], over: false }, saidLines: [{ id: "lv-0", bot: "bot-a", text: "One sec.", at: 0, answers: [], over: true }], botHeard: true, botSpeaking: true } });
     assert.equal(store.getState().voiceLine?.text, "Hello");
+    assert.equal(store.getState().saidLines[0]?.text, "One sec.");
     assert.equal(store.getState().botSpeaking, true);
     const controls = store.getState().controls!;
     assert.equal(controls.inCall, true);
@@ -138,6 +139,7 @@ describe("browser window", () => {
     assert.equal(store.getState().controls, null);
     assert.equal(store.getState().botReply, "");
     assert.equal(store.getState().voiceLine, null);
+    assert.deepEqual(store.getState().saidLines, []);
     assert.equal(store.getState().botHeard, false);
     assert.equal(store.getState().botSpeaking, false);
   });

@@ -282,6 +282,8 @@ export interface TurnCompleteEvent {
   /** Catalog alias of the model that ran this turn — matches the persisted
    *  turn-log `model` and the /v1/models pricing key. Used to cost the turn. */
   model?: string | null;
+  /** The reply claims work but the turn recorded no tool call. Absent otherwise. */
+  no_tools_recorded?: boolean | null;
   /** TASK-779: server-authoritative final assistant text for
    *  nonstream/inter-bot turns. Populated by the nonstream success emit path
    *  (`background_service.py` ~line 780); NOT sent for cancelled/error/local
@@ -413,6 +415,7 @@ export interface ToolApprovalRequiredEvent {
   tool_use_id?: string | null;
   tool_name: string;
   arguments: unknown;
+  effect?: unknown;
   /** Human-legible command/target the matcher tested (e.g. the Bash command). */
   subject?: string | null;
   /** Short normalized label for the operation (e.g. "bawthub › make rebuild-prod"). */

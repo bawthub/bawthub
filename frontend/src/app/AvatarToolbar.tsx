@@ -34,6 +34,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import { BotChip } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { Button } from "@/lib/ui";
+import { storeFile } from "./avatar/lookFile";
 import { AvatarThumb, modelPhotoUrl } from "./avatar/AvatarThumb";
 import type { BotAvatar } from "./avatar/useBotAvatar";
 import { botVoice } from "./chat/voice/botVoice";
@@ -91,7 +92,7 @@ function ModelCard({
   }
 
   return (
-    <div className="relative group">
+    <div className="relative group min-w-0">
       <button
         onClick={onSelect}
         aria-pressed={active}
@@ -114,7 +115,7 @@ function ModelCard({
           )}
           {!photoOk && (
             <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-white/10 text-display font-bold">{model.name.charAt(0).toUpperCase()}</span>
+              <span className="text-white/80 text-display font-bold">{model.name.charAt(0).toUpperCase()}</span>
             </div>
           )}
           {active && (
@@ -125,9 +126,9 @@ function ModelCard({
           )}
         </div>
         {/* Name bar */}
-        <div className={`flex-1 px-2 py-1.5 text-left text-caption ${active ? "bg-cyan-500/20" : "bg-black/40"}`}>
+        <div className={`w-full flex-1 px-1 py-1 text-left text-caption ${active ? "bg-cyan-500/20" : "bg-black/40"}`}>
           <p title={model.name} className="font-medium truncate text-white/80">{model.name}</p>
-          {isDefault && <p className="text-cyan-200/90">Default</p>}
+          {isDefault && <p className="text-cyan-200/90 pointer-coarse:absolute pointer-coarse:top-12 pointer-coarse:left-1 pointer-coarse:rounded pointer-coarse:bg-slate-950/90 pointer-coarse:px-1">Default</p>}
           <div title={wearers.map((bot) => bot.name).join(", ") || undefined} className="mt-0.5 flex flex-col items-start gap-0.5 text-white/65">
             {wearers.slice(0, WEARERS_SHOWN).map((bot) => (
               <BotChip key={bot.slug} name={bot.name} avatar={bot.avatar} avatarRender={bot.avatar_render}
@@ -187,6 +188,32 @@ function ModelPickerDropdown({
   const [renaming, setRenaming] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
+  const input = useRef<HTMLInputElement>(null);
+  const upload = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useLayoutEffect(() => () => upload.current?.abort(), []);
+  useLayoutEffect(() => {
+    const grid = ref.current?.querySelector<HTMLElement>("[data-model-grid]");
+    const card = grid?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.parentElement;
+    if (grid && card) grid.scrollTop = card.offsetTop - (grid.clientHeight - card.offsetHeight) / 2;
+  }, [currentPath, models.length, search]);
+  async function add(file: File) {
+    const controller = new AbortController();
+    upload.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const path = await storeFile(file, controller.signal);
+      if (!controller.signal.aborted) {
+        setSearch("");
+        onModelSwitch(path);
+      }
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Couldn’t add this file. Try again.");
+    } finally { setBusy(false); }
+  }
+
   const handleRenameConfirm = async () => {
     if (!editingPath || !editName.trim() || renaming) return;
     setRenaming(true);
@@ -221,20 +248,26 @@ function ModelPickerDropdown({
     <div
       ref={ref}
       // Placed by the toolbar row, so it fits the avatar's pane beside a pinned chat.
-      className="absolute top-full inset-x-3 -mt-1 max-w-[420px] rounded-xl border border-white/15 bg-black/85 backdrop-blur-xl shadow-2xl shadow-black/50 z-50 overflow-hidden"
+      className="absolute top-full inset-x-3 -mt-1 flex pointer-coarse:top-auto pointer-coarse:bottom-[calc(100%_+_var(--app-nav-cover,56px)_+_var(--event-row-offset,0px)_+_var(--ops-strip-offset,0px)_-_100dvh_+_12px)] pointer-coarse:max-h-[60dvh] max-h-[calc(100dvh_-_var(--app-nav-cover,56px)_-_var(--event-row-offset,0px)_-_var(--ops-strip-offset,0px)_-_70px)] max-w-[440px] flex-col rounded-xl border border-white/15 bg-black/85 backdrop-blur-xl shadow-2xl shadow-black/50 z-50 overflow-hidden"
     >
-      <div className="p-2 border-b border-white/10">
-        <div className="mb-2 px-1">
+      <div className="shrink-0 p-2 border-b border-white/10">
+        <div className="mb-2 px-1 pointer-coarse:mb-0">
           <div className="flex items-center justify-between gap-2">
             <h2 className="min-w-0 truncate text-body font-semibold text-white">Avatar for {botName}</h2>
             <button type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 hover:bg-white/10 hover:text-white pointer-coarse:h-11 pointer-coarse:w-11">
               <X className="h-4 w-4" />
             </button>
           </div>
-          <p className="text-label leading-snug text-slate-300">
+          <p className="text-label leading-snug text-slate-300 pointer-coarse:sr-only">
             {pin ? `Pinned: ${nameOf(pin)}.` : `Default: ${nameOf(defaultPath)}.`} Try another without changing the default.
           </p>
         </div>
+        <div className="flex gap-2">
+        <input ref={input} type="file" hidden accept=".vrm,.glb" onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void add(file);
+        }} />
         <input
           type="text"
           placeholder="Search models…"
@@ -242,8 +275,11 @@ function ModelPickerDropdown({
           onChange={(e) => setSearch(e.target.value)}
           // Touch: no autofocus, or the keyboard buries the grid (TASK-3308).
           autoFocus={typeof window === "undefined" || !window.matchMedia?.("(pointer: coarse)").matches}
-          className="w-full px-2.5 py-1.5 bg-black/30 border border-white/10 rounded-lg text-caption text-white placeholder-white/30 focus:outline-none focus:border-cyan-500/50"
+          className="min-w-0 flex-1 px-2.5 py-1.5 bg-black/30 border border-white/10 rounded-lg text-caption text-white placeholder-white/30 focus:outline-none focus:border-cyan-500/50"
         />
+        <Button disabled={busy} title="Add a .vrm or .glb file" className="shrink-0 pointer-coarse:min-h-11" onClick={() => input.current?.click()}>{busy ? "Adding…" : "Add your own"}</Button>
+        </div>
+        {error && <p role="alert" className="text-label text-rose-200">{error}</p>}
       </div>
 
       {/* Inline rename row */}
@@ -271,9 +307,9 @@ function ModelPickerDropdown({
         </div>
       )}
 
-      <div className="max-h-[min(480px,45dvh)] overflow-y-auto p-2">
+      <div className="relative max-h-[min(520px,55dvh)] overflow-y-auto overscroll-contain p-2" data-model-grid="">
         {filtered.length > 0 ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(4.8rem,1fr))] gap-2 pointer-coarse:grid-cols-[repeat(auto-fill,minmax(4.25rem,1fr))] pointer-coarse:gap-1">
             {filtered.map((m) => (
               <ModelCard
                 key={m.path}
@@ -281,7 +317,7 @@ function ModelPickerDropdown({
                 active={m.path === currentPath}
                 isDefault={m.path === defaultPath}
                 wearers={avatarWearers(m.path, bots, pins, defaultPath, botSlug)}
-                onSelect={() => { onModelSwitch(m.path); onClose(); }}
+                onSelect={() => { upload.current?.abort(); setError(""); onModelSwitch(m.path); }}
                 onRename={() => { setEditingPath(m.path); setEditName(m.name); }}
               />
             ))}
@@ -291,15 +327,16 @@ function ModelPickerDropdown({
         )}
       </div>
       {botSlug && (
-        <div className="flex flex-wrap gap-2 border-t border-white/10 p-2">
+        <div className="flex shrink-0 gap-1 border-t border-white/10 p-2">
+          <Button disabled={busy} className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11" onClick={() => { avatar.setDefault(currentPath); onClose(); }}>Set as default</Button>
           {(!pin || trying) && (
-            <Button variant="accent" className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11" onClick={() => { avatar.pinTo(currentPath); onClose(); }}>
-              <Pin aria-hidden className="h-3.5 w-3.5 shrink-0" />{pin ? `Keep for ${botName}` : `Pin ${nameOf(currentPath)} to ${botName}`}
+            <Button disabled={busy} variant="accent" className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11" onClick={() => { avatar.pinTo(currentPath); onClose(); }}>
+              <Pin aria-hidden className="h-3.5 w-3.5 shrink-0" /><span className="truncate">Pin to {botName}</span>
             </Button>
           )}
           {pin && (
             <Button className="min-h-9 min-w-0 flex-1 pointer-coarse:min-h-11" onClick={() => { avatar.unpin(); onClose(); }}>
-              Unpin · Use {nameOf(defaultPath)}
+              Unpin
             </Button>
           )}
         </div>
@@ -482,6 +519,7 @@ export default function AvatarToolbar({
   onTogglePose,
   clipBarOn = true,
   onToggleClipBar,
+  pickerOpen,
   onModelPickerOpen,
 }: {
   /** Spans from the page's top to the toolbar's bottom, so its height says how much they cover. */
@@ -512,11 +550,12 @@ export default function AvatarToolbar({
   clipBarOn?: boolean;
   onToggleClipBar?: () => void;
   /** The avatar list opened or closed. */
+  pickerOpen?: boolean;
   onModelPickerOpen?: (open: boolean) => void;
 }) {
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  useLayoutEffect(() => onModelPickerOpen?.(modelPickerOpen), [modelPickerOpen, onModelPickerOpen]);
-  // Open Feedback lifts the toolbar over the clip bar (z 49), as the model picker does.
+  const [localOpen, setLocalOpen] = useState(false);
+  const modelPickerOpen = pickerOpen ?? localOpen;
+  const setModelPickerOpen = onModelPickerOpen ?? setLocalOpen;
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const currentModel = models.find((m) => m.path === currentModelPath);
@@ -645,14 +684,14 @@ export default function AvatarToolbar({
             <ChevronDown className="h-3 w-3 shrink-0 text-white/40" />
           </button>
           {modelPickerOpen && (
-            <ModelPickerDropdown
+            <ModelPickerDropdown key={speakBot}
               avatar={avatar}
               bots={bots}
               botSlug={speakBot}
               botName={botLabel}
               models={models}
               currentPath={currentModelPath}
-              onModelSwitch={onModelSwitch}
+              onModelSwitch={path => { setModelPickerOpen(true); onModelSwitch(path); }}
               onClose={() => setModelPickerOpen(false)}
               onModelRenamed={onModelRenamed}
               triggerRef={modelPickerTriggerRef}

@@ -294,9 +294,9 @@ function HomeEditorRow({
           </div>
           {rowCount > 1 ? (
             <div className="mt-2 grid grid-cols-3 gap-2">
-              <Button type="button" variant="ghost" size="md" disabled={rowIndex === 0} onClick={() => onMoveRow(-1)} className="min-h-11 px-2"><ArrowUp className="h-4 w-4" /> Up</Button>
-              <Button type="button" variant="ghost" size="md" disabled={rowIndex === rowCount - 1} onClick={() => onMoveRow(1)} className="min-h-11 px-2"><ArrowDown className="h-4 w-4" /> Down</Button>
-              <Button type="button" variant="ghost" size="md" onClick={onDeleteRow} className="min-h-11 px-2 text-red-200/70 hover:text-red-100"><Trash2 className="h-4 w-4" /> Delete</Button>
+              <Button type="button" variant="secondary" size="md" disabled={rowIndex === 0} onClick={() => onMoveRow(-1)} className="min-h-11 px-2"><ArrowUp className="h-4 w-4" /> Up</Button>
+              <Button type="button" variant="secondary" size="md" disabled={rowIndex === rowCount - 1} onClick={() => onMoveRow(1)} className="min-h-11 px-2"><ArrowDown className="h-4 w-4" /> Down</Button>
+              <Button type="button" variant="danger" size="md" onClick={onDeleteRow} className="min-h-11 px-2"><Trash2 className="h-4 w-4" /> Delete</Button>
             </div>
           ) : null}
         </div>
@@ -352,14 +352,14 @@ function SortableTile({ item, resolved, selected, onSelect, onOpen, onDelete }: 
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={clsx("home-launcher__item relative min-w-0", resolved.wide && "home-launcher__item--wide", isDragging && "z-20 opacity-60")}>
       <HomeNavTileCard mode="edit" tile={resolved} selected={selected} onSelect={onSelect} />
-      <button type="button" aria-label={`Move ${resolved.label}`} {...attributes} {...listeners} className="absolute left-1 top-1 flex h-11 w-11 touch-none items-center justify-center rounded-xl border border-white/[0.08] bg-slate-950/80 text-white/55 transition hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+      <button type="button" aria-label={`Move ${resolved.label}`} {...attributes} {...listeners} className="absolute left-1 top-1 flex h-11 w-11 touch-none items-center justify-center rounded-xl border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
         <GripVertical className="h-4 w-4" />
       </button>
-      <button type="button" aria-label={`Remove ${resolved.label}`} onClick={onDelete} className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.08] bg-slate-950/80 text-white/50 transition hover:bg-red-950/70 hover:text-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/50">
+      <button type="button" aria-label={`Remove ${resolved.label}`} onClick={onDelete} className="absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-xl border btn-raised btn-danger transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/50">
         <Trash2 className="h-4 w-4" />
       </button>
       {selected ? (
-        <button type="button" onClick={onOpen} className="absolute bottom-2 left-1/2 inline-flex min-h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border border-cyan-200/20 bg-slate-950/90 px-3 text-caption font-medium text-cyan-100 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] 2xl:hidden">
+        <button type="button" onClick={onOpen} className="absolute bottom-2 left-1/2 inline-flex min-h-9 -translate-x-1/2 items-center gap-1.5 rounded-full border btn-raised btn-lead px-3 text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] 2xl:hidden">
           <Pencil className="h-3 w-3" /> Edit
         </button>
       ) : null}
@@ -433,7 +433,7 @@ function InspectorPanel({ selected, resolved, styles, onPatch, onReset, roomy = 
 
       <ToggleRow checked={Boolean(selected.tile.wide)} label="Wide tile" hint="Span two columns when the row has room." icon={<LayoutGrid className="h-4 w-4" />} onChange={(wide) => onPatch({ wide })} />
 
-      <Button type="button" variant="ghost" size="lg" onClick={onReset} className="w-full">
+      <Button type="button" variant="secondary" size="lg" onClick={onReset} className="w-full">
         <RotateCcw className="h-4 w-4" /> Reset tile overrides
       </Button>
     </div>

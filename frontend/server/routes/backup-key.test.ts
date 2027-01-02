@@ -43,6 +43,7 @@ function fixture(options: {
   const post = (path: string, body?: unknown) => app.request(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
   return {
     calls, who, clock, post,
+    nightly: () => app.request("/api/backup-key/nightly"),
     status: async () => (await app.request("/api/backup-key")).json() as Promise<Record<string, unknown>>,
     download: () => post("/api/backup-key/download"),
     confirm: (downloadId: unknown) => post("/api/backup-key/confirm", { downloadId }),
@@ -51,6 +52,15 @@ function fixture(options: {
 
 const codeOf = async (res: Response) => (await res.json() as { code: string }).code;
 const idOf = (res: Response) => res.headers.get("X-Backup-Key-Download")!;
+
+test("only admins can see nightly backup locations; no recovery file is requested", async () => {
+  assert.equal((await fixture({ user: { ...ADMIN, role: "user" } }).nightly()).status, 403);
+  const admin = fixture();
+  const response = await admin.nightly();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(admin.calls, []);
+});
 
 test("a signed-in admin downloads the file and confirms it once", async () => {
   const f = fixture();

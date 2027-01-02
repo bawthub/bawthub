@@ -13,9 +13,10 @@ import type { SetupLineup } from "./useSetupLineup";
 export type BotMode = "presets" | "custom";
 
 /** Pick the starter team or fill in a custom bot. */
-export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, lineup, draft, setDraft, runtime, onFixConnection, onRecheck }: {
+export function BotsStep({ botMode, onBotMode, newInstall, locked, finalizing, connections, lineup, draft, setDraft, runtime, onFixConnection, onRecheck }: {
   botMode: BotMode;
   onBotMode: (mode: BotMode) => void;
+  newInstall: boolean;
   /** Creation has started, so how to create bots can't change. */
   locked: boolean;
   finalizing: boolean;
@@ -33,9 +34,10 @@ export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, 
     togglePreset, editPresetIdentity, chooseEndpoint, recheckLineup,
     purpose, choosePurpose, teamSize, chooseTeamSize, modelPromptOpen, setModelPromptOpen, starter, starterName, plannedRows,
   } = lineup;
+  const companion = botMode === "presets" && purpose === "companion";
   return (
     <div className="space-y-6">
-      {runtime && <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />}
+      {runtime && !companion && <RuntimeStatus runtime={runtime} lineup={botMode === "presets"} />}
       <div className="flex flex-wrap gap-2" role="group" aria-label="How to create bots">
         {([ ["presets", "Choose presets"], ["custom", "Create a custom bot"] ] as const).map(([mode, label]) => (
           <button key={mode} type="button" aria-pressed={botMode === mode} disabled={locked}
@@ -61,10 +63,10 @@ export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, 
             <PresetModelPrompt accessKey={draft.accessKey}
               open={modelPromptOpen} onOpenChange={setModelPromptOpen} onAdded={recheckLineup} />
           )}
-          {presets && <PurposePicker value={purpose} onChange={choosePurpose}
+          {presets && <PurposePicker value={purpose} onChange={choosePurpose} companion={newInstall}
             coordinator={starter && { name: starterName ?? starter.name, icon: presetIdentities[starter.ref]?.avatar || starter.icon }}
             disabled={finalizing || lineupPending} />}
-          {presets && purpose && purpose !== "other" && (
+          {presets && purpose && purpose !== "other" && purpose !== "companion" && (
             <TeamPanel state={presets} purpose={purpose} size={teamSize} onSize={chooseTeamSize}
               selection={presetSelection} onToggle={togglePreset}
               identities={presetIdentities} onIdentityChange={editPresetIdentity}
@@ -76,7 +78,7 @@ export function BotsStep({ botMode, onBotMode, locked, finalizing, connections, 
             identities={presetIdentities} onIdentityChange={editPresetIdentity}
             disabled={finalizing || lineupPending} />}
           {presetError && <Notice tone="error">{presetError}</Notice>}
-          {(presetError || lineupNeedsAttention(plannedRows)) && <button type="button" disabled={lineupPending} onClick={recheckLineup} className="min-h-11 rounded-lg border border-white/20 px-4 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
+          {(presetError || (!companion && lineupNeedsAttention(plannedRows))) && <button type="button" disabled={lineupPending} onClick={recheckLineup} className="min-h-11 rounded-lg border btn-raised btn-lead px-4 text-body focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
             {presets ? "Check connected models again" : "Reload presets"}
           </button>}
         </>

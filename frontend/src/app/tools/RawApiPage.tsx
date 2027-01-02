@@ -117,7 +117,7 @@ export default function RawApiPage() {
             <Notice tone="error" className="max-w-lg" title="OpenAPI spec unavailable" action={<button
                 type="button"
                 onClick={() => setAttempt((n) => n + 1)}
-                className="rounded-lg border border-rose-300/30 px-3 py-1.5 text-body text-rose-100 hover:bg-rose-500/20"
+                className="rounded-lg border btn-raised btn-danger px-3 py-1.5 text-body"
               >
                 Retry
               </button>}>

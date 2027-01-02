@@ -118,6 +118,8 @@ const PROVEN_ADMIN: RouteRule = { who: "admin", via: ["session", "proxy"] };
 const SIGNED_IN_ADMIN: RouteRule = { who: "admin", via: ["session"], ownSignIn: true };
 /** Any proven person, and a bot llm-bawt let in for its turn's user (TASK-3840). */
 const PROVEN_PERSON_OR_BOT: RouteRule = { who: "person", via: ["session", "proxy", "bot"] };
+/** TASK-4766: a person deleting their own account. Never a bot, a job or a personal token. */
+const THEMSELVES: RouteRule = { who: "person", via: ["session", "proxy", "picker"] };
 /** TASK-3040: with sign-in off, renaming stays with the installer on the computer. */
 const RENAME: RouteRule = { who: "admin", via: ["session", "bot"] };
 /** Avatar models and photos, served beside the page rather than under /api. */
@@ -312,6 +314,7 @@ export const HUB_RULES = new RuleTable()
     "GET /api/avatar/animation-triggers",
     "GET /api/avatar/animations",
     "GET /api/avatar/models",
+    "POST /api/avatar/models",
     "POST /api/avatar/motion-decisions",
     "POST /api/avatar/clip-votes",
     "PUT /api/avatar/clip-tuning",
@@ -404,10 +407,12 @@ export const HUB_RULES = new RuleTable()
     "GET /api/system/freeze",
     "GET /api/system/bot-grants",
     "GET /api/computer-access",
+    "GET /api/bug-reports/host",
     "GET /api/admin-access",
     "GET /api/system/capabilities",
     "GET /api/system/updates",
-    "GET /api/system/away")
+    "GET /api/system/away",
+    "GET /api/outside-ai")
   // Overriding someone else's freeze also needs an admin (routes/system-freeze.ts).
   .add(PROVEN_PERSON_OR_BOT,
     "POST /api/system/freeze",
@@ -415,7 +420,8 @@ export const HUB_RULES = new RuleTable()
   .add(PROVEN_ADMIN, "PUT /api/system/bot-grants/:tag/bots/:bot")
   // TASK-4073: bots ask for the computer in chat; only a person can allow it.
   .add(PROVEN_ADMIN, "PUT /api/computer-access")
-  .add(ADMIN, "GET /api/backup-key")
+  .add(THEMSELVES, "GET /api/account/deletion", "POST /api/account/deletion")
+  .add(ADMIN, "GET /api/backup-key", "GET /api/backup-key/nightly")
   .add(SIGNED_IN_ADMIN,
     "POST /api/backup-key/download",
     "POST /api/backup-key/confirm")
@@ -462,6 +468,8 @@ export const HUB_RULES = new RuleTable()
     "GET /api/repos/files/tree",
     "GET /api/repos/files/content",
     "GET /api/repos/:id/file",
+    "GET /api/repos/:id/files/tree",
+    "GET /api/repos/:id/files/search",
     "GET /api/repos/tracked",
     "GET /api/repos/browse",
     "GET /api/repos/:id/status",
@@ -579,6 +587,8 @@ export const LLM_RULES = new RuleTable()
   .add(OWN_BEARER,
     "GET /v1/tool-approval-requests",
     "GET /v1/guidance",
+    // TASK-4919: no user_id to bind; llm-bawt limits it by X-BawtHub-User.
+    "GET /v1/bug-reports/:receipt",
     "DELETE /v1/history",
     "DELETE /v1/history/:id",
     // TASK-3893: undo the cut on a spoken reply; llm-bawt limits it to that user's reply.
@@ -597,7 +607,10 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/memory/companion/update/:id/discard")
   .add(PERSON_BEARER,
     "POST /v1/chat/approvals/:id/resolve",
-    "POST /v1/guidance/proposals/:id/decide")
+    "POST /v1/guidance/proposals/:id/decide",
+    // TASK-4919: a bot only drafts a bug report; nothing is sent without the person's own Send.
+    "POST /v1/bug-reports/:receipt/send",
+    "POST /v1/bug-reports/:receipt/decline")
 
   // ── Installation-wide changes ──
   .add(ADMIN_BEARER,
@@ -630,6 +643,9 @@ export const LLM_RULES = new RuleTable()
     "PATCH /v1/ops/host-access/:id",
     "DELETE /v1/ops/host-access/:id",
     "POST /v1/ops/host-access/:id/confirm-host-key",
+    "POST /v1/ops/helper-pcs/pairing",
+    "PATCH /v1/ops/helper-pcs/:id",
+    "DELETE /v1/ops/helper-pcs/:id",
     "PUT /v1/models/catalog/models/:key",
     "DELETE /v1/models/catalog/models/:key",
     "PUT /v1/models/catalog/access-paths/:key",
@@ -658,6 +674,8 @@ export const LLM_RULES = new RuleTable()
     "POST /v1/integrations/:id/workspace/verify",
     // TASK-3038: the email Test button logs in with the saved mailbox credentials.
     "POST /v1/integrations/email/test",
+    // TASK-4980: the calendar Test button reads the saved private link.
+    "POST /v1/integrations/calendar/test",
     // TASK-3818: which speakers bots may announce on.
     "PUT /v1/integrations/home-assistant/speakers",
     "DELETE /v1/integrations/:id",
@@ -722,7 +740,14 @@ export const LLM_RULES = new RuleTable()
     `DELETE /v1/internal/bot-secrets/${BOT_SECRET}`)
   // TASK-3871: a stored secret's value, for the person's own browser: an admin
   // whose identity was proven, never a picked user or a bot.
-  .add({ ...ADMIN_BEARER, via: ["session", "proxy"] }, `POST /v1/internal/bot-secrets/${BOT_SECRET}/reveal`);
+  .add({ ...ADMIN_BEARER, via: ["session", "proxy"] }, `POST /v1/internal/bot-secrets/${BOT_SECRET}/reveal`,
+    // TASK-4919: bug reports are strangers' text, so no bot reads them, whatever it may do for its user.
+    "GET /v1/admin/bug-reports",
+    "GET /v1/admin/bug-reports/bugs/:id",
+    "PATCH /v1/admin/bug-reports/bugs/:id",
+    "PUT /v1/admin/bug-reports/open",
+    "POST /v1/admin/bug-reports/block",
+    "POST /v1/admin/bug-reports/unblock");
 
 /**
  * The voice backend's routes. BawtHub's own services use them too. Per-user

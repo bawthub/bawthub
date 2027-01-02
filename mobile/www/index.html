@@ -11,11 +11,21 @@ button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff
 #away summary{min-height:44px;display:flex;align-items:center;justify-content:center;color:#7dd3fc;cursor:pointer}
 #away h3{font-size:1em;margin:12px 0 0}
 #away p{margin:4px 0 0;color:#cbd5e1}
+#first{max-width:26rem;margin:0 auto;line-height:1.5}
+#first p{margin:0 0 12px}
+#first small,#privacy{color:#cbd5e1;font-size:14px}
+#first a,#privacy a{color:#c4b5fd;display:inline-block;padding:6px 0}
 #error{color:#fca5a5;min-height:1.2em;margin:0}
 </style>
 </head><body><div>
 <h2>BawtHub</h2>
 <p id="message">Can't reach the server. Check your connection. BawtHub opens as soon as it's back.</p>
+<!-- TASK-4766: the store's app before it has a server. -->
+<div id="first" hidden>
+  <p>This app connects to a BawtHub that runs on your own computer or server. <a href="https://bawthub.com/" target="_blank">Set one up first</a></p>
+  <p>Enter the address you open it at in your browser.</p>
+  <small>Away from home, your phone also needs a VPN to your home, such as Tailscale. <a href="https://github.com/bawthub/bawthub/blob/main/docs/USER_GUIDE.md#away-from-home" target="_blank">How to set it up</a></small>
+</div>
 <!-- TASK-4777: the server is known but doesn't answer, as it does away from home without a VPN. -->
 <div id="away" hidden>
   <p style="text-align:center">Away from home? Connect your home VPN. At home, check that the computer is awake.</p>
@@ -36,6 +46,7 @@ button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff
   <button type="submit">Connect</button>
   <p id="error"></p>
 </form>
+<p id="privacy" hidden><a href="https://bawthub.com/privacy" target="_blank">Privacy policy</a></p>
 </div>
 <script>
 (function () {
@@ -90,8 +101,9 @@ button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff
     }
     if (!info.general) return;
     document.getElementById("message").textContent = info.current
-      ? "Can't reach " + info.current + ". BawtHub opens as soon as it's back, or enter a different address."
-      : "Enter the address you open BawtHub at in your browser.";
+      ? "Can't reach " + info.current + ". BawtHub opens as soon as it's back, or enter a different address." : "";
+    document.getElementById("first").hidden = !!info.current;
+    document.getElementById("privacy").hidden = false;
     input.value = info.current || "";
     form.style.display = "flex";
     var connect = form.querySelector("button");

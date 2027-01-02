@@ -48,6 +48,8 @@ export type StateTopic =
   | "notifications"
   // TASK-2664: the voice-cloning token, model download or Alba state moved.
   | "voice_cloning"
+  // TASK-4919: a bug report people sent came in, or an admin changed one.
+  | "bug_reports"
   // TASK-2532: BawtHub's scheduled release check has a new result.
   | "release_updates";
 

@@ -124,7 +124,7 @@ export function TagUsedBy({
             onClick={() => { const next = pending; setPending(null); onAssign(next.bot, next.on); }}>
             {pending.on ? "Add" : "Remove"}
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setPending(null)}>Cancel</Button>
+          <Button size="sm" variant="secondary" onClick={() => setPending(null)}>Cancel</Button>
         </div>
       )}
     </div>

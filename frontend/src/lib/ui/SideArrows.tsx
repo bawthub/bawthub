@@ -120,7 +120,7 @@ export function SideArrows({ row, label, step = "page", leftClass, rightClass }:
         title={name}
         aria-hidden={!on || undefined}
         tabIndex={on ? undefined : -1}
-        className={`absolute z-10 hidden h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-slate-800 text-white/85 shadow-lg shadow-black/50 transition-opacity hover:bg-slate-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 motion-reduce:transition-none pointer-fine:flex ${
+        className={`absolute z-10 hidden h-7 w-7 items-center justify-center rounded-full border btn-raised btn-floating transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 motion-reduce:transition-none pointer-fine:flex ${
           on ? "" : "pointer-events-none opacity-0"
         } ${side === "left" ? leftClass : rightClass}`}
       >

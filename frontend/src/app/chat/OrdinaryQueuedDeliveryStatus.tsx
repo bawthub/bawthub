@@ -34,7 +34,7 @@ export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, message,
     messageId={messageId} entry={entry} message={message} botName={bot?.name} botBackend={bot?.agent_backend} />;
 }
 
-const ROW_BUTTON = "min-h-11 rounded-lg px-3 ring-1 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80";
+const ROW_BUTTON = "min-h-11 rounded-lg px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80";
 
 /** What a Retry sends again. Files given inline to a private bot were never stored. */
 const storedFiles = (message?: Message) => (message?.attachments ?? []).filter((file) => !file.inline);
@@ -75,9 +75,9 @@ export function FailedDeliveryStatus({ messageId, entry, message }: { messageId:
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-rose-200" role="alert" data-send-failed="">
       <span>Not delivered{entry.lastError ? ` · ${entry.lastError}` : ""}</span>
       {canRetry && (
-        <button type="button" onClick={retry} className={`${ROW_BUTTON} text-white ring-white/50`}>Retry</button>
+        <button type="button" onClick={retry} className={`${ROW_BUTTON} btn-raised btn-edged`}>Retry</button>
       )}
-      <button type="button" onClick={dismiss} className={`${ROW_BUTTON} text-white/80 ring-white/30`}>Dismiss</button>
+      <button type="button" onClick={dismiss} className={`${ROW_BUTTON} btn-raised btn-edged`}>Dismiss</button>
     </div>
   );
 }
@@ -91,7 +91,7 @@ function CancelledDeliveryStatus({ messageId, entry }: { messageId: string; entr
   return (
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/70" role="status">
       <span>Cancelled · not sent</span>
-      <button type="button" onClick={dismiss} className={`${ROW_BUTTON} text-white/80 ring-white/30`}>Dismiss</button>
+      <button type="button" onClick={dismiss} className={`${ROW_BUTTON} btn-raised btn-edged`}>Dismiss</button>
     </div>
   );
 }

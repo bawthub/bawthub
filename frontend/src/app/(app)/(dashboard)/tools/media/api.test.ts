@@ -6,6 +6,8 @@ const asset: MediaAsset = { asset_id:"ma_test", kind:"image", filename:"test.png
 test("links use the public origin for sharing and same origin for browsing", () => {
   assert.equal(assetUrl(asset,"thumb"), "/api/chat/uploads/ma_test/thumb");
   assert.equal(assetUrl({...asset,kind:"file"},"thumb"), "/api/chat/uploads/ma_test");
+  assert.equal(assetUrl(asset,"full"), "/api/chat/uploads/ma_test/full");
+  assert.equal(assetUrl({...asset,kind:"file"},"full"), "/api/chat/uploads/ma_test");
   assert.equal(shareUrl(asset,"https://dev.test"), "https://dev.test/api/chat/uploads/ma_test");
   assert.equal(shareUrl({...asset,public_url:"https://public.test/file"},"https://dev.test"), "https://public.test/file");
   // No public origin configured: the backend sends a relative link.
@@ -15,6 +17,8 @@ test("links use the public origin for sharing and same origin for browsing", () 
 test("delete UI preserves backend ownership semantics", () => {
   assert.ok(canDelete(asset,"operator"));
   assert.ok(!canDelete(asset,"someone-else"));
+  assert.ok(canDelete({...asset, can_delete:true},"admin"));
+  assert.ok(!canDelete({...asset, can_delete:true},"_anonymous"));
   assert.ok(canDelete({...asset,owner_user_id:null},"operator"));
   assert.ok(!canDelete({...asset,owner_user_id:null},"_anonymous"));
   assert.ok(!canDelete(asset,""));

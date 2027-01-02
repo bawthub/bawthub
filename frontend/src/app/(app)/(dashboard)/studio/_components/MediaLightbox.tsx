@@ -88,7 +88,7 @@ export default function MediaLightbox({
         type="button"
         onClick={onClose}
         aria-label="Close"
-        className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+        className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full border btn-raised btn-floating transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
       >
         <X className="h-4 w-4" />
       </button>
@@ -140,7 +140,7 @@ export default function MediaLightbox({
                 type="button"
                 onClick={() => onUsePrompt(generation.prompt)}
                 title="Copy prompt to composer"
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+                className="flex h-11 w-11 items-center justify-center rounded-full border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
               >
                 <Copy className="h-4 w-4" />
               </button>
@@ -153,7 +153,7 @@ export default function MediaLightbox({
                 disabled={rerunning}
                 title={`Run with ${alternateLabel}`}
                 aria-label={`Run with ${alternateLabel}`}
-                className="flex h-11 items-center gap-2 rounded-full border border-cyan-200/30 bg-cyan-500/20 px-3 text-body font-medium text-cyan-50 transition hover:bg-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-11 items-center gap-2 rounded-full border btn-raised btn-lead px-3 text-body font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Repeat2 className={`h-4 w-4 ${rerunning ? "animate-pulse" : ""}`} />
                 <span className="hidden sm:inline">Run with {alternateLabel}</span>
@@ -166,7 +166,7 @@ export default function MediaLightbox({
               onClick={handleDownload}
               title="Download"
               aria-label="Download generation"
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+              className="flex h-11 w-11 items-center justify-center rounded-full border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
             >
               <Download className="h-4 w-4" />
             </button>
@@ -180,7 +180,7 @@ export default function MediaLightbox({
                 type="button"
                 onClick={handleConfirmDelete}
                 aria-label={deleteLabel(generation)}
-                className="h-9 w-9 rounded-full border border-red-400/30 bg-red-500/20 hover:bg-red-500/30 flex items-center justify-center text-red-300 transition"
+                className="h-9 w-9 rounded-full border btn-raised btn-danger flex items-center justify-center transition"
               >
                 <Check className="h-3.5 w-3.5" />
               </button>
@@ -188,7 +188,7 @@ export default function MediaLightbox({
                 type="button"
                 onClick={() => setConfirmDelete(false)}
                 aria-label="Cancel"
-                className="h-9 w-9 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/50 transition"
+                className="h-9 w-9 rounded-full border btn-raised flex items-center justify-center transition"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -199,7 +199,7 @@ export default function MediaLightbox({
               onClick={() => setConfirmDelete(true)}
               title={deleteLabel(generation)}
               aria-label={deleteLabel(generation)}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+              className="flex h-11 w-11 items-center justify-center rounded-full border btn-raised transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
             >
               <Trash2 className="h-4 w-4" />
             </button>

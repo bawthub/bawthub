@@ -601,7 +601,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     if (!shouldConnect) {
       useVoiceCallControls.getState().clearBotSpeech();
       const last = useVoiceCallControls.getState().voiceLine;
-      if (last) setTimeout(() => useVoiceCallControls.getState().dropVoiceLine(last.id), 3000);
+      if (last) setTimeout(() => useVoiceCallControls.getState().dropVoiceLines(last.id), 3000);
       useVoiceCallControls.getState().setDroppedUtterance(null);
       useVoiceCallControls.getState().setHandsFree(false);
     }
@@ -786,12 +786,15 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       }
     } else if (data.type === "response.text.delta") {
       if (typeof data.delta === "string") {
-        if (data.line_id && activeCallBot) useVoiceCallControls.getState().voiceLineBegan(data.line_id, activeCallBot, data.tells);
-        else if (!data.line_id) useVoiceCallControls.getState().voiceLineEnded(); // these words are the reply's own
+        // Words without a line are the reply's own.
+        const line = data.line_id && activeCallBot ? {
+          id: data.line_id, bot: activeCallBot, tells: data.tells, at: data.began ?? Date.now() / 1000,
+          answers: useVoiceCallControls.getState().heardItems.map(({ item }) => item),
+        } : undefined;
         // TASK-3870: shown when its audio is heard, not when it arrives.
         const words = audioProcessor.current?.words;
-        if (words) words.add(withSpaces(data), data.at, data.end);
-        else useVoiceCallControls.getState().appendBotSpeech(withSpaces(data));
+        if (words) words.add(withSpaces(data), data.at, data.end, line);
+        else useVoiceCallControls.getState().botWordHeard(withSpaces(data), line);
       }
       // TASK-299: the status pill is now driven by the explicit
       // `bawthub.conversation_state` phase (streaming_text), not inferred here.

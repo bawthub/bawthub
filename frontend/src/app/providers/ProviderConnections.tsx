@@ -113,7 +113,7 @@ export function CliOauthFlow({
           type="button"
           onClick={() => void complete()}
           disabled={phase === "completing" || !code.trim()}
-          className="min-h-10 shrink-0 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-3 text-caption font-medium text-cyan-300 transition-colors hover:bg-cyan-400/20 disabled:opacity-40"
+          className="min-h-10 shrink-0 rounded-md border btn-raised btn-lead px-3 text-caption font-medium transition-colors disabled:opacity-40"
         >
           {phase === "completing" ? "Verifying…" : "Submit"}
         </button>
@@ -201,7 +201,7 @@ export function ApiKeyFlow({
           type="button"
           onClick={() => void submit()}
           disabled={saving || !key.trim()}
-          className="min-h-11 shrink-0 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-3 text-body font-medium text-cyan-300 transition-colors hover:bg-cyan-400/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40"
+          className="min-h-11 shrink-0 rounded-md border btn-raised btn-lead px-3 text-body font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40"
         >
           {saving ? "Verifying…" : "Save"}
         </button>
@@ -304,7 +304,7 @@ export function EndpointFlow({
           type="button"
           onClick={() => void submit()}
           disabled={saving || !url.trim()}
-          className="min-h-11 shrink-0 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-3 text-body font-medium text-cyan-300 transition-colors hover:bg-cyan-400/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40"
+          className="min-h-11 shrink-0 rounded-md border btn-raised btn-lead px-3 text-body font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400 disabled:opacity-40"
         >
           {saving ? "Checking…" : "Save"}
         </button>
@@ -531,8 +531,8 @@ export function ProviderAccountCard({
               className={clsx(
                 "min-h-9 pointer-coarse:min-h-11 rounded-md px-2.5 text-caption font-medium transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40",
                 connection.connected
-                  ? "border border-white/10 bg-white/5 text-white/60 hover:bg-white/10 hover:text-white"
-                  : "border border-cyan-400/30 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20",
+                  ? "border btn-raised"
+                  : "border btn-raised btn-lead",
               )}
             >
               {connection.status === "plan_disabled" ? "Enable plan usage" : connection.connected ? "Reconnect" : "Connect"}
@@ -545,7 +545,7 @@ export function ProviderAccountCard({
                 disabled={busy}
                 aria-label={`Disconnect ${descriptor.label}`}
                 title="Disconnect"
-                className={"grid min-h-9 pointer-coarse:min-h-11 w-9 place-items-center rounded-md border border-white/10 text-white/40 transition-colors hover:bg-red-400/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"}
+                className={"grid min-h-9 pointer-coarse:min-h-11 w-9 place-items-center rounded-md border btn-raised btn-danger transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"}
               >
                 <Unplug className="h-3.5 w-3.5" />
               </button>

@@ -59,6 +59,11 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Authorize or revoke bot key", detail: "Install or remove the bot SSH key on a host." },
     { label: "Turn on SSH on the host", detail: "Instructions for enabling SSH on the target computer." },
   ],
+  "/settings/helper-pcs": [
+    { label: "New work", detail: "Let another computer take on code tests, or stop sending it new ones." },
+    { label: "What can run here", detail: "Focused tests, the full test suite, or both." },
+    { label: "Memory limit", detail: "How much of a helper's memory its tests may use." },
+  ],
   "/settings/secrets": [
     { label: "Update a bot secret", detail: "Replace a password, API key or token you gave the bots." },
     { label: "Delete a bot secret", detail: "Remove a secret so bot scripts can no longer read it." },

@@ -178,16 +178,16 @@ export default function ToolResultInspector({
         </header>
 
         <div className="grid shrink-0 grid-cols-2 gap-2 border-b border-white/10 p-2 sm:flex sm:flex-wrap sm:px-4">
-          <button type="button" onClick={copyLoaded} disabled={!content} className="inline-flex min-h-8 py-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-caption text-white/75 hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40">
+          <button type="button" onClick={copyLoaded} disabled={!content} className="inline-flex min-h-8 py-1 items-center justify-center gap-2 rounded-lg border btn-raised px-3 text-caption focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40">
             {copied === "loaded" ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
             Copy loaded
           </button>
-          <button type="button" onClick={copyFull} disabled={copyingFull || unavailable} className="inline-flex min-h-8 py-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-caption text-white/75 hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40">
+          <button type="button" onClick={copyFull} disabled={copyingFull || unavailable} className="inline-flex min-h-8 py-1 items-center justify-center gap-2 rounded-lg border btn-raised px-3 text-caption focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-40">
             {copyingFull ? <Loader2 className="h-4 w-4 animate-spin" /> : copied === "full" ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
             Copy full
           </button>
           {recordId != null && meta.available && hasScope ? (
-            <a href={rawToolResultUrl(recordId, botId, userId)} download={`tool-result-${recordId}.${meta.contentType?.includes("json") ? "json" : "txt"}`} className="inline-flex min-h-8 py-1 items-center justify-center gap-2 rounded-lg border border-white/10 px-3 text-caption text-white/75 hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
+            <a href={rawToolResultUrl(recordId, botId, userId)} download={`tool-result-${recordId}.${meta.contentType?.includes("json") ? "json" : "txt"}`} className="inline-flex min-h-8 py-1 items-center justify-center gap-2 rounded-lg border btn-raised px-3 text-caption focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
               <Download className="h-4 w-4" />
               Download raw
             </a>
@@ -208,7 +208,7 @@ export default function ToolResultInspector({
           ) : error && !content ? (
             <div className="mx-auto mt-10 max-w-lg text-center">
               <p className="text-body text-rose-200/85">{error}</p>
-              <button type="button" onClick={(event) => busyClick(event, () => loadPage(0))} className="mt-4 min-h-8 py-1 rounded-lg border border-white/15 px-4 text-body text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">Retry</button>
+              <button type="button" onClick={(event) => busyClick(event, () => loadPage(0))} className="mt-4 min-h-8 py-1 rounded-lg border btn-raised px-4 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">Retry</button>
             </div>
           ) : content ? (
             <pre className={`${MONO} min-w-full text-body leading-6 text-white/80 ${wrap ? "whitespace-pre-wrap break-words [overflow-wrap:anywhere]" : "whitespace-pre"}`}>{shown}</pre>
@@ -220,7 +220,7 @@ export default function ToolResultInspector({
         {!unavailable && (nextOffset != null || error) && (
           <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-white/10 px-3 py-2 sm:px-4">
             <span className="min-w-0 truncate text-caption text-white/50">{content.length.toLocaleString()} loaded{meta.totalChars != null ? ` of ${meta.totalChars.toLocaleString()} chars` : ""}</span>
-            <button type="button" onClick={() => void loadPage(nextOffset ?? content.length)} disabled={loading || nextOffset == null} className="inline-flex min-h-8 py-1 shrink-0 items-center gap-2 rounded-lg border border-cyan-300/25 bg-cyan-400/10 px-4 text-body font-medium text-cyan-100 hover:bg-cyan-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-45">
+            <button type="button" onClick={() => void loadPage(nextOffset ?? content.length)} disabled={loading || nextOffset == null} className="inline-flex min-h-8 py-1 shrink-0 items-center gap-2 rounded-lg border btn-raised btn-lead px-4 text-body font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-45">
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               {error ? "Retry page" : "Load more"}
             </button>

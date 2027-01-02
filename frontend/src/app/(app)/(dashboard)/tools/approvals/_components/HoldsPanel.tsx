@@ -142,7 +142,7 @@ function StuckRow({ stuck: { job, held }, now, onResult }: { stuck: StuckHold; n
           <button
             type="button"
             onClick={() => { onResult(null); setConfirming(true); }}
-            className="flex items-center gap-1 rounded-lg border border-amber-400/30 px-2 py-0.5 text-caption text-amber-300 hover:bg-amber-500/10 pointer-coarse:min-h-11 pointer-coarse:px-3"
+            className="flex items-center gap-1 rounded-lg border btn-raised btn-warn px-2 py-0.5 text-caption pointer-coarse:min-h-11 pointer-coarse:px-3"
           >
             <Unlock className="h-3 w-3" /> Release
           </button>

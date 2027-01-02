@@ -47,6 +47,24 @@ test("successful polling requests are silent, failures and other paths are logge
   assert.match(lines[1], / INFO hono http method=GET path=\/api\/things status=200 ms=[\d.]+ req=\S+$/);
 });
 
+test("a read the browser cancelled is not a server error; real failures still are", async () => {
+  const a = new Hono();
+  a.use("*", requestLogger);
+  a.all("/api/gone", (c) => c.text("unavailable", 502));
+  a.get("/api/bug", (c) => c.text("broken", 500));
+  const signal = AbortSignal.abort();
+  const lines = await capture(async () => {
+    await a.request("/api/gone", { signal });
+    await a.request("/api/gone");
+    await a.request("/api/gone", { method: "POST", signal });
+    await a.request("/api/bug", { signal });
+  });
+  assert.match(lines[0], / INFO hono http method=GET path=\/api\/gone status=499 /);
+  assert.match(lines[1], / ERROR hono http method=GET path=\/api\/gone status=502 /);
+  assert.match(lines[2], / ERROR hono http method=POST path=\/api\/gone status=502 /);
+  assert.match(lines[3], / ERROR hono http method=GET path=\/api\/bug status=500 /);
+});
+
 test("request id is honoured, echoed and exposed to handlers; bad ids are replaced", async () => {
   const a = app();
   await capture(async () => {

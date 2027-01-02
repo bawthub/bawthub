@@ -97,6 +97,6 @@ export default function FavoritesManager() {
         renderIcon={(destination) => <span className="text-subtitle" aria-hidden="true">{destination.emoji}</span>}
         pagesIcon={<Link2 className="h-3.5 w-3.5" />} idPrefix="favorite-navigation"
         emptyText="Every page is already a favorite." botHint="Add a direct Chat or Voice favorite." roomy />
-    </div> : <button type="button" onClick={() => setShowPicker(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] px-4 text-body font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--surface-2)] hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"><Plus className="h-4 w-4" />Add favorite</button> : null}
+    </div> : <button type="button" onClick={() => setShowPicker(true)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border btn-raised px-4 text-body font-semibold transition focus-visible:outline-2 focus-visible:outline-cyan-300"><Plus className="h-4 w-4" />Add favorite</button> : null}
   </div>;
 }

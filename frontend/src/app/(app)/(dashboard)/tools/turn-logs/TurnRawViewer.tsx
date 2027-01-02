@@ -134,7 +134,9 @@ export default function TurnRawViewer({ detail, title, onClose }: {
     }
   };
 
-  const button = "inline-flex min-h-9 items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-caption text-white/80 transition hover:bg-white/[0.08] disabled:opacity-40";
+  const button = "inline-flex min-h-9 items-center gap-1 rounded-lg border btn-raised px-2.5 text-caption transition disabled:opacity-40";
+  // Pick-one switches stay flat so the picked one stands out.
+  const toggle = "inline-flex min-h-9 items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-caption text-white/80 transition hover:bg-white/[0.08] disabled:opacity-40";
 
   return (
     <PopupShell
@@ -163,7 +165,7 @@ export default function TurnRawViewer({ detail, title, onClose }: {
         <div className="flex items-center gap-1" role="group" aria-label="View mode">
           {(["text", "tree", "tools"] as const).map((id) => id === "tools" && !calls.length ? null : (
             <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}
-              className={`${button} ${mode === id ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100" : ""}`}>
+              className={`${toggle} ${mode === id ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100" : ""}`}>
               {id === "text" ? "Text" : id === "tree" ? "Tree" : `Tools (${calls.length})`}
             </button>
           ))}
@@ -222,7 +224,7 @@ export default function TurnRawViewer({ detail, title, onClose }: {
               <span className="mr-1 text-caption text-white/55">Open levels</span>
               {([1, 2, 3, 4, 5, false] as const).map((level) => (
                 <button key={String(level)} type="button" aria-pressed={depth === level} onClick={() => setDepth(level)}
-                  className={`${button} min-w-9 justify-center ${depth === level ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100" : ""}`}>
+                  className={`${toggle} min-w-9 justify-center ${depth === level ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100" : ""}`}>
                   {level === false ? "All" : level}
                 </button>
               ))}

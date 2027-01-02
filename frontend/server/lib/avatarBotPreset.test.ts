@@ -1,6 +1,7 @@
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { changeBotAvatar, listBotPresets } from "./avatarBotPreset";
+import { AvatarFileError } from "@/lib/avatarFileCheck";
+import { AvatarPresetError, changeBotAvatar, listBotPresets } from "./avatarBotPreset";
 
 const PRESETS = [
   { id: "p1", modelPath: "/models/sample.vrm", name: "Sweater", description: "grey sweater, jeans", sortOrder: 0, meshVisibility: { Coat: false }, morphOverrides: { "Body::Smile": 0.5 }, materialOverrides: null },
@@ -31,7 +32,8 @@ function fakeDb(opts: { pref?: string; active?: string; pins?: Record<string, st
       }, upsert: savePref },
   };
   const tx = { ...db, $executeRaw: async () => 0 };
-  return { db: { ...db, $transaction: (run: (t: typeof tx) => unknown) => run(tx) } as never, upsert, savePref };
+  const savePin = mock.fn(async (_sql: unknown, ..._values: unknown[]) => []);
+  return { db: { ...db, $queryRaw: savePin, $transaction: (run: (t: typeof tx) => unknown) => run(tx) } as never, upsert, savePref, savePin };
 }
 const SHOWN = { pref: '"/models/sample.vrm"' };
 function publisher() {
@@ -158,5 +160,47 @@ describe("a bot with its own avatar pinned (TASK-4741)", () => {
   it("falls back to the default when the pinned avatar is gone", async () => {
     const { db } = fakeDb({ ...pinned, pins: { b: "/models/gone.vrm" } });
     assert.equal((await listBotPresets("u", "b", db, models)).avatar, "Night Owl (VRM)");
+  });
+});
+
+describe("keeping an avatar, or one sent in chat (TASK-5113)", () => {
+  const owl = "/models/owl/owl.vrm";
+  const upload = { asset: "ma_1", filename: "owl.vrm" };
+  const adds = (added: boolean) => async () => ({ model: { name: "Night Owl (VRM)", path: owl }, added });
+
+  it("keeps it for this bot alone: its pin is saved, the default isn't, and open views change", async () => {
+    for (const [change, says] of [[{ avatar: "night owl", keep: true }, {}], [{ upload, keep: true }, { added: true }]] as const) {
+      const { db, savePref, savePin } = fakeDb({ ...SHOWN, pins: { b: "/models/sample.vrm" } });
+      const publish = publisher();
+      const out = await changeBotAvatar("u", "b", change, db, publish, models, adds(true));
+      assert.deepEqual(out, { avatar: "Night Owl (VRM)", ...says, kept: true, presets: [] });
+      assert.equal(savePref.mock.callCount(), 0);
+      assert.deepEqual(savePin.mock.calls.map((call) => call.arguments.slice(1, 4)), [["u", "avatar-bot-pins", JSON.stringify({ b: owl })]]);
+      assert.deepEqual(publish.model.mock.calls.map((call) => call.arguments), [
+        ["u", owl, { scope: "pin", bot: "b" }], ["u", owl, { scope: "now", bot: "b" }],
+      ]);
+    }
+  });
+
+  it("wears a sent one just for now unless asked to keep it", async () => {
+    const { db, savePin } = fakeDb(SHOWN);
+    const out = await changeBotAvatar("u", "b", { upload }, db, publisher(), models, adds(false));
+    assert.deepEqual(out, { avatar: "Night Owl (VRM)", already_here: true, just_for_now: true, presets: [] });
+    assert.equal(savePin.mock.callCount(), 0);
+  });
+
+  it("changes nothing for a file that isn't a VRM or a request it can't follow", async () => {
+    const refuse = async () => { throw new AvatarFileError("That file isn't a VRM avatar."); };
+    for (const [change, error] of [
+      [{ upload, keep: true }, /isn't a VRM avatar/],
+      [{ upload, avatar: "MossFox" }, /on its own/],
+      [{ preset: "Dress", keep: true }, /needs avatar/],
+    ] as const) {
+      const { db, savePin } = fakeDb(SHOWN);
+      const publish = publisher();
+      await assert.rejects(changeBotAvatar("u", "b", change, db, publish, models, refuse),
+        (err) => err instanceof AvatarPresetError && err.status === 400 && error.test(err.message));
+      assert.equal(savePin.mock.callCount() + publish.model.mock.callCount(), 0);
+    }
   });
 });

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from bawthub.tts import VoiceInfo, get_registry
 from bawthub.tts.base_provider import TTSProviderError
 from bawthub.tts.settings import get_store
+from bawthub.tts.utterance import VoiceUnavailableError, select_voice_template
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -105,6 +106,20 @@ async def tts_voices(
     if catalog_errors:
         response["catalog_errors"] = catalog_errors
     return response
+
+
+@router.get("/v1/tts/voices/check")
+async def check_voice(voice: str) -> dict[str, object]:
+    """Whether `voice` can be spoken right now, and why not (TASK-5156).
+
+    The same strict choice every spoken line makes, without rendering anything,
+    so a voice that passes here is one the next reply can use.
+    """
+    try:
+        await select_voice_template(voice)
+    except VoiceUnavailableError as exc:
+        return {"ok": False, "reason": exc.detail}
+    return {"ok": True, "reason": None}
 
 
 @router.get("/v1/voices")

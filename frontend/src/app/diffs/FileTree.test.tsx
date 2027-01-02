@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ Object.defineProperties(globalThis, {
   navigator: { configurable: true, value: window.navigator },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
+mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
 
 test("directories load on expansion and keyboard navigation selects unchanged files", async (t) => {

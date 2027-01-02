@@ -65,6 +65,7 @@ from bawthub.tts.chat_tts_driver import router as tts_chat_turns_router
 from bawthub.tts.idle_sleep import get_tts_power
 from bawthub.tts.moshi_server import check_moshi_server, moshi_server
 from bawthub.tts.opus_output import OpusOutput
+from bawthub.tts.response_audio import retry_forever
 from bawthub.tts.settings import AzureSettings, AzureVoiceConfig, get_store, moshi_toml
 from bawthub.tts.settings.admin_routes import router as tts_settings_router
 from bawthub.tts.settings.models import MAX_SPEED, MIN_SPEED
@@ -122,10 +123,12 @@ async def _lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Could not seed the BawtHub Moshi mixes: %r", exc)
     house_task = asyncio.create_task(house_voices.ensure_registered())
+    audio_task = asyncio.create_task(retry_forever())
     try:
         yield
     finally:
         house_task.cancel()
+        audio_task.cancel()
         power.stop()
 
 

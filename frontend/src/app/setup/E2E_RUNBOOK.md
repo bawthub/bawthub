@@ -57,6 +57,8 @@ Step 1 — Connect
 - Click "Continue". Expect heading "Choose your bots", "Step 2 of 4".
 
 Step 2 — Bots
+- Before choosing anything, expect "Start with a companion, one helper, or a
+  team." and one helper already chosen. The word "coordinator" may not show.
 - Click "Create a custom bot". The model from Connect is already selected.
 - Optional: "Add a model" opens the library dialog; if you add one it must
   become the selected model, or show a notice starting "Model added".
@@ -113,6 +115,18 @@ Last step — Review and finish (an install that already has bots)
 - For either ending: if a red error box appears, copy its text verbatim.
 - Run `browser_console_messages` level=error; report count and any messages.
 
+Someone to talk to (a third fresh install)
+- On Bots, "Someone to talk to" is the first choice. Pick it: no coordinator,
+  team or bot list may show. Continue through the recovery file.
+- Expect "Meet your companion": the name Luna, four looks and a personality.
+  Clear the name: "Enter a name to start chatting." and a disabled button.
+- Change all three, reload: they must survive. Click "Start chatting".
+- Expect `/chat/<name>` with that look as the bot's picture and 3D avatar, and
+  one short hello that asks about the person and offers no work.
+- Tools › Bots: memory is on and there is no coordinator role. On OpenRouter, a
+  key other than OpenAI's, or a local model it is a chat bot; on a plan sign-in
+  or an OpenAI key it runs as an agent.
+
 Checklist (report exactly this)
 - [ ] Gate redirect (fresh tenant only): root → ...
 - [ ] Start clean: Step 1 of 4 rendered
@@ -129,4 +143,5 @@ Checklist (report exactly this)
 - [ ] Start page: report finished by itself, one report and one message after reload
 - [ ] Pause, Resume and change time each show the saved result
 - [ ] Computer access is off
+- [ ] Someone to talk to: name, look and personality kept; first message is a hello
 - [ ] Console errors: count + text

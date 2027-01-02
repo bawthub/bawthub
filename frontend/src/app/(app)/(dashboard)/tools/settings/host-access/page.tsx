@@ -10,7 +10,7 @@ import { randomUuid } from "@/lib/randomUuid";
 import { useSaveSection, useUnsavedChanges } from "@/lib/ui/SaveBar";
 import LoadError from "../../_components/LoadError";
 import SectionHeader from "../_components/SectionHeader";
-import { LOGIN_OK, describeFailure, hostCheckAccess, type HostCheckAccess } from "./hostAccessState";
+import { LOGIN_OK, describeFailure, lastUsedOldKey, needsNewKey, hostCheckAccess, type HostCheckAccess } from "./hostAccessState";
 import { useLiveRefresh } from "@/lib/notifications/liveRefresh";
 import { ApiError } from "@/lib/apiClient";
 import { api, requestApi } from "@/lib/opsApi";
@@ -41,6 +41,7 @@ type Host = {
   last_checked_at: string | null;
   // Settled job result: verify fields on success, {state, error} otherwise.
   known_host_keys: string[];
+  login_key_fingerprint?: string | null;
   last_result: {
     docker?: unknown; groups?: unknown; state?: unknown; error?: unknown;
     scanned_host_keys?: unknown; bot_ssh_config?: unknown;
@@ -82,7 +83,7 @@ function lastError(h: Host) {
 type BotKeyResponse = { public_key: string | null; fingerprint: string | null; error?: string } | null;
 type BotKey = { public_key: string; fingerprint: string };
 
-const PUBLIC_KEY = /^ssh-ed25519 [A-Za-z0-9+/]{68}(?: [A-Za-z0-9@._-]{1,64})?$/;
+const PUBLIC_KEY = /^ecdsa-sha2-nistp384 [A-Za-z0-9+/]{182}==(?: [A-Za-z0-9@._-]{1,64})?$/;
 
 function usableBotKey(raw: BotKeyResponse): BotKey | null {
   if (!raw || typeof raw.public_key !== "string" || typeof raw.fingerprint !== "string") return null;
@@ -110,7 +111,7 @@ const STATUS_TONE: Record<string, string> = {
   failed: "bg-red-500/15 text-red-300",
 };
 
-const OP_LABEL: Record<string, string> = { scan: "Read host key", verify: "Test SSH login", add: "Authorize bot key", remove: "Revoke key" };
+const OP_LABEL: Record<string, string> = { scan: "Read host key", verify: "Test SSH login", add: "Update key", remove: "Revoke key" };
 type AccessState = HostCheckAccess | "checking";
 
 const CHECK_ACCESS: Record<AccessState, string> = {
@@ -179,7 +180,7 @@ function HostForm({ initial, onSave, onCancel }: { initial: Draft; onSave: (d: D
         <button type="submit" disabled={busy} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-violet-500/80 px-4 text-body text-white disabled:opacity-50">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save
         </button>
-        <button type="button" disabled={busy} onClick={onCancel} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-4 text-body text-white/70 disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={onCancel} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border btn-raised px-4 text-body disabled:opacity-50">
           <X className="h-4 w-4" /> Cancel
         </button>
       </div>
@@ -324,7 +325,7 @@ export default function HostAccessPage() {
       key={op}
       disabled={running !== null}
       onClick={() => run(h, op)}
-      className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-body disabled:opacity-50 ${primary ? "bg-violet-500/80 text-white" : "border border-white/10 text-white/80"}`}
+      className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 text-body disabled:opacity-50 btn-raised ${primary ? "btn-edged btn-violet" : "border"}`}
     >
       {running === `${h.id}:${op}` && <Loader2 className="h-4 w-4 animate-spin" />} {label}
     </button>
@@ -337,7 +338,7 @@ export default function HostAccessPage() {
         description={canManage ? "Manage registered hosts and check whether bots can sign in over SSH with this installation’s key."
           : `The computers bots may sign in to over SSH. ${ADMIN_ONLY_NOTE}`}
         rightSlot={canManage && editing === null && (
-          <button onClick={(event) => busyClick(event, () => edit("new"))} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80">
+          <button onClick={(event) => busyClick(event, () => edit("new"))} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border btn-raised px-3 text-body">
             <Plus className="h-4 w-4" /> Add host
           </button>
         )}
@@ -346,10 +347,10 @@ export default function HostAccessPage() {
       {canManage && <div className={`rounded-lg px-3 py-2 text-body ${canCheck || access === "checking" ? "border border-white/10 text-white/80" : "bg-amber-500/10 text-amber-200"}`}>
         <p role="status">{CHECK_ACCESS[access]}{checkPrevented && " No host check was started."}</p>
         {access === "sign-in" && (
-          <button type="button" onClick={() => window.location.reload()} className="mt-2 min-h-[44px] rounded-lg border border-white/20 px-3 text-white">Return to sign-in</button>
+          <button type="button" onClick={() => window.location.reload()} className="mt-2 min-h-[44px] rounded-lg border btn-raised px-3">Return to sign-in</button>
         )}
         {access === "unavailable" && (
-          <button type="button" disabled={running !== null} onClick={() => void retryAccess()} className="mt-2 min-h-[44px] rounded-lg border border-white/20 px-3 text-white disabled:opacity-50">Check access again</button>
+          <button type="button" disabled={running !== null} onClick={() => void retryAccess()} className="mt-2 min-h-[44px] rounded-lg border btn-raised px-3 disabled:opacity-50">Check access again</button>
         )}
       </div>}
 
@@ -365,7 +366,7 @@ export default function HostAccessPage() {
                 <p className="mb-2 break-all font-mono text-caption text-white/60">{botKey.fingerprint}</p>
                 <p className="mb-1 text-caption text-white/50">Authorize it once: on the host, open a terminal as the login user and run this command. It only adds this key.</p>
                 <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-caption text-white/80">{installCommand(botKey.public_key)}</pre>
-                <button onClick={copyKey} className="mt-2 inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80">
+                <button onClick={copyKey} className="mt-2 inline-flex min-h-[44px] items-center gap-2 rounded-lg border btn-raised px-3 text-body">
                   {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />} {copied ? "Copied" : "Copy command"}
                 </button>
               </>
@@ -394,6 +395,8 @@ export default function HostAccessPage() {
         {hosts.map((h) => {
           const pinned = h.known_host_keys.length > 0;
           const scanned = scannedKeys(h);
+          const oldKeyReported = needsNewKey(h.last_result?.error);
+          const oldKey = h.status !== "key_removed" && lastUsedOldKey(h.login_key_fingerprint, botKey?.fingerprint);
           const guidanceOpen = canCheck && !pinned && testing === h.id;
           return (
           <li key={h.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
@@ -441,6 +444,9 @@ export default function HostAccessPage() {
                     </div>
                   );
                 })()}
+                {oldKey && !oldKeyReported && (
+                  <p className="mt-1 text-body text-amber-300/90">Still on the bots’ previous key when they last signed in.{canCheck && pinned ? " Choose Update key to switch it." : ""}</p>
+                )}
                 {canCheck && <p className="mt-2 text-caption text-white/70">{pinned ? "Host key trusted. Test with the existing bot key." : "No host key trusted yet. Start a test to read and confirm it."}</p>}
                 {canManage && <div className="mt-3 flex flex-wrap gap-2">
                   {canCheck && (
@@ -456,9 +462,10 @@ export default function HostAccessPage() {
                       {(running === `${h.id}:verify` || running === `${h.id}:prepare`) && <Loader2 className="h-4 w-4 animate-spin" />} Test SSH login
                     </button>
                   )}
+                  {canCheck && pinned && (oldKeyReported || oldKey) && opButton(h, "add", "Update key")}
                   {canCheck && pinned && opButton(h, "remove", "Revoke key")}
-                  <button aria-label={`Edit ${h.label}`} onClick={(event) => busyClick(event, () => edit(h.id))} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-white/70"><Pencil className="h-4 w-4" /></button>
-                  <button aria-label={`Delete ${h.label}`} disabled={deleting === h.id} onClick={() => remove(h)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-red-300/80 disabled:opacity-50">{deleting === h.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}</button>
+                  <button aria-label={`Edit ${h.label}`} onClick={(event) => busyClick(event, () => edit(h.id))} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border btn-raised"><Pencil className="h-4 w-4" /></button>
+                  <button aria-label={`Delete ${h.label}`} disabled={deleting === h.id} onClick={() => remove(h)} className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border btn-raised btn-danger disabled:opacity-50">{deleting === h.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}</button>
                 </div>}
                 {canCheck && !pinned && (
                   <div id={`host-trust-${h.id}`} hidden={!guidanceOpen} className="mt-3 rounded-lg border border-white/10 p-3 text-body text-white/80">
@@ -471,7 +478,7 @@ export default function HostAccessPage() {
                             <p>{keyType(k.key)}</p>
                             <p className="break-all font-mono text-caption">{k.fingerprint}</p>
                             <p className="break-all font-mono text-caption">On the host: {checkCommand(k.key)}</p>
-                            <button type="button" disabled={running !== null} onClick={() => confirmKey(h, k)} className="mt-2 inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/20 px-3 text-body text-white disabled:opacity-50">
+                            <button type="button" disabled={running !== null} onClick={() => confirmKey(h, k)} className="mt-2 inline-flex min-h-[44px] items-center gap-2 rounded-lg border btn-raised px-3 text-body disabled:opacity-50">
                               {running === `${h.id}:confirm` ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} Trust this key
                             </button>
                           </li>

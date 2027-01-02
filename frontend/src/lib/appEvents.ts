@@ -27,6 +27,7 @@ export interface AppEvents {
   "app:returned": { rereading: boolean };
   "app:sse-error": { attempt: number };
   "app:sse-long-gap": { gapMs: number; userId: string };
+  "app:topic-report-saved": unknown;
   "app:timeline-write": { botId?: string; userId?: string };
   "approvals:refresh": undefined;
   "bawthub:avatar-studio-debug": undefined;
@@ -43,6 +44,7 @@ export interface AppEvents {
   "app:avatar-preset-changed": unknown;
   "app:bot-colors-changed": unknown;
   "app:bot-profile-changed": unknown;
+  "app:bug-report-changed": unknown;
   "app:call-action": unknown;
   "app:call-setting": unknown;
   "app:campus-changed": unknown;
@@ -51,6 +53,8 @@ export interface AppEvents {
   "app:companion-memory-changed": unknown;
   "app:computer-access-changed": unknown;
   "app:away-network-changed": unknown;
+  "app:outside-ai-changed": unknown;
+  "app:helper-pcs": unknown;
   "app:computer-use": unknown;
   "app:feedback-changed": unknown;
   "app:health-changed": unknown;

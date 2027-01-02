@@ -1,3 +1,4 @@
+import { formatUsd } from "@/lib/format";
 import type { ProviderUsage, UsageBalance, UsageLimit } from "../useUsage";
 
 /** Counted turns since the anchor with no recorded cost (anchored estimates only). */
@@ -36,11 +37,6 @@ export function usageAccessPath(model: string | null | undefined, frozenKey?: st
   if (!model) return null;
   const at = model.lastIndexOf("@");
   return at > 0 && at < model.length - 1 ? model.slice(at + 1).trim().toLowerCase() : "unknown";
-}
-
-export function formatUsd(value: number): string {
-  if (!Number.isFinite(value)) return "—";
-  return `$${value.toLocaleString(undefined, { minimumFractionDigits: value > 0 && value < 0.01 ? 3 : 2, maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2 })}`;
 }
 
 /** A balance on a phone-width row: whole dollars from $100 up. */

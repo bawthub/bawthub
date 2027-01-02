@@ -6,6 +6,7 @@ import {
   clockLabel, pickedTopic, REPORT_TOPICS, reportLine, reportTimes, topicChoice, zoneLabel, type ReportChange, type ReportWatch,
 } from "@/lib/topicReports";
 import { viewerTimeZone } from "@/lib/viewerTimeZone";
+import ReportSources from "./ReportSources";
 import { changeReport } from "./reportStore";
 import { PRIMARY, SECONDARY, SELECT } from "./styles";
 import TopicField from "./TopicField";
@@ -96,7 +97,10 @@ export default function ReportControls({ watch, pickOnly = false }: { watch: Rep
               {time}
             </div>
           ) : (
-            <TopicField value={draft.topic} onChange={(topic) => setDraft({ ...draft, topic })} check={check} disabled={saving} beside={time} />
+            <>
+              <TopicField value={draft.topic} onChange={(topic) => setDraft({ ...draft, topic })} check={check} disabled={saving} beside={time} />
+              <ReportSources />
+            </>
           )}
           <p className="text-caption text-white/55">
             {zoneLabel(watch.timezone)}{watch.timezone === viewerTimeZone() ? ", from this computer" : ""}. A new topic starts with the next report.

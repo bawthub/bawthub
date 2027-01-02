@@ -14,7 +14,12 @@ import { copyToClipboard } from "@/lib/clipboard";
 // it restored the full form, which overflowed and got truncated again. Tiny
 // hover-driven width changes could therefore sustain a React commit/layout loop.
 // Splitting at the last path separator gives CSS one shrinkable directory span
-// and one stable filename span, preserving the useful tail without DOM reads.
+// and one filename span, preserving the useful tail without DOM reads.
+//
+// TASK-4879: a directory squeezed to a letter or two reads as part of the name
+// ("/‥CartSummary.tsx"). With less than about 6ch for it, the filename wraps to
+// a second line, and the one-line box, filled from the bottom, shows that alone.
+// The half ch of slack keeps a path that fits exactly from wrapping on rounding.
 
 export function PathDetail({
   path,
@@ -56,9 +61,9 @@ export function PathDetail({
 
   return (
     <span className={`group/path inline-flex min-w-0 max-w-full items-center overflow-hidden whitespace-nowrap ${className}`}>
-      <span className="flex min-w-0 overflow-hidden" title={title ?? full}>
-        {directory && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{directory}</span>}
-        <span className={`max-w-full overflow-hidden text-ellipsis whitespace-nowrap ${directory ? "shrink-0" : "min-w-0"}`}>{filename}</span>
+      <span className="flex h-[1lh] min-w-0 flex-wrap content-end overflow-hidden" title={title ?? full}>
+        {directory && <span className="min-w-0 max-w-max shrink grow truncate" style={{ flexBasis: `${Math.min(directory.length, 6) - 0.5}ch` }}>{directory}</span>}
+        <span className="min-w-0 max-w-full truncate">{filename}</span>
       </span>
       {copyable && path && <CopyPathButton text={copyValue ?? path} className={copyClassName} />}
     </span>
@@ -70,7 +75,7 @@ export function PathDetail({
  * path is hovered or the button is keyboard-focused on pointer devices; always
  * shown on touch screens, which have no hover.
  */
-function CopyPathButton({ text, className = "" }: { text: string; className?: string }) {
+export function CopyPathButton({ text, className = "" }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;

@@ -165,7 +165,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
                 </span>
                 {editing?.id === key.id ? null : (
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
                     className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                     aria-label={`Rename ${key.name || "passkey"}`}
@@ -175,7 +175,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
                   </Button>
                 )}
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                   aria-label={`Remove ${key.name || "passkey"}`}
@@ -202,7 +202,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
         <a
           href={proxySignInUrl}
           referrerPolicy="no-referrer"
-          className="mt-2 inline-flex min-h-11 min-w-11 items-center rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--surface-1)] px-3.5 text-caption font-medium text-[var(--text-primary)] hover:bg-[var(--surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="mt-2 inline-flex min-h-11 min-w-11 items-center rounded-[var(--radius-md)] border btn-raised px-3.5 text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
         >
           Sign in
         </a>

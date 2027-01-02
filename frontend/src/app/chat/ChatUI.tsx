@@ -32,7 +32,7 @@ const GatedChat: FC<ChatUIProps & { bot: string }> = ({ bot, ...props }) => {
       {gate === "checking" ? "Loading conversation..." : <>
         Couldn&apos;t open this conversation.
         <button type="button" onClick={retry}
-          className="min-h-11 rounded-lg border border-white/10 bg-white/5 px-4 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
+          className="min-h-11 rounded-lg border btn-raised px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
           Try again
         </button>
       </>}

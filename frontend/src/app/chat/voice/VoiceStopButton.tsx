@@ -140,7 +140,7 @@ function SettledVoiceStop({ onStop, layoutKey, shortcut }: { onStop: () => void;
       onMouseDown={(e) => e.preventDefault()}
       title={shortcut ? `Stop audio (${shortcut} stops all)` : "Stop audio"}
       aria-label="Stop audio"
-      className="group touch-manipulation h-7 w-7 flex-shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 flex items-center justify-center transition-colors hover:bg-cyan-500/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+      className="group touch-manipulation h-7 w-7 flex-shrink-0 rounded-lg border btn-raised btn-lead flex items-center justify-center transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
     >
       {!paused && <Play aria-hidden="true" className="hidden h-4 w-4 fill-current pointer-fine:block pointer-fine:group-hover:hidden pointer-fine:group-focus-visible:hidden" strokeWidth={1.75} />}
       <Square aria-hidden="true" className={`h-3.5 w-3.5 fill-current ${paused ? "" : "pointer-fine:hidden pointer-fine:group-hover:block pointer-fine:group-focus-visible:block"}`} strokeWidth={1.5} />

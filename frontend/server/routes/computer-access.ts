@@ -9,20 +9,17 @@
  * Anyone signed in can say "Not now" to what a bot asked them.
  */
 
-import { release } from "node:os";
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { ComputerAccessUnavailable, computerAccessClient, type ComputerAccessClient } from "../lib/auth/computerAccess";
 import type { LlmServiceReply } from "../lib/auth/llmServiceClient";
 import { guardedUser } from "../lib/identity/requestUser";
 import { mayUse } from "../middleware/routeGuard";
+import { kernelHost } from "../lib/kernelHost";
 import { isRecord, noStore, readJsonBody, refuse } from "../lib/systemRoutes";
 import { parseComputerAccess, type ComputerHost } from "@/lib/computerAccess";
 
 const PATH = "/api/computer-access";
-
-/** Containers on Windows run on WSL's kernel, which says so. Used when llm-bawt can't name the computer. */
-const kernelHost: ComputerHost | null = /microsoft/i.test(release()) ? { system: "windows", computer: null, account: null } : null;
 
 async function answer(c: Context<AppEnv>, run: () => Promise<LlmServiceReply>, host?: ComputerHost | null): Promise<Response> {
   try {

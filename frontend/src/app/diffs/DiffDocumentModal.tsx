@@ -1,29 +1,55 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useMemo, useState } from "react";
+import { Select } from "@/lib/ui/Select";
 import ContinuousDiffViewer, { type ContinuousDiffViewerProps } from "./ContinuousDiffViewer";
 import DiffOverlay from "./DiffOverlay";
+import { groupDiffEntries } from "./document";
 
-/**
- * Overlay shell for the continuous diff document. Narrow screens get an
- * edge-to-edge, full-height sheet (dvh + safe-area insets); wider screens get a
- * large centered panel. Owns body scroll lock, focus trap, Escape (after any
- * inner sheet/menu has handled it) and focus return. The page underneath is
- * never scrolled, so dismissing returns the reader to where they were.
- *
- * Floating panel only when the screen is both wide and tall (the long
- * arbitrary media variant below); phones in either orientation keep the
- * edge-to-edge sheet. Classes stay literal so Tailwind can scan them.
- */
-export interface DiffDocumentModalProps extends Omit<ContinuousDiffViewerProps, "onClose" | "titleId"> {
+/** Only opt in when each document group represents one repository. Chat
+ * controls the selection so its title and whole-reply actions see the scope. */
+export interface DiffDocumentModalProps extends Omit<ContinuousDiffViewerProps, "onClose" | "titleId" | "repoPicker"> {
   onClose: () => void;
+  repoFilter?: true | { key: string | null; choose: (key: string | null) => void };
 }
 
-export default function DiffDocumentModal({ onClose, ...viewerProps }: DiffDocumentModalProps) {
+export default function DiffDocumentModal({ onClose, entries, repoFilter, ...viewerProps }: DiffDocumentModalProps) {
   const titleId = useId();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [jump, setJump] = useState<ContinuousDiffViewerProps["jumpRequest"]>(null);
+  const enabled = Boolean(repoFilter);
+  const groups = useMemo(() => enabled ? groupDiffEntries(entries) : [], [entries, enabled]);
+  const controlled = typeof repoFilter === "object" ? repoFilter : null;
+  const active = groups.find(group => group.key === (controlled ? controlled.key : selected));
+  const shown = useMemo(() => active ? active.items.map(item => item.entry) : entries, [active, entries]);
+  const picker = groups.length > 1 && (
+    <div className="shrink-0 px-2 py-1">
+      <Select
+        ariaLabel="Repository"
+        value={active?.key ?? ""}
+        options={[
+          { value: "", label: "All repos" },
+          ...groups.map(({ key, label, items }) => ({
+            value: key, label, description: `${items.length} file${items.length === 1 ? "" : "s"}`,
+          })),
+        ]}
+        menuMinWidth={220}
+        triggerClassName="min-h-11"
+        onChange={(key) => {
+          const group = groups.find(item => item.key === key);
+          const next = group?.key ?? null;
+          if (controlled) controlled.choose(next);
+          else setSelected(next);
+          // Back to All keeps the file being read.
+          if (group) setJump(last => ({ id: group.items[0].entry.id, nonce: (last?.nonce ?? 0) + 1, focus: false }));
+        }}
+      />
+    </div>
+  );
   return (
     <DiffOverlay titleId={titleId} onClose={onClose}>
-      <ContinuousDiffViewer {...viewerProps} titleId={titleId} onClose={onClose} />
+      <ContinuousDiffViewer {...viewerProps} entries={shown} repoPicker={picker}
+        jumpRequest={jump ?? viewerProps.jumpRequest} titleId={titleId} onClose={onClose} />
     </DiffOverlay>
   );
 }

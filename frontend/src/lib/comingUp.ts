@@ -3,7 +3,7 @@
  * GET /v1/prompt-schedules/coming-up and its `coming_up_changed` events show
  * them, and the words the homepage uses for them.
  */
-import { clockAt, clockLabel, dayNumber } from "./topicReports";
+import { clockAt, clockLabel, dayNumber, type ReportStatus } from "./topicReports";
 import { viewerTimeZone, zonedLocal } from "./viewerTimeZone";
 
 /** Rows shown before "Show more". */
@@ -20,7 +20,9 @@ export interface ReminderItem extends Base {
 }
 export interface MissedItem extends Base { kind: "missed"; schedule_id: string; run_id: string; reason: "failed" | "late" | "unknown" }
 export interface ReportComingUp extends Base { kind: "report"; cadence: "daily" | "weekly"; local_time: string; timezone: string }
-export type ComingUpItem = ReminderItem | MissedItem | ReportComingUp;
+/** A finished report nobody has opened yet; `at` is when it was finished. */
+export interface NewReportItem extends Base { kind: "new_report"; report_id: string; status: ReportStatus }
+export type ComingUpItem = ReminderItem | MissedItem | ReportComingUp | NewReportItem;
 
 export interface ComingUp {
   at: number;
@@ -28,6 +30,8 @@ export interface ComingUp {
   /** The person has had a reminder before, so examples are no use to them. */
   reminded: boolean;
 }
+
+export const comingUpKey = (user: string) => ["home", "coming-up", user] as const;
 
 /** One frame carries one person's whole list. */
 export function parseComingUpChanged(detail: unknown): (ComingUp & { user_id: string }) | null {
@@ -37,10 +41,12 @@ export function parseComingUpChanged(detail: unknown): (ComingUp & { user_id: st
   return { user_id: raw.user_id, at: raw.at, items: raw.items as ComingUpItem[], reminded: raw.reminded === true };
 }
 
-/** What didn't go off first, then by next time: the server's order. */
+const FIRST: Partial<Record<ComingUpItem["kind"], number>> = { missed: 0, new_report: 1 };
+
+/** What didn't go off first, then new reports (newest first), then by next time: the server's order. */
 export function sortComingUp(items: ComingUpItem[]): ComingUpItem[] {
-  return [...items].sort((a, b) => Number(b.kind === "missed") - Number(a.kind === "missed")
-    || Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
+  return [...items].sort((a, b) => (FIRST[a.kind] ?? 2) - (FIRST[b.kind] ?? 2)
+    || (Date.parse(a.at) - Date.parse(b.at)) * (a.kind === "new_report" ? -1 : 1) || a.id.localeCompare(b.id));
 }
 
 const weekday = (iso: string, timeZone: string) =>
@@ -164,12 +170,20 @@ const REASONS: Record<MissedItem["reason"], string> = {
   unknown: "May not have gone off WHEN.",
 };
 
+/** What a report nobody has opened came to. */
+const NEW_REPORT: Partial<Record<ReportStatus, string>> = {
+  nothing_new: "Nothing new",
+  no_sources: "Couldn’t get the news",
+  failed: "Couldn’t be finished",
+};
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The line under a title: when it goes off, or that it didn't and why. */
 export function comingUpWhen(item: ComingUpItem, timeZone: string, now: number): string {
   const next = dayAndTime(item.at, timeZone, now);
   if (item.kind === "missed") return REASONS[item.reason].replace("WHEN", next);
+  if (item.kind === "new_report") return `${NEW_REPORT[item.status] ?? "New report"} · ${capital(next)}`;
   if (item.kind === "report") {
     // The set time, not `at`: a retry runs at an odd time once.
     const clock = item.timezone === timeZone ? clockLabel(item.local_time) : clockAt(item.at, timeZone);

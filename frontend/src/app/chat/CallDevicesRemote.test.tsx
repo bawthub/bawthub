@@ -28,7 +28,12 @@ async function mountCapsule(controls = call, inComposer = false) {
   if (inComposer) host.className = "composer-glass-panel";
   document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CallCapsule controls={controls} /></QueryClientProvider>));
+  await act(async () => root.render(
+    <QueryClientProvider client={new QueryClient()}>
+      {inComposer && <div data-call-notice-slot />}
+      <CallCapsule controls={controls} />
+    </QueryClientProvider>
+  ));
   // The first look for devices is asynchronous.
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   return async () => { await act(async () => root.unmount()); host.remove(); };
@@ -59,6 +64,7 @@ test("TASK-4130: nothing floats over words waiting for the keyword; a disconnect
   useAudioDeviceChoice.setState({ mic: { id: "gone-too", label: "Headset" }, speaker: null });
   useVoiceCallControls.getState().setControls(call);
   const done = await mountCapsule(call, true);
+  assert.ok(find("call-device-notice")?.closest("[data-call-notice-slot]"), "the warning belongs in the composer row");
   const set = (s: Partial<ReturnType<typeof useVoiceCallControls.getState>>) => act(async () => useVoiceCallControls.setState(s));
   const waiting = { text: "Buy milk.", seconds: 0, deadline: Date.now(), keyword: "over and out" };
   await set({ pendingSubmit: waiting });

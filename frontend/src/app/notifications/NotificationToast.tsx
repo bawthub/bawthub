@@ -24,7 +24,7 @@ interface ToastProps {
   foldedCount?: number;
 }
 
-const COUNT_BADGE = "flex h-5 min-w-5 items-center justify-center rounded-full border border-white/20 bg-slate-900 px-1 font-mono text-caption tabular-nums text-white/90 shadow-sm";
+const COUNT_BADGE = "flex h-5 min-w-5 items-center justify-center rounded-full border btn-raised px-1 font-mono text-caption tabular-nums";
 
 /** Takes no row width. On relay pills the badge itself opens the log, but its
  * target is only the visible badge so it never takes taps from the bot links
@@ -200,12 +200,12 @@ export default function NotificationToast({ notification, onOpen, onDismiss, onD
       </button>
       {notification.action?.href ? (
         <Link href={notification.action.href}
-          className="pointer-events-auto mr-1 inline-flex min-h-9 shrink-0 items-center rounded-lg bg-white/10 px-2.5 text-caption text-white/90 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300">
+          className="pointer-events-auto mr-1 inline-flex min-h-9 shrink-0 items-center rounded-lg btn-raised btn-edged px-2.5 text-caption focus-visible:outline-2 focus-visible:outline-sky-300">
           {notification.action.label}
         </Link>
       ) : notification.action?.onClick ? (
         <button type="button" onClick={() => { notification.action?.onClick?.(); onDismiss(notification.id); }}
-          className="pointer-events-auto mr-1 min-h-9 shrink-0 rounded-lg bg-white/10 px-2.5 text-caption text-white/90 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-sky-300">
+          className="pointer-events-auto mr-1 min-h-9 shrink-0 rounded-lg btn-raised btn-edged px-2.5 text-caption focus-visible:outline-2 focus-visible:outline-sky-300">
           {notification.action.label}
         </button>
       ) : null}

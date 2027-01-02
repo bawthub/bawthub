@@ -233,7 +233,7 @@ function PickerHeader({ onClose, onAddVoice }: { onClose?: () => void; onAddVoic
       <h2 className="flex-1 text-body font-semibold">Voice</h2>
       {onAddVoice && (
         <button type="button" onClick={onAddVoice}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-cyan-300/35 bg-cyan-500/10 px-2.5 text-caption text-cyan-100 hover:bg-cyan-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border btn-raised btn-lead px-2.5 text-caption focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
           Add voice
         </button>

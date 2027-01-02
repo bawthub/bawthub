@@ -75,7 +75,6 @@ interface BotsResponse {
 const JOB_TYPE_OPTIONS: SelectOption[] = [
   { value: "all", label: "All job types" },
   { value: "history_summarization", label: "History Summarization" },
-  { value: "idle_context_reset", label: "Idle Context Reset" },
   { value: "media_gc", label: "Media GC" },
   { value: "tool_result_gc", label: "Tool Result GC" },
   { value: "harness_version_check", label: "Harness Version Check" },

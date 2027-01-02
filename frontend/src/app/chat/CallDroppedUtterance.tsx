@@ -17,7 +17,7 @@ export function DroppedUtterance({ controls, text }: { controls: VoiceCallContro
         type="button"
         onClick={sendAnyway}
         title="Send anyway"
-        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-sky-500/30 px-3 text-body font-medium text-sky-50 transition hover:bg-sky-500/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+        className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full btn-raised btn-edged btn-info px-3 text-body font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
       >
         <Send aria-hidden="true" className="h-5 w-5" /> Send anyway
       </button>

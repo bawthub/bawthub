@@ -8,7 +8,7 @@ import { useChatStore } from "@/app/chat/useChatStore";
 import ComputerAccessRow from "@/app/computerAccess/ComputerAccessRow";
 import { useComputerAccess } from "@/app/start/useComputerAccess";
 import type { ComputerAccessRequest } from "@/lib/computerAccess";
-import { AWAY_ANCHOR, AWAY_API, awayStatus, type AwayPath, type AwayStep, type AwayView } from "@/lib/awayAccess";
+import { AWAY_ANCHOR, AWAY_API, AWAY_GUIDE, awayStatus, type AwayPath, type AwayStep, type AwayView } from "@/lib/awayAccess";
 import { BotChip } from "@/lib/bots/BotChip";
 import { useBotColors } from "@/lib/bots/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
@@ -19,7 +19,7 @@ import LoadError from "../../_components/LoadError";
 import { BELOW_NAV, useHashScroll } from "../../_components/useHashScroll";
 import { Columns, deviceOf, mainButton } from "./AtHome";
 import {
-  AccessStep, Actions, ApproveStep, ChangedStep, CheckStep, Code, computerName, FailedStep, Go, GUIDE, LINK, PhoneStep, PrepareStep,
+  AccessStep, Actions, ApproveStep, ChangedStep, CheckStep, Code, computerName, FailedStep, Go, LINK, PhoneStep, PrepareStep,
   RoutesStep, ShareStep, SignInStep, Small, Strong, TEST_FROM_WORKS, Title, Warn, WhatTailscaleSees, WorksStep,
 } from "./awaySteps";
 import { testFromPhone } from "./phoneTest";
@@ -355,7 +355,7 @@ function Steps({ away, view, address }: { away: ReturnType<typeof useAwayAccess>
           <FailedStep address={address} tried={formatDayTime(here?.when)} />
           <Actions>
             <Go onClick={checkAgain(testPath)}>Test again</Go>
-            <a className={LINK} href={GUIDE} target="_blank" rel="noreferrer">Show connection help ↗</a>
+            <a className={LINK} href={AWAY_GUIDE} target="_blank" rel="noreferrer">Show connection help ↗</a>
           </Actions>
         </>
       );

@@ -84,7 +84,7 @@ export function FinishStep({ botMode, contactName, newInstall, adminReady, conne
       {botMode === "custom" && !newInstall && <BotIdentityPreview draft={draft} />}
       {botMode === "presets" && !lineupPending && stuck.length > 0 && (
         <Notice tone="warning" action={
-          <button type="button" disabled={finalizing} onClick={onEditBots} className="min-h-11 rounded-lg border border-white/20 px-3 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">Change bots</button>
+          <button type="button" disabled={finalizing} onClick={onEditBots} className="min-h-11 rounded-lg border btn-raised px-3 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">Change bots</button>
         }>
           {stuck.map((row) => <p key={row.ref}>{[`${presetName(row)} won’t be created.`, presetRowNote(row)].filter(Boolean).join(" ")}</p>)}
         </Notice>
@@ -129,23 +129,23 @@ export function FinishStep({ botMode, contactName, newInstall, adminReady, conne
           {presetResults && lineupNeedsAttention(presetResults) && <p>Fix the reported issues, then retry. Existing bots won’t be changed.</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={lineupApplying || !runtimeReady || !adminReady} onClick={() => void applyLineup()}
-              className="min-h-11 rounded-lg border border-cyan-300/30 px-4 text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
+              className="min-h-11 rounded-lg border btn-raised btn-lead px-4 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
               {lineupApplying ? "Creating…" : "Retry selected bots"}
             </button>
             {lineupTarget && <button type="button" disabled={lineupApplying || !adminReady} onClick={() => onOpenBot(lineupTarget)}
-              className="min-h-11 rounded-lg border border-white/20 px-4 text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
+              className="min-h-11 rounded-lg border btn-raised btn-lead px-4 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
               Open BawtHub
             </button>}
             <button type="button" disabled={lineupApplying} onClick={() => { changeSelection(); onEditBots(); }}
-              className="min-h-11 rounded-lg border border-white/20 px-4 text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
+              className="min-h-11 rounded-lg border btn-raised btn-lead px-4 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
               Change selection
             </button>
           </div>
         </div>
       )}
       {((botMode === "custom" && modelIssue) || finalizeError) && <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={finalizing} onClick={onEditBots} className="min-h-11 rounded-lg border border-white/20 px-4 text-body text-cyan-100 disabled:opacity-40">Review model and connection</button>
-        <button type="button" onClick={onRecheck} className="min-h-11 rounded-lg border border-white/20 px-4 text-body text-cyan-100">Check again</button>
+        <button type="button" disabled={finalizing} onClick={onEditBots} className="min-h-11 rounded-lg border btn-raised btn-lead px-4 text-body disabled:opacity-40">Review model and connection</button>
+        <button type="button" onClick={onRecheck} className="min-h-11 rounded-lg border btn-raised btn-lead px-4 text-body">Check again</button>
         <p className="w-full text-body text-white/65">{keptCopy(botMode === "presets")}</p>
       </div>}
       {finalizeError && <Notice tone="error">{finalizeError}</Notice>}

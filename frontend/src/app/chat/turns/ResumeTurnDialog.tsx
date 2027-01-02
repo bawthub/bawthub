@@ -22,8 +22,8 @@ export function ResumeTurnDialog({ onClose, onSubmit }: {
         className="w-full rounded-xl border border-white/20 bg-white/5 p-3 text-reading text-white/90 focus-visible:outline-2 focus-visible:outline-cyan-200" />
       <p className="text-body text-white/70">Completed work stays in the session. An acknowledgement means the instruction was submitted—not that the model has recovered. An uncertain result will not be automatically resent.</p>
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 text-white/80 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">Cancel</button>
-        <button type="submit" disabled={!instruction.trim()} className="min-h-11 rounded-lg bg-white/10 px-4 font-medium text-white/90 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-40">Resume this turn</button>
+        <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-4 focus-visible:outline-2 focus-visible:outline-white btn-raised btn-edged">Cancel</button>
+        <button type="submit" disabled={!instruction.trim()} className="min-h-11 rounded-lg btn-raised btn-edged px-4 font-medium focus-visible:outline-2 focus-visible:outline-cyan-200 disabled:cursor-not-allowed disabled:opacity-40">Resume this turn</button>
       </div>
     </form>
   </FormSheet>;

@@ -42,7 +42,8 @@ import { opsBellEntries } from "./notifications/opsBellEntries";
 import { useSteadyRows } from "./notifications/useSteadyRows";
 import { timeAgo } from "@/lib/dates";
 import { notify } from "@/lib/notifications/notify";
-import DevicePushControl from "./notifications/DevicePushControl";
+import DevicePushControl, { type RelayView } from "./notifications/DevicePushControl";
+import PushRelayDialog from "./notifications/PushRelayDialog";
 import ApprovalHistoryContent from "./notifications/ApprovalHistoryContent";
 import NotificationTitleRow from "./notifications/NotificationTitleRow";
 import { loadApprovalHistory, onApprovalResolution, patchApprovalHistory, type ApprovalHistoryRow } from "./notifications/approvalHistory";
@@ -61,6 +62,7 @@ export default function NotificationCenterControl() {
   const opsEntries = useMemo(() => opsBellEntries(opsHistory, observedOpsJobs), [opsHistory, observedOpsJobs]);
 
   const [open, setOpen] = useState(false);
+  const [relayView, setRelayView] = useState<RelayView | null>(null);
   const [isPageVisible, setIsPageVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState === "visible",
   );
@@ -343,7 +345,7 @@ export default function NotificationCenterControl() {
                     markAllBotsRead(computeBotPreviews(useChatStore.getState().bots, "assistant"));
                     if (visibleUnreadCount > 0) void markRead();
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-1.5 py-1 text-caption text-white/80 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex items-center gap-1 rounded-lg border btn-raised px-1.5 py-1 text-caption transition disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <CheckCheck className="h-3.5 w-3.5" /> Mark all
                 </button>
@@ -526,9 +528,11 @@ export default function NotificationCenterControl() {
                 )}
                 <OpsJobHistorySection entries={shownOps} onNavigate={() => setOpen(false)} />
               </div>
-              <DevicePushControl onNavigate={() => setOpen(false)} />
+              <DevicePushControl onNavigate={() => setOpen(false)} onRelay={(view) => { setOpen(false); setRelayView(view); }} />
               </div>
       </AnchoredPopover>
+      {/* Beside the bell's menu, not in it: a tap in here would close the menu and this with it. */}
+      {relayView && <PushRelayDialog {...relayView} onClose={() => { setRelayView(null); setOpen(true); }} />}
     </div>
   );
 }

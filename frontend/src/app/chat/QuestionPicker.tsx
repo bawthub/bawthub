@@ -174,7 +174,7 @@ function QuestionActions({ picker, className }: { picker: Picker; className: str
           type="button"
           disabled={submitting}
           onClick={() => void submit(true)}
-          className="touch-hit rounded-xl border border-white/10 px-4 py-2 text-body text-white/70 hover:border-white/25 hover:bg-white/[0.06] hover:text-white/90 disabled:opacity-50"
+          className="touch-hit rounded-xl border btn-raised px-4 py-2 text-body disabled:opacity-50"
         >
           Skip
         </button>
@@ -182,7 +182,7 @@ function QuestionActions({ picker, className }: { picker: Picker; className: str
           type="button"
           disabled={!hasAnswer || submitting}
           onClick={() => void submit(false)}
-          className="touch-hit inline-flex items-center gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-2 text-body font-semibold text-amber-100 transition-colors hover:bg-amber-500/25 disabled:opacity-40"
+          className="touch-hit inline-flex items-center gap-2 rounded-xl border btn-raised btn-warn px-4 py-2 text-body font-semibold transition-colors disabled:opacity-40"
         >
           {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
           {submitting ? "Sending…" : "Send answer"}
@@ -290,7 +290,7 @@ export function QuestionBar({ question, botId }: { question: OpenQuestion; botId
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Minimize"
-              className="touch-hit inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-label text-white/60 transition-colors hover:border-white/25 hover:bg-white/[0.06] hover:text-white/90 sm:px-3"
+              className="touch-hit inline-flex shrink-0 items-center gap-1.5 rounded-lg border btn-raised px-2.5 py-1.5 text-label transition-colors sm:px-3"
             >
               <ChevronDown className="h-4 w-4" aria-hidden />
               <span className="hidden sm:inline">Minimize</span>

@@ -15,14 +15,20 @@ import { Notice } from "@/lib/ui/Notice";
  * mounted, so there is nothing to escape to.
  */
 
-export function AuthScreen({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function AuthScreen({ title, description, announce = false, children }: {
+  title: string; description?: string; children: ReactNode;
+  /** Starts at the title, so a screen reader says what just happened. */
+  announce?: boolean;
+}) {
   useUsablePage();
   useDesktopFrame(true, true);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (announce) heading.current?.focus(); }, [announce]);
   return (
     <main className="app-page-background fixed inset-0 z-popup flex min-h-dvh items-start justify-center overflow-y-auto px-4 py-8 text-white">
       {/* Auto margins centre it, but never push a tall list above the scroll top. */}
       <div className="my-auto w-full max-w-sm">
-        <h1 className="text-center text-heading font-semibold text-white/90">{title}</h1>
+        <h1 ref={heading} tabIndex={announce ? -1 : undefined} className="text-center text-heading font-semibold text-white/90 outline-none">{title}</h1>
         {description ? <p className="mt-2 text-center text-reading text-white/60">{description}</p> : null}
         <div className="mt-8">{children}</div>
       </div>
@@ -43,9 +49,9 @@ export function GateLoadingScreen({ phase = "signin", retry }: { phase?: "signin
 const INPUT =
   "min-h-11 w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 text-reading text-white/90 placeholder:text-white/25 focus-visible:border-cyan-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/40";
 const PRIMARY =
-  "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-cyan-500/20 px-6 text-reading font-medium text-cyan-50 ring-1 ring-cyan-300/30 transition-colors hover:bg-cyan-500/30 active:bg-cyan-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-50";
-const SECONDARY =
-  "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white/10 px-6 text-reading font-medium text-white/90 transition-colors hover:bg-white/15 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-50";
+  "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl btn-raised btn-edged btn-lead px-6 text-reading font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-50";
+export const SECONDARY =
+  "inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl btn-raised btn-edged px-6 text-reading font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-50";
 
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (
@@ -82,15 +88,20 @@ function useIosSignIn(): BrowserSignIn | null {
   return can ? () => shellCall<void>("signIn") : null;
 }
 
+/** Signing in through the browser, in the desktop and iPhone apps, whose own window can't use a passkey. */
+export function useBrowserSignIn(): BrowserSignIn | null {
+  const desktopSignIn = useDesktopSignIn();
+  const iosSignIn = useIosSignIn();
+  return desktopSignIn ?? iosSignIn;
+}
+
 /**
  * Email + password, a passkey or a provider; at home, a list of people first,
  * with the password form folded away. `onDone` re-checks the session.
  */
 export function SignInForm({ onDone }: { onDone: () => void }) {
   const homeUsers = useHomeNetworkUsers();
-  const desktopSignIn = useDesktopSignIn();
-  const iosSignIn = useIosSignIn();
-  const browserSignIn = desktopSignIn ?? iosSignIn;
+  const browserSignIn = useBrowserSignIn();
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

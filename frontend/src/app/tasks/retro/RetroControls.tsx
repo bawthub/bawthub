@@ -13,7 +13,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import { useBots } from "@/lib/useBots";
 import { Input, Select } from "@/lib/ui";
 import { revealInHeaderRow } from "@/lib/ui/ViewTabs";
-import { toolButton } from "@/app/(app)/(dashboard)/tasks/board/BoardViewControls";
+import { headerAction } from "@/app/(app)/(dashboard)/tasks/board/BoardViewControls";
 import {
   RETRO_MAX_DAYS, RETRO_PRESETS, RETRO_ROLE_OPTIONS, atLatest, presetOf, spanDays, stepRange, useRetroView,
   withPreset, type RetroPreset, type RetroView,
@@ -128,7 +128,7 @@ export default function RetroControls() {
     pickedCustom.current = false;
     revealInHeaderRow(datePair.current);
   }, [view]);
-  const arrow = `${toolButton(false)} w-8 px-0 disabled:cursor-not-allowed disabled:opacity-40`;
+  const arrow = `${headerAction} w-8 px-0 disabled:opacity-40`;
   return (
     <div className="flex shrink-0 items-center gap-1.5">
       {/* The range picker is always in view, so only bots and roles count. */}

@@ -1,4 +1,5 @@
 import { EMPTY_DRAFT, type FirstBotDraft } from "./FirstBotPanel";
+import { COMPANION_STORAGE_KEY } from "./companion";
 import { FIRST_JOB_STORAGE_KEY } from "./firstJob";
 import { TEAM_ENDPOINTS_STORAGE_KEY, TEAM_PURPOSE_STORAGE_KEY, TEAM_SIZE_STORAGE_KEY } from "./TeamPanel";
 import { PENDING_LINEUP_STORAGE_KEY } from "./presetLineup";
@@ -38,4 +39,5 @@ export function clearWizardStorage() {
   window.localStorage.removeItem(TEAM_SIZE_STORAGE_KEY);
   window.localStorage.removeItem(TEAM_ENDPOINTS_STORAGE_KEY);
   window.localStorage.removeItem(FIRST_JOB_STORAGE_KEY);
+  window.localStorage.removeItem(COMPANION_STORAGE_KEY);
 }

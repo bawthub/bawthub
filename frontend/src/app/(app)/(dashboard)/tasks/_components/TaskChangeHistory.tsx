@@ -35,7 +35,7 @@ function ChangeHistoryBody({ taskId }: { taskId: string }) {
     initialPageParam: "" as string,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  if (query.isPending) return <p className="text-label text-white/50">Loading history…</p>;
+  if (query.isPending) return <p data-jump-pending="Change history" className="text-label text-white/50">Loading history…</p>;
   if (query.isError) return <p className="text-label text-red-300/80">History is unavailable right now.</p>;
   const activities = query.data.pages.flatMap((p) => p.activities);
   if (activities.length === 0) return <p className="text-label text-white/50">No recorded changes yet.</p>;

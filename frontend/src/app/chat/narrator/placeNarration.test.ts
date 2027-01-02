@@ -10,11 +10,11 @@ const says = (id: string): Message => ({ id, role: "assistant", content: `${id}.
 const reply = (id: string, replyToMessageId?: string): Message => ({ id, role: "assistant", content: id, replyToMessageId });
 
 function placed(messages: Message[], { inFlight = [] as string[], live = null as Message | null, folded = [] as Message[] } = {}) {
-  const { messages: rows, lines, hosts } = placeNarration(messages, { loaded: [...messages, ...folded], inFlight: new Set(inFlight), viewer: "casey", live });
+  const { messages: rows, lines, hosts } = placeNarration(messages, { loaded: [...messages, ...folded], inFlight: new Set(inFlight), viewer: "casey", live: live ? [live] : [] });
   return { rows: rows.map((m) => m.id), lines: Object.fromEntries([...lines].map(([id, all]) => [id, all.map((m) => m.id)])), hosts: Object.fromEntries(hosts) };
 }
 
-test("everything said between two messages is one bubble under the reply, whenever it was said", () => {
+test("everything said between two messages goes in the reply, whenever it was said", () => {
   assert.deepEqual(placed([asks("u1"), says("lv-a"), reply("r1", "u1"), says("lv-b"), says("lv-c"), asks("u2"), says("lv-d"), reply("r2", "u2")]), {
     rows: ["u1", "r1", "u2", "r2"],
     lines: { r1: ["lv-a", "lv-b", "lv-c"], r2: ["lv-d"] },
@@ -49,7 +49,7 @@ test("a reply to a notice has its own bubble, and a late word about the earlier 
   assert.deepEqual(placed([asks("u1"), reply("r1", "u1"), says("lv-a"), notice], { live }).lines, { r1: ["lv-a"], n1: ["lv-b"] });
 });
 
-test("speaking mid-answer, once or twice, leaves one bubble under the reply both join", () => {
+test("speaking mid-answer, once or twice, keeps the words in the reply both join", () => {
   const tells = (id: string, tellsMessageId: string): Message => ({ ...says(id), tellsMessageId });
   const joins = (id: string, interruptSourceMessageId: string): Message => ({ ...asks(id), interruptSourceMessageId });
   const folded = [joins("mid-1", "u1"), joins("mid-2", "u1"), joins("mid-3", "mid-2")];
@@ -98,5 +98,5 @@ test("words that go with no reply share one row where they were said", () => {
 
 test("a chat without Narrator is left as it is", () => {
   const messages = [asks("u1"), reply("r1", "u1")];
-  assert.equal(placeNarration(messages, { loaded: messages, inFlight: new Set(), viewer: "casey", live: null }).messages, messages);
+  assert.equal(placeNarration(messages, { loaded: messages, inFlight: new Set(), viewer: "casey", live: [] }).messages, messages);
 });

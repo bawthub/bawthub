@@ -27,7 +27,7 @@ export default function OpsJobHistorySection({ entries, onNavigate }: { entries:
       <button type="button" onClick={() => {
         onNavigate();
         emitAppEvent("app:open-event-log");
-      }} className="inline-flex min-h-11 items-center rounded-lg px-2 text-body text-sky-200 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-sky-300">
+      }} className="inline-flex min-h-11 items-center rounded-lg px-2 text-body focus-visible:outline-2 focus-visible:outline-sky-300 btn-raised btn-edged">
         All events
       </button>
     </section>

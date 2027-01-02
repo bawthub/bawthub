@@ -64,7 +64,7 @@ export function SkillHeader({ skill, filesCount, actions }: { skill: SkillCatalo
         {repoHref && (
           <Link
             href={repoHref}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.04] px-2.5 text-caption text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 pointer-coarse:min-h-11"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-md border btn-raised px-2.5 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 pointer-coarse:min-h-11"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden />Open in Repos
           </Link>

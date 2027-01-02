@@ -34,7 +34,7 @@ import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 export const VOICE_CTRL = "min-h-8 pointer-coarse:min-h-11";
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300";
 const PILL = `${VOICE_CTRL} rounded-full border px-3 text-caption ${FOCUS}`;
-export const TOOL_BUTTON = `inline-flex ${VOICE_CTRL} items-center gap-1.5 rounded-md border border-white/15 px-2.5 text-caption text-white/80 hover:bg-white/10 hover:text-white ${FOCUS}`;
+export const TOOL_BUTTON = `inline-flex ${VOICE_CTRL} items-center gap-1.5 rounded-md border btn-raised px-2.5 text-caption ${FOCUS}`;
 const BATCH = 30;
 const ORDER: readonly AddProvider[] = ["moshi", "pocket", "azure", "grok"];
 
@@ -211,7 +211,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
         <div data-pocket-turn-on-cloning="" className="space-y-2 px-2 py-4 text-label text-white/70">
           <p>Copying a voice from a recording needs voice cloning, which isn&apos;t on yet. It takes a free Hugging Face token.</p>
           <a href={VOICE_CLONING_SETTINGS_PATH} onClick={(e) => { if (onOpenCloning) { e.preventDefault(); onOpenCloning(); } else onBack?.(); }}
-            className={`inline-flex ${VOICE_CTRL} items-center rounded-full bg-violet-500/20 px-4 text-violet-100 hover:bg-violet-500/30 ${FOCUS}`}>
+            className={`inline-flex ${VOICE_CTRL} items-center rounded-full btn-raised btn-edged btn-violet px-4 ${FOCUS}`}>
             Turn on voice cloning
           </a>
         </div>
@@ -270,7 +270,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
             ))}
           </ul>
           {count < list.length && (
-            <button type="button" className={`mx-auto mt-2 flex ${VOICE_CTRL} items-center rounded-md border border-cyan-300/30 px-4 text-label text-cyan-100 hover:bg-cyan-500/10 ${FOCUS}`}
+            <button type="button" className={`mx-auto mt-2 flex ${VOICE_CTRL} items-center rounded-md border btn-raised btn-lead px-4 text-label ${FOCUS}`}
               onClick={() => setVisible((v) => ({ ...v, [p]: count + BATCH }))}>
               Show more · {list.length - count} remaining
             </button>
@@ -322,7 +322,7 @@ export default function VoiceBrowser({ backendServerUrl, onAdded, onUse, onBack,
             onClick={() => (scan.scanning ? scan.stopScan() : void scan.startScan())}
             aria-pressed={scan.scanning}
             className={`inline-flex ${VOICE_CTRL} items-center gap-1.5 rounded-md border px-2.5 text-caption ${FOCUS} disabled:opacity-40 ${
-              scan.scanning ? "border-rose-300/40 bg-rose-500/15 text-rose-100" : "border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20"
+              scan.scanning ? "btn-raised btn-danger" : "btn-raised btn-lead"
             }`}
           >
             {scan.scanning ? <><Square className="h-3 w-3" /> Stop</> : <><Radio className="h-3.5 w-3.5" /> Scan</>}

@@ -34,7 +34,7 @@ export default function ProfileSummaryCard({ summary, updatedAt, rebuilding, reb
             type="button"
             onClick={onRebuild}
             disabled={rebuilding || rebuildDisabled}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-violet-300/30 bg-violet-400/10 px-4 text-body font-medium text-violet-100 transition hover:bg-violet-400/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border btn-raised btn-violet px-4 text-body font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {rebuilding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {rebuilding ? "Rebuilding…" : "Rebuild profile"}

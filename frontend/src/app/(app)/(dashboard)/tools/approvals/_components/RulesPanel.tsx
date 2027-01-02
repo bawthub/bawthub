@@ -73,7 +73,7 @@ export default function RulesPanel({
           type="button"
           onClick={onReload}
           disabled={loading}
-          className="ml-auto rounded-lg border border-white/10 p-1.5 text-white/50 hover:text-white disabled:opacity-40"
+          className="ml-auto rounded-lg border btn-raised p-1.5 disabled:opacity-40"
           title="Reload"
         >
           <RefreshCw className={clsx("h-3.5 w-3.5", loading && "animate-spin")} />
@@ -81,7 +81,7 @@ export default function RulesPanel({
         <button
           type="button"
           onClick={onSeed}
-          className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-caption text-white/60 hover:text-white"
+          className="flex items-center gap-1.5 rounded-lg border btn-raised px-2.5 py-1.5 text-caption"
           title="Insert any canonical default rules that are missing. Never overwrites your edits."
         >
           <Sprout className="h-3.5 w-3.5" /> Seed defaults

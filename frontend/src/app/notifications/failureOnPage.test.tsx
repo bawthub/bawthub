@@ -24,6 +24,7 @@ for (const [key, value] of Object.entries({
 })) Object.defineProperty(globalThis, key, { configurable: true, value });
 
 // The preview strip's "streaming" dot needs the whole chat stream; nothing here streams.
+mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("@/app/chat/stream/useStreamingBotIds", { namedExports: { useStreamingBotIds: () => new Set() } });
 
 let reply: (url: string) => Response = () => Response.json({});
@@ -90,7 +91,7 @@ for (const [name, load, list, words] of [
   ["Queue", () => import("@/app/(app)/(dashboard)/tasks/queue/page"), "/inter-bot-deliveries/queues", /Couldn't load the queue/],
   ["Playground", () => import("@/app/(app)/(dashboard)/playground/page"), "/api/playground", /Playground is unavailable right now/],
   ["Files", async () => {
-    const { default: Tree } = await import("@/app/(app)/(dashboard)/repos/files/FileTree");
+    const { default: Tree } = await import("@/app/diffs/FileTree");
     return { default: () => <Tree pageScroll selected={null} onSelect={() => {}} /> };
   }, "/api/repos/files/tree", /Directory is unreadable/],
 ] as [string, () => Promise<{ default: ComponentType }>, string, RegExp][]) test(`${name}: a failed list says so on the page, in its own words, with no pop-up`, async () => {

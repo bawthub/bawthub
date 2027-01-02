@@ -4,6 +4,13 @@ import React, { useEffect, useRef } from "react";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 import { composerLineColors } from "./ComposerTurnLine";
 
+/** A mirrored call reports speech too, but only the window playing it has audio. */
+export function callVoiceAnalyser(botId: string, speaking: boolean, call: {
+  isInCall: boolean; callBot: string | null; outputAnalyserRef: React.RefObject<AnalyserNode | null>;
+} | null) {
+  return speaking && call?.isInCall && call.callBot === botId ? call.outputAnalyserRef.current : null;
+}
+
 /** Silence between words shrinks the line to this stub instead of hiding it. */
 export const VOICE_LINE_MIN = 0.12;
 /** The width reduced motion holds while the reply plays. */

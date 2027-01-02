@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
 import { useOverlayEscape } from "@/lib/ui/useOverlayEscape";
@@ -23,6 +23,8 @@ export default function InfoTip({
   label,
   roomy = false,
   className = "",
+  icon,
+  buttonClassName,
 }: {
   /** Primary explanation. */
   text?: string;
@@ -33,6 +35,10 @@ export default function InfoTip({
   /** A full-height tap target, for rows that have the space. */
   roomy?: boolean;
   className?: string;
+  /** Drawn instead of the info icon. */
+  icon?: ReactNode;
+  /** The button's own size and colours, instead of the usual ones. */
+  buttonClassName?: string;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<CSSProperties | null>(null);
@@ -81,11 +87,11 @@ export default function InfoTip({
           e.preventDefault();
           show();
         }}
-        className={`flex items-center justify-center transition hover:text-cyan-300 focus:text-cyan-300 focus:outline-none focus-visible:outline-2 focus-visible:outline-cyan-300 ${
-          roomy ? "touch-hit h-11 w-8 rounded-lg text-white/50" : "text-white/30"
+        className={`flex items-center justify-center transition focus:outline-none focus-visible:outline-2 focus-visible:outline-cyan-300 ${
+          buttonClassName ?? `hover:text-cyan-300 focus:text-cyan-300 ${roomy ? "touch-hit h-11 w-8 rounded-lg text-white/50" : "text-white/30"}`
         }`}
       >
-        <Info className="h-3.5 w-3.5" />
+        {icon ?? <Info className="h-3.5 w-3.5" />}
       </button>
       {pos
         ? createPortal(

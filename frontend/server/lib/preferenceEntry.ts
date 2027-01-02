@@ -29,13 +29,15 @@ const STORED_OBJECT = Prisma.sql`(CASE WHEN jsonb_typeof("UserPreference"."value
   THEN "UserPreference"."value"::jsonb ELSE '{}'::jsonb END)`;
 
 /** Set `entry` to `value` (null removes it) and return the saved map. */
-export async function patchPreferenceEntry(entityId: string, key: string, entry: string, value: unknown): Promise<JsonMap> {
+export async function patchPreferenceEntry(
+  entityId: string, key: string, entry: string, value: unknown, db: Pick<typeof prisma, "$queryRaw"> = prisma,
+): Promise<JsonMap> {
   const remove = value === null;
   const inserted = JSON.stringify(remove ? {} : { [entry]: value });
   const merged = remove
     ? Prisma.sql`(${STORED_OBJECT} - ${entry}::text)::text`
     : Prisma.sql`(${STORED_OBJECT} || jsonb_build_object(${entry}::text, ${JSON.stringify(value)}::jsonb))::text`;
-  const rows = await prisma.$queryRaw<{ value: string }[]>`
+  const rows = await db.$queryRaw<{ value: string }[]>`
     INSERT INTO "UserPreference" ("entityId", "key", "value", "updatedAt")
     VALUES (${entityId}, ${key}, ${inserted}, now())
     ON CONFLICT ("entityId", "key") DO UPDATE SET "value" = ${merged}, "updatedAt" = now()

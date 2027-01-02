@@ -51,8 +51,8 @@ export function AddModelShell({ subtitle, kinds, busy = false, closable = !busy,
 }
 
 /** The two buttons every "Add model" footer has. */
-export const ADD_CANCEL = "min-h-11 flex-1 rounded-lg border border-white/10 bg-white/5 text-body text-white/75 hover:bg-white/10";
-export const ADD_CONFIRM = "inline-flex min-h-11 flex-[2] items-center justify-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-400/15 text-body font-medium text-cyan-100 hover:bg-cyan-400/25 disabled:cursor-not-allowed disabled:opacity-40";
+export const ADD_CANCEL = "min-h-11 flex-1 rounded-lg border btn-raised text-body";
+export const ADD_CONFIRM = "inline-flex min-h-11 flex-[2] items-center justify-center gap-2 rounded-lg border btn-raised btn-lead text-body font-medium disabled:cursor-not-allowed disabled:opacity-40";
 
 /** A text field in this window. */
 export function inputClass(mono = false): string {

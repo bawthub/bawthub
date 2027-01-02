@@ -87,9 +87,11 @@ test("mounted reload before/after admission uses canonical history, not optimist
 test("opening a Chat API bot's chat draws the bot messages still waiting for it", async t => {
   const { createRoot } = await import("react-dom/client");
   useChatStore.setState({ bots: {} });
+  // More rows than a page asks for: Narrator's lines come with their reply and don't count (TASK-4865).
+  const told = Array.from({ length: 12 }, (_, n) => ({ id: `lv-${n}`, role: "assistant", content: `Line ${n}`, timestamp: canonical.timestamp + 1 + n, tells_message_id: canonical.id }));
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/chat/history") return Response.json({ messages: [canonical], has_more: false });
+    if (url.pathname === "/api/chat/history") return Response.json({ messages: [canonical, ...told], has_more: false });
     if (url.pathname.includes("turn-logs")) return Response.json({ turns: [] });
     if (url.pathname.endsWith("/inter-bot-deliveries")) return Response.json({ deliveries: [{
       delivery_id: "delivery-waiting", status: "QUEUED", target_bot_id: botId, user_message_id: "waiting-message",
@@ -115,6 +117,8 @@ test("opening a Chat API bot's chat draws the bot messages still waiting for it"
     const waiting = useChatStore.getState().getBotState(botId).messages.find(row => row.id === "waiting-message");
     assert.equal(waiting?.content, "A note from another bot");
     assert.equal(waiting?.unsent, true);
+    const drawn = new Set(useChatStore.getState().getBotState(botId).messages.map(row => row.id));
+    assert.deepEqual([canonical, ...told].filter(row => !drawn.has(row.id)), [], "every row the server sent is drawn");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

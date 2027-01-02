@@ -50,6 +50,8 @@ export type HistoryPayloadRecord = {
   quota_snapshot?: unknown;
   /** Epoch seconds the turn finished. */
   completed_at?: unknown;
+  /** True when the reply claims work but its turn recorded no tool call. */
+  no_tools_recorded?: unknown;
   /** Epoch seconds the user sent it, for a row a delivery carried. */
   sent_at?: unknown;
   /** Persisted mid-turn interrupt anchor for user rows. */
@@ -105,7 +107,7 @@ export function normalizeHistoryAttachment(raw: unknown): MessageAttachment | nu
   if (kind === null) return null;
   if (typeof r.mime_type !== "string") return null;
   if (!r.urls || typeof r.urls !== "object") return null;
-  const u = r.urls as { thumb?: unknown; preview?: unknown; original?: unknown; download?: unknown };
+  const u = r.urls as { thumb?: unknown; preview?: unknown; original?: unknown; full?: unknown; download?: unknown };
   if (typeof u.original !== "string") return null;
   if (kind === "image" && (typeof u.thumb !== "string" || typeof u.preview !== "string")) return null;
   const original = proxifyUploadUrl(u.original);
@@ -122,6 +124,7 @@ export function normalizeHistoryAttachment(raw: unknown): MessageAttachment | nu
       original,
       ...(typeof u.thumb === "string" ? { thumb: proxifyUploadUrl(u.thumb) } : {}),
       ...(typeof u.preview === "string" ? { preview: proxifyUploadUrl(u.preview) } : {}),
+      ...(typeof u.full === "string" ? { full: proxifyUploadUrl(u.full) } : {}),
       ...(typeof u.download === "string" ? { download: proxifyUploadUrl(u.download) } : {}),
     },
   };
@@ -159,8 +162,8 @@ function isQuotaSnapshot(value: unknown): value is QuotaSnapshot {
 /** Model, usage and completion time carried by a history row — the persisted
  *  turn stats, so a reload renders exactly what the live turn showed. */
 export function normalizeHistoryTurnStats(
-  record: Pick<HistoryPayloadRecord, "model" | "token_usage" | "completed_at" | "quota_snapshot">,
-): Pick<Message, "model" | "tokenUsage" | "completedAt" | "quotaSnapshot"> {
+  record: Pick<HistoryPayloadRecord, "model" | "token_usage" | "completed_at" | "quota_snapshot" | "no_tools_recorded">,
+): Pick<Message, "model" | "tokenUsage" | "completedAt" | "quotaSnapshot" | "noToolsRecorded"> {
   const usage = normalizePersistedUsage(record.token_usage);
   return {
     ...(isQuotaSnapshot(record.quota_snapshot) ? { quotaSnapshot: record.quota_snapshot } : {}),
@@ -169,6 +172,7 @@ export function normalizeHistoryTurnStats(
     ...(typeof record.completed_at === "number" && Number.isFinite(record.completed_at)
       ? { completedAt: record.completed_at }
       : {}),
+    ...(record.no_tools_recorded === true ? { noToolsRecorded: true } : {}),
   };
 }
 
@@ -223,12 +227,13 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
             ? { responseAudio: parseResponseAudio(record.response_audio) }
             : {}),
           ...(record.role === "user" && typeof record.interrupt_source_message_id === "string" &&
-            record.interrupt_source_message_id ? {
-              interruptSourceMessageId: record.interrupt_source_message_id,
-              ...(typeof record.interrupt_content_offset === "number" && Number.isFinite(record.interrupt_content_offset)
-                ? { interruptContentOffset: Math.max(0, record.interrupt_content_offset) }
-                : {}),
-            } : {}),
+            record.interrupt_source_message_id
+            ? { interruptSourceMessageId: record.interrupt_source_message_id }
+            : {}),
+          // On a reply it is Narrator's line: how much was written when it was said (TASK-4865).
+          ...(typeof record.interrupt_content_offset === "number" && Number.isFinite(record.interrupt_content_offset)
+            ? { interruptContentOffset: Math.max(0, record.interrupt_content_offset) }
+            : {}),
           timestamp:
             typeof record.timestamp === "string" || typeof record.timestamp === "number"
               ? String(record.timestamp)

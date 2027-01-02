@@ -143,9 +143,10 @@ export interface MessageAttachment {
   /** Caller-supplied display name (files always have one; images may not). */
   filename?: string;
   sizeBytes?: number;
-  /** Images: thumb/preview/original. Files: original (+ download, which forces
+  /** Images: thumb/preview/original (the size models read), and full, the
+   *  picture as it was sent (TASK-5127). Files: original (+ download, which forces
    *  Content-Disposition: attachment). Missing keys fall back to `original`. */
-  urls: { thumb?: string; preview?: string; original: string; download?: string };
+  urls: { thumb?: string; preview?: string; original: string; full?: string; download?: string };
   /** TASK-3360: sent inline to a private bot and never stored; no URLs to open. */
   inline?: boolean;
   /** TASK-3611: one-line description written in the background after upload. */
@@ -197,7 +198,9 @@ export interface Message {
    * this message's duplicate top-level row and renders it inside that turn. */
   interruptSourceMessageId?: string;
   /** Assistant-content character count visible when this interrupt was submitted.
-   * Uses the same coordinate space as tool-call textOffset values. */
+   * Uses the same coordinate space as tool-call textOffset values.
+   * On a line Narrator said: how much of the reply it tells was written then
+   * (TASK-4865); Infinity while it is being said, for all there is so far. */
   interruptContentOffset?: number;
   /** Live-only: the turn a steer message was delivered into. Orders that turn's
    * committed reply after it, as history does (TASK-2146). */
@@ -260,5 +263,8 @@ export interface Message {
    *  Grafted live from turn_complete and on reload from the turn log, never
    *  inferred from content, so the Stopped marker matches in both views. */
   stopped?: boolean;
+  /** The server found this finished reply claims work but no tool call was
+   *  recorded. Carried like `stopped`; never worked out from the tool cards. */
+  noToolsRecorded?: boolean;
 }
 

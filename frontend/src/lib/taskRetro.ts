@@ -1,6 +1,6 @@
 /** TASK-2019: shared deterministic accounting. Null is unmeasured, not zero. */
-import { addAmounts, billedKind, largerOf, type Spend, type SpendRow } from "./usageSpend";
-import type { UsageTimeline } from "./usageTimeline";
+import { addAmounts, billedKind, largerOf, tokensIn, tokenSum, type Spend, type SpendRow, type Tokens } from "./usageSpend";
+import type { BotTokens, UsageTimeline } from "./usageTimeline";
 
 export const RETRO_METRICS = [
   "cost_usd", "fresh_input_tokens", "cache_read_tokens", "cache_write_tokens",
@@ -57,6 +57,9 @@ export type WeeklyRetro = RetroSummary & {
   unattributed: RetroTotals;
   /** Task work over the range, by hour or day (TASK-4821). Adds up to `totals`. */
   timeline: UsageTimeline;
+  /** All of `spend`'s tokens over the range, and each bot's own at the same points (TASK-5142). */
+  usage: UsageTimeline;
+  botTokens: BotTokens;
   /** All matching work, linked to a task or not, with background work and deleted chats (TASK-4556). */
   spend: SpendRow[];
   /** Bots named here that no longer exist, under any name. */
@@ -108,12 +111,11 @@ export function retroTotals(turns: ReadonlyArray<RetroPart & Pick<RetroTurn, "ea
   return { turns: turns.length, metrics, cacheReadPct: percent(cached, cached + fresh), spend };
 }
 
-/** Fresh input already includes cache writes, so writes are never added again. */
-const TOKEN_METRICS: RetroMetric[] = ["cache_read_tokens", "fresh_input_tokens", "output_tokens"];
-export function tokenTotal(totals: RetroTotals): number | null {
-  const known = TOKEN_METRICS.map((key) => totals.metrics[key].value).filter((v): v is number => v !== null);
-  return known.length ? known.reduce((a, b) => a + b, 0) : null;
-}
+/** What a token total is made of. `metrics` itself keeps fresh input as recorded, with cache writes in it. */
+export const tokenParts = ({ metrics }: RetroTotals): Tokens => tokensIn({
+  cache_read_tokens: metrics.cache_read_tokens.value, cache_write_tokens: metrics.cache_write_tokens.value,
+  fresh_input_tokens: metrics.fresh_input_tokens.value, output_tokens: metrics.output_tokens.value });
+export const tokenTotal = (totals: RetroTotals): number | null => tokenSum(tokenParts(totals));
 
 export function canonicalRef(ref: string, aliases: ReadonlyMap<string, string>): string {
   const normalized = /^TASK-\d+$/i.test(ref) ? `TASK-${Number(ref.slice(5))}` : ref;

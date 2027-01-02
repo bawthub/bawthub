@@ -63,11 +63,15 @@ export type DeviceSubscription = Pick<PushSubscription, "endpoint" | "unsubscrib
 
 export type DevicePush =
   /** ringScreenBlocked: Android keeps bots' calls off this phone's lock screen. */
-  | { state: "on"; subscription: DeviceSubscription; ringScreenBlocked?: boolean }
-  | { state: "off" | "blocked" | "needs-home-screen" | "unsupported" }
-  | { state: "app-blocked" | "app-unsupported" }
+  /** relay: they go through this BawtHub service, which the person agreed to. */
+  | { state: "on"; subscription: DeviceSubscription; ringScreenBlocked?: boolean; relay?: string }
+  | { state: "off" | "blocked" | "needs-home-screen" | "unsupported" | "app-unsupported" }
+  /** subscription, here and below: the server still has this phone, which can be turned off all the same. */
+  | { state: "app-blocked"; subscription?: DeviceSubscription }
+  /** The server has no Apple key; the App Store app can use this BawtHub service, once the person agrees. */
+  | { state: "relay-off"; relay: string }
   /** The server has no Apple key yet; only its owner can add one. */
-  | { state: "app-needs-key"; owner: boolean };
+  | { state: "app-needs-key"; owner: boolean; subscription?: DeviceSubscription };
 
 /** The app's answer to `pushState` and `pushEnable`. */
 interface AppPush {
@@ -78,6 +82,8 @@ interface AppPush {
   topic?: string;
   /** iPhone: its address for calls, from an app that can ring. */
   ring?: string;
+  /** iPhone: what this server encrypts for the relay with; only while the person has that turned on. */
+  sealKey?: string;
   /** Android: a web push address comes with its keys. */
   keys?: { p256dh: string; auth: string };
   /** Android 14 and later: a ring can't fill the lock screen until its switch is on. */
@@ -107,6 +113,26 @@ function rememberAppDevice(endpoint: string | null, rings: string | boolean = fa
   }
 }
 
+/** An address on its way to the server, which may have it although the app never heard so. */
+const APP_SAVING_KEY = "bawthub.shell.push.saving";
+
+function savingAppDevice(): string | null {
+  try {
+    return localStorage.getItem(APP_SAVING_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function markSaving(endpoint: string | null): void {
+  try {
+    if (endpoint) localStorage.setItem(APP_SAVING_KEY, endpoint);
+    else localStorage.removeItem(APP_SAVING_KEY);
+  } catch {
+    // Storage off: only an app closed at that very moment is missed.
+  }
+}
+
 const appDevice = (endpoint: string): DeviceSubscription => ({
   endpoint,
   unsubscribe: async () => {
@@ -122,21 +148,29 @@ const onIphone = async () => (await shellInfo())?.platform === "ios";
 
 async function appPush(): Promise<DevicePush> {
   if (!(await appCanPush())) return { state: "app-unsupported" };
+  let relay: string | undefined;
+  let needsKey: { owner: boolean } | undefined;
   if (await onIphone()) {
     const res = await fetch("/api/notifications/apple-push");
     if (!res.ok) throw new RequestError(`Couldn't check notifications (HTTP ${res.status})`, res.status);
-    const { ready, owner } = (await res.json()) as { ready: boolean; owner?: boolean };
-    if (!ready) return { state: "app-needs-key", owner: owner === true };
+    const server = (await res.json()) as { ready: boolean; owner?: boolean; relay?: string };
+    if (!server.ready) {
+      if (!server.relay || !hasCapability(await shellInfo(), "pushRelay")) needsKey = { owner: server.owner === true };
+      else relay = server.relay;
+    }
   }
-  const { permission, endpoint, ringScreenBlocked } = await shellCall<AppPush>("pushState");
-  if (permission === "denied") return { state: "app-blocked" };
+  const { permission, endpoint, ringScreenBlocked, sealKey } = await shellCall<AppPush>("pushState");
   // Offline, the phone may not know its address; the one saved last still says whether it is on.
   const saved = savedAppDevice();
   const at = endpoint ?? (saved?.user === useAppStore.getState().selectedUser ? saved.endpoint : undefined);
-  if (permission === "granted" && at && (await isSaved(at))) {
-    return { state: "on", subscription: appDevice(at), ...(ringScreenBlocked ? { ringScreenBlocked } : {}) };
+  const subscription = at && (await isSaved(at)) ? appDevice(at) : undefined;
+  const registered = subscription ? { subscription } : {};
+  if (needsKey) return { state: "app-needs-key", ...needsKey, ...registered };
+  if (permission === "denied") return { state: "app-blocked", ...registered };
+  if (permission === "granted" && subscription && (!relay || sealKey)) {
+    return { state: "on", subscription, ...(ringScreenBlocked ? { ringScreenBlocked } : {}), ...(relay ? { relay } : {}) };
   }
-  return { state: "off" };
+  return relay ? { state: "relay-off", relay } : { state: "off" };
 }
 
 /** Opens Android's switch for calls on the lock screen; resolves when the user is back. */
@@ -205,13 +239,15 @@ async function registration():Promise<ServiceWorkerRegistration> {
 /** On an iPhone with the app's address for this server, so a tapped notification opens here and
  *  not on another one. The Android app has an address per server and knows it by that. */
 async function saveApp(endpoint: string, app: AppPush): Promise<void> {
-  const { topic, keys, ring } = app;
+  const { topic, keys, ring, sealKey } = app;
   const rings = await appRings(app);
-  await save(keys ? { endpoint, keys, rings: rings === true } : { endpoint, topic, ring, server: window.location.origin });
+  markSaving(endpoint);
+  await save(keys ? { endpoint, keys, rings: rings === true } : { endpoint, topic, ring, sealKey, server: window.location.origin });
   rememberAppDevice(endpoint, rings);
+  markSaving(null);
 }
 
-async function save(device: PushSubscriptionJSON | { endpoint: string; keys: object; rings: boolean } | { endpoint: string; topic?: string; ring?: string; server: string }): Promise<void> {
+async function save(device: PushSubscriptionJSON | { endpoint: string; keys: object; rings: boolean } | { endpoint: string; topic?: string; ring?: string; sealKey?: string; server: string }): Promise<void> {
   const res = await fetch(`${BASE}/subscriptions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -253,31 +289,49 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return (await isSaved(subscription.endpoint)) ? subscription : null;
 }
 
+/** The phone's side always goes, also without a saved address: its key for the relay must not stay behind. */
+async function letGoOfApp(endpoint?: string): Promise<void> {
+  for (const at of new Set([endpoint, savedAppDevice()?.endpoint, savingAppDevice()])) if (at) await forget(at).catch(() => undefined);
+  rememberAppDevice(null);
+  markSaving(null);
+  if (await appCanPush()) await shellCall("pushDisable").catch(() => undefined);
+}
+
 /** Called before sign-out: this device stops receiving the account's pushes.
  *  There is no retry after it, so the device lets go even if the server didn't hear. */
 export const dropDeviceSubscription = (): Promise<void> => inTurn(async () => {
-  const saved = inNativeShell() ? savedAppDevice() : null;
-  const subscription = saved ? appDevice(saved.endpoint) : await browserSubscription().catch(() => null);
+  if (inNativeShell()) return letGoOfApp();
+  const subscription = await browserSubscription().catch(() => null);
   if (!subscription) return;
   await forget(subscription.endpoint).catch(() => undefined);
   await subscription.unsubscribe().catch(() => undefined);
 });
 
-/** Ask permission (call straight from a tap: iOS requires it), subscribe, save. */
-export async function enablePush(): Promise<"enabled" | "denied"> {
-  if (inNativeShell()) {
-    const iphone = await onIphone();
-    const now = await shellCall<AppPush>("pushEnable", iphone ? {} : { vapid: await publicKey() });
-    const { permission, endpoint } = now;
-    if (permission !== "granted") return "denied";
+async function enableApp(relay: boolean): Promise<"enabled" | "denied"> {
+  const iphone = await onIphone();
+  const now = await shellCall<AppPush>("pushEnable", iphone ? { relay } : { vapid: await publicKey() });
+  const { permission, endpoint } = now;
+  if (permission !== "granted") return "denied";
+  try {
     if (!endpoint) {
       throw new Error(iphone
         ? "Apple didn't register this iPhone. Check its connection and try again."
         : "Google didn't register this phone. Check its connection and that Google Play services is on, then try again.");
     }
+    if (relay && !now.sealKey) throw new Error("This iPhone couldn't make a key for your server. Try again.");
     await saveApp(endpoint, now);
-    return "enabled";
+  } catch (err) {
+    // Not on, so nothing stays behind. The server may have saved it even when its answer was lost.
+    await letGoOfApp(endpoint);
+    throw err;
   }
+  return "enabled";
+}
+
+/** Ask permission (call straight from a tap: iOS requires it), subscribe, save.
+ *  relay: the person agreed to BawtHub's push service, on the screen that says what it sees. */
+export async function enablePush({ relay = false } = {}): Promise<"enabled" | "denied"> {
+  if (inNativeShell()) return inTurn(() => enableApp(relay));
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return "denied";
   const vapid = await publicKey();

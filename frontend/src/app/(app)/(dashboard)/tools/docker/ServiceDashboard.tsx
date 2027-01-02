@@ -59,7 +59,7 @@ export function ServiceCard({ service, catalogFresh, readOnly = false }: { servi
             <Link key={`${capability.operation}-${JSON.stringify(capability.args)}-${index}`}
               href={serviceRunHref(service.id, capability)}
               aria-label={`Review ${capability.operation} for ${service.id}`}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-sky-300/30 bg-sky-300/[0.07] px-3 text-body font-medium text-sky-100 transition hover:bg-sky-300/[0.14] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border btn-raised btn-info px-3 text-body font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
             >{capability.action.replaceAll("_", " ")}</Link>
           )) : <p className="text-body text-white/65">No catalogued operations</p>}
       </div>}

@@ -74,7 +74,7 @@ function CliColorControl({ bot, disabled, onChange }: {
           type="button"
           disabled={disabled || !saved}
           onClick={() => step.changeOnce(null)}
-          className="min-h-11 rounded-lg border border-[var(--border-default)] px-3 text-body text-[var(--text-primary)] hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-11 rounded-lg border btn-raised px-3 text-body disabled:cursor-not-allowed disabled:opacity-50"
         >
           Clear
         </button>

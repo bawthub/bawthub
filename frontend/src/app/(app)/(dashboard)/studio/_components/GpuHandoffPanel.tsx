@@ -108,7 +108,7 @@ export default function GpuHandoffPanel({ status, error, busy, onRestore }: Prop
       </p>
       {restorable && (
         <button type="button" onClick={onRestore} disabled={busy}
-          className="mt-2 min-h-11 rounded-lg border border-cyan-300/40 px-3 text-cyan-100 focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
+          className="mt-2 min-h-11 rounded-lg border btn-raised btn-lead px-3 focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:opacity-40">
           {recovery ? "Recover: restore voice" : "Switch back to voice"}
         </button>
       )}

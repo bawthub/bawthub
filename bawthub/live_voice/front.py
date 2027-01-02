@@ -23,7 +23,7 @@ import numpy as np
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub.call_hold import CONVERSATION_QUIET_S
-from bawthub.call_lines import line_scope, save_call_line
+from bawthub.call_lines import WrittenSoFar, line_scope, save_call_line, told_place
 from bawthub.carried_attachments import (
     CarriedAttachments,
     Typed,
@@ -371,6 +371,7 @@ class LiveFront:
         self._told_at = 0.0
         self._telling = ""
         self._tells = ""  # the message whose reply that was
+        self._written: dict[str, WrittenSoFar] = {}  # its replies, by that message
         self._from_call = False  # the call's own line, not the bot's
         self._cut: Cut | None = None
         self._resuming: Cut | None = None
@@ -1149,6 +1150,7 @@ class LiveFront:
                 spaced=True,
                 line_id=line.id,
                 tells=line.tells,
+                began=line.start,
             )
         )
 
@@ -1284,7 +1286,7 @@ class LiveFront:
                 "content": content,
                 "timestamp": line.start,
                 **({"after": line.after} if line.after else {}),
-                **({"tells": line.tells} if line.tells else {}),
+                **told_place(line.tells, self._written.get(line.tells), line.start),
             }
         )
 
@@ -1651,6 +1653,7 @@ class LiveFront:
                 work.missed_end = missed >= MISSED_END_SEC
         if new_turn:
             work.ref = work.prompt = llm.user_message_id
+            self._written[work.prompt] = llm.written
             self._asked = (work.began, llm.user_message_id)
             call.switch.words_sent(llm.user_message_id)
         else:

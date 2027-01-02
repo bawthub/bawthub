@@ -541,7 +541,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                 <button
                   type="button"
                   onClick={() => setVisibleTurnCount((prev) => Math.min(filteredTurns.length, prev + TURN_LIST_LOAD_MORE_STEP))}
-                  className="w-full rounded-2xl border border-white/12 bg-white/[0.04] px-3 py-2 text-caption text-white/80 transition hover:bg-white/[0.08]"
+                  className="w-full rounded-2xl border btn-raised px-3 py-2 text-caption transition"
                 >
                   Show {Math.min(TURN_LIST_LOAD_MORE_STEP, filteredTurns.length - visibleTurnCount)} more
                 </button>
@@ -554,7 +554,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                     const el = listScroller();
                     el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                   }}
-                  className="sticky bottom-3 left-1/2 -translate-x-1/2 z-10 w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 flex items-center justify-center text-white/50 hover:text-white transition-all"
+                  className="sticky bottom-3 left-1/2 -translate-x-1/2 z-10 w-8 h-8 rounded-full btn-raised btn-floating border flex items-center justify-center transition-all"
                   aria-label="Scroll to bottom of list"
                 >
                   <ArrowDown className="w-4 h-4" />

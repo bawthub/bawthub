@@ -357,7 +357,7 @@ export default function PromptBar({
                   <button
                     type="button"
                     onClick={expansion.undo}
-                    className="ml-auto flex min-h-8 items-center gap-1 rounded-lg px-2 text-white/70 transition hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+                    className="ml-auto flex min-h-8 items-center gap-1 rounded-lg px-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 btn-raised btn-edged"
                   >
                     <Undo2 className="h-3.5 w-3.5" />
                     Undo

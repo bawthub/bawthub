@@ -16,6 +16,7 @@ import { notify } from "@/lib/notifications/notify";
 import { Select } from "@/lib/ui";
 import { useBots } from "@/lib/useBots";
 import { hasCapability, inNativeShell, shellCall, shellInfo, type ShellInfo } from "@/lib/nativeShell";
+import { stopAllowingOutsideAi, useOutsideAi } from "@/app/nativeShell/outsideAi";
 import { appBuildQuery, versusOffered, type AppBuild } from "@/app/nativeShell/appBuild";
 import { assistantBot } from "@/app/nativeShell/NativeShellBridge";
 import { writeDevicePreference } from "@/lib/devicePreference";
@@ -122,6 +123,32 @@ function AssistantCard({ iphone }: { iphone: boolean }) {
   );
 }
 
+const quietButton = "mt-2 inline-flex min-h-11 items-center rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10";
+
+/** TASK-4766: what this iPhone was allowed to have sent on, and taking that back (outsideAi.ts). */
+export function OutsideAiCard() {
+  const { applies, companies, allowed } = useOutsideAi();
+  if (applies === false) return <p className="text-caption text-white/70">Your server is too old to say which it uses, so this iPhone doesn&apos;t ask. Update BawtHub to see them here.</p>;
+  if (!companies) return <p className="text-caption text-white/70">Couldn&apos;t check which outside AI services your server uses. Nothing is sent until it can be checked.</p>;
+  if (!companies.length) return <p className="text-caption text-white/70">Your server uses none.</p>;
+  const names = companies.filter(({ id }) => allowed.includes(id)).map(({ name }) => name);
+  return (
+    <>
+      <p className="text-caption text-white/70">
+        {names.length ? `Allowed on this iPhone: ${names.join(", ")}` : "None allowed on this iPhone. You'll be asked before the next message or call."}
+      </p>
+      {names.length ? (
+        <>
+          <button type="button" onClick={stopAllowingOutsideAi} className={quietButton}>Stop allowing</button>
+          <p className="mt-1 text-caption text-white/55">
+            You&apos;ll be asked again before the next message or call. It doesn&apos;t take back what was already sent.
+          </p>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 interface ShellServers {
   current: string;
   servers: Array<{ name: string; url: string }>;
@@ -172,9 +199,9 @@ interface ApplePushView {
 const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-body text-white/90 placeholder:text-white/35 focus:border-sky-400/60 focus:outline-none";
 
 /** TASK-4005: the key this server signs iPhone notifications with. Owner only. */
-function ApplePushCard({ view, iphone }: { view: ApplePushView; iphone: boolean }) {
+function ApplePushCard({ view, iphone, selfSigned }: { view: ApplePushView; iphone: boolean; selfSigned: boolean }) {
   const client = useQueryClient();
-  const [editing, setEditing] = useState(iphone && !view.ready);
+  const [editing, setEditing] = useState(selfSigned && !view.ready);
   const [keyId, setKeyId] = useState(view.keyId ?? "");
   const [teamId, setTeamId] = useState(view.teamId ?? "");
   const [key, setKey] = useState("");
@@ -205,10 +232,10 @@ function ApplePushCard({ view, iphone }: { view: ApplePushView; iphone: boolean 
             <span className="block text-white/45">Key {view.keyId}, team {view.teamId}</span>
           </p>
         ) : (
-          <p className="text-caption text-white/70">Not set up. Only the iPhone app needs this; Android and browsers work without it.</p>
+          <p className="text-caption text-white/70">Not set up. Only an iPhone app you signed yourself needs this. The App Store app, Android and browsers work without it.</p>
         )}
         <button type="button" onClick={() => setEditing(true)}
-          className="min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">{view.ready ? "Replace key" : "Add key"}</button>
+          className="min-h-11 rounded-lg border btn-raised px-3 text-caption">{view.ready ? "Replace key" : "Add key"}</button>
       </div>
     );
   }
@@ -243,7 +270,7 @@ function ApplePushCard({ view, iphone }: { view: ApplePushView; iphone: boolean 
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Save key
         </button>
         <button type="button" onClick={() => { setEditing(false); setKey(""); setError(null); }}
-          className="min-h-11 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">Cancel</button>
+          className="min-h-11 rounded-lg border btn-raised px-3 text-caption">Cancel</button>
       </div>
     </form>
   );
@@ -311,9 +338,12 @@ export default function PhoneAppSettingsPage() {
       <Card title={iphone ? "Action button and Siri" : "Assistant button"}>
         <AssistantCard iphone={iphone} />
       </Card>
+      {hasCapability(shell, "outsideAi") && (
+        <Card title="Outside AI services"><OutsideAiCard /></Card>
+      )}
       {applePush.data?.owner && (
         <Card id="iphone-notifications" title="iPhone notifications">
-          <ApplePushCard key={String(applePush.data.ready)} view={applePush.data} iphone={iphone} />
+          <ApplePushCard key={String(applePush.data.ready)} view={applePush.data} iphone={iphone} selfSigned={iphone && !hasCapability(shell, "pushRelay")} />
         </Card>
       )}
       {servers && servers.servers.length > 1 && (

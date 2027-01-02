@@ -130,7 +130,7 @@ export function GrantUsedBy({
             <Button size="sm" variant={pending.granted ? "accent" : "danger"} disabled={!trimmed || setGrant.isPending} onClick={submit}>
               {setGrant.isPending ? "Saving…" : pending.granted ? "Grant" : "Revoke"}
             </Button>
-            <Button size="sm" variant="ghost" disabled={setGrant.isPending} onClick={() => setPending(null)}>Cancel</Button>
+            <Button size="sm" variant="secondary" disabled={setGrant.isPending} onClick={() => setPending(null)}>Cancel</Button>
           </div>
         </div>
       )}

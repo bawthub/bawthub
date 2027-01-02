@@ -109,7 +109,7 @@ export default function PendingPanel({
                       type="button"
                       disabled={resolvingIds.includes(r.id)}
                       onClick={() => onResolve(r, "cancel")}
-                      className="flex min-h-11 items-center gap-1 rounded-lg disabled:cursor-not-allowed disabled:opacity-40 border border-white/15 px-2.5 py-1 text-caption text-white/60 hover:bg-white/[0.06] hover:text-white/90"
+                      className="flex min-h-11 items-center gap-1 rounded-lg disabled:cursor-not-allowed disabled:opacity-40 border btn-raised px-2.5 py-1 text-caption"
                       title="Cancel — silently drop it. The agent is NOT told and spends no tokens."
                     >
                       <Ban className="h-3 w-3" /> Cancel
@@ -118,7 +118,7 @@ export default function PendingPanel({
                       type="button"
                       disabled={resolvingIds.includes(r.id)}
                       onClick={() => onResolve(r, "deny")}
-                      className="flex min-h-11 items-center gap-1 rounded-lg disabled:cursor-not-allowed disabled:opacity-40 border border-red-500/30 px-2.5 py-1 text-caption text-red-400 hover:bg-red-500/10"
+                      className="flex min-h-11 items-center gap-1 rounded-lg disabled:cursor-not-allowed disabled:opacity-40 border btn-raised btn-danger px-2.5 py-1 text-caption"
                       title="Deny this call and request a continuation notifying the agent."
                     >
                       <ThumbsDown className="h-3 w-3" /> Deny

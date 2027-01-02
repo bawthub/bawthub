@@ -91,6 +91,7 @@ export function workspaceDiffEntries(
       pathRoot: file.repoHostPath ?? null,
       path: file.path,
       oldPath: file.origPath && file.origPath !== file.path ? file.origPath : null,
+      disk: { repoId: file.repoId, path: file.path },
       changeKind: STATUS_KINDS[kindLetter] ?? file.status,
       additions: file.added,
       deletions: file.deleted ?? (newFile && file.added != null ? 0 : null),

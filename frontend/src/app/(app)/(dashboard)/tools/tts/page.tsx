@@ -259,7 +259,7 @@ export default function VoicesPage() {
       <span className="flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => setTool("studio")} className={TOOL_BUTTON}><AudioLines aria-hidden="true" className="h-3.5 w-3.5" />Speech Studio</button>
         <button type="button" onClick={() => setTool("playback")} className={TOOL_BUTTON}>Playback</button>
-        <button type="button" onClick={() => setTool("engine")} aria-haspopup="dialog" className={`${TOOL_BUTTON} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
+        <button type="button" onClick={() => setTool("engine")} aria-haspopup="dialog" className={`${TOOL_BUTTON} btn-raised btn-lead`}>
           <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Engine settings
         </button>
       </span>

@@ -43,6 +43,9 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("PATCH", "/v1/ops/host-access/h1"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/ops/host-access/h1"), "admin");
   assert.equal(operatorRoute("POST", "/v1/ops/host-access/h1/confirm-host-key"), "admin");
+  assert.equal(operatorRoute("PATCH", "/v1/ops/helper-pcs/1"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/ops/helper-pcs/1"), "admin");
+  assert.equal(operatorRoute("GET", "/v1/ops/helper-pcs"), null);
   // TASK-2942: bot secrets only; the shared auth-secrets route never gets the bearer.
   assert.equal(operatorRoute("GET", "/v1/internal/bot-secrets"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/internal/bot-secrets/api-key"), "admin");
@@ -51,6 +54,14 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   // TASK-3871: the one route that returns a value has its own, stricter scope.
   assert.equal(operatorRoute("POST", "/v1/internal/bot-secrets/api-key/reveal"), "reveal");
   assert.equal(operatorRoute("GET", "/v1/internal/bot-secrets/api-key/reveal"), null);
+  // TASK-4919: the person's own report, and the admin's review of what strangers sent.
+  assert.equal(operatorRoute("GET", "/v1/bug-reports/BR-1"), "own");
+  assert.equal(operatorRoute("POST", "/v1/bug-reports/BR-1/send"), "own");
+  assert.equal(operatorRoute("POST", "/v1/bug-reports/BR-1/decline"), "own");
+  assert.equal(operatorRoute("GET", "/v1/admin/bug-reports"), "reveal");
+  assert.equal(operatorRoute("PATCH", "/v1/admin/bug-reports/bugs/b1"), "reveal");
+  // The connection holds the service's key, so the app never passes it on.
+  assert.equal(operatorRoute("PUT", "/v1/admin/bug-reports/connection"), null);
   assert.equal(operatorRoute("POST", "/v1/internal/bot-secrets/a/b/reveal"), null);
   for (const bad of ["a/b", "..", "Upper"]) {
     assert.equal(operatorRoute("PUT", `/v1/internal/bot-secrets/${bad}`), null, bad);
@@ -79,6 +90,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("DELETE", "/v1/integrations/home-assistant"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/google-keep/workspace/verify"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/email/test"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/integrations/calendar/test"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/integrations/home-assistant/speakers"), "admin");
   assert.equal(operatorRoute("GET", "/v1/integrations/home-assistant/speakers"), null);
   // TASK-2610: every remote MCP server write, including the sign-in callback, is admin; the list read is not.

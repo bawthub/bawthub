@@ -5,6 +5,7 @@ import type { ConversationPhase, Speaker } from "@/lib/wire/voice";
 import { randomUuid } from "@/lib/randomUuid";
 import { readDevicePreference, writeDevicePreference } from "@/lib/devicePreference";
 import { DEVICE_PREF_KEYS, type DevicePrefKey } from "@/lib/prefKeys";
+import { outsideAiAllowed } from "./nativeShell/outsideAi";
 import { DEFAULT_SEND_KEYWORD, usableKeyword } from "./spokenKeyword";
 
 /**
@@ -241,7 +242,8 @@ interface VoiceCallControlsState {
   setLiveUserPartial: (text: string) => void;
   setControls: (c: VoiceCallControls | null) => void;
   /** `source` names what asked (composer-button, composer-menu, assist-pending, assist-event). */
-  requestStart: (botId?: string | null, source?: string) => void;
+  /** `allowed`: the outside AI question was just answered. */
+  requestStart: (botId?: string | null, source?: string, allowed?: boolean) => void;
   clearStartRequest: () => void;
   /** `item` names the line of the caller's these words belong to, on a call a live voice answers. */
   appendLiveUserText: (delta: string, item?: string) => void;
@@ -263,13 +265,12 @@ interface VoiceCallControlsState {
   botSpeaking: boolean;
   /** TASK-4692: what a live voice is saying itself, until the chat has its saved message. */
   voiceLine: VoiceLine | null;
-  /** The words heard next are this line's; the same id again changes nothing. */
-  voiceLineBegan: (id: string, bot: string, tells?: string) => void;
-  /** What is heard next isn't that line's. */
-  voiceLineEnded: () => void;
-  /** The call is over: its last line stays until the saved message can have come. */
-  dropVoiceLine: (id: string) => void;
-  appendBotSpeech: (delta: string) => void;
+  /** TASK-4865: the lines before it, oldest first, whose saved messages may still be on their way. */
+  saidLines: VoiceLine[];
+  /** The call is over: its lines up to this one stay until the saved messages can have come. */
+  dropVoiceLines: (upTo: string) => void;
+  /** Words heard now: of this line of the voice's own, or of the bot's reply. */
+  botWordHeard: (delta: string, line?: HeardLine | null) => void;
   clearBotSpeech: () => void;
   pendingSubmit: PendingSubmit | null;
   setPendingSubmit: (p: PendingSubmit | null) => void;
@@ -328,6 +329,12 @@ export interface VoiceLine {
   over: boolean;
 }
 
+/** Which line a word belongs to, known before the word is heard. */
+export type HeardLine = Pick<VoiceLine, "id" | "bot" | "tells" | "at" | "answers">;
+
+/** Seconds a line can wait for its saved message. */
+const LINE_SAVED_WITHIN_S = 60;
+
 /** Add a piece with the spaces it came with (a word of its own starts with one),
  *  leaving no doubled space and none before punctuation. */
 export function joinTranscript(text: string, piece: string): string {
@@ -367,8 +374,10 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
     return { localControls, controls: s.remoteControls ?? localControls };
   }),
   // First request wins: a second pane can't retarget a start the host hasn't consumed yet.
-  requestStart: (botId = null, source = "unknown") => {
+  requestStart: (botId = null, source = "unknown", allowed = false) => {
     if (get().startRequested) return;
+    // TASK-4766: the iPhone app asks first. A call that is only moving already has its answer.
+    if (!allowed && !get().movingCall && !outsideAiAllowed(() => get().requestStart(botId, source, true))) return;
     callStartNote(source, { bot: botId });
     if (source !== START_FROM_CALL_WINDOW) {
       // A call already on keeps its conversation; only a new one picks it here.
@@ -413,15 +422,19 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) =>
   setBotHeard: (botHeard) => set({ botHeard }),
   botSpeaking: false,
   voiceLine: null,
-  voiceLineBegan: (id, bot, tells) => set((s) => (s.voiceLine?.id === id ? s : {
-    voiceLine: { id, bot, tells, text: "", at: Date.now() / 1000, answers: s.heardItems.map(({ item }) => item), over: false },
-  })),
-  voiceLineEnded: () => set((s) => (s.voiceLine && !s.voiceLine.over ? { voiceLine: { ...s.voiceLine, over: true } } : s)),
-  dropVoiceLine: (id) => set((s) => (s.voiceLine?.id === id ? { voiceLine: null } : s)),
-  appendBotSpeech: (delta) => set((s) => ({
-    botReply: joinTranscript(s.botReply, delta),
-    ...(s.voiceLine && !s.voiceLine.over && { voiceLine: { ...s.voiceLine, text: joinTranscript(s.voiceLine.text, delta) } }),
-  })),
+  saidLines: [],
+  dropVoiceLines: (upTo) => set((s) => {
+    if (s.voiceLine?.id === upTo) return { voiceLine: null, saidLines: [] };
+    return { saidLines: s.saidLines.slice(s.saidLines.findIndex(({ id }) => id === upTo) + 1) };
+  }),
+  botWordHeard: (delta, line) => set((s) => {
+    const botReply = joinTranscript(s.botReply, delta);
+    const last = s.voiceLine;
+    if (!line) return { botReply, ...(last && !last.over && { voiceLine: { ...last, over: true } }) };
+    if (last?.id === line.id) return { botReply, voiceLine: { ...last, text: joinTranscript(last.text, delta) } };
+    const saidLines = last ? [...s.saidLines, { ...last, over: true }].filter(({ at }) => line.at - at < LINE_SAVED_WITHIN_S) : s.saidLines;
+    return { botReply, saidLines, voiceLine: { ...line, text: joinTranscript("", delta), over: false } };
+  }),
   clearBotSpeech: () => set((s) => ({
     botReply: "", botHeard: false,
     ...(s.voiceLine && { voiceLine: { ...s.voiceLine, over: true } }),

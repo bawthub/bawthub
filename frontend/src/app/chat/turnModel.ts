@@ -3,6 +3,8 @@ import { buildResponseScope, type ResponseScope } from "./activity/llmResponses"
 import { AGENT_TOOL_NAMES } from "./agentDock/useAgentDock";
 import { buildParts } from "./interleave";
 import type { TurnInterrupt } from "./interruptTimeline";
+import type { Message } from "./messageTypes";
+import { insertNarration } from "./narrator/narrationParts";
 import type { CompactionMarker } from "./status/inlineCompaction";
 import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
 
@@ -20,7 +22,9 @@ export type TurnRenderItem =
   | { kind: "agentReport"; calls: ToolActivityCall[]; key: string; start: number }
   | { kind: "interrupt"; interrupt: TurnInterrupt; start: number }
   /** A compaction, at the point in the reply where it happened. */
-  | { kind: "compaction"; compaction: CompactionMarker; start: number };
+  | { kind: "compaction"; compaction: CompactionMarker; start: number }
+  /** What Narrator said there on a call: about the reply, never part of it. */
+  | { kind: "narration"; lines: Message[]; start: number };
 
 export interface TurnModel {
   items: TurnRenderItem[];
@@ -42,6 +46,7 @@ export function buildTurnModel({
   botId,
   interrupts = [],
   compactions = [],
+  narration = [],
 }: {
   content: string;
   calls: ToolActivityCall[];
@@ -49,6 +54,7 @@ export function buildTurnModel({
   botId?: string | null;
   interrupts?: TurnInterrupt[];
   compactions?: readonly CompactionMarker[];
+  narration?: readonly Message[];
 }): TurnModel {
   const childrenByParent = new Map<string, ToolActivityCall[]>();
   let topLevelCalls = calls;
@@ -69,7 +75,8 @@ export function buildTurnModel({
     }
   }
 
-  const parts = buildParts(content, topLevelCalls, { streaming }, interrupts, compactions);
+  const steps = buildParts(content, topLevelCalls, { streaming }, interrupts, compactions);
+  const parts = narration.length ? insertNarration(steps, content, narration) : steps;
   const items: TurnRenderItem[] = [];
   let textStart = 0;
   const usedKeys = new Map<string, number>();
@@ -101,6 +108,10 @@ export function buildTurnModel({
     }
     if (part.type === "compaction") {
       items.push({ kind: "compaction", compaction: part.compaction, start: textStart });
+      continue;
+    }
+    if (part.type === "narration") {
+      items.push({ kind: "narration", lines: part.lines, start: textStart });
       continue;
     }
 

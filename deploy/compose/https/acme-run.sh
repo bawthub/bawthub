@@ -116,12 +116,31 @@ for state in "/acme.sh/$domain" "/acme.sh/${domain}_ecc"; do
   [ ! -d "$state" ] || grep -q '^Le_Keylength=' "$state/$domain.conf" 2>/dev/null || rm -rf "$state"
 done
 
+# P-384 keys (TASK-5097). New certificates get one below. Installations from
+# before it change in place, with no extra certificate: the account gets a new
+# key now, and the certificate at its next renewal, whether that runs here or
+# from the renewal cron (acme.sh then makes a new key each time). A server that
+# refuses the account change keeps the old key and is asked again next start.
+conf="/acme.sh/${domain}_ecc/$domain.conf"
+if grep -q "^Le_Keylength='ec-256'" "$conf" 2>/dev/null; then
+  sed -i -e '/^Le_ForceNewDomainKey=/d' -e "s/^Le_Keylength='ec-256'/Le_Keylength='ec-384'/" "$conf"
+  echo "Le_ForceNewDomainKey='1'" >> "$conf"
+  # A key acme.sh made in advance is P-256 too, and would be used first.
+  rm -f "/acme.sh/${domain}_ecc/$domain.key.next"
+  echo "https: the next renewal of $domain changes its key to P-384"
+fi
+account=$(sed -n "s|^Le_API='https://\([^/:']*\)[^/']*/\([^']*\)'.*|/acme.sh/ca/\1/\2/account.key|p" "$conf" 2>/dev/null || true)
+if [ -n "$account" ] && [ -f "$account" ] && openssl ec -in "$account" -noout -text 2>/dev/null | grep -q prime256v1; then
+  acme.sh --update-account-key --accountkeylength ec-384 "$@" || \
+    echo "https: the certificate account keeps its old key for now" >&2
+fi
+
 names="-d $domain"
 for each in $(aliases "$domain"); do names="$names -d $each"; done
 echo "https: requesting a certificate for ${names#-d } from $server with $dns (skipped when a valid one exists)"
 rc=0
 # shellcheck disable=SC2086  # names is "-d NAME" pairs of validated host names
-acme.sh --issue --dns "$dns" $names "$@" || rc=$?
+acme.sh --issue --dns "$dns" $names --keylength ec-384 --always-force-new-domain-key --accountkeylength ec-384 "$@" || rc=$?
 # 0 issued; 2 a valid certificate already exists and is not due for renewal.
 if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
   echo "https: no certificate for $domain (acme.sh exit $rc). Check HTTPS_DNS_PROVIDER, the credentials in HTTPS_DNS_ENV_FILE and that the domain's DNS is hosted there. Retrying in 30 minutes." >&2

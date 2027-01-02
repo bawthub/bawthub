@@ -26,7 +26,7 @@ import { normalizeHistoryPayload, parseHistoryScope } from "./normalize";
 import { refreshHistoryAuthorPresentations } from "./refreshAuthorPresentations";
 import { runResumeScan } from "./resumeScan";
 import { backfillFromTurnLogs } from "./turnLogBackfill";
-import { HISTORY_PAGE_SIZE, HISTORY_INITIAL_MAX_MESSAGES } from "./constants";
+import { HISTORY_PAGE_SIZE } from "./constants";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
 import type { ChatScrollMode } from "../viewport/scrollSnapshot";
 import type { HistoryPageOutcome } from "../viewport/promptSeek";
@@ -210,15 +210,6 @@ export function useChatHistory({
       let mappedMessages = normalizedHistory.messages;
       let nextHasMore = normalizedHistory.hasMore;
       let nextOldestTimestamp = normalizedHistory.oldestTimestamp;
-
-      if (showLoading && mappedMessages.length > HISTORY_INITIAL_MAX_MESSAGES) {
-        mappedMessages = mappedMessages.slice(-HISTORY_INITIAL_MAX_MESSAGES);
-        nextHasMore = true;
-        const localOldest = toEpochSeconds(mappedMessages[0]?.timestamp);
-        if (localOldest !== null) {
-          nextOldestTimestamp = localOldest;
-        }
-      }
 
       // Turn-log enrichment (token usage, cache completion time, changed files)
       // is safe in every scope because it joins only by an exact visible user

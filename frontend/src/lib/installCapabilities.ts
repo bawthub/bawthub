@@ -4,7 +4,7 @@
  * (server/lib/installCapabilities.ts). Only list a feature the user can't turn
  * on inside the app: a page that is one step from working stays visible.
  */
-export const INSTALL_FEATURES = ["voice", "ops", "nameService"] as const;
+export const INSTALL_FEATURES = ["voice", "ops", "nameService", "bugReports"] as const;
 
 export type InstallFeature = (typeof INSTALL_FEATURES)[number];
 

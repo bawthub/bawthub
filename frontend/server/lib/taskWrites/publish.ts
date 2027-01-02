@@ -81,6 +81,12 @@ export async function publishServicesChanged(services: object, workspace = WORKS
   await publishEvent("services-changed", { _type: "services_changed", services });
 }
 
+/** TASK-4766: the outside AI companies changed, with the whole list. Never rejects. */
+export async function publishOutsideAiChanged(companies: object[], workspace = WORKSPACE_SERVER): Promise<void> {
+  if (workspace) return;
+  await publishEvent("outside-ai-changed", { _type: "outside_ai_changed", companies });
+}
+
 /** Closed, content-free invalidation: no provider metadata or credentials. */
 export async function publishAuthSettingsChanged(): Promise<void> {
   await publishEvent("auth-settings-changed", { _type: "auth_settings_changed" });
@@ -147,7 +153,8 @@ export async function publishFeedbackChanged(userId: string, change: { item: obj
 
 type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
   | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed"
-  | "avatar-preset-changed" | "avatar-model-changed" | "avatar-clip-tuning-changed" | "feedback-changed";
+  | "avatar-preset-changed" | "avatar-model-changed" | "avatar-clip-tuning-changed" | "feedback-changed"
+  | "outside-ai-changed";
 
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {

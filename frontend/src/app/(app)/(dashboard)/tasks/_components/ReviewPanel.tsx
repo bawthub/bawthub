@@ -340,7 +340,7 @@ export default function ReviewPanel({
             type="button"
             onClick={() => void handleApprove()}
             disabled={anyLoading}
-            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-label font-semibold text-emerald-200 transition-all hover:bg-emerald-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border btn-raised btn-go px-3 py-2 text-label font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
           >
             {approving ? (
               <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Approving...</>
@@ -354,7 +354,7 @@ export default function ReviewPanel({
               type="button"
               onClick={() => void handleRequestChanges()}
               disabled={anyLoading || !comment.trim()}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-label font-semibold text-amber-200 transition-all hover:bg-amber-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border btn-raised btn-warn px-3 py-2 text-label font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
             >
               {requesting ? (
                 <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Dispatching...</>
@@ -378,7 +378,7 @@ export default function ReviewPanel({
                 type="button"
                 onClick={() => void handleRequestChanges()}
                 disabled={anyLoading || !comment.trim() || !pickedBot}
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-label font-semibold text-amber-200 transition-all hover:bg-amber-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border btn-raised btn-warn px-3 py-2 text-label font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
               >
                 {requesting ? (
                   <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Sending...</>
@@ -390,7 +390,7 @@ export default function ReviewPanel({
                 type="button"
                 onClick={() => void handleCopyPrompt()}
                 disabled={anyLoading || !comment.trim()}
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-caption font-medium text-white/60 transition-all hover:bg-white/[0.08] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border btn-raised px-2.5 py-2 text-caption font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-30 sm:text-caption"
                 title="Copy the review prompt to run manually instead"
               >
                 {copied ? (
@@ -407,7 +407,7 @@ export default function ReviewPanel({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={anyLoading}
-            className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2 text-caption text-white/55 transition hover:bg-white/[0.08] hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:opacity-30 sm:text-caption"
+            className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border btn-raised px-2.5 py-2 text-caption transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:opacity-30 sm:text-caption"
             title="Attach screenshot"
             aria-label="Attach screenshot"
           >

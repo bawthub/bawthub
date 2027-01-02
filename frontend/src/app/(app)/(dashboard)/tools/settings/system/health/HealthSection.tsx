@@ -56,7 +56,7 @@ function PingUrl({ url, onDone }: { url: string; onDone: () => void }) {
       <code className="mt-1 block break-all font-mono text-white/80">{url}</code>
       <div className="mt-2 flex gap-2">
         <Button size="lg" variant="secondary" onClick={() => void copyToClipboard(url).then((ok) => setCopy(ok ? "copied" : "failed"))}>{copy === "copied" ? "Copied" : "Copy"}</Button>
-        <Button size="lg" variant="ghost" onClick={onDone}>Done</Button>
+        <Button size="lg" variant="secondary" onClick={onDone}>Done</Button>
       </div>
       {copy === "failed" ? <p role="status" className="mt-2">Couldn&apos;t copy automatically. Select and copy it.</p> : null}
     </Notice>
@@ -191,7 +191,7 @@ export default function HealthSection({ llmExtra, maintenance, readOnly = false 
           toolbar={
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="secondary" size="lg" onClick={() => openEditor("new")}><Plus className="h-4 w-4" />Add check</Button>
-              <Button variant="ghost" size="lg" loading={restore.isPending} onClick={() => restore.mutate()} title="Re-add any deleted default checks"><RotateCcw className="h-4 w-4" />Restore defaults</Button>
+              <Button variant="secondary" size="lg" loading={restore.isPending} onClick={() => restore.mutate()} title="Re-add any deleted default checks"><RotateCcw className="h-4 w-4" />Restore defaults</Button>
               {restore.data ? <span className="text-caption text-[var(--text-muted)]">Restored {restore.data.restored} default check(s).</span> : null}
               {restore.error ? <span role="alert" className="text-caption text-red-300">Couldn&apos;t restore defaults: {restore.error.message}</span> : null}
             </div>

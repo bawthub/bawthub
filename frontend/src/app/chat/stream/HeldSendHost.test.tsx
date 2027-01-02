@@ -41,9 +41,11 @@ async function onAnotherPage(t: TestContext, bot: string, agent: boolean, rows: 
     put: async (row) => { store.set(row.messageId, row); }, remove: async (id) => { store.delete(id); },
   } });
   const sent: Sent[] = [];
+  const uploads: unknown[] = [];
   t.mock.method(console, "error", () => {});
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
+    if (path === "/api/chat/uploads") uploads.push(init?.body);
     if (path === "/api/chat/uploads") return Response.json({ asset_id: "asset-1", kind: "image", sha256: "x", mime_type: "image/png",
       size_bytes: 1, filename: "a.png", urls: { original: "/v1/uploads/asset-1" } });
     if (path === "/api/chat" && init?.method === "POST") { sent.push(JSON.parse(String(init.body)) as Sent); return chat(); }
@@ -59,7 +61,7 @@ async function onAnotherPage(t: TestContext, bot: string, agent: boolean, rows: 
     <VoiceCallProvider><ChatStreamProvider><HeldSendHost /></ChatStreamProvider></VoiceCallProvider>
   </MemoryRouter></QueryClientProvider>));
   await settle();
-  return { sent, store, resync: async () => { await act(async () => fire()); await settle(); },
+  return { sent, store, uploads, resync: async () => { await act(async () => fire()); await settle(); },
     notices: () => useNotificationStore.getState().notifications, async dispose() { await act(async () => root.unmount()); client.clear(); } };
 }
 const reply = () => new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { "Content-Type": "text/event-stream" } });
@@ -84,6 +86,20 @@ for (const agent of [true, false]) {
     } finally { await page.dispose(); }
   });
 }
+
+test("a held picture goes up at the size it was picked", async (t) => {
+  const original = new File(["full size"], "photo.png", { type: "image/png" });
+  const images = [{ dataUrl: `data:image/webp;base64,${btoa("small")}`, filename: "photo.webp", original }];
+  const page = await onAnotherPage(t, "held-host-full", true, [held("1", "held-host-full", { images })], reply);
+  try {
+    assert.equal(page.uploads.length, 1);
+    const form = page.uploads[0] as FormData;
+    const sentFile = form.get("file") as File, modelCopy = form.get("model_copy") as File;
+    assert.deepEqual([sentFile.name, await sentFile.text()], ["photo.png", "full size"]);
+    assert.deepEqual([modelCopy.type, await modelCopy.text()], ["image/webp", "small"]);
+    assert.deepEqual(page.sent[0].messages[0].attachment_ids, ["asset-1"]);
+  } finally { await page.dispose(); }
+});
 
 test("a dropped connection is kept to be checked, without a notice", async (t) => {
   const page = await onAnotherPage(t, "held-host-drop", true, [held("1", "held-host-drop")], () => { throw new TypeError("Failed to fetch"); });

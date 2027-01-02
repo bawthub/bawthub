@@ -123,7 +123,7 @@ async function run(scene: Scene) {
     flushSync(() => root.unmount());
     client.clear();
     host.remove();
-    useVoiceCallControls.setState({ controls: calls.controls, liveUserText: calls.liveUserText, sentMessageId: calls.sentMessageId, pendingSubmit: calls.pendingSubmit, heardItems: calls.heardItems, voiceLine: calls.voiceLine, sendOnKeyword: calls.sendOnKeyword });
+    useVoiceCallControls.setState({ controls: calls.controls, liveUserText: calls.liveUserText, sentMessageId: calls.sentMessageId, pendingSubmit: calls.pendingSubmit, heardItems: calls.heardItems, voiceLine: calls.voiceLine, saidLines: calls.saidLines, sendOnKeyword: calls.sendOnKeyword });
     useChatStore.setState((s) => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
   }
 }

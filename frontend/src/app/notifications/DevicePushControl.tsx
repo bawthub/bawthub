@@ -4,10 +4,26 @@ import { notifyRequestFailure } from "@/lib/notifications/notifyRequestFailure";
 import { Link } from "react-router-dom";
 import { devicePush, disablePush, enablePush, openRingScreenSettings, sendTestPush, type DevicePush } from "@/lib/notifications/webPush";
 
-const BUTTON = "inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 text-caption text-white/85 transition hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-45";
+export interface RelayView {
+  /** The service's address. */
+  relay: string;
+  on: boolean;
+}
+
+const BUTTON = "inline-flex min-h-11 items-center gap-1.5 rounded-lg border btn-raised px-2.5 text-caption transition focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-not-allowed disabled:opacity-45";
+
+const OFF_FAILED = (
+  <span role="alert" className="w-full text-caption text-amber-200/90">
+    Couldn&apos;t confirm that notifications are off, so they may still arrive. Try again.
+  </span>
+);
 
 /** TASK-2812: turn bot push notifications on or off for this device, in the bell. */
-export default function DevicePushControl({ onNavigate }: { onNavigate: () => void }) {
+export default function DevicePushControl({ onNavigate, onRelay }: {
+  onNavigate: () => void;
+  /** Opens what BawtHub's push service sees, and the choice to use it. */
+  onRelay: (view: RelayView) => void;
+}) {
   /** Null while checking; "unknown" when that failed. */
   const [device, setDevice] = useState<DevicePush | { state: "unknown" } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,14 +62,14 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
   });
 
   const disable = () => run(async () => {
-    if (device?.state !== "on") return;
+    if (!device || !("subscription" in device) || !device.subscription) return;
     setOffFailed(false);
     try {
       await disablePush(device.subscription);
-      setDevice({ state: "off" });
     } catch {
-      setOffFailed(true);
+      return setOffFailed(true);
     }
+    await check();
   });
 
   const test = () => run(async () => {
@@ -79,6 +95,14 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
           <BellRing className="h-4 w-4" aria-hidden="true" /> Enable notifications on this device
         </button>
       )}
+      {state === "relay-off" && (
+        <>
+          <p className="mt-1 text-caption text-white/70">Notifications and incoming call alerts are off.</p>
+          <button type="button" onClick={() => onRelay({ relay: device.relay, on: false })} className={`${BUTTON} mt-1 w-full justify-center`}>
+            Review how it works
+          </button>
+        </>
+      )}
       {state === "unknown" && (
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           <span role="alert" className="mr-auto text-caption text-amber-200/90">Couldn&apos;t check whether notifications are on</span>
@@ -87,12 +111,18 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
       )}
       {state === "on" && (
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          {offFailed ? (
-            <span role="alert" className="w-full text-caption text-amber-200/90">
-              Couldn&apos;t confirm that notifications are off, so they may still arrive. Try again.
+          {offFailed ? OFF_FAILED : (
+            <span className={`text-caption text-emerald-200/90 ${device.relay ? "w-full" : "mr-auto"}`}>
+              {device.relay ? "Notifications and incoming call alerts are on" : "Bot notifications are on"}
             </span>
-          ) : (
-            <span className="mr-auto text-caption text-emerald-200/90">Bot notifications are on</span>
+          )}
+          {device.relay && (
+            <>
+              <p className="w-full text-caption text-white/70">
+                Through <span className="font-mono text-white/85">{device.relay}</span>, a BawtHub service running on Cloudflare
+              </p>
+              <button type="button" onClick={() => onRelay({ relay: device.relay!, on: true })} className={`${BUTTON} mr-auto`}>What it sees</button>
+            </>
           )}
           <button type="button" onClick={test} disabled={busy} className={BUTTON}>Send test</button>
           <button type="button" onClick={disable} disabled={busy} className={BUTTON}>Turn off</button>
@@ -123,6 +153,12 @@ export default function DevicePushControl({ onNavigate }: { onNavigate: () => vo
       ) : (
         <p className="mt-1 text-caption text-white/60">This server can&apos;t send notifications to the iPhone app yet. Its owner has to set that up.</p>
       ))}
+      {(state === "app-needs-key" || state === "app-blocked") && device.subscription && (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {offFailed ? OFF_FAILED : <span className="mr-auto text-caption text-white/70">This phone is still registered on your server.</span>}
+          <button type="button" onClick={disable} disabled={busy} className={BUTTON}>Turn off</button>
+        </div>
+      )}
       {state === "app-unsupported" && (
         <p className="mt-1 text-caption text-white/60">This version of the app can&apos;t receive notifications.</p>
       )}

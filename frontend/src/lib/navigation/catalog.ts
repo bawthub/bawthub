@@ -118,10 +118,12 @@ export const NAVIGATION_CATALOG = [
     alias("/tools/approval-policies", "/ops/approvals?tab=rules"),
   ]),
   destination("ops.schedules", "/ops/schedules", "Schedules", "Scheduled work", "CalendarClock", "🗓️", "cyan", "tools", ["cron"], undefined, [alias("/tools/schedules")]),
+  destination("ops.reports", "/ops/reports", "Reports", "Your bots' daily reports and what each one cost", "Newspaper", "📰", "violet", "tools", ["daily report", "news", "cost", "tokens"]),
   destination("ops.automation", "/ops/automation", "System jobs", "Built-in scheduled jobs", "Calendar", "📆", "blue", "tasks", ["jobs", "automation"], undefined, [alias("/tools/settings/automation")]),
   destination("ops.turn-logs", "/ops/turn-logs", "Turn logs", "Inspect model turns", "ScrollText", "🧾", "amber", "tools", ["logs"], undefined, [alias("/tools/turn-logs")]),
   destination("ops.usage", "/ops/limits", "Limits", "Provider usage and limits", "Coins", "🪙", "amber", "tools", ["quotas", "usage"], undefined, [alias("/ops/usage"), alias("/tools/settings/quotas"), alias("/tools/quotas")]),
   destination("ops.system", "/ops/system", "System", "Service health and admin actions", "ShieldCheck", "🛡️", "slate", "slate", ["health", "status", "monitoring", "services", "down"], undefined, [alias("/tools/settings/system"), alias("/tools/system")]),
+  { ...destination("ops.bug-reports", "/ops/bug-reports", "Bug reports", "Reports people sent about BawtHub", "Bug", "🐞", "amber", "tools", ["bugs", "feedback", "junk", "block"]), requires: "bugReports" },
   destination("ops.raw", "/ops/raw", "Raw API", "Direct API inspection", "Braces", "🔌", "amber", "tools", ["api", "debug"], undefined, [alias("/tools/raw")]),
   // Settings
   destination("settings", "/settings", "Settings", "Configure BawtHub", "Settings", "⚙️", "violet", "tools", ["preferences"], undefined, [alias("/tools/settings")]),
@@ -135,6 +137,7 @@ export const NAVIGATION_CATALOG = [
   destination("settings.mcp-servers", "/settings/mcp-servers", "MCP servers", "Give bots tools from any MCP server", "Server", "🧩", "teal", "docker", ["mcp", "tools", "oauth", "connectors"]),
   destination("settings.computer-access", "/settings/computer-access", "Computer access", "Let bots use the computer BawtHub runs on", "Laptop", "💻", "emerald", "docker", ["shell", "commands", "docker", "permission", "authorize"]),
   destination("settings.host-access", "/settings/host-access", "Host access", "Hosts the bots may SSH into", "KeyRound", "🔑", "emerald", "docker", ["ssh", "keys", "hosts", "authorized_keys"]),
+  destination("settings.helper-pcs", "/settings/helper-pcs", "Helper PCs", "Other computers that run code tests", "Cpu", "🖥️", "emerald", "docker", ["tests", "offload", "computers", "workers", "memory", "docker"]),
   destination("settings.secrets", "/settings/secrets", "Bot secrets", "Passwords and keys you gave bots", "LockKeyhole", "🔒", "emerald", "docker", ["secrets", "passwords", "api keys", "tokens", "vault"]),
   destination("settings.phone-app", "/settings/phone-app", "Phone app", "Android app and assistant button", "Smartphone", "📱", "violet", "chat", ["android", "apk", "mobile", "assistant", "download"]),
   // TASK-3041: for whoever runs an install name service; shown once one is connected.

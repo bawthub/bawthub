@@ -46,7 +46,7 @@ export function OidcButtons({ link = false, auto = false }: { link?: boolean; au
           type="button"
           disabled={busy !== null}
           onClick={() => void start(provider.providerId)}
-          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-white/10 px-4 py-2 text-reading font-medium text-white/90 transition-colors hover:bg-white/15 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl btn-raised btn-edged px-4 py-2 text-reading font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy === provider.providerId ? <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin" /> : <KeyRound aria-hidden className="h-4 w-4 shrink-0" />}
           <span className="min-w-0 break-words">{link ? "Link" : "Sign in with"} {provider.displayName}</span>

@@ -27,6 +27,11 @@ const profileCache = new Map<
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const LOOKUP_TIMEOUT_MS = 5_000;
 
+/** Drop the remembered emails, once one may name a deleted person. */
+export function forgetProfileEmails(): void {
+  profileCache.clear();
+}
+
 /** llm-bawt couldn't say whose email this is. Never treat it as "nobody". */
 export class IdentityLookupUnavailable extends Error {
   constructor(cause: unknown) {

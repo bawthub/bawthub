@@ -215,7 +215,7 @@ const CHAT_USAGE = [
   "  --timeout S           how long to wait for a reply (default 600)",
 ].join("\n");
 
-async function waitForReply(api, receipt, o, budgetMs = null) {
+async function waitForReply(api, receipt, o, budgetMs = null, onPending = null) {
   const id = receipt.delivery_id;
   if (!id || !receipt.user_message_id) throw new Error("the queued receipt has no delivery id");
   const deadline = budgetMs ? Math.min(o.deadline, Date.now() + budgetMs) : o.deadline;
@@ -236,6 +236,7 @@ async function waitForReply(api, receipt, o, budgetMs = null) {
     if (remaining() <= 0) return null;
     if (reply.delivery_id !== id) throw new Error("the reply changed delivery identity");
     if (TERMINAL.has(reply.status)) return reply;
+    if (onPending) await onPending();
     await sleep(Math.min(1000, Math.max(0, remaining())));
   }
 }
@@ -505,6 +506,78 @@ async function showRecorded(api, live, reply, receipt, o) {
   }
 }
 
+/**
+ * Where this message's answer starts in the running turn's text: 0 when the
+ * turn is its own, further in when it joined a turn already running, and null
+ * when the turn isn't answering it (yet).
+ */
+async function answerStart(api, receipt, o, turnId) {
+  if (receipt.turn_id === turnId) return 0;
+  if (!receipt.delivery_id || !receipt.user_message_id) return null;
+  const params = { bot_id: receipt.bot_id || o.bot, user_id: receipt.user_id || o.user };
+  const reply = await api.json("GET", `/v1/inter-bot-deliveries/${encodeURIComponent(receipt.delivery_id)}/reply`, {
+    params: { ...params, user_message_id: receipt.user_message_id }, timeout: 8000, signal: o.signal,
+  });
+  if (reply.turn_id !== turnId) return null;
+  if (!reply.merged_into_message_id) return 0;
+  const { messages = [] } = await api.json("GET", "/v1/history", { params: { ...params, limit: 30 }, timeout: 8000, signal: o.signal });
+  return messages.find((m) => m.id === receipt.user_message_id)?.interrupt_content_offset ?? null;
+}
+
+/**
+ * A bot that leaves a command running has finished its answer, but its turn
+ * stays open for the command. Show the answer now instead of when that ends.
+ * Called again, it adds only what is new. Returns whether it printed anything.
+ */
+async function showHeldAnswer(api, live, receipt, o, waiting = null) {
+  const botId = receipt.bot_id || o.bot;
+  let now, from;
+  try {
+    now = await api.json("GET", `/v1/bots/${encodeURIComponent(botId)}/latest`, {
+      params: { user_id: receipt.user_id || o.user }, timeout: 8000, signal: o.signal,
+    });
+    const phase = now.live_phase;
+    if (phase?.phase === "waiting_background") waiting = phase.text || waiting;
+    else if (phase?.phase) return false;
+    if (!waiting || !now.streaming || !now.turn_id || !now.full_text) return false;
+    from = o.held ? 0 : await answerStart(api, receipt, o, now.turn_id);
+  } catch { return false; }
+  if (from === null) return false;
+  const shown = o.held?.text || "";
+  if (!now.full_text.startsWith(shown)) return false;
+  // The offset counts characters, not UTF-16 units.
+  const fresh = from ? [...now.full_text].slice(from).join("").trimStart() : now.full_text.slice(shown.length);
+  if (!fresh) return false;
+  const first = !o.held;
+  o.held = { text: now.full_text, left: now.full_text, waiting: oneLine(waiting) };
+  if (first && !from) await showRecorded(api, live, now, receipt, o);
+  live.add(fresh);
+  return true;
+}
+
+/** The end of an answer is recorded a moment after the wait begins, so look until it stops growing. */
+async function followHeldAnswer(api, live, receipt, o, waiting) {
+  for (let look = 0, quiet = 0; look < 6 && quiet < 2; look++) {
+    if (look) await sleep(1000);
+    if (o.signal?.aborted || Date.now() >= o.deadline) return;
+    quiet = (await showHeldAnswer(api, live, receipt, o, waiting)) ? 0 : quiet + 1;
+  }
+}
+
+/** The part of a reply that showHeldAnswer has not printed already. */
+function unseen(o, text) {
+  const left = o.held?.left;
+  if (!left) return text;
+  const same = Math.min(left.length, text.length);
+  const seen = left.slice(0, same) === text.slice(0, same);
+  o.held.left = seen ? left.slice(same) : "";
+  return seen ? text.slice(same) : `\n\n${text}`;
+}
+
+function noteStillWaiting(o, bot) {
+  warn(`${bot.name}'s answer is above. The turn is still open (${o.held.waiting}); anything it adds will be in the web app.`);
+}
+
 async function resolveQueued(api, receipt, o, bot) {
   const ref = receipt.delivery_id || receipt.turn_id || "unknown";
   if (receipt.object === "chat.completion.in_flight") {
@@ -513,18 +586,25 @@ async function resolveQueued(api, receipt, o, bot) {
   }
   const live = new LiveReply(o, bot);
   live.start();
+  const before = o.held;
+  if (before) before.left = before.text;
+  let polls = 0;
   try {
-    const reply = await waitForReply(api, receipt, o);
+    const reply = await waitForReply(api, receipt, o, null,
+      () => (polls++ % 5 ? null : showHeldAnswer(api, live, receipt, o)));
     if (o.signal?.aborted) { live.finish(); interrupted(); return false; }
+    if (!reply && o.held) { live.finish(); noteStillWaiting(o, bot); return true; }
     if (!reply) { live.finish(); warn(`Timed out. Request ${ref} was accepted and may still finish; its reply will appear in the web app. It was not resent.`); return false; }
     if (reply.status !== "DELIVERED" || typeof reply.response_text !== "string") {
       live.finish();
       warn(`Request ${ref} ended with status ${reply.status}.`);
       return false;
     }
-    await showRecorded(api, live, reply, receipt, o);
+    if (!o.held) await showRecorded(api, live, reply, receipt, o);
     if (reply.model) live.model = reply.model;
-    live.add(reply.response_text.replace(/\n*$/, "\n"));
+    const rest = unseen(o, reply.response_text).replace(/\n*$/, "\n");
+    // What was shown before the stream ended already closed its own line.
+    live.add(before ? rest.replace(/^\n+/, "\n") : rest);
     live.finish();
     return true;
   } finally { live.finish(); }
@@ -629,8 +709,13 @@ async function askOnce(api, message, o, bot) {
   let liveTools = 0, recordedShown = false;
   const seenCalls = new Set(), purposes = new Map();
   const admit = (receipt) => { admitted = receipt; live.turn.follow(receipt.user_message_id); };
-  const onTurnEvent = (event) => {
+  const onTurnEvent = async (event) => {
     live.turn.feed(event);
+    // Not only this message's own turn: it may have joined one already waiting.
+    if (event.phase === "waiting_background" && admitted && !answered) {
+      await followHeldAnswer(api, live, admitted, o, event.text || "waiting on a background command");
+      return;
+    }
     if (event._type !== "tool_event" || !asksForAccess(event.tool_name)) return;
     const id = event.tool_use_id || event.call_id;
     if (event.arguments?.purpose) purposes.set(id, event.arguments.purpose);
@@ -656,7 +741,7 @@ async function askOnce(api, message, o, bot) {
     try { chunk = JSON.parse(data); } catch { return; }
     if (!chunk || typeof chunk !== "object") return;
     if (QUEUED.has(chunk.object)) { admit(chunk); return; }
-    if (chunk.object === "service.turn_event") { if (chunk.event) onTurnEvent(chunk.event); return; }
+    if (chunk.object === "service.turn_event") { if (chunk.event) await onTurnEvent(chunk.event); return; }
     if (chunk.error && typeof chunk.error === "object") { failure = chunk.error.message || "the reply stream failed"; done = true; return; }
     if (chunk.object === "service.warning") {
       if (chunk.model) live.model = chunk.model;
@@ -675,12 +760,12 @@ async function askOnce(api, message, o, bot) {
     if (delta.content) {
       // A queued turn streams its text only once it ends; show the tools it
       // ran (recorded, with results) first, as the old CLI did.
-      if (admitted && !answered && !liveTools && !recordedShown) {
+      if (admitted && !answered && !liveTools && !recordedShown && !o.held) {
         recordedShown = true;
         const reply = await waitForReply(api, admitted, o, 5000).catch(() => null);
         if (reply?.status === "DELIVERED") await showRecorded(api, live, reply, admitted, o);
       }
-      live.add(delta.content);
+      live.add(unseen(o, delta.content));
       answered = true;
     }
   };
@@ -704,6 +789,7 @@ async function askOnce(api, message, o, bot) {
   live.finish();
   if (o.signal.aborted) { interrupted(); return false; }
   if (!done && !dropped && Date.now() >= o.deadline) {
+    if (o.held) { noteStillWaiting(o, bot); return true; }
     warn(admitted
       ? `Timed out. Request ${admitted.delivery_id || admitted.turn_id || "unknown"} was accepted and may still finish; its reply will appear in the web app. It was not resent.`
       : "Timed out waiting for the reply; the turn may still finish and appear in the web app.");
@@ -716,7 +802,7 @@ async function askOnce(api, message, o, bot) {
   // pending, an error frame, or a dropped connection): wait for that exact
   // delivery's recorded reply instead of resubmitting the message.
   if (admitted && (!answered || cut)) {
-    if (failure) warn(failure);
+    if (failure && !o.held) warn(failure);
     if (cut) console.error(dim(answered ? "The connection dropped mid-reply; fetching the whole reply…" : "The connection dropped; waiting for the reply…"));
     return resolveQueued(api, admitted, o, bot);
   }

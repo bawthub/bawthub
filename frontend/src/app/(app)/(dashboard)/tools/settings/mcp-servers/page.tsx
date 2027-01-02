@@ -107,7 +107,7 @@ const api = {
   signOut: (slug: string) => call(at(slug, "/connection"), "DELETE"),
 };
 
-const BUTTON = "inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80 disabled:opacity-50";
+const BUTTON = "inline-flex min-h-[44px] items-center gap-2 rounded-lg border btn-raised px-3 text-body disabled:opacity-50";
 const CARD = "rounded-xl border border-white/10 bg-white/[0.03] p-3";
 const INPUT = "min-h-[44px] w-full rounded-lg border border-white/10 bg-black/20 px-3 text-body text-white/90 placeholder:text-white/30";
 const CHIP = "inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-caption pointer-coarse:min-h-11";
@@ -290,7 +290,7 @@ function ServerCard({ server, canManage, onChange }: { server: McpServer; canMan
         {server.auth_kind === "oauth" && server.connected && (
           <button onClick={signOut} disabled={!!busy} className={BUTTON}>{spin("signout") || <LogOut className="h-4 w-4" />} Sign out</button>
         )}
-        <button onClick={remove} disabled={!!busy} className={`${BUTTON} text-red-300`}>{spin("remove") || <Trash2 className="h-4 w-4" />} Remove</button>
+        <button onClick={remove} disabled={!!busy} className={`${BUTTON} btn-danger`}>{spin("remove") || <Trash2 className="h-4 w-4" />} Remove</button>
       </div>}
       <ActionError text={error} />
       {tools && (

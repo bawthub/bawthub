@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { Window } from "happy-dom";
 import type { ComingUpItem } from "@/lib/comingUp";
+import { useComingUpChanges } from "@/lib/useComingUpChanges";
 import { HomeComingUpPanel, useComingUp, type HomeComingUpPanelProps } from "./HomeComingUp";
 
 const API = "/api/chat/proxy/v1/prompt-schedules";
@@ -51,9 +52,11 @@ async function withPage(run: (page: {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
   const draw = async (node: React.ReactNode) => {
-    await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><Stream /><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>));
     await settle();
   };
+  /** Stays mounted while the page changes, as AppEventStream does. */
+  function Stream() { useComingUpChanges("Sam"); return null; }
   function Live() {
     const { items, removed, restored, error, remove, undo } = useComingUp("Sam");
     return <HomeComingUpPanel {...props} items={items} removed={removed} restored={restored} error={error} onRemove={remove} onUndo={undo} />;
@@ -102,6 +105,27 @@ test("a report opens its page and has no X; a missed reminder is dismissed, not 
   await panel({ items: [missed, report] });
   assert.deepEqual([...host.querySelectorAll("ol a")].map((a) => a.getAttribute("href")), ["/chat/ada", "/start"]);
   assert.deepEqual([...host.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")), ["Dismiss: Stretch"]);
+}));
+
+test("a finished report is listed until it is opened, and says when nothing came of it", () => withPage(async ({ host, live, event }) => {
+  const fresh: ComingUpItem = { id: "new-report:a/1", report_id: "a/1", title: "Tech report", bot_id: "ada", kind: "new_report", status: "written", at: "2026-12-24T14:00:00Z" };
+  await live([report, fresh]);
+  assert.match(rows(host)[0]!, /^Tech reportNew report · Today at 7:00 AM/);
+  assert.equal(host.querySelector("ol a")!.getAttribute("href"), "/ops/reports?id=a%2F1");
+  assert.equal(host.querySelectorAll("ol button").length, 0);
+  await event(2, [report, { ...fresh, status: "nothing_new" }]);
+  assert.match(rows(host)[0]!, /Nothing new · Today at 7:00 AM/);
+  await event(3, [report]);
+  assert.deepEqual([...host.querySelectorAll("ol a")].map((a) => a.getAttribute("href")), ["/start"]);
+}));
+
+test("a report opened on another page is gone from Home on the way back", () => withPage(async ({ host, live, panel, event }) => {
+  const fresh: ComingUpItem = { id: "new-report:a", report_id: "a", title: "Tech report", bot_id: "ada", kind: "new_report", status: "written", at: "2026-12-24T14:00:00Z" };
+  await live([fresh, report]);
+  await panel({});
+  await event(2, [report]);
+  await live([fresh, report]);  // the server isn't asked again this soon
+  assert.deepEqual([...host.querySelectorAll("ol a")].map((a) => a.getAttribute("href")), ["/start"]);
 }));
 
 test("only a reminder that will ring looks like a call", () => withPage(async ({ host, panel }) => {

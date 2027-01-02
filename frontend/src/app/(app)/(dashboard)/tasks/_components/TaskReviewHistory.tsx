@@ -184,7 +184,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
               </button>
             )}
             {(expanded || closedTask) && reviewsQuery.hasNextPage && (
-              <button type="button" disabled={reviewsQuery.isFetchingNextPage} onClick={() => void reviewsQuery.fetchNextPage()} className="ml-2 min-h-11 rounded-lg px-3 text-caption text-blue-200 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-blue-300/70 disabled:opacity-50">
+              <button type="button" disabled={reviewsQuery.isFetchingNextPage} onClick={() => void reviewsQuery.fetchNextPage()} className="ml-2 min-h-11 rounded-lg px-3 text-caption focus-visible:ring-2 focus-visible:ring-blue-300/70 disabled:opacity-50 btn-raised btn-edged">
                 {reviewsQuery.isFetchingNextPage ? "Loading…" : "Load older reviews"}
               </button>
             )}
@@ -202,7 +202,7 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
           <label htmlFor={`task-review-text-${taskId}`} className="block text-caption font-medium text-white/75">Add review comment</label>
           <textarea id={`task-review-text-${taskId}`} value={draft} onChange={(event) => setDraft(event.target.value)} className="block min-h-24 w-full rounded-lg border border-white/20 bg-slate-900/70 p-2 text-reading text-white/90 focus-visible:ring-2 focus-visible:ring-blue-300/70" placeholder="Leave a task-owned review note…" />
           {error && <p role="alert" className="text-caption text-red-300">{error}</p>}
-          <button type="button" disabled={saving || !draft.trim()} onClick={() => void saveComment()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-400/30 bg-blue-500/15 px-3 text-body text-blue-100 focus-visible:ring-2 focus-visible:ring-blue-300/70 disabled:opacity-50">
+          <button type="button" disabled={saving || !draft.trim()} onClick={() => void saveComment()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border btn-raised btn-info px-3 text-body focus-visible:ring-2 focus-visible:ring-blue-300/70 disabled:opacity-50">
             {saving && <Loader2 className="h-4 w-4 animate-spin" />} Save review comment
           </button>
         </div>
@@ -213,5 +213,8 @@ export default function TaskReviewHistory({ taskId, description, editable = fals
   // until the user opens the archive. Unknown counts must not masquerade as 0.
   const count = reviewsQuery.data ? String(Math.max(total, reviews.length)) :
     reviewsQuery.isError ? "unavailable" : "loading…";
-  return closedTask ? <TaskHistoryDisclosure jump={total ? "Review history" : undefined} label={`Reviews: ${count}`}>{content}</TaskHistoryDisclosure> : content;
+  return <>
+    {reviewsQuery.isPending && <span hidden data-jump-pending="Review history" />}
+    {closedTask ? <TaskHistoryDisclosure jump={total ? "Review history" : undefined} label={`Reviews: ${count}`}>{content}</TaskHistoryDisclosure> : content}
+  </>;
 }

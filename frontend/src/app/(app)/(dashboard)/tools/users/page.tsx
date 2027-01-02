@@ -27,6 +27,7 @@ import { GoogleSignInSettings } from "../settings/profile/_components/GoogleSign
 import { HomeNetworkSettings } from "../settings/profile/_components/HomeNetworkSettings";
 import { OtherSignInProviders } from "../settings/profile/_components/OtherSignInProviders";
 import BotInspectionSection from "../settings/profile/_components/BotInspectionSection";
+import DeleteAccountSection from "../settings/profile/_components/DeleteAccountSection";
 import { usersEditorHref } from "./profileLinks";
 
 interface CurrentIdentity { entity_id: string | null; email: string | null; sign_in?: string; identity_unresolved?: boolean }
@@ -114,6 +115,7 @@ export default function UsersPage() {
             </div>
           </div>
           {sessionsEnabled() && <BotInspectionSection key={id} profileId={id} />}
+          <DeleteAccountSection key={`delete-${id}`} userId={id} email={identity.email} />
         </div>}
       </ViewTabPanel>
     </> : <UserList selfId={identity.id} />}

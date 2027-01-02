@@ -76,7 +76,7 @@ export default function DiffContentBody({
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-white/15 px-3 text-body text-white/80 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border btn-raised px-3 text-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             <RotateCw aria-hidden className="h-4 w-4" />Retry
           </button>

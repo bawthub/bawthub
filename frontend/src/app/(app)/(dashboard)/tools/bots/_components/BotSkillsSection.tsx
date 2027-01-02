@@ -341,7 +341,7 @@ function AddSkillPicker({
         type="button"
         disabled={busy}
         onClick={() => setOpen(true)}
-        className="inline-flex min-h-7 items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 text-caption text-white/80 transition-colors hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-40 pointer-coarse:min-h-11"
+        className="inline-flex min-h-7 items-center gap-1 rounded-md border btn-raised px-2 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-40 pointer-coarse:min-h-11"
       >
         <Plus className="h-3.5 w-3.5" aria-hidden />Add skill
       </button>

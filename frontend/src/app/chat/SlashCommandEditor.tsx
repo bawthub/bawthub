@@ -219,7 +219,7 @@ function SlashCommandEditor({
           type="button"
           onClick={submit}
           disabled={!canSave}
-          className="flex items-center gap-1.5 rounded-lg bg-cyan-400/15 border border-cyan-300/30 px-3 py-1.5 text-body text-cyan-200 hover:bg-cyan-400/25 disabled:opacity-40 disabled:cursor-not-allowed"
+          className="flex items-center gap-1.5 rounded-lg btn-raised btn-lead border px-3 py-1.5 text-body disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Check className="w-4 h-4" /> {initial ? "Save" : "Create"}
         </button>
@@ -228,7 +228,7 @@ function SlashCommandEditor({
             type="button"
             onClick={onDelete}
             disabled={busy}
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-body text-rose-300 hover:bg-rose-500/10 disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-lg border btn-raised btn-danger px-3 py-1.5 text-body disabled:opacity-40"
           >
             <Trash2 className="w-4 h-4" /> Delete
           </button>
